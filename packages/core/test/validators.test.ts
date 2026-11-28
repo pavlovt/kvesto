@@ -55,6 +55,27 @@ describe("validators", () => {
     expect(validateAnswer(date, "2025-12-31")).toBe("Enter a date on or after 2026-01-01.");
   });
 
+  it("refuses file answers whose link is not http(s), data: or relative", () => {
+    const files = q({ type: "file", maxFiles: 5 }, []);
+    const file = (url: string) => [{ name: "a.png", type: "image/png", size: 1, url }];
+    expect(validateAnswer(files, file("javascript:alert(document.cookie)"))).toBe("Expected uploaded files.");
+    expect(validateAnswer(files, file(" JavaScript:alert(1)"))).toBe("Expected uploaded files.");
+    expect(validateAnswer(files, file("vbscript:x"))).toBe("Expected uploaded files.");
+    expect(validateAnswer(files, file("java\nscript:alert(1)"))).toBe("Expected uploaded files.");
+    expect(validateAnswer(files, file("\u0001javascript:alert(1)"))).toBe("Expected uploaded files.");
+    expect(validateAnswer(files, file("https://files.example/a.png"))).toBeNull();
+    expect(validateAnswer(files, file("/surveys/s/files/f1"))).toBeNull();
+    expect(validateAnswer(files, file("data:image/png;base64,iVBORw0KGgo="))).toBeNull();
+  });
+
+  it("only tests patterns on answers up to 2000 characters", () => {
+    const code = text([{ type: "pattern", pattern: "\\d*\\d*\\d*x" }]);
+    const started = Date.now();
+    expect(validateAnswer(code, "1".repeat(50_000))).toBe("Enter at most 2000 characters.");
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(validateAnswer(code, "12x")).toBeNull();
+  });
+
   it("count checks picked options, files and answered matrix rows", () => {
     const pick = q(
       { type: "multiple-choice", choices: ["a", "b", "c"].map((v) => ({ value: v, label: v })) },

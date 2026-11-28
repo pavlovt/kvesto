@@ -1,17 +1,22 @@
 /**
  * A static check for regular expressions that can take exponential time
  * (ReDoS): a repeated group that itself contains repetition, such as
- * `(a+)+` or `(\w*\s?)*`, and backreferences. Patterns in `pattern`
- * validators come from survey authors and run on the server, so these
- * shapes are refused. It errs on the side of refusing.
+ * `(a+)+` or `(\w*\s?)*`, a group with alternatives repeated a varying
+ * number of times, such as `(a|a)+`, and backreferences. Patterns in
+ * `pattern` validators come from survey authors and run on the server, so
+ * these shapes are refused. It errs on the side of refusing: `(a|b)+` is
+ * refused too (write `[ab]+`). Shapes that only slow down polynomially
+ * (`\d*\d*x`) pass; validators test patterns on short answers only.
  */
 
 /** Why the pattern is risky, or null when it is fine. */
 export function regexRisk(pattern: string): string | null {
   if (/\\[1-9]|\\k</.test(pattern)) return "Backreferences are not allowed in patterns";
-  // For each open group: whether it contains a repeating quantifier.
+  // For each open group: whether it contains a repeating quantifier, and whether it contains alternatives.
   const stack: boolean[] = [];
+  const alternatives: boolean[] = [];
   let lastGroupRepeats = false;
+  let lastGroupAlternates = false;
   let lastWasGroup = false;
   /**
    * The quantifier at i: its length (0 for none), whether it repeats more than once (`*`, `+`, `{2}`, `{1,5}`…),
@@ -48,19 +53,30 @@ export function regexRisk(pattern: string): string | null {
     }
     if (c === "(") {
       stack.push(false);
+      alternatives.push(false);
       lastWasGroup = false;
       continue;
     }
     if (c === ")") {
       lastGroupRepeats = stack.pop() ?? false;
-      // A group that contains repetition makes the group around it contain repetition too.
+      lastGroupAlternates = alternatives.pop() ?? false;
+      // A group that contains repetition (or alternatives) makes the group around it contain them too.
       if (lastGroupRepeats && stack.length) stack[stack.length - 1] = true;
+      if (lastGroupAlternates && alternatives.length) alternatives[alternatives.length - 1] = true;
       lastWasGroup = true;
+      continue;
+    }
+    if (c === "|") {
+      if (alternatives.length) alternatives[alternatives.length - 1] = true;
+      lastWasGroup = false;
       continue;
     }
     const q = quantifierAt(i);
     if (q.length) {
       if (q.repeats && lastWasGroup && lastGroupRepeats) return "Repetition inside repetition (like (a+)+) can make matching take forever";
+      if (q.varies && lastWasGroup && lastGroupAlternates) {
+        return "A group with alternatives repeated (like (a|b)+) can make matching take forever; use a character class such as [ab]+";
+      }
       if (q.varies && stack.length) stack[stack.length - 1] = true;
       i += q.length - 1;
       lastWasGroup = false;

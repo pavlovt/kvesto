@@ -42,6 +42,13 @@ describe("outbound URL guard", () => {
     ["fd00::1", true],
     ["fe80::1", true],
     ["::ffff:10.0.0.1", true],
+    // The URL parser writes IPv4-mapped addresses in hex: [::ffff:169.254.169.254] becomes [::ffff:a9fe:a9fe].
+    ["::ffff:a9fe:a9fe", true],
+    ["::ffff:7f00:1", true],
+    ["::7f00:1", true],
+    ["0:0:0:0:0:ffff:7f00:1", true],
+    ["2002:7f00:1::", true],
+    ["::ffff:808:808", false],
     ["2606:4700::1111", false],
   ])("%s private: %s", (ip, expected) => {
     expect(isPrivateAddress(ip)).toBe(expected);
@@ -55,6 +62,8 @@ describe("outbound URL guard", () => {
     await expect(guardOutboundUrl("https://evil.test/x", { resolve })).rejects.toThrow("private network");
     await expect(guardOutboundUrl("https://mixed.test/x", { resolve })).rejects.toThrow("private network");
     await expect(guardOutboundUrl("https://[::1]/x", { resolve })).rejects.toThrow("private network");
+    await expect(guardOutboundUrl("https://[::ffff:169.254.169.254]/x", { resolve })).rejects.toThrow("private network");
+    await expect(guardOutboundUrl("https://[::ffff:127.0.0.1]/x", { resolve })).rejects.toThrow("private network");
     await expect(guardOutboundUrl("https://nowhere.test/x", { resolve })).rejects.toThrow("Could not resolve");
     expect((await guardOutboundUrl("https://good.test/x", { resolve })).hostname).toBe("good.test");
     expect((await guardOutboundUrl("http://127.0.0.1:9/x", { allowHttp: true, allowPrivate: true })).port).toBe("9");
@@ -143,6 +152,52 @@ describe("webhooks", () => {
     });
     expect((await locked.request("/surveys/hooked/webhooks")).status).toBe(403);
     expect(seen).toContain("webhook:manage");
+  });
+
+  it("logs a failing delivery run instead of crashing the process", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown) => unhandled.push(e);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const repository = drizzleRepository(createSqliteDb(":memory:"));
+      const app = createApp({
+        repository: { ...repository, dueDeliveries: () => Promise.reject(new Error("database is locked")) },
+        authorize: openAccess,
+        webhooks: { fetch: (async () => new Response("ok")) as typeof globalThis.fetch, outbound: { resolve: async () => ["93.184.216.34"] } },
+      });
+      const send = (method: string, path: string, body?: unknown) =>
+        app.request(path, { method, body: JSON.stringify(body), headers: { "content-type": "application/json" } });
+      await send("POST", "/surveys", survey);
+      await send("POST", "/surveys/hooked/webhooks", { url: "https://hooks.test/h" });
+      await send("POST", "/surveys/hooked/responses", { answers: {} });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(unhandled).toEqual([]);
+      expect(error).toHaveBeenCalledWith("[kvesto] delivering webhooks failed", expect.any(Error));
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      error.mockRestore();
+    }
+  });
+
+  it("sends deliveries left waiting by an earlier process", async () => {
+    const repository = drizzleRepository(createSqliteDb(":memory:"));
+    const first = createApp({ repository, authorize: openAccess, webhooks: { outbound: { resolve: async () => ["93.184.216.34"] } } });
+    await first.request("/surveys", { method: "POST", body: JSON.stringify(survey), headers: { "content-type": "application/json" } });
+    const hook = await (
+      await first.request("/surveys/hooked/webhooks", { method: "POST", body: JSON.stringify({ url: "https://hooks.test/h" }), headers: { "content-type": "application/json" } })
+    ).json();
+    // Queued, but the process stopped before sending it.
+    await repository.createDelivery({ webhookId: hook.id, event: "response.completed", payload: "{}" });
+    const calls: string[] = [];
+    const second = createApp({
+      repository,
+      authorize: openAccess,
+      webhooks: { fetch: (async (url: string) => (calls.push(String(url)), new Response("ok"))) as unknown as typeof globalThis.fetch, outbound: { resolve: async () => ["93.184.216.34"] } },
+    });
+    await second.request("/health");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls).toEqual(["https://hooks.test/h"]);
   });
 
   it("signs with a timestamp that receivers can check for replays", () => {

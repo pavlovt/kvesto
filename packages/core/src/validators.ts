@@ -99,6 +99,9 @@ function runCustom(
   return v.message ? textOf(v.message, L) : message(L, "invalid");
 }
 
+/** Longest answer a `pattern` validator is tested on; a longer one fails with a length message. */
+const MAX_PATTERN_ANSWER = 2000;
+
 /** One validator against a non-empty answer that already has the right shape. */
 function runValidator(
   question: Question,
@@ -112,6 +115,10 @@ function runValidator(
   const fail = (fallback: string) => (v.message ? textOf(v.message, L) : fallback);
   switch (v.type) {
     case "pattern":
+      // Some patterns the static check lets through still slow down polynomially (`\d*\d*x`): keep answers short.
+      if (typeof value === "string" && value.length > MAX_PATTERN_ANSWER) {
+        return message(L, "length", { bounds: bounds(L, undefined, MAX_PATTERN_ANSWER) });
+      }
       return typeof value === "string" && compile(v.pattern, v.flags).test(value)
         ? null
         : fail(message(L, "format"));

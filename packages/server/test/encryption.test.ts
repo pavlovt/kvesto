@@ -110,6 +110,20 @@ describe("encryption at rest", () => {
     expect(onDisk(file)).not.toContain('"before@example.com"');
   });
 
+  it("refuses answers that look encrypted, so one response can't break reading the others", async () => {
+    const s = open(":memory:", { keys: { k1: key() }, current: "k1" });
+    const notes = { ...survey, id: "notes", pages: [{ id: "p", elements: [...survey.pages[0]!.elements, { id: "note", type: "text", title: "Note" }] }] };
+    await s.json("POST", "/surveys", notes);
+    await s.json("POST", "/surveys/notes/responses", { answers: { email: "ana@example.com", note: "fine" } });
+    // A plain (not pii) answer that the reader would take for an encrypted value.
+    expect((await s.json("POST", "/surveys/notes/responses", { answers: { note: "kv:enc:1:nokey:AAAA" } })).status).toBe(400);
+    expect((await s.json("POST", "/surveys/notes/responses", { answers: { family: [{ relative: "kv:enc:1:k1:AAAA" }] } })).status).toBe(400);
+    const list = await s.json("GET", "/surveys/notes/responses");
+    expect(list.status).toBe(200);
+    expect((await list.json()).items).toHaveLength(1);
+    s.close();
+  });
+
   it("checks keys, refuses tampering, and reads keys from the environment", () => {
     expect(() => createEncryption({ keys: { k1: "c2hvcnQ=" }, current: "k1" })).toThrow("32 bytes");
     expect(() => createEncryption({ keys: { k1: key() }, current: "k9" })).toThrow("not among the keys");

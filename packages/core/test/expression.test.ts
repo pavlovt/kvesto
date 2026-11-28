@@ -131,3 +131,12 @@ describe("expression conditions", () => {
     expect(evaluateCondition({ all: [{ question: "a", op: "eq", value: 3 }, { expr: "{a} = 3" }] }, { a: 3 })).toBe(true);
   });
 });
+
+describe("variables that refer to variables", () => {
+  it("are worked out once per evaluation, not once per reference", () => {
+    // v29 refers to v28 twice, v28 to v27 twice…: 2^30 references without a cache.
+    const variables: Record<string, string> = { v0: "{a}" };
+    for (let i = 1; i < 30; i++) variables[`v${i}`] = `{v${i - 1}} + {v${i - 1}}`;
+    expect(evaluateExpression("{v29}", { a: 1 }, { variables })).toBe(2 ** 29);
+  });
+});

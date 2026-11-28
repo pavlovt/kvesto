@@ -16,3 +16,13 @@ export async function fileToDataUrl(file: Blob & { name?: string }): Promise<Fil
     url: `data:${type};base64,${btoa(binary)}`,
   };
 }
+
+/**
+ * Is this a link a file answer may carry: http(s), a `data:` URL, or a relative address? Anything else (such as
+ * `javascript:`) is refused when answers are checked, and never shown as a link.
+ */
+export function isFileUrl(url: string): boolean {
+  // Browsers drop tabs and line breaks anywhere in a URL and control characters before it: "java\nscript:" is a scheme.
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(url.replace(/[\t\n\r]/g, "").replace(/^[\u0000-\u0020]+/, ""));
+  return !scheme || ["http", "https", "data"].includes(scheme[1]!.toLowerCase());
+}

@@ -133,6 +133,11 @@ describe("document limits", () => {
     expect(big.status).toBe(413);
     const bigSurvey = await send("PUT", "/surveys/hard", { ...survey, description: "x".repeat(3000) });
     expect(bigSurvey.status).toBe(413);
+    // Public routes without answers in the body are limited too.
+    const padding = "x".repeat(2000);
+    expect((await send("POST", "/surveys/hard/responses/r1/mine", { resumeToken: padding })).status).toBe(413);
+    expect((await send("POST", "/surveys/hard/responses/r1/forget", { resumeToken: padding })).status).toBe(413);
+    expect((await send("POST", "/tokens", { name: padding, role: "viewer" })).status).toBe(413);
   });
 });
 

@@ -18,6 +18,7 @@ import { isEmptyAnswer, repeatItems, resolveLogic, type LogicOptions, type Surve
 import { runValidators, type CustomValidators } from "./validators.js";
 import { questionType } from "./question-types.js";
 import { message } from "./i18n.js";
+import { isFileUrl } from "./files.js";
 import { compileExpression, evaluateNode, isEmptyValue, surveyVariables, toAnswerValue, toNumber, type EvaluateOptions } from "./expression.js";
 
 export interface ValidateOptions {
@@ -47,7 +48,8 @@ const isFileAnswer = (v: unknown): v is FileAnswer =>
   typeof v.name === "string" &&
   typeof v.type === "string" &&
   typeof v.size === "number" &&
-  typeof v.url === "string";
+  typeof v.url === "string" &&
+  isFileUrl(v.url);
 
 /** Does a file (by name and MIME type) match an `accept` list such as ["image/*", ".pdf"]? */
 export function fileMatchesAccept(file: { name: string; type: string }, accept: string[] | undefined): boolean {

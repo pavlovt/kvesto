@@ -31,6 +31,26 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   `theme` prop stays the default until a choice is made. The editor demo's page and header follow the editor's
   theme. ([bfb0c13])
 
+### Security
+
+- The webhook URL guard reads IPv6 addresses as bytes, so an IPv4 address written inside one in hex (the URL parser
+  turns `[::ffff:169.254.169.254]` into `[::ffff:a9fe:a9fe]`), compatible, NAT64 or 6to4 is checked like the IPv4
+  address it carries.
+- File and signature answers must link to http(s), a `data:` URL or a relative address; a `javascript:` link (also
+  one hidden with tabs, line breaks or control characters) is refused, and the dashboard shows any other stored link
+  as plain text. New export: `isFileUrl`.
+- Answers can't contain strings starting with `kv:enc:1:` (400). With encryption at rest, one such answer made
+  every read of the survey's responses fail.
+- Survey variables are worked out once per evaluation. A few levels of variables referring to each other twice
+  could take seconds on every submit.
+- `pattern` validators refuse a group with alternatives repeated a varying number of times, such as `(a|b)+` (use a
+  character class), and are tested only on answers up to 2000 characters; a longer answer fails with a length
+  message.
+- The 1 MB JSON body limit also covers `POST …/mine`, `…/forget` and `/tokens`.
+- A failing webhook delivery run (say the database is down) is logged instead of crashing the process, and
+  deliveries left waiting by a process that stopped go out on the next request (at most one check a minute). New
+  method: `WebhookDispatcher.poll()`.
+
 ### Docs
 
 - A documentation site on GitHub Pages (`apps/docs`, SvelteKit and Tailwind) at `/kvesto`, with the editor demo at

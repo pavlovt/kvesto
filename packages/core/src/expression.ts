@@ -218,8 +218,17 @@ function lookup(node: Extract<ExpressionNode, { type: "ref" }>, answers: Answers
 /** How deep variables may refer to other variables while evaluating (the schema already refuses cycles). */
 const MAX_VARIABLE_DEPTH = 32;
 
-/** Evaluate a parsed expression against answers. */
-export function evaluateNode(node: ExpressionNode, answers: Answers, options: EvaluateOptions = {}, depth = 0): unknown {
+/**
+ * Evaluate a parsed expression against answers. `variables` caches the survey variables worked out so far in
+ * this evaluation, so a variable referred to many times (also through other variables) is worked out once.
+ */
+export function evaluateNode(
+  node: ExpressionNode,
+  answers: Answers,
+  options: EvaluateOptions = {},
+  depth = 0,
+  variables = new Map<string, unknown>(),
+): unknown {
   const now = options.now ?? (() => new Date());
   const run = (n: ExpressionNode): unknown => {
     switch (n.type) {
@@ -227,9 +236,12 @@ export function evaluateNode(node: ExpressionNode, answers: Answers, options: Ev
         return n.value;
       case "ref":
         if (!n.scope && options.variables && Object.hasOwn(options.variables, n.name)) {
+          if (variables.has(n.name)) return variables.get(n.name);
           if (depth >= MAX_VARIABLE_DEPTH) throw new ExpressionEvaluationError(`Variable "${n.name}" is nested too deeply`);
-          const v = evaluateNode(compileExpression(options.variables[n.name]!), answers, { ...options, item: undefined }, depth + 1);
-          return v === undefined ? null : v;
+          const v = evaluateNode(compileExpression(options.variables[n.name]!), answers, { ...options, item: undefined }, depth + 1, variables);
+          const value = v === undefined ? null : v;
+          variables.set(n.name, value);
+          return value;
         }
         if (!n.scope && options.hidden && Object.hasOwn(options.hidden, n.name) && !Object.hasOwn(answers, n.name)) {
           return options.hidden[n.name]!;

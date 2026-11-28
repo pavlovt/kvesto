@@ -28,7 +28,7 @@
   import ResponseTable from "./ResponseTable.svelte";
   import { apiError, apiRequest } from "./api.js";
   import { responsesToXlsx } from "@kvesto/export";
-  import { completionStats, filterResponses, localizeSurvey, responsesToCsv, summarizeResponses, type Condition, type GridCellSummary, type QuestionSummary } from "@kvesto/core";
+  import { completionStats, filterResponses, isFileUrl, localizeSurvey, responsesToCsv, summarizeResponses, type Condition, type GridCellSummary, type QuestionSummary } from "@kvesto/core";
 
   let props: SurveyResultsProps = $props();
 
@@ -347,10 +347,15 @@
             ul {
               each item.files as file {
                 li {
-                  if file.type.startsWith("image/") {
-                    img.kv-dash-thumb class="kv:block kv:max-w-[12rem] kv:max-h-[5rem] kv:border kv:border-ui-border kv:rounded-[0.25rem] kv:mb-[0.2rem] kv:bg-[#fff]" src={file.url} alt={file.name} loading=lazy
+                  // A stored answer can hold any link: show only http(s), data: and relative ones as links.
+                  if isFileUrl(file.url) {
+                    if file.type.startsWith("image/") {
+                      img.kv-dash-thumb class="kv:block kv:max-w-[12rem] kv:max-h-[5rem] kv:border kv:border-ui-border kv:rounded-[0.25rem] kv:mb-[0.2rem] kv:bg-[#fff]" src={file.url} alt={file.name} loading=lazy
+                    }
+                    a href={file.url} download={file.name} target=_blank rel=noopener '{file.name}'
+                  } else {
+                    span '{file.name}'
                   }
-                  a href={file.url} download={file.name} target=_blank rel=noopener '{file.name}'
                 }
               }
             }

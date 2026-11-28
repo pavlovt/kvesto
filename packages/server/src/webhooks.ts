@@ -51,9 +51,17 @@ export interface WebhookDispatcher {
   emit(survey: Survey, event: WebhookEvent, response: SurveyResponse): Promise<void>;
   /** Send everything that is due now, until nothing is (for tests and shutdown). */
   flush(): Promise<void>;
+  /**
+   * Start sending what is due, at most once a minute, without waiting. The app calls it on every request, so
+   * deliveries left waiting by a process that stopped (their retry timers went with it) still go out.
+   */
+  poll(): void;
   /** Stop the retry timers. */
   stop(): void;
 }
+
+/** How often `poll()` looks for due deliveries, such as retries left waiting by a process that stopped. */
+const POLL_MS = 60_000;
 
 const DEFAULT_DELAYS = [10_000, 60_000, 300_000, 1_800_000, 7_200_000];
 
@@ -62,12 +70,13 @@ export function createWebhookDispatcher(repo: SurveyRepository, options: Webhook
   const doFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
   let running: Promise<void> | null = null;
   let again = false;
+  let lastPoll = -Infinity;
   const timers = new Set<ReturnType<typeof setTimeout>>();
 
   const later = (ms: number) => {
     const t = setTimeout(() => {
       timers.delete(t);
-      void kick();
+      background();
     }, ms);
     // Retries never keep the process alive on their own.
     (t as { unref?: () => void }).unref?.();
@@ -128,6 +137,12 @@ export function createWebhookDispatcher(repo: SurveyRepository, options: Webhook
     }
   }
 
+  /** A kick nobody waits for: a failure (say the database is down) is logged, never left unhandled. */
+  function background() {
+    lastPoll = Date.now();
+    kick().catch((e) => console.error("[kvesto] delivering webhooks failed", e));
+  }
+
   /** One run at a time; a kick during a run makes it go round once more. */
   function kick(): Promise<void> {
     if (running) {
@@ -149,7 +164,10 @@ export function createWebhookDispatcher(repo: SurveyRepository, options: Webhook
       if (!hooks.length) return;
       const payload = JSON.stringify({ event, surveyId: survey.id, sentAt: new Date().toISOString(), response });
       for (const h of hooks) await repo.createDelivery({ webhookId: h.id, event, payload });
-      void kick();
+      background();
+    },
+    poll() {
+      if (Date.now() - lastPoll >= POLL_MS) background();
     },
     async flush() {
       await kick();

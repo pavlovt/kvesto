@@ -57,6 +57,7 @@ import { checkUploadType, fileUrlValid, safeFileName, signFileUrl } from "./uplo
 import { newToken, type TokenStore } from "./tokens.js";
 import { actorOf, createAuditLog, type AuditEntry, type AuditStore } from "./audit.js";
 import { createWebhookDispatcher, newWebhookSecret, type WebhookEvent, type WebhookOptions } from "./webhooks.js";
+import { SEALED_PREFIX } from "./encryption.js";
 
 export interface UploadOptions {
   /** Bytes all of a survey's uploads may take. Default: no limit. */
@@ -192,6 +193,23 @@ function withoutBrowserId<T extends { meta?: Record<string, unknown> }>(input: T
   if (!input.meta || !CLIENT_META.some((k) => k in input.meta!)) return input;
   const meta = Object.fromEntries(Object.entries(input.meta).filter(([k]) => !CLIENT_META.includes(k)));
   return { ...input, meta: Object.keys(meta).length ? meta : undefined };
+}
+
+/** The path of the first string in the answers that would be read as an encrypted value, if any. */
+function sealedLookingPath(v: unknown, path: (string | number)[] = []): (string | number)[] | null {
+  if (typeof v === "string") return v.startsWith(SEALED_PREFIX) ? path : null;
+  if (Array.isArray(v)) {
+    for (let i = 0; i < v.length; i++) {
+      const found = sealedLookingPath(v[i], [...path, i]);
+      if (found) return found;
+    }
+  } else if (v && typeof v === "object") {
+    for (const [k, x] of Object.entries(v)) {
+      const found = sealedLookingPath(x, [...path, k]);
+      if (found) return found;
+    }
+  }
+  return null;
 }
 
 /** Which rate-limit budget a request uses, if any. */
@@ -371,6 +389,11 @@ export function createApp(options: CreateAppOptions) {
 
   // Every response carries a request id, and errors are logged under it instead of being shown.
   app.use("*", requestId());
+  // Retries live in timers, which a restart loses: requests pick up what was left waiting.
+  app.use("*", async (_c, next) => {
+    dispatcher.poll();
+    await next();
+  });
   app.onError((err, c) => {
     if (err instanceof HTTPException) return err.getResponse();
     const id = c.get("requestId");
@@ -643,13 +666,31 @@ export function createApp(options: CreateAppOptions) {
     const answers = body && typeof body === "object" ? (body as { answers?: unknown }).answers : undefined;
     const issues = answers === undefined ? [] : answerLimitIssues(answers, options.limits?.answers).map((i) => ({ ...i, path: ["answers", ...i.path] }));
     if (issues.length) return c.json({ error: "The answers are too large", issues }, 400);
+    // Values starting with the encryption prefix are opened when responses are read, so one planted in a plain
+    // answer would make reading the whole survey fail. Answers never need it.
+    const sealed = sealedLookingPath(answers);
+    if (sealed) {
+      const message = `Answers can't start with "${SEALED_PREFIX}"`;
+      return c.json({ error: message, issues: [{ path: ["answers", ...sealed], message }] }, 400);
+    }
     await next();
   };
   app.on("POST", "/surveys", tooLarge(surveyBytes), checkSurveyLimits);
   app.on("PUT", "/surveys/:id", tooLarge(surveyBytes), checkSurveyLimits);
   app.on("POST", "/surveys/:id/responses", tooLarge(jsonBytes), checkAnswerLimits);
   app.on("PATCH", "/surveys/:id/responses/:responseId", tooLarge(jsonBytes), checkAnswerLimits);
-  app.on("POST", ["/surveys/:id/responses/:responseId/resume", "/surveys/:id/responses/:responseId/release", "/surveys/:id/webhooks"], tooLarge(jsonBytes));
+  app.on(
+    "POST",
+    [
+      "/surveys/:id/responses/:responseId/resume",
+      "/surveys/:id/responses/:responseId/release",
+      "/surveys/:id/responses/:responseId/mine",
+      "/surveys/:id/responses/:responseId/forget",
+      "/surveys/:id/webhooks",
+      "/tokens",
+    ],
+    tooLarge(jsonBytes),
+  );
 
   if (!options.authorize) {
     console.warn(

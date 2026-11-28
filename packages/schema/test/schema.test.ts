@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SurveySchema, migrateSurvey } from "../src/index.js";
+import { SurveySchema, migrateSurvey, regexRisk } from "../src/index.js";
 
 const survey = {
   schemaVersion: 1,
@@ -197,5 +197,23 @@ describe("panels", () => {
 
   it("still accepts surveys without panels", () => {
     expect(SurveySchema.safeParse(survey).success).toBe(true);
+  });
+});
+
+describe("regexRisk", () => {
+  it.each([
+    ["(a+)+", true],
+    ["(a|a)+", true],
+    ["(ab|a)*c", true],
+    ["(?:x|y){2,}", true],
+    ["\\1", true],
+    ["[0-9]{4}", false],
+    ["[\\d-]+", false],
+    ["(a|b)", false],
+    ["(ab){3}", false],
+    ["(?:x|y){2}", false],
+    ["\\d+-\\d+", false],
+  ])("%s refused: %s", (pattern, refused) => {
+    expect(regexRisk(pattern) !== null).toBe(refused);
   });
 });

@@ -4,7 +4,11 @@
  * request forgery: only http(s), HTTPS by default, and never an address
  * inside the network the server runs in (loopback, private, link-local,
  * cloud metadata), checked after DNS resolution and again before each
- * request, so a name that later resolves elsewhere (DNS rebinding) is caught.
+ * request, so a name that has started resolving elsewhere is caught. The
+ * request itself resolves the name again, so a resolver that answers
+ * differently between the check and the request (DNS rebinding with a very
+ * short TTL) is not stopped here; block private ranges at the network level
+ * too where that matters.
  */
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
@@ -46,14 +50,41 @@ export function isPrivateAddress(ip: string): boolean {
     );
   }
   if (family === 6) {
-    const s = ip.toLowerCase().replace(/^\[|\]$/g, "");
-    if (s === "::" || s === "::1") return true;
-    // IPv4-mapped (::ffff:10.0.0.1) and the like: check the IPv4 part.
-    const mapped = /::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(s);
-    if (mapped) return isPrivateAddress(mapped[1]!);
-    return /^(fc|fd|fe8|fe9|fea|feb|ff)/.test(s) || s.startsWith("64:ff9b:") || s.startsWith("2001:db8");
+    const g = v6Groups(ip.replace(/^\[|\]$/g, ""));
+    const embedded = (hi: number, lo: number) => `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+    const zeros = (n: number) => g.slice(0, n).every((x) => x === 0);
+    if (zeros(8)) return true; // ::
+    if (zeros(7) && g[7] === 1) return true; // ::1
+    // An IPv4 address inside the IPv6 one: mapped (::ffff:a.b.c.d, which the URL parser writes as ::ffff:7f00:1),
+    // compatible (::a.b.c.d), NAT64 (64:ff9b::a.b.c.d) and 6to4 (2002:aabb:ccdd::). Check the IPv4 part.
+    if (zeros(5) && g[5] === 0xffff) return isPrivateAddress(embedded(g[6]!, g[7]!));
+    if (zeros(6)) return isPrivateAddress(embedded(g[6]!, g[7]!));
+    if (g[0] === 0x64 && g[1] === 0xff9b) return isPrivateAddress(embedded(g[6]!, g[7]!));
+    if (g[0] === 0x2002) return isPrivateAddress(embedded(g[1]!, g[2]!));
+    const top = g[0]!;
+    return (
+      (top & 0xfe00) === 0xfc00 || // unique local fc00::/7
+      (top & 0xffc0) === 0xfe80 || // link-local fe80::/10
+      (top & 0xff00) === 0xff00 || // multicast
+      (top === 0x2001 && g[1] === 0xdb8) // documentation
+    );
   }
   return true;
+}
+
+/** The eight 16-bit groups of a valid IPv6 address (`::` expanded, a dotted IPv4 tail turned into two groups). */
+function v6Groups(ip: string): number[] {
+  let s = ip.toLowerCase().replace(/%.*$/, "");
+  const tail = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(s);
+  if (tail) {
+    const [a, b, c, d] = tail.slice(1).map(Number) as [number, number, number, number];
+    s = `${s.slice(0, tail.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head, rest] = s.split("::") as [string, string | undefined];
+  const parse = (part: string) => (part ? part.split(":").map((x) => parseInt(x, 16)) : []);
+  const left = parse(head);
+  const right = rest === undefined ? [] : parse(rest);
+  return [...left, ...Array<number>(8 - left.length - right.length).fill(0), ...right];
 }
 
 const systemResolve = async (host: string) => (await lookup(host, { all: true, verbatim: true })).map((a) => a.address);

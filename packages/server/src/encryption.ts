@@ -26,7 +26,9 @@ export interface Encryption {
   openBytes(bytes: Uint8Array): Uint8Array;
 }
 
-const PREFIX = "kv:enc:1:";
+/** How every encrypted answer value starts. */
+export const SEALED_PREFIX = "kv:enc:1:";
+const PREFIX = SEALED_PREFIX;
 // Files: "KVE1", a key id length byte, the key id, then iv, tag and ciphertext.
 const MAGIC = Buffer.from("KVE1");
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
