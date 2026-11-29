@@ -40,4 +40,36 @@ describe("anti-spam in the runner", () => {
     expect(await failing.complete()).toBeNull();
     expect(failing.snapshot.submitError).toBe("No CAPTCHA");
   });
+
+  it("submits once while the challenge is being solved", async () => {
+    let solve: (token: string) => void = () => {};
+    const onComplete = vi.fn();
+    const model = createSurvey({ survey: survey({ challenge: true }), onComplete, challenge: () => new Promise<string>((r) => (solve = r)) });
+    const first = model.complete();
+    expect(model.snapshot.status).toBe("submitting");
+    expect(await model.complete()).toBeNull();
+    solve("token-1");
+    expect((await first)?.response.meta?.challenge).toBe("token-1");
+    expect(onComplete).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the time limit running when the challenge fails", async () => {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      const onComplete = vi.fn();
+      const timed = { ...survey({ challenge: true }), settings: { antiSpam: { challenge: true }, quiz: { timeLimit: 60 } } };
+      const model = createSurvey({
+        survey: timed,
+        onComplete,
+        challenge: async () => (++calls === 1 ? Promise.reject(new Error("No CAPTCHA")) : "token-2"),
+      });
+      expect(await model.complete()).toBeNull();
+      expect(model.snapshot.status).toBe("running");
+      await vi.advanceTimersByTimeAsync(61_000);
+      expect(onComplete).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

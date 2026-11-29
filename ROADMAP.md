@@ -1190,6 +1190,35 @@ plain CSS over, one package at a time. Rules that apply to all three:
 - **Done when:** the fixtures render with the same computed styles as before in every theme preset, a host page
   that overrides `--kv-*` variables still restyles the form, and there are no axe violations.
 
+## Phase 18 · Fixes from the code review
+
+Bugs found in the whole-repo review of November 2026 that need more than a small fix. The small ones are fixed
+already (see the changelog).
+
+### M83 · Quiz integrity
+
+- **Scope:** three gaps in how quizzes protect their scores and answers:
+  - With `releaseScores: "manual"`, the score still goes back to the respondent: in the reply to the submission
+    (`POST /surveys/{id}/responses`) and from `/mine`. Strip `meta.quiz` (score, max, passed) from respondent
+    replies until an admin releases it.
+  - `correctAnswer` is part of the survey that `GET /surveys/{id}` serves to respondents, so anyone can read the
+    answer key. Hiding it breaks instant feedback in the browser, so decide between serving a respondent copy
+    without answer keys (scoring only on the server) and documenting that answer keys are public.
+  - Time limits are enforced only in the browser, and restart when a respondent resumes. Either record the start
+    on the server and refuse late submissions, or document that time limits are a guide, not a control.
+- **Depends on:** nothing.
+- **Packages:** server, core (and docs).
+- **Schema impact:** none expected.
+- **Effort:** S–M.
+- **Done when:** a respondent can't see an unreleased score in any reply; the answer-key and time-limit decisions
+  are made, implemented or documented, and tested.
+
+Also left from the review (small, but needs care):
+
+- React `useSurvey` doesn't dispose its model on unmount, so a timed quiz built with it can still submit after the
+  component is gone. Disposing in an effect cleanup would also stop the live model under React StrictMode (which
+  runs cleanups on a model that stays in use), so it needs a StrictMode-safe approach.
+
 ---
 
 ## Open decisions
@@ -1263,5 +1292,6 @@ Decided:
 | M80 · Editor package on Tailwind | Done (not released yet). Computed styles match 0.3.0 in 18 editor states at five widths, light and dark. The utilities hold under a host's Preflight or element reset; elements the editor leaves to browser defaults (palette buttons, selects, the preview's form) still follow such a reset, so the editor app keeps loading Tailwind without Preflight |
 | M81 · Dashboard package on Tailwind | Done (not released yet). Computed styles match 0.3.0 in 21 dashboard states (list, summary, table, response detail, print, tokens, audit, dark) at two widths. Same limit as M80: the utilities hold under a host's reset, elements left to browser defaults still follow it, so the dashboard app keeps loading Tailwind without Preflight |
 | M82 · Core form styles on Tailwind | Done (not released yet). `@kvesto/core/styles.css` is compiled from `src/styles.css` into `dist/styles.css`; the rules keep their `kv-` selectors and `@apply` exact utilities, so computed styles match 0.3.0 for every fixture and an all-types survey in each preset, a custom theme, the error state, focus and print. The `background` shorthands stay plain CSS so a host's `background-image` is still reset. The M70 renderer theme with utility classes in the markup is not part of this |
+| M83 · Quiz integrity | Planned |
 
 Update this table as milestones land, with the release they shipped in.

@@ -1026,6 +1026,11 @@ export function createApp(options: CreateAppOptions) {
     const { questionId, file } = c.req.valid("form");
     const survey = await repo.loadSurvey(id);
     if (!survey) return c.json({ error: "Survey not found" }, 404);
+    // Only the dates: who may answer and how many responses there are is checked when the answers come.
+    const available = surveyAvailability(survey);
+    if (!available.open && (available.reason === "closed" || available.reason === "not-open")) {
+      return c.json({ error: CLOSED[available.reason][1], reason: available.reason }, 403);
+    }
     const question = findElement(survey, questionId)?.element;
     if (!question || (question.type !== "file" && question.type !== "signature")) {
       return c.json({ error: "Not a file question", issues: [{ path: ["questionId"], message: `No file question "${questionId}"` }] }, 400);

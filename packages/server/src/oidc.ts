@@ -85,7 +85,9 @@ export async function verifyIdToken(
 
 /** The session in the request's cookie, if it is valid. */
 export function sessionOf(c: Context, secret: string): Session | null {
-  return unsigned<Session>(secret, getCookie(c, SESSION));
+  const session = unsigned<Session>(secret, getCookie(c, SESSION));
+  // The sign-in flow cookie is signed with the same secret: only a value with a user and a known role is a session.
+  return session && typeof session.sub === "string" && Object.hasOwn(ROLE_ACTIONS, session.role) ? session : null;
 }
 
 /**
@@ -101,6 +103,7 @@ export function sameOriginWrite(c: Context, trusted: readonly string[] = []): bo
 
 export function oidcLogin(options: OidcOptions): { routes: Hono; authorize: Authorize } {
   const doFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
+  // Without the trailing slash to build URLs; ID tokens are checked against the issuer exactly as configured.
   const issuer = options.issuer.replace(/\/+$/, "");
   let discovery: Promise<{ authorization_endpoint: string; token_endpoint: string; jwks_uri: string; end_session_endpoint?: string }> | null = null;
   const discover = () =>
@@ -158,7 +161,7 @@ export function oidcLogin(options: OidcOptions): { routes: Hono; authorize: Auth
     let claims: Record<string, unknown>;
     try {
       const jwks = (await (await doFetch(config.jwks_uri)).json()) as { keys: JsonWebKey[] };
-      claims = await verifyIdToken(id_token, { jwks, issuer, clientId: options.clientId, nonce: flow.nonce });
+      claims = await verifyIdToken(id_token, { jwks, issuer: options.issuer, clientId: options.clientId, nonce: flow.nonce });
     } catch (e) {
       return c.json({ error: e instanceof Error ? e.message : "Invalid ID token" }, 401);
     }

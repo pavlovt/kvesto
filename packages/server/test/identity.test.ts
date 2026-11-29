@@ -127,10 +127,10 @@ describe("OpenID Connect sign-in", () => {
     return { fetch, setNonce: (n: string) => (nonce = n) };
   }
 
-  function setupLogin(claimsFor: (nonce: string) => Record<string, unknown>) {
+  function setupLogin(claimsFor: (nonce: string) => Record<string, unknown>, issuer = ISSUER) {
     const p = provider(claimsFor);
     const login = oidcLogin({
-      issuer: ISSUER,
+      issuer,
       clientId: "kvesto",
       clientSecret: "s3cret",
       redirectUri: "http://kvesto.test/auth/callback",
@@ -173,6 +173,22 @@ describe("OpenID Connect sign-in", () => {
     });
     expect(put.status).toBe(200);
     expect((await app.request("http://kvesto.test/tokens", { headers: { cookie: cookie! } })).status).toBe(403);
+  });
+
+  it("signs in with an issuer whose name ends in a slash (as Auth0's does)", async () => {
+    const { back } = await setupLogin((n) => ({ ...good(n), iss: `${ISSUER}/` }), `${ISSUER}/`).signIn();
+    expect(back.status).toBe(302);
+    // The ID token's issuer must still match exactly.
+    expect((await setupLogin((n) => good(n), `${ISSUER}/`).signIn()).back.status).toBe(401);
+  });
+
+  it("doesn't take the sign-in flow cookie for a session", async () => {
+    const { app } = setupLogin((n) => good(n));
+    const start = await app.request("http://kvesto.test/auth/login");
+    const flow = start.headers.get("set-cookie")!.split(";")[0]!.replace(/^kvesto_oidc=/, "");
+    const headers = { cookie: `kvesto_session=${flow}` };
+    expect((await app.request("http://kvesto.test/auth/me", { headers })).status).toBe(401);
+    expect((await app.request("http://kvesto.test/surveys", { headers })).status).toBe(401);
   });
 
   it("refuses cookie writes from another site (CSRF)", async () => {

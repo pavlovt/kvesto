@@ -163,6 +163,12 @@ describe("translation files and machine translation", () => {
     }
   });
 
+  it("reads an invalid character reference in XLIFF as a replacement character", () => {
+    const plain = migrateSurvey({ schemaVersion: 1, id: "a", title: "Hello", pages: [{ id: "p", elements: [] }] });
+    const file = exportTranslations(plain, "de", "xliff").replace("</source>", "</source><target>A&#99999999;B&#65;</target>");
+    expect(importTranslations(plain, "de", file, "xliff").survey.title).toEqual({ en: "Hello", de: "A\uFFFDBA" });
+  });
+
   it("refuses imports that break placeholders and reports unknown keys", () => {
     const file = JSON.stringify({ strings: { "color.title": { translation: "Hallo, Lieblingsfarbe?" }, "name.title": "Ihr Name", "gone.title": "x" } });
     const r = importTranslations(survey, "de", file, "json");

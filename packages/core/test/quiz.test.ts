@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createSurvey, migrateSurvey, renderSurvey, resolveLogic, scoreQuestion, scoreSurvey } from "../src/index.js";
+import { createSurvey, migrateSurvey, mountSurvey, renderSurvey, resolveLogic, scoreQuestion, scoreSurvey } from "../src/index.js";
 
 const abc = [{ value: "a", label: "A" }, { value: "b", label: "B" }, { value: "c", label: "C" }];
 const quiz = migrateSurvey({
@@ -90,6 +90,23 @@ describe("quiz runner", () => {
     await model.complete();
     expect(target.querySelector(".kv-quiz-score")).toBeNull();
     expect(target.querySelector(".kv-quiz-later")!.textContent).toBe("Your score will be shared with you later.");
+  });
+
+  it("never submits on its own once the rendered survey is destroyed", async () => {
+    vi.useFakeTimers();
+    const onComplete = vi.fn();
+    const timed = { schemaVersion: 1, id: "t", title: "T", settings: { quiz: { timeLimit: 60 } }, pages: [{ id: "p", elements: [{ id: "a", type: "text", title: "A" }] }] };
+    const view = mountSurvey(document.createElement("div"), { survey: timed, onComplete });
+    view.destroy();
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(onComplete).not.toHaveBeenCalled();
+    // A model the host made itself is the host's to dispose.
+    const model = createSurvey({ survey: migrateSurvey(timed), onComplete });
+    model.dispose();
+    model.setValue("a", "x");
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(onComplete).not.toHaveBeenCalled();
+    vi.useRealTimers();
   });
 
   it("moves on when a page's time runs out, and submits when the survey's does", async () => {

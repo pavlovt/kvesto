@@ -27,6 +27,8 @@ export function useSurvey(options: UseSurveyOptions): { model: SurveyModel; stat
       first.current = false;
       return;
     }
+    // The model being replaced is this hook's own: stop its time limit.
+    model.dispose();
     setModel(createSurvey(options));
     // A new survey (or locale) means a new model; other options are read when they are used.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -64,8 +66,13 @@ export function Survey(props: SurveyProps): ReactElement {
   useEffect(() => {
     if (!ref.current) return;
     const { modelOptions: m, renderOptions: r } = latest.current;
-    const view = renderSurvey(ref.current, props.model ?? createSurvey(m), r);
-    return () => view.destroy();
+    const own = props.model ? null : createSurvey(m);
+    const view = renderSurvey(ref.current, props.model ?? own!, r);
+    return () => {
+      view.destroy();
+      // A model passed in is the caller's; one made here goes with the view.
+      own?.dispose();
+    };
     // Rebuilt when the survey, model, locale, layout or theme changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.model, props.survey, props.locale, props.layout, JSON.stringify(props.theme ?? null)]);

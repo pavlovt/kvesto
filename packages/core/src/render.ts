@@ -1253,5 +1253,13 @@ export function mountSurvey(target: El, options: CreateSurveyOptions & RenderOpt
   const render: RenderOptions = { labels, sanitizeHtml, layout, progressBar, autoAdvance, theme };
   // Leave unset options out, so the survey's own settings apply.
   for (const k of Object.keys(render) as (keyof RenderOptions)[]) if (render[k] === undefined) delete render[k];
-  return renderSurvey(target, createSurvey(modelOptions), render);
+  const view = renderSurvey(target, createSurvey(modelOptions), render);
+  // The model is this embed's own, so it goes with it.
+  return {
+    model: view.model,
+    destroy() {
+      view.destroy();
+      view.model.dispose();
+    },
+  };
 }

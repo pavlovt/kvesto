@@ -125,6 +125,10 @@ describe("validators", () => {
 
   it("does not pass an unregistered custom validator", () => {
     expect(validateAnswer(text([{ type: "custom", name: "missing" }]), "x")).toMatch(/unknown validator "missing"/);
+    // Names of Object.prototype methods are not registered validators either.
+    for (const name of ["valueOf", "hasOwnProperty", "constructor", "toString"]) {
+      expect(validateAnswer(text([{ type: "custom", name }]), "x", { validators: {} })).toMatch(/unknown validator/);
+    }
   });
 });
 

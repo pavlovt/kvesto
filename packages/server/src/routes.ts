@@ -451,6 +451,7 @@ export const uploadFile = createRoute({
   responses: {
     201: json(FileAnswer, "Stored file"),
     400: error("Not a file question, the file breaks the question's rules, or its content doesn't match its type"),
+    403: error("The survey is closed or not open yet"),
     404: error("Survey not found"),
     413: error("File larger than the server allows, or the survey's storage is full"),
     422: error("Refused by the file scanner"),

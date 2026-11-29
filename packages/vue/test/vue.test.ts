@@ -21,6 +21,34 @@ describe("@kvesto/vue", () => {
     app.unmount();
   });
 
+  it("stops the time limit of the models it replaces or unmounts", async () => {
+    vi.useFakeTimers();
+    try {
+      const timed = { ...survey, settings: { quiz: { timeLimit: 60 } } };
+      const onComplete = vi.fn();
+      const theme = ref<"light" | "dark">("light");
+      const app = createApp({ render: () => h(Survey, { survey: timed, render: { theme: theme.value }, onComplete }) });
+      app.mount(document.createElement("div"));
+      await nextTick();
+      theme.value = "dark";
+      await nextTick();
+      app.unmount();
+      const Custom = defineComponent({
+        setup() {
+          useSurvey({ survey: timed, onComplete });
+          return () => h("p");
+        },
+      });
+      const custom = createApp(Custom);
+      custom.mount(document.createElement("div"));
+      custom.unmount();
+      await vi.advanceTimersByTimeAsync(61_000);
+      expect(onComplete).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("useSurvey keeps a custom UI up to date", async () => {
     const target = document.createElement("div");
     let set: (v: string) => void = () => {};

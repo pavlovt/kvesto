@@ -30,6 +30,21 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - The Light / Dark / Auto choice in the editor and dashboard is saved in localStorage and restored on reload; the
   `theme` prop stays the default until a choice is made. The editor demo's page and header follow the editor's
   theme. ([bfb0c13])
+- A timed survey no longer submits on its own after it is gone. `renderSurvey().destroy()` from `mountSurvey`,
+  React's `<Survey>` and Vue's `<Survey>` and `useSurvey` stop the time limit of a model they made, and React's
+  `useSurvey` of a model it replaces. New method: `SurveyModel.dispose()`, for models you make yourself.
+- A second click, or the time running out, while the CAPTCHA challenge is being solved no longer submits twice:
+  the survey is "submitting" from the start of the challenge. When the challenge fails, the time limit keeps running.
+- OpenID Connect sign-in works with an issuer whose name ends in a slash (such as Auth0's); the ID token's issuer is
+  compared with the configured one exactly.
+- The sign-in flow cookie is no longer accepted as a session cookie (a 500); a session needs a user and a known role.
+- A custom validator named like an `Object.prototype` method (`valueOf`, `constructor`…) is reported as unknown
+  instead of making every submission fail.
+- Files can't be uploaded to a survey that is closed or not open yet (403). `kvesto-server` deletes uploads no
+  response refers to (after a day, checked hourly).
+- Clearing the dashboard's token expiry field gives the server's default (90 days), not a token that never expires;
+  only 0 means never.
+- An XLIFF import with an invalid character reference (`&#99999999;`) reads it as U+FFFD instead of failing.
 
 ### Security
 

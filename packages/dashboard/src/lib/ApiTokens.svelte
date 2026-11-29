@@ -61,7 +61,8 @@
         name: name.trim(),
         role,
         ...(surveyIds.length ? { surveyIds } : {}),
-        expiresInDays: Number(days),
+        // Empty means the server's default (90 days); only 0 means never.
+        ...(String(days).trim() === "" ? {} : { expiresInDays: Number(days) }),
       }))!;
       created = { name: reply.name, token: reply.token };
       name = "";

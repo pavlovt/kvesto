@@ -18,7 +18,10 @@ export function useSurvey(options: CreateSurveyOptions): { model: SurveyModel; s
   const model = createSurvey(options);
   const state = shallowRef(model.snapshot);
   const stop = model.subscribe((s) => (state.value = s));
-  onBeforeUnmount(stop);
+  onBeforeUnmount(() => {
+    stop();
+    model.dispose();
+  });
   return { model, state };
 }
 
@@ -38,8 +41,15 @@ export const Survey = defineComponent({
   setup(props, { emit }) {
     const el = ref<HTMLDivElement>();
     let view: RenderedSurvey | null = null;
-    const mount = () => {
+    /** The model made here (not one passed in), which goes with its view. */
+    let own: SurveyModel | null = null;
+    const unmount = () => {
       view?.destroy();
+      own?.dispose();
+      view = own = null;
+    };
+    const mount = () => {
+      unmount();
       if (!el.value || (!props.model && props.survey === undefined)) return;
       const model =
         props.model ??
@@ -55,11 +65,12 @@ export const Survey = defineComponent({
             props.options.onChange?.(answers, questionId);
           },
         });
+      if (!props.model) own = model;
       view = renderSurvey(el.value, model, props.render);
     };
     onMounted(mount);
     watch(() => [props.survey, props.model, props.options.locale, props.render.theme, props.render.layout], mount);
-    onBeforeUnmount(() => view?.destroy());
+    onBeforeUnmount(unmount);
     return () => h("div", { ref: el });
   },
 });

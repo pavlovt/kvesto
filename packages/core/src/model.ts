@@ -180,6 +180,7 @@ export class SurveyModel {
   private surveyDeadline: number | null = null;
   private pageDeadline: { pageIndex: number; at: number } | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private disposed = false;
   private progressTimer: ReturnType<typeof setTimeout> | undefined;
   private progressSaving: Promise<string | undefined> = Promise.resolve(undefined);
 
@@ -354,7 +355,7 @@ export class SurveyModel {
   /** Start the current page's clock, and wake up when the next limit runs out. */
   private armTimer(): void {
     clearTimeout(this.timer);
-    if (this.state.status !== "running") return;
+    if (this.disposed || this.state.status !== "running") return;
     const page = this.survey.pages[this.state.pageIndex]!;
     if (page.timeLimit && this.pageDeadline?.pageIndex !== this.state.pageIndex) {
       this.pageDeadline = { pageIndex: this.state.pageIndex, at: this.now() + page.timeLimit * 1000 };
@@ -422,6 +423,16 @@ export class SurveyModel {
 
   get snapshot(): SurveyState {
     return this.state;
+  }
+
+  /**
+   * Stop the time limit for good, so a survey nobody shows any more can't submit on its own. Call it when you
+   * drop a model you made (a rendered survey that made its own model does this on `destroy()`). A progress save
+   * that is already queued still goes out.
+   */
+  dispose(): void {
+    this.disposed = true;
+    clearTimeout(this.timer);
   }
 
   subscribe(listener: Listener): () => void {
@@ -760,6 +771,9 @@ export class SurveyModel {
       }
     }
     clearTimeout(this.timer);
+    clearTimeout(this.progressTimer);
+    // From here on a second click (or the time running out) doesn't submit again.
+    this.update({ status: "submitting", submitError: null });
     const quiz = this.survey.settings?.quiz;
     const scored = quiz ? this.score() : null;
     const antiSpam = this.survey.settings?.antiSpam;
@@ -768,7 +782,9 @@ export class SurveyModel {
       try {
         challenge = await this.options.challenge();
       } catch (err) {
-        this.update({ submitError: err instanceof Error ? err.message : String(err) });
+        this.update({ status: "running", submitError: err instanceof Error ? err.message : String(err) });
+        // The time limit goes on; once it has run out, the respondent submits by hand (no retry loop).
+        if (!timedOut) this.armTimer();
         return null;
       }
     }
@@ -787,8 +803,6 @@ export class SurveyModel {
       answers: { ...this.state.logic.answers },
       ...(Object.keys(meta).length ? { meta } : {}),
     };
-    clearTimeout(this.progressTimer);
-    this.update({ status: "submitting", submitError: null });
     try {
       // Let a progress save that is under way finish first, so it can't land after the submission.
       await this.progressSaving.catch(() => undefined);

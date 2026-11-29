@@ -135,6 +135,21 @@ describe("upload hardening", () => {
     expect((await answer({ shot: files })).status).toBe(413);
   });
 
+  it("refuses uploads to a survey that is closed or not open yet", async () => {
+    const { app } = setup();
+    const post = (body: unknown) => app.request("/surveys", { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } });
+    await post({ ...survey, id: "shut", settings: { closesAt: "2000-01-01T00:00:00.000Z" } });
+    await post({ ...survey, id: "soon", settings: { opensAt: "2999-01-01T00:00:00.000Z" } });
+    for (const [id, error] of [["shut", "This survey is closed"], ["soon", "This survey isn't open yet"]] as const) {
+      const form = new FormData();
+      form.set("questionId", "any");
+      form.set("file", new File([png() as Uint8Array<ArrayBuffer>], "a.png", { type: "image/png" }));
+      const res = await app.request(`http://kvesto.test/surveys/${id}/files`, { method: "POST", body: form });
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ error, reason: id === "shut" ? "closed" : "not-open" });
+    }
+  });
+
   it("deletes uploads no response refers to, once they are old enough", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const { app, upload, answer, ready } = setup({ orphanAfterSeconds: 3600 });

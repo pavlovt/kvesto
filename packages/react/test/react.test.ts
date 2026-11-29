@@ -40,6 +40,23 @@ describe("@kvesto/react", () => {
     await act(async () => root.unmount());
   });
 
+  it("stops the time limit of the model it replaces or unmounts", async () => {
+    vi.useFakeTimers();
+    try {
+      const timed = { ...survey, settings: { quiz: { timeLimit: 60 } } };
+      const onComplete = vi.fn();
+      const target = document.createElement("div");
+      const root = createRoot(target);
+      await act(async () => root.render(createElement(Survey, { survey: timed, onComplete, theme: "light" })));
+      await act(async () => root.render(createElement(Survey, { survey: timed, onComplete, theme: "dark" })));
+      await act(async () => root.unmount());
+      await act(async () => vi.advanceTimersByTimeAsync(61_000));
+      expect(onComplete).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("rebuilds when the survey changes", async () => {
     const target = document.createElement("div");
     let swap: () => void = () => {};

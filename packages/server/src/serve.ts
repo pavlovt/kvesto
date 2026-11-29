@@ -37,6 +37,8 @@ const app = createApp({
   // Rate limits are on unless KVESTO_RATE_LIMIT=off. Behind a proxy, set KVESTO_TRUST_PROXY to the number of proxies.
   rateLimit: process.env.KVESTO_RATE_LIMIT !== "off",
   clientAddress: { trustProxy: Number(process.env.KVESTO_TRUST_PROXY ?? 0) || 0 },
+  // Uploads no response refers to are deleted after a day, checked every hour.
+  uploads: { sweepEverySeconds: 3600 },
   ...(process.env.KVESTO_SECRET ? { signingSecret: process.env.KVESTO_SECRET, respondentSecret: process.env.KVESTO_SECRET } : {}),
 });
 

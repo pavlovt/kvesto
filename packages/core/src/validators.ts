@@ -90,7 +90,8 @@ function runCustom(
   answers: Answers,
   L?: string,
 ): string | null {
-  const fn = custom?.[v.name];
+  // Own properties only: a name like "valueOf" must not find Object.prototype's.
+  const fn = custom && Object.hasOwn(custom, v.name) ? custom[v.name] : undefined;
   // Never pass silently: an answer that can't be checked is not accepted.
   if (!fn) return `This answer can't be checked (unknown validator "${v.name}").`;
   const result = fn(value, { question, options: v.options ?? {}, answers });
