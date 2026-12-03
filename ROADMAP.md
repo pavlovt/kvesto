@@ -4,8 +4,28 @@ This is the plan for growing Kvesto from today's skeleton into a full survey too
 Each milestone is meant to be one focused change on `main`: it builds, type-checks and passes tests on its own, and
 can ship in a patch or minor release without waiting for the next one.
 
-> **Where we are now:** M41 (security test suite) is the latest finished milestone. Next up:
-> M42 (randomization). The [Status](#status) table at the bottom lists every milestone.
+> **Where we are now:** M41 (security test suite) is the latest finished milestone, and M80–M82 (Tailwind) are
+> done but not released. Next up: finish M84 (BraceML 0.5), then M83 (quiz integrity), then the
+> [build order](#build-order-from-here) below. The [Status](#status) table at the bottom lists every milestone.
+
+## Build order from here
+
+Milestone numbers are names, not a sequence: they stay fixed because the changelog and code comments refer to
+them. This is the order to build the open ones in, and it replaces the "Recommended order" tables further down for
+everything after M41. It puts first the features that nearly every other survey tool has and Kvesto does not yet,
+then changes to the answer model (before more is built on today's shapes), then what a team needs to run Kvesto
+on its own. Within a step, any order works.
+
+| Step | Milestones | Why here |
+| --- | --- | --- |
+| 1 | M84, M83 | Open work: one milestone in progress, and fixes from the code review. |
+| 2 | M74, M75, M42, M43, M47 | Basics people look for first: "Other" and "None of the above", random order, start and end screens. M74 and M75 change answer shapes, so they go before more is built on them. All small or medium. |
+| 3 | M49, M50, M45, M77, M48, M51, M58, M87 | The rest of the expected basics: phone, address and masked inputs, response emails, choices from a URL, test responses, score presets, right-to-left, QR codes and short links, and host functions called from triggers. |
+| 4 | M71, M63, M72 | Typed answers once the answer shapes are final, survey versions before results features depend on what a response belongs to, and lint in the editor. |
+| 5 | M85, M68, M86, M64 | Running Kvesto as a team: users and workspaces, Postgres, one self-hosted install, and templates for its "new survey" screen. |
+| 6 | M59, M61, M78, M79, M62, M60 | Results: cross-tabs and timings first (M79 needs them), then shared reports, review and approvals (with M85's users as assignees), quality flags, statistical exports and text analysis. |
+| 7 | M44, M46, M56, M57, M52, M76 | Advanced flow and distribution: loop and merge, quotas, invitations, in-app targeting, offline collection and field capture (M76 is most useful with M52). |
+| 8 | M53, M54, M55, M65, M66, M67, M69, M70, M73 | Larger or more specialised work, taken in whatever order users ask for it. |
 
 Milestones marked **★** are ideas that go beyond the original feature list. They come from looking at how other
 form and survey tools solve the same problems (conversational forms, headless form renderers, open source
@@ -490,6 +510,8 @@ the security milestones are small and can be pulled in earlier, between any two 
 Effort is rough: **S** is about one milestone-sized change, **M** a few, **L** a phase of its own.
 
 ## Recommended order after M32
+
+> For M42 onward, the [build order](#build-order-from-here) at the top replaces this table.
 
 | # | Milestone | Why here |
 | --- | --- | --- |
@@ -1008,6 +1030,8 @@ arrives.
 
 ## Recommended order after M73
 
+> The [build order](#build-order-from-here) at the top replaces this table.
+
 | # | Milestone | Why here |
 | --- | --- | --- |
 | M74–M75 | Choice options, finishing the containers | They change the answer model, so they should land before the editor, dashboard and exports build more on the current shapes. M74 can start right away. |
@@ -1271,6 +1295,99 @@ Also left from the review:
 - **Done when:** the bump is in, `pnpm build`, `pnpm typecheck` and `pnpm test` pass, the editor and dashboard look
   the same in light and dark, and the AGENTS.md and `braceml check` decisions are made.
 
+## Phase 20 · Running Kvesto as a team
+
+M39 gave the server roles, scoped tokens and OpenID Connect sign-in, but deliberately without a user table: a
+person's role comes from the identity provider's claims on every sign-in, and every role applies to every survey.
+That suits an app that embeds Kvesto and already has its own users. Self-hosted survey tools, on the other hand,
+ship people, teams and per-project access out of the box, plus one install that gives you all of it. These two
+milestones close that gap without changing the embedding path.
+
+### M85 · ★ Users and workspaces
+
+- **Scope:**
+  - Tables for `users` (id, email, name, the identity provider's subject, created, last seen, disabled),
+    `workspaces` (id, name, slug) and `memberships` (user, workspace, role). A survey gets an optional
+    `workspaceId` and `createdBy`; surveys with no workspace keep today's behaviour.
+  - A `userAuth({ … })` `Authorize` on top of `oidcLogin`: the first sign-in creates the user, and the role for a
+    request comes from the membership in the survey's workspace, not from a global claim. Optional per-survey
+    sharing (a role on one survey for a user outside the workspace). The existing `role(claims)` hook still works,
+    for deciding who may sign in at all or for an initial role.
+  - Invitations: an owner invites an email to a workspace with a role; the invite is a single-use link with an
+    expiry, sent through `sendMail` (M50) or copied by hand. Removing a member or disabling a user ends their
+    sessions and revokes the tokens they created.
+  - API tokens (M39) belong to a user and a workspace, and never get more than their creator's role.
+  - Routes for users, workspaces, memberships and invitations (all through `createRoute`), the audit log (M40)
+    records who did what by user id, and the dashboard gets "Members" and "Workspaces" screens and a workspace
+    switcher. The editor lists only the surveys of the current workspace.
+  - Optional local accounts (email and password, hashed with scrypt, with rate limits from M35) for deployments with
+    no identity provider; off by default.
+- **Depends on:** M39, M40; M50 for sending invitations by mail.
+- **Packages:** server (tables, migrations, routes), dashboard and editor (members, workspaces, switcher).
+- **Schema impact:** none for surveys; a database migration on the server.
+- **Effort:** L.
+- **Done when:** API tests for each role in its own workspace and refused in another, per-survey sharing, an
+  invitation accepted, expired and reused, a removed member's session and tokens refused, a token that can't exceed
+  its creator's role, and the existing `tokenAuth` and `oidcLogin` tests passing unchanged.
+
+### M86 · ★ Self-hosted app
+
+- **Scope:** one install that gives a team a working survey tool, with no code to write:
+  - An `apps/kvesto` app (or a mode of the server) that serves the editor, the dashboard, the hosted survey pages
+    (M30) and the API from one origin, behind sign-in (M85), with a survey list, "new survey", "share" (M58) and
+    "results" in one place. Same origin also removes the cross-origin cookie limit noted in Phase 18.
+  - A container image (built and signed in CI, with provenance like the npm packages), a `docker-compose.yml`
+    example with a volume for SQLite and uploads, and configuration from environment variables only, documented in
+    one table. A health route and graceful shutdown.
+  - Backups: a documented way to copy the SQLite file safely while running, and the Postgres adapter (M68) as the
+    option for larger installs.
+  - A first-run screen that creates the first owner when no identity provider is set.
+- **Depends on:** M85, M30, M58; M68 for Postgres.
+- **Packages:** a new app, server (static serving, health route), repository (image build, release).
+- **Schema impact:** none.
+- **Effort:** M–L.
+- **Done when:** `docker compose up` on a clean machine gives a page where the first owner signs in, builds a
+  survey, shares it, collects a response and sees it in the results; the image is built and scanned in CI; and the
+  docs have a "Self-hosting" page.
+
+## Phase 21 · Host code in the flow
+
+Code inside survey documents (a script per question or page, as some hosted tools allow) stays out. Anyone with
+the editor role could then run code in every respondent's browser and in admins' dashboards, the server would need
+a sandbox to check answers the same way, and lint, typed answers, the JSON Schema, importers and AI authoring could
+no longer read a survey as data. What developers actually need is to run their own code at a point in the flow,
+and the page that embeds the survey is where their code already lives. So the survey names a function and the host
+registers it, the same way custom validators and expression functions work.
+
+### M87 · ★ Host actions in triggers
+
+- **Scope:**
+  - A fifth trigger action: `{ "type": "call", "name": "lookupVat", "wait": true }`. When the trigger's condition
+    becomes true, the runner calls the function registered as
+    `createSurvey({ actions: { lookupVat: async (ctx) => { … } } })`. `name` follows the id rules.
+  - `ctx` gives a copy of the current answers and variables, the locale, `setValue(question, value)`,
+    `skipToPage(page)`, `complete()` and an `AbortSignal` that fires on `dispose()` (so nothing runs after the
+    survey is gone). `setValue` goes through the same path as the `setValue` action: validation, rules and other
+    triggers run again, with the existing bound on rounds.
+  - `wait: true` keeps Next and Complete disabled while the function is running (`aria-busy` on the form), for
+    lookups that must finish before the respondent goes on. Without it the call runs in the background.
+  - A function that throws or rejects doesn't break the survey: the error goes to a new `onActionError` option
+    (logged to the console by default) and the survey carries on.
+  - A survey that calls a name that isn't registered fails in `createSurvey` with a clear message, like unknown
+    expression functions do. The server needs no registration: it doesn't run triggers, and it validates answers set
+    by an action like any other answer.
+  - React and Vue wrappers and `mountSurvey` pass `actions` through. The editor's trigger list gets a "Call" action
+    with a name field, and an `actions: string[]` editor option turns that field into a list of the names the host
+    offers. M72's lint warns about a name missing from a given list.
+- **Depends on:** M14 (triggers), M11.
+- **Packages:** schema, core, react, vue, editor.
+- **Schema impact:** additive (v1).
+- **Effort:** S–M.
+- **Done when:** model tests for a call that sets a value (and the triggers that fire from it), a rejected call
+  reported through `onActionError`, `wait` blocking Next and Complete until the call settles, a call aborted by
+  `dispose()` whose later `setValue` does nothing, and an unregistered name refused by `createSurvey`; and a render
+  test for the busy state.
+
 ---
 
 ## Open decisions
@@ -1281,7 +1398,8 @@ These do not block the first milestones, but should be settled before the one th
   everything as text expressions.
 - **M34:** the default document and answer limits.
 - **M38:** whether end-to-end encryption is worth giving up server-side validation for those fields.
-- **M39:** ship built-in users and roles, or only document how to plug in an existing identity provider.
+- **M85:** whether to ship local email-and-password accounts at all, or require an identity provider
+  (recommended: ship them off by default, because a small team self-hosting with M86 may have no provider).
 - **M74:** store the "Other" text under a reserved `<questionId>.other` key (recommended, since existing answer
   shapes stay the same), or turn the answer into an object `{ value, other }`.
 - **M78:** whether admin edits to answers are allowed at all, or only per survey (recommended: off unless a survey
@@ -1290,6 +1408,8 @@ These do not block the first milestones, but should be settled before the one th
 
 Decided:
 
+- **M39:** ship roles, scoped tokens and an OpenID Connect helper without a user table (done); built-in users and
+  workspaces follow as M85.
 - **M5:** the item scope in conditions is `scope: "item"`.
 - **M20:** ship English, Bulgarian, the major European languages (German, French, Spanish, Italian, Portuguese,
   Dutch, Polish), Russian, and Chinese and Japanese if they don't need extra work beyond translation.
@@ -1346,5 +1466,8 @@ Decided:
 | M82 · Core form styles on Tailwind | Done (not released yet). `@kvesto/core/styles.css` is compiled from `src/styles.css` into `dist/styles.css`; the rules keep their `kv-` selectors and `@apply` exact utilities, so computed styles match 0.3.0 for every fixture and an all-types survey in each preset, a custom theme, the error state, focus and print. The `background` shorthands stay plain CSS so a host's `background-image` is still reset. The M70 renderer theme with utility classes in the markup is not part of this |
 | M83 · Quiz integrity | Planned |
 | M84 · BraceML 0.5 | In progress. The bump to `^0.5.0` is in (not released yet), and build, typecheck and tests pass. Left: the visual check of the editor and dashboard, the AGENTS.md quote rule, and trying `braceml check` |
+| M85 · Users and workspaces | Planned |
+| M86 · Self-hosted app | Planned |
+| M87 · Host actions in triggers | Planned |
 
 Update this table as milestones land, with the release they shipped in.

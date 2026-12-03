@@ -77,6 +77,9 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - The docs header links to the Kvesto page on pavlovt.github.io. ([a9941bc], [98a008a])
 - AGENTS.md says new app styling is Tailwind, and ROADMAP.md adds Phase 17 (M80 to M82). ([de5311d])
 - ROADMAP.md adds Phase 19 with M84, the BraceML 0.5 upgrade and its follow-ups.
+- ROADMAP.md gets one build order for every open milestone, starting with the basics other survey tools have, and
+  adds Phase 20: users and workspaces (M85) and a self-hosted app with a container image (M86). Phase 21 adds M87,
+  a trigger action that calls a function registered by the host page, in place of code inside survey documents.
 - Getting started puts embedding right after Install, starting with the hosted embed script; Architecture and
   Storage move to the end.
 

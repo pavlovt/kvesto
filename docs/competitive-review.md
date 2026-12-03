@@ -648,8 +648,9 @@ Each item names the tools it comes from and the roadmap change it led to. All of
 **Considered and left out**
 
 - **Per-question JavaScript** (Qualtrics, Alchemer, Typebot, Form.io). It breaks the "conditions are data" rule and
-  server parity. Custom question types (M15), custom validators (done) and custom functions (M11) cover the needs
-  without putting code in survey documents.
+  server parity. Custom question types (M15), custom validators (done), custom functions (M11) and, since
+  2026-12-03, trigger actions that call a function the host registers (M87) cover the needs without putting code
+  in survey documents.
 - **A chat-style presentation** (Typebot, Tripetto). M19 delivers the conversational benefit; a chat skin can be a
   theme or a custom renderer on `SurveyModel` later.
 - **A hosted SaaS with certifications** (SOC 2, ISO 27001, HIPAA BAAs). These belong to whoever hosts Kvesto. The
