@@ -1213,11 +1213,63 @@ already (see the changelog).
 - **Done when:** a respondent can't see an unreleased score in any reply; the answer-key and time-limit decisions
   are made, implemented or documented, and tested.
 
-Also left from the review (small, but needs care):
+Also left from the review:
 
 - React `useSurvey` doesn't dispose its model on unmount, so a timed quiz built with it can still submit after the
   component is gone. Disposing in an effect cleanup would also stop the live model under React StrictMode (which
   runs cleanups on a model that stays in use), so it needs a StrictMode-safe approach.
+- **Races between requests at the same moment.** The server checks `maxResponses` by counting responses and then
+  stores the new one, so two submissions together can go over the limit. Two `PATCH` requests that complete the
+  same partial response can both store it and both send `response.completed` to webhooks and `onResponse`. Fix the
+  second with an update that only applies while the response is still partial (`WHERE status = 'partial'`, then
+  check how many rows changed); the first matters only if people use `maxResponses` for limited places.
+- **The admin key in the editor and dashboard apps' bundles.** `VITE_KVESTO_API_KEY` (read in
+  `apps/editor/src/lib/storage.ts` and `apps/dashboard/src/lib/storage.ts`) is compiled into the built JavaScript,
+  so a deployed build hands the full admin key to anyone who opens it. Document it as for local development only,
+  and point deployments at the OpenID Connect session instead.
+- **Cookie sessions from another origin.** `oidcLogin`'s `trustedOrigins` lets a dashboard on another origin write
+  with the session cookie, but the admin CORS set up in `createApp` never allows credentials, so the browser
+  doesn't send the cookie. Only matters if a dashboard on another origin is supported: then allow credentials for
+  the listed admin origins.
+- **DNS rebinding for webhooks.** The URL guard checks the addresses a name resolves to, then `fetch` resolves the
+  name again, so a resolver that answers differently in between (a very short TTL) can still reach a private
+  address. Closing it means connecting to the checked address (an undici `Agent` with a `lookup` that runs the same
+  check, which needs undici as a dependency, or `node:https` in place of `fetch`).
+- **Answers stored before the `kv:enc:1:` check.** New answers can't start with the encryption prefix any more, but
+  one stored before that fix still makes reading the survey's responses fail when encryption is on. Opening only
+  the `pii` questions' values when reading would cover those rows too.
+- **Webhook retries on a quiet server.** Deliveries left waiting by a restart go out on the next request, so a
+  server that gets no requests never sends them. A timer that calls `poll()` on runtimes that allow one (Node, Bun,
+  Deno; `serve.ts`) would cover it.
+
+## Phase 19 · Tooling upgrades
+
+### M84 · BraceML 0.5
+
+- **Scope:** move `@braceml/svelte` from `^0.4.0` to `^0.5.0` in the root, `apps/*`, `packages/editor` and
+  `packages/dashboard`, and refresh the lockfile. Checked on 2026-11-29 in a clean worktree at `e5b4fde`: build,
+  typecheck and tests pass with no source changes, and the compiled output of all 24 BraceML templates differs from
+  0.4.0 in three ways only:
+  - `class="a {x}"` (a selector class plus `class={x}`) now compiles to `class={['a', x]}`, so Svelte applies
+    clsx rules: falsy values are dropped instead of printed. It renders the same for every string class in the
+    editor and dashboard, but it touches nearly every component, so check the apps visually.
+  - Empty elements inside `svg` self-close (`<path … />`).
+  - Text after a child element stays on the element's line (`ConditionBuilder`'s summary). It renders the same.
+- **Follow-ups in the same milestone:**
+  - 0.5.0 no longer HTML-escapes `"` inside `class={…}`, so the AGENTS.md rule to use single quotes there is no
+    longer needed. Relax it, or keep it as a style rule.
+  - Try `braceml check` from `@braceml/cli` (new in 0.5.0) in place of `scripts/svelte-check-braceml.mjs`. It
+    maps errors back to BraceML lines, and it may avoid the `symlinkSync(…, "dir")` that fails on Windows without
+    Developer Mode. It's documented for SvelteKit projects, so the `svelte-package` packages may still need the script.
+  - New 0.5.0 rules to keep in mind when writing templates: a repeated attribute name is an error, a language name
+    right before a text (`html'…'`, `js'…'`, `md'…'`) is now a highlighting hint rather than an attribute or
+    element, and quotes inside `{…}` in a text no longer end it.
+- **Depends on:** nothing.
+- **Packages:** editor, dashboard, apps (dev dependencies only).
+- **Schema impact:** none.
+- **Effort:** S.
+- **Done when:** the bump is in, `pnpm build`, `pnpm typecheck` and `pnpm test` pass, the editor and dashboard look
+  the same in light and dark, and the AGENTS.md and `braceml check` decisions are made.
 
 ---
 
@@ -1293,5 +1345,6 @@ Decided:
 | M81 · Dashboard package on Tailwind | Done (not released yet). Computed styles match 0.3.0 in 21 dashboard states (list, summary, table, response detail, print, tokens, audit, dark) at two widths. Same limit as M80: the utilities hold under a host's reset, elements left to browser defaults still follow it, so the dashboard app keeps loading Tailwind without Preflight |
 | M82 · Core form styles on Tailwind | Done (not released yet). `@kvesto/core/styles.css` is compiled from `src/styles.css` into `dist/styles.css`; the rules keep their `kv-` selectors and `@apply` exact utilities, so computed styles match 0.3.0 for every fixture and an all-types survey in each preset, a custom theme, the error state, focus and print. The `background` shorthands stay plain CSS so a host's `background-image` is still reset. The M70 renderer theme with utility classes in the markup is not part of this |
 | M83 · Quiz integrity | Planned |
+| M84 · BraceML 0.5 | In progress. The bump to `^0.5.0` is in (not released yet), and build, typecheck and tests pass. Left: the visual check of the editor and dashboard, the AGENTS.md quote rule, and trying `braceml check` |
 
 Update this table as milestones land, with the release they shipped in.

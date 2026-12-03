@@ -35,7 +35,7 @@ mountSurvey(document.getElementById("survey")!, {
 });
 ```
 
-Next: [Getting started](docs/guide/getting-started.md) (storage, embedding, React and Vue),
+Next: [Getting started](docs/guide/getting-started.md) (embedding, React and Vue, storage),
 [Survey JSON](docs/guide/survey-json.md) (question types, logic, languages, quizzes), [Results](docs/guide/results.md)
 and the [Server](docs/guide/server.md).
 

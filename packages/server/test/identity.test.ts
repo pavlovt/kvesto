@@ -59,9 +59,11 @@ describe("roles and scoped tokens", () => {
   it("shows a token once and stores only its hash", async () => {
     const { send, token, repository } = setup();
     const made = await token({ role: "viewer" });
-    expect(made.token).toMatch(/^kvt_\w{16}_[\w-]{43}$/);
+    // The secret is base64url and may contain "_", so take it by position, not by splitting on "_".
+    const secret = made.token.match(/^kvt_\w{16}_([\w-]{43})$/)?.[1];
+    expect(secret).toHaveLength(43);
     const list = await (await send("GET", "/tokens", ADMIN)).json();
-    expect(JSON.stringify(list)).not.toContain(made.token.split("_")[2]);
+    expect(JSON.stringify(list)).not.toContain(secret);
     expect((await repository.findToken(made.id))!.hash).toMatch(/^[0-9a-f]{64}$/);
     expect(list.items[0]).toMatchObject({ id: made.id, actions: ROLE_ACTIONS.viewer, revokedAt: null });
   });

@@ -22,6 +22,9 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   beyond `--kv-*`. ([7f58412])
 - The editor and dashboard demo apps load Tailwind v4 (no Preflight) for their own chrome, with unchanged computed
   styles. ([de5311d])
+- The editor, dashboard and apps compile their templates with BraceML 0.5.0 instead of 0.4.0 (M84). A selector
+  class combined with `class={…}` now compiles to a Svelte class array, so falsy values are dropped instead of being
+  printed. The classes the components use render the same.
 
 ### Fixed
 
@@ -73,11 +76,16 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   sections (survey JSON, embedding, results, server) move to `docs/guide`. ([134d5b7])
 - The docs header links to the Kvesto page on pavlovt.github.io. ([a9941bc], [98a008a])
 - AGENTS.md says new app styling is Tailwind, and ROADMAP.md adds Phase 17 (M80 to M82). ([de5311d])
+- ROADMAP.md adds Phase 19 with M84, the BraceML 0.5 upgrade and its follow-ups.
+- Getting started puts embedding right after Install, starting with the hosted embed script; Architecture and
+  Storage move to the end.
 
 ### Tests
 
 - End-to-end tests check that the editor's and dashboard's CSS changes nothing outside them, and that a host's
   Preflight or element reset doesn't override their utilities. ([20d0054], [2823611])
+- The API token test no longer fails at random: it split the token on `_` to find the secret, which is base64url
+  and may contain `_` itself.
 
 ## [0.3.0] - 2026-11-27
 

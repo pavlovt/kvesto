@@ -34,52 +34,26 @@ Or without a build step:
 The bundle exposes the whole core API as `window.Kvesto`. `kvesto` re-exports `@kvesto/core`, so the examples below
 work with either import.
 
-## Architecture
-
-```
-@kvesto/schema   Zod schemas for the versioned survey JSON (shared by core, server and the OpenAPI spec)
-      │
-@kvesto/core     createSurvey({ survey, storage? }), validation, paging, DOM renderer
-      │          no backend and no framework required
-      │
-      ├── memoryStorage()          in-memory (tests, previews)
-      ├── localStorageStorage()    responses stay in the browser
-      └── httpStorage({ baseUrl }) ──REST + OpenAPI──▶ @kvesto/server (Hono + Drizzle, SQLite by default)
-
-@kvesto/editor, @kvesto/dashboard (Svelte components) use the core with whichever adapter is configured.
-```
-
-| Package | What it is |
-| --- | --- |
-| `kvesto` | One install that re-exports the core, plus a `<script>` bundle (`window.Kvesto`). |
-| `@kvesto/schema` | The survey JSON format (`schemaVersion: 1`) as Zod schemas, plus `migrateSurvey` for format upgrades. |
-| `@kvesto/core` | `createSurvey`, validation, paging, a plain-DOM renderer, `summarizeResponses`, and the `SurveyStorage` interface with three adapters. |
-| `@kvesto/server` | REST API built with Hono, `@hono/zod-openapi` and Drizzle ORM on SQLite. Interactive docs at `/docs`. |
-| `@kvesto/editor` | The embeddable survey editor as a Svelte 5 component and a standalone bundle. |
-| `@kvesto/dashboard` | The embeddable results dashboard as Svelte 5 components and a standalone bundle. |
-| `@kvesto/export` | Excel export of responses, with no dependencies. |
-| `@kvesto/react` | A `useSurvey` hook and a `<Survey>` component. |
-| `@kvesto/vue` | A `useSurvey` composable and a `<Survey>` component. |
-
-## Storage is configuration
-
-The core never talks to a server on its own. It accepts any object that implements `SurveyStorage`:
-
-```ts
-interface SurveyStorage {
-  loadSurvey(id: string): Promise<Survey | null>;
-  saveSurvey(survey: Survey): Promise<Survey>;
-  saveResponse(surveyId: string, response: ResponseInput): Promise<SurveyResponse>;
-  listSurveys?(): Promise<SurveySummary[]>;          // editor and dashboard
-  listResponses?(surveyId: string): Promise<SurveyResponse[]>;
-  deleteSurvey?(id: string): Promise<void>;
-}
-```
-
-Bundled adapters: `memoryStorage()`, `localStorageStorage()`, and `httpStorage({ baseUrl })` for the Kvesto server
-(or any backend that speaks the same OpenAPI contract). Pass no storage at all and you get the response in `onComplete`.
-
 ## Embedding a survey
+
+### Hosted on the Kvesto server
+
+The server serves each survey as a page at `/s/{id}` (with `?lang=`, `?layout=question`, `?theme=` and declared
+hidden fields as URL parameters), and an embed script for any website:
+
+```html
+<div data-kvesto-survey="customer-feedback"></div>                                <!-- inline, sizes itself -->
+<div data-kvesto-survey="customer-feedback" data-mode="popup" data-label="Feedback"></div>  <!-- a button -->
+<div data-kvesto-survey="customer-feedback" data-mode="slide-in"></div>          <!-- a corner panel -->
+<script src="https://example.com/api/s/embed.js" async></script>
+```
+
+The page runs with a strict Content Security Policy and no inline script; the frame only ever tells the page around
+it its height and that it is done, never the answers, and the embed script only listens to frames it made on the
+server's origin. `window.KvestoEmbed.inline(el, id)`, `.popup(id)` and `.slideIn(id)` do the same from script, and
+the editor's Theme tab shows the snippets when you pass it `publicUrl`.
+
+### With the core in your own code
 
 ```ts
 import { mountSurvey } from "@kvesto/core";
@@ -99,23 +73,6 @@ renderSurvey(el, await loadSurvey("customer-feedback", { storage }));
 
 `SurveyModel` is DOM-free and its `subscribe` follows the Svelte store contract, so you can drive your own UI in
 React, Vue or Svelte instead of using the bundled renderer.
-
-### Hosted on the Kvesto server
-
-The server serves each survey as a page at `/s/{id}` (with `?lang=`, `?layout=question`, `?theme=` and declared
-hidden fields as URL parameters), and an embed script for any website:
-
-```html
-<div data-kvesto-survey="customer-feedback"></div>                                <!-- inline, sizes itself -->
-<div data-kvesto-survey="customer-feedback" data-mode="popup" data-label="Feedback"></div>  <!-- a button -->
-<div data-kvesto-survey="customer-feedback" data-mode="slide-in"></div>          <!-- a corner panel -->
-<script src="https://example.com/api/s/embed.js" async></script>
-```
-
-The page runs with a strict Content Security Policy and no inline script; the frame only ever tells the page around
-it its height and that it is done, never the answers, and the embed script only listens to frames it made on the
-server's origin. `window.KvestoEmbed.inline(el, id)`, `.popup(id)` and `.slideIn(id)` do the same from script, and
-the editor's Theme tab shows the snippets when you pass it `publicUrl`.
 
 ### In plain HTML or any framework: `<kvesto-survey>`
 
@@ -185,6 +142,51 @@ const { model, state } = useSurvey({ survey });
 ```
 
 `options` takes any `createSurvey` option and `render` any render option.
+
+## Architecture
+
+```
+@kvesto/schema   Zod schemas for the versioned survey JSON (shared by core, server and the OpenAPI spec)
+      │
+@kvesto/core     createSurvey({ survey, storage? }), validation, paging, DOM renderer
+      │          no backend and no framework required
+      │
+      ├── memoryStorage()          in-memory (tests, previews)
+      ├── localStorageStorage()    responses stay in the browser
+      └── httpStorage({ baseUrl }) ──REST + OpenAPI──▶ @kvesto/server (Hono + Drizzle, SQLite by default)
+
+@kvesto/editor, @kvesto/dashboard (Svelte components) use the core with whichever adapter is configured.
+```
+
+| Package | What it is |
+| --- | --- |
+| `kvesto` | One install that re-exports the core, plus a `<script>` bundle (`window.Kvesto`). |
+| `@kvesto/schema` | The survey JSON format (`schemaVersion: 1`) as Zod schemas, plus `migrateSurvey` for format upgrades. |
+| `@kvesto/core` | `createSurvey`, validation, paging, a plain-DOM renderer, `summarizeResponses`, and the `SurveyStorage` interface with three adapters. |
+| `@kvesto/server` | REST API built with Hono, `@hono/zod-openapi` and Drizzle ORM on SQLite. Interactive docs at `/docs`. |
+| `@kvesto/editor` | The embeddable survey editor as a Svelte 5 component and a standalone bundle. |
+| `@kvesto/dashboard` | The embeddable results dashboard as Svelte 5 components and a standalone bundle. |
+| `@kvesto/export` | Excel export of responses, with no dependencies. |
+| `@kvesto/react` | A `useSurvey` hook and a `<Survey>` component. |
+| `@kvesto/vue` | A `useSurvey` composable and a `<Survey>` component. |
+
+## Storage is configuration
+
+The core never talks to a server on its own. It accepts any object that implements `SurveyStorage`:
+
+```ts
+interface SurveyStorage {
+  loadSurvey(id: string): Promise<Survey | null>;
+  saveSurvey(survey: Survey): Promise<Survey>;
+  saveResponse(surveyId: string, response: ResponseInput): Promise<SurveyResponse>;
+  listSurveys?(): Promise<SurveySummary[]>;          // editor and dashboard
+  listResponses?(surveyId: string): Promise<SurveyResponse[]>;
+  deleteSurvey?(id: string): Promise<void>;
+}
+```
+
+Bundled adapters: `memoryStorage()`, `localStorageStorage()`, and `httpStorage({ baseUrl })` for the Kvesto server
+(or any backend that speaks the same OpenAPI contract). Pass no storage at all and you get the response in `onComplete`.
 
 ## Next steps
 
