@@ -56,7 +56,7 @@
     "@hono/zod-openapi": "^1.6.0",
     "@kvesto/core": "workspace:^",
     "@kvesto/schema": "workspace:^",
-    "@scalar/hono-api-reference": "^0.12.0",
+    "@scalar/hono-api-reference": "^0.12.28",
     "better-sqlite3": "^12.10.0",
     "drizzle-orm": "^0.45.0",
     "hono": "^4.12.5",
