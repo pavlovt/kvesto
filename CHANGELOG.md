@@ -51,6 +51,10 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Security
 
+- With `releaseScores: "manual"`, an unreleased quiz score is no longer sent back to the respondent: replies to
+  submitting, completing a partial response and `/mine` carry `meta.quiz: { released: false }` until an admin
+  releases it. `GET /surveys/{id}` also leaves the quiz answer keys out for callers who can't `survey:write`, unless
+  an expression uses `score()` or `maxScore()` (M83).
 - The webhook URL guard reads IPv6 addresses as bytes, so an IPv4 address written inside one in hex (the URL parser
   turns `[::ffff:169.254.169.254]` into `[::ffff:a9fe:a9fe]`), compatible, NAT64 or 6to4 is checked like the IPv4
   address it carries.
@@ -71,6 +75,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Docs
 
+- The quiz guide says who can see scores and answer keys, and that time limits are a guide, not a control (M83).
 - A documentation site on GitHub Pages (`apps/docs`, SvelteKit and Tailwind) at `/kvesto`, with the editor demo at
   `/kvesto/demo`. It renders `docs/guide/*.md` and the editor, dashboard and server READMEs. The long README
   sections (survey JSON, embedding, results, server) move to `docs/guide`. ([134d5b7])
@@ -90,11 +95,11 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - The API token test no longer fails at random: it split the token on `_` to find the secret, which is base64url
   and may contain `_` itself.
 
-
 ### Infrastructure
 
 - `scripts/svelte-check-braceml.mjs` links `node_modules` with a junction instead of a directory symlink, so
   `pnpm typecheck` runs on Windows without Developer Mode (M84).
+
 ## [0.3.0] - 2026-11-27
 
 ### Added

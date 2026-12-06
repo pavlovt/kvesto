@@ -22,6 +22,7 @@ import {
   type ClosedReason,
   responsesToCsv,
   resolveLogic,
+  surveyExpressions,
   scoreSurvey,
   fileRules,
   findElement,
@@ -285,6 +286,26 @@ function withQuiz<T extends { meta?: Record<string, unknown> }>(
       },
     },
   };
+}
+
+/** A respondent's reply: an unreleased quiz result is not theirs to see yet. */
+function forRespondent<T extends { meta?: Record<string, unknown> | undefined }>(response: T): T {
+  const quiz = response.meta?.quiz as { released?: boolean } | undefined;
+  return quiz?.released === false ? ({ ...response, meta: { ...response.meta, quiz: { released: false } } } as T) : response;
+}
+
+const ANSWER_KEYS = new Set(["correctAnswer", "points", "partialCredit", "penalty", "feedback"]);
+
+/**
+ * The survey without its quiz answer keys. Done only when the score is released by hand and nothing in the survey
+ * works the score out in the browser; otherwise the browser needs the keys, and they are public.
+ */
+function withoutAnswerKeys(survey: Survey): Survey {
+  const quiz = survey.settings?.quiz;
+  if (quiz?.releaseScores !== "manual" || surveyExpressions(survey).some((t) => /\b(?:max)?[sS]core\s*\(/.test(t))) return survey;
+  return JSON.parse(
+    JSON.stringify(survey, (key, value) => (ANSWER_KEYS.has(key) || (key === "score" && typeof value === "number") ? undefined : value)),
+  ) as Survey;
 }
 
 /** The stored form of a resume token's secret. */
@@ -846,7 +867,11 @@ export function createApp(options: CreateAppOptions) {
     const survey = await repo.loadSurvey(c.req.valid("param").id);
     // A signed "loaded at" time, sent back with the response, for the minimum time to complete.
     if (survey?.settings?.antiSpam?.minSeconds) c.header("X-Kvesto-Start", startToken(signingSecret, survey.id));
-    return survey ? c.json(survey, 200) : c.json({ error: "Survey not found" }, 404);
+    if (!survey) return c.json({ error: "Survey not found" }, 404);
+    const stripped = withoutAnswerKeys(survey);
+    // Editors get the whole survey, so that saving it back never loses the answer keys.
+    if (stripped !== survey && (await authorize(c, { action: "survey:write", surveyId: survey.id })) === true) return c.json(survey, 200);
+    return c.json(stripped, 200);
   });
 
   app.openapi(routes.putSurvey, async (c) => {
@@ -894,11 +919,11 @@ export function createApp(options: CreateAppOptions) {
       if (!partial) {
         const saved = await repo.saveResponse(id, record, { respondent, tokenHash: hashSecret(secret) });
         notify(survey, saved);
-        return c.json({ ...saved, resumeToken: `${saved.id}.${secret}` }, 201);
+        return c.json({ ...forRespondent(saved), resumeToken: `${saved.id}.${secret}` }, 201);
       }
       const saved = await repo.savePartialResponse(id, record, hashSecret(secret), respondent);
       notify(survey, saved);
-      return c.json({ ...saved, resumeToken: `${saved.id}.${secret}` }, 201);
+      return c.json({ ...forRespondent(saved), resumeToken: `${saved.id}.${secret}` }, 201);
     } catch (e) {
       if (!duplicate(e)) throw e;
       const [status, error] = CLOSED.answered;
@@ -923,7 +948,7 @@ export function createApp(options: CreateAppOptions) {
     const { id, responseId } = c.req.valid("param");
     const found = await ownedResponse(id, responseId, c.req.valid("json").token);
     if (!("response" in found)) return c.json({ error: found.error }, found.status);
-    return c.json(found.response, 200);
+    return c.json(found.response && forRespondent(found.response), 200);
   });
 
   app.openapi(routes.forgetResponse, async (c) => {
@@ -992,7 +1017,7 @@ export function createApp(options: CreateAppOptions) {
       ),
     );
     notify(survey, updated);
-    return c.json(updated, 200);
+    return c.json(forRespondent(updated), 200);
   });
 
   app.openapi(routes.releaseScore, async (c) => {

@@ -762,9 +762,54 @@ describe("quizzes", () => {
     await send("POST", "/surveys", quiz);
     const res = await send("POST", "/surveys/quiz/responses", { answers: { q1: "a", q2: "yes" }, meta: { quiz: { score: 99, max: 2, passed: true } } });
     const body = await res.json();
-    expect(body.meta.quiz).toEqual({ score: 1, max: 2, passed: true, released: false });
+    // The respondent hears nothing about the score until it is released; the stored one is the server's own.
+    expect(body.meta.quiz).toEqual({ released: false });
+    const listed = await (await send("GET", "/surveys/quiz/responses")).json();
+    expect(listed.items[0].meta.quiz).toEqual({ score: 1, max: 2, passed: true, released: false });
+    const mine = async () => (await send("POST", `/surveys/quiz/responses/${body.id}/mine`, { token: body.resumeToken })).json();
+    expect((await mine()).meta.quiz).toEqual({ released: false });
     const released = await send("POST", `/surveys/quiz/responses/${body.id}/release`);
     expect((await released.json()).meta.quiz.released).toBe(true);
+    expect((await mine()).meta.quiz).toEqual({ score: 1, max: 2, passed: true, released: true });
+  });
+
+  it("hides an unreleased score from the reply that completes a partial response", async () => {
+    await send("POST", "/surveys", quiz);
+    const partial = await (await send("POST", "/surveys/quiz/responses", { answers: { q1: "b" }, status: "partial" })).json();
+    const done = await send("PATCH", `/surveys/quiz/responses/${partial.id}`, { token: partial.resumeToken, answers: { q1: "b", q2: "yes" }, status: "complete" });
+    expect((await done.json()).meta.quiz).toEqual({ released: false });
+  });
+
+  describe("answer keys", () => {
+    const KEY = "admin-key";
+    const keyed = (extra: Record<string, unknown>) => ({ ...quiz, ...extra });
+    const admin = (method: string, path: string, body?: unknown) =>
+      app.request(path, { method, headers: { authorization: `Bearer ${KEY}`, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    beforeEach(() => {
+      app = createApp({ repository: drizzleRepository(createSqliteDb(":memory:")), authorize: apiKeyAuth({ keys: [KEY] }) });
+    });
+
+    it("leaves them out of the survey served to respondents when scores are released by hand", async () => {
+      await admin("POST", "/surveys", quiz);
+      const res = await app.request("/surveys/quiz");
+      expect(res.status).toBe(200);
+      expect(res.headers.get("www-authenticate")).toBeNull();
+      const text = await res.text();
+      expect(text).not.toContain("correctAnswer");
+      expect(JSON.parse(text).pages[0].elements[0].choices).toHaveLength(2);
+      expect(await (await admin("GET", "/surveys/quiz")).text()).toContain("correctAnswer");
+    });
+
+    it("keeps them when the browser needs them to show the result", async () => {
+      await admin("POST", "/surveys", keyed({ settings: { quiz: { releaseScores: "immediately" } } }));
+      expect(await (await app.request("/surveys/quiz")).text()).toContain("correctAnswer");
+    });
+
+    it("keeps them when an expression uses the score", async () => {
+      const withScore = keyed({ variables: [{ name: "result", expr: "score() * 2" }] });
+      await admin("POST", "/surveys", withScore);
+      expect(await (await app.request("/surveys/quiz")).text()).toContain("correctAnswer");
+    });
   });
 
   it("accepts a timed-out submission without required answers only when the survey has a time limit", async () => {

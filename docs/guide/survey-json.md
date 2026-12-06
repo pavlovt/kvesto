@@ -417,6 +417,13 @@ when a page's time is up the survey moves on, and when the survey's is up it sub
 always recalculates the score into `meta.quiz` and ignores one the client sent. The dashboard shows the average,
 pass rate and score distribution.
 
+Who can see what: with `releaseScores: "manual"`, no reply to the respondent (submitting, completing a partial
+response, or reading their own response) carries the score until it is released, and `GET /surveys/{id}` leaves the
+answer keys (`correctAnswer`, `points`, `partialCredit`, `penalty`, `feedback`, choice `score`) out for callers who
+can't save surveys, unless an expression uses `score()` or `maxScore()`. In every other case the browser works out
+and shows the score, so the answer keys are public. Time limits are a guide, not a control: they run in the
+browser, restart if the respondent resumes, and the server doesn't refuse a late submission.
+
 ## Content blocks and images
 
 Pages and panels can also hold elements that show something but take no answer:
