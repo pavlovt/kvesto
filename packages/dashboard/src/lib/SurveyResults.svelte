@@ -6,6 +6,8 @@
     locale?: string;
     /** The Kvesto server, for admin actions storage has no method for: with it, a response can be deleted. */
     api?: HttpStorageOptions;
+    /** Your own analysis of open text answers (M60): sentiment, topics. It never gets answers to `pii` questions. */
+    analyzeText?: import("@kvesto/core").AnalyzeText;
   } & (
     | {
         /** Load the survey and its responses from storage. Needs `loadSurvey` and `listResponses`. */
@@ -26,9 +28,12 @@
 
 <script lang="ts">
   import ResponseTable from "./ResponseTable.svelte";
+  import Analysis from "./Analysis.svelte";
+  import QuotaProgress from "./QuotaProgress.svelte";
+  import SharedReports from "./SharedReports.svelte";
   import { apiError, apiRequest } from "./api.js";
-  import { responsesToXlsx } from "@kvesto/export";
-  import { completionStats, filterResponses, isFileUrl, localizeSurvey, responsesToCsv, summarizeResponses, type Condition, type GridCellSummary, type QuestionSummary } from "@kvesto/core";
+  import { responsesToDta, responsesToR, responsesToSav, responsesToXlsx } from "@kvesto/export";
+  import { completionStats, filterResponses, isFileUrl, storedFlags, localizeSurvey, responsesToCsv, summarizeResponses, type Condition, type GridCellSummary, type QuestionSummary } from "@kvesto/core";
 
   let props: SurveyResultsProps = $props();
 
@@ -86,7 +91,9 @@
   let to = $state("");
   let answerQuestion = $state("");
   let answerValue = $state("");
-  let view = $state<"summary" | "table">("summary");
+  let crossRow = $state("");
+  let crossCol = $state("");
+  let view = $state<"summary" | "table" | "analysis">("summary");
   /** Questions an answer filter can pick a value for. */
   const filterable = $derived(
     (survey ? summarizeResponses(survey, []) : [])
@@ -103,6 +110,9 @@
     if (type === "rating" || type === "slider") return { question: q.id, op: "eq", value: Number(answerValue) };
     return { question: q.id, op: "eq", value: answerValue };
   });
+  // Responses with a quality flag (M79), which can be left out of the results.
+  let leaveOutFlagged = $state(false);
+  const flaggedCount = $derived(all.filter((r) => r.status !== "partial" && storedFlags(r).length).length);
   const responses = $derived(
     filterResponses(all, {
       status: includePartial ? "all" : "complete",
@@ -110,22 +120,49 @@
       ...(to ? { to } : {}),
       hidden: hiddenFilter,
       ...(where ? { where } : {}),
-    }),
+    }).filter((r) => !leaveOutFlagged || !storedFlags(r).length),
   );
+  /** The view as a shared report's settings: the filters in force, the chosen cross-tab, the funnel and the times. */
+  const reportConfig = $derived({
+    status: includePartial ? ("all" as const) : ("complete" as const),
+    ...(from ? { from } : {}),
+    ...(to ? { to } : {}),
+    ...(Object.values(hiddenFilter).some(Boolean) ? { hidden: Object.fromEntries(Object.entries(hiddenFilter).filter(([, v]) => v)) } : {}),
+    ...(where ? { where } : {}),
+    ...(leaveOutFlagged ? { excludeFlagged: true } : {}),
+    ...(crossRow && crossCol && crossRow !== crossCol ? { crossTabs: [{ row: crossRow, column: crossCol }] } : {}),
+    funnel: true,
+    timing: true,
+    ...(props.locale ? { locale: props.locale } : {}),
+  });
   const summary = $derived<QuestionSummary[]>(survey ? summarizeResponses(survey, responses) : []);
   const shownSummary = $derived(view === "summary" ? summary : []);
   /** Download the filtered responses (labels in the shown locale). */
-  function download(kind: "csv" | "xlsx") {
+  function download(kind: "csv" | "xlsx" | "sav" | "dta" | "r") {
     if (!source) return;
+    if (kind === "r") {
+      // R needs two files side by side: the data and the script that labels it.
+      const { csv, script } = responsesToR(source, responses, { locale: props.locale });
+      for (const [name, text, type] of [[`${source.id}.csv`, csv, "text/csv;charset=utf-8"], [`${source.id}.R`, script, "text/plain;charset=utf-8"]] as const) save(new Blob([text], { type }), name);
+      return;
+    }
+    if (kind === "sav" || kind === "dta") {
+      const bytes = (kind === "sav" ? responsesToSav : responsesToDta)(source, responses, { locale: props.locale });
+      save(new Blob([bytes as BlobPart], { type: "application/octet-stream" }), `${source.id}.${kind}`);
+      return;
+    }
     const data =
       kind === "csv"
         ? new Blob([responsesToCsv(source, responses, { locale: props.locale })], { type: "text/csv;charset=utf-8" })
         : new Blob([responsesToXlsx(source, responses, { locale: props.locale }) as BlobPart], {
             type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
           });
+    save(data, `${source.id}-responses.${kind}`);
+  }
+  function save(data: Blob, name: string) {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(data);
-    a.download = `${source.id}-responses.${kind}`;
+    a.download = name;
     a.click();
     URL.revokeObjectURL(a.href);
   }
@@ -164,6 +201,7 @@
 
   // Tailwind classes used more than once (prefixed `kv:`; see dashboard.css).
   const mutedClass = "kv:text-ui-muted kv:text-[0.9rem]";
+  const metricName = { nps: "NPS", csat: "CSAT", ces: "CES (average)", likert: "Agree" } as const;
   const fieldClass = "kv:font-inherit kv:text-[0.85rem]";
   const viewButton = (on: boolean) =>
     "kv:font-inherit kv:text-[0.85rem] kv:cursor-pointer kv:border kv:text-inherit kv:py-[0.2rem] kv:px-[0.6rem] " +
@@ -173,7 +211,7 @@
   const h2Class = "kv:text-[1.05rem] kv:[margin:0_0_0.25rem]";
   const barRow = "kv:grid kv:grid-cols-[10rem_1fr_3rem] kv:gap-2 kv:items-center kv:[margin:0.3rem_0]";
   const bar = "kv:[background:var(--kv-ui-accent-soft,#eef2ff)] kv:rounded-[999px] kv:h-[0.6rem] kv:overflow-hidden";
-  const num = "kv:text-right kv:tabular-nums";
+  const num = "kv:text-end kv:tabular-nums";
   const matrixCell = "kv:py-[0.35rem] kv:px-3 kv:border-b kv:border-b-ui-border";
 </script>
 
@@ -190,10 +228,14 @@
         .kv-dash-views class="kv:flex kv:gap-1" role=group aria-label="View" {
           button type=button class={viewButton(view === 'summary')} aria-pressed={view === "summary"} onclick={() => (view = "summary")} 'Summary'
           button type=button class={viewButton(view === 'table')} aria-pressed={view === "table"} onclick={() => (view = "table")} 'Table'
+          button type=button class={viewButton(view === 'analysis')} aria-pressed={view === "analysis"} onclick={() => (view = "analysis")} 'Analysis'
         }
         .kv-dash-exports class="kv:flex kv:gap-1" {
           button type=button class="{fieldClass} kv:cursor-pointer" onclick={() => download("csv")} 'CSV'
           button type=button class="{fieldClass} kv:cursor-pointer" onclick={() => download("xlsx")} 'Excel'
+          button.kv-dash-export-sav type=button class="{fieldClass} kv:cursor-pointer" onclick={() => download("sav")} 'SPSS'
+          button.kv-dash-export-dta type=button class="{fieldClass} kv:cursor-pointer" onclick={() => download("dta")} 'Stata'
+          button.kv-dash-export-r type=button class="{fieldClass} kv:cursor-pointer" onclick={() => download("r")} 'R'
           button type=button class="{fieldClass} kv:cursor-pointer" onclick={() => window.print()} 'Print'
         }
         label class="kv:flex kv:gap-[0.35rem] kv:items-center" {
@@ -223,6 +265,12 @@
             }
           }
         }
+        if flaggedCount {
+          label.kv-dash-toggle class="kv:flex kv:gap-[0.35rem] kv:items-center" {
+            input.kv-dash-leave-out type=checkbox checked={leaveOutFlagged} onchange={(e) => (leaveOutFlagged = e.currentTarget.checked)}
+            span 'Leave out {flaggedCount} flagged {flaggedCount === 1 ? "response" : "responses"}'
+          }
+        }
         if hiddenValues.some((h) => h.values.length) {
           each hiddenValues as h (h.name) {
             label class="kv:flex kv:gap-[0.35rem] kv:items-center" {
@@ -237,8 +285,11 @@
           }
         }
       }
+      if view === "analysis" {
+        Analysis survey={survey} responses={responses} locale={props.locale} analyzeText={props.analyzeText} bind:rowId={crossRow} bind:colId={crossCol}
+      }
       if view === "table" {
-        ResponseTable survey={survey} responses={responses} ondelete={props.api ? deleteResponse : undefined}
+        ResponseTable survey={survey} responses={responses} ondelete={props.api ? deleteResponse : undefined} api={props.api}
       }
       if view === "summary" && scores {
         section.kv-dash-card.kv-dash-scores class={cardClass} {
@@ -280,7 +331,10 @@
         section.kv-dash-card class={cardClass} {
           h2 class={h2Class} '{item.question.title}'
           p.kv-dash-muted class={mutedClass} '{item.answered} answered{item.repeat ? " (counting every item)" : ""}'
-          if item.average !== undefined {
+          if item.metric {
+            p.kv-dash-metric class="kv:text-[1.6rem] kv:font-bold kv:m-0" '{metricName[item.metric.type]}: {item.metric.score}{item.metric.unit === "%" ? "%" : ""}'
+            p.kv-dash-muted class={mutedClass} '{item.metric.parts.map((part) => `${part.key} ${part.percent}%`).join(" · ")}'
+          } else if item.average !== undefined {
             p 'Average: {item.average.toFixed(1)}'
           }
           if item.counts {
@@ -303,7 +357,7 @@
               tbody {
                 each item.matrix as row (row.value) {
                   tr {
-                    th class="{matrixCell} kv:text-left kv:font-normal" '{row.label}'
+                    th class="{matrixCell} kv:text-start kv:font-normal" '{row.label}'
                     each row.counts as cell (cell.value) {
                       td.kv-dash-num.kv-dash-heat class="{matrixCell} {num} kv:[background:color-mix(in_srgb,var(--kv-ui-accent,#2563eb)_calc(var(--share)_*_0.5),transparent)]" style="--share: {pct(cell.count, row.answered)}%" title="{pct(cell.count, row.answered)}%" '{cell.count}'
                     }
@@ -323,7 +377,7 @@
               tbody {
                 each item.grid as row (row.value) {
                   tr {
-                    th class="{matrixCell} kv:text-left kv:font-normal" '{row.label}'
+                    th class="{matrixCell} kv:text-start kv:font-normal" '{row.label}'
                     each row.columns as cell (cell.value) {
                       td class={matrixCell} '{cellText(cell)}'
                     }
@@ -360,6 +414,14 @@
               }
             }
           }
+          if item.otherTexts {
+            p class="kv:m-0 kv:mt-2 kv:text-[0.85rem] kv:opacity-70" 'Typed into "Other"'
+            ul.kv-other-texts {
+              each item.otherTexts as text {
+                li '{text}'
+              }
+            }
+          }
           if item.samples {
             ul {
               each item.samples as sample {
@@ -368,6 +430,12 @@
             }
           }
         }
+      }
+      if props.api && source?.quotas?.length {
+        QuotaProgress api={props.api} surveyId={source.id} version={responses.length}
+      }
+      if props.api && source {
+        SharedReports api={props.api} surveyId={source.id} config={reportConfig}
       }
     }
   }

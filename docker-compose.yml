@@ -1,0 +1,21 @@
+# docker compose up  →  http://localhost:3000/app
+services:
+  kvesto:
+    build: .
+    ports:
+      - "3000:3000"
+    volumes:
+      - kvesto-data:/data # the SQLite database (and the uploads, unless KVESTO_S3_BUCKET is set)
+    environment:
+      # An admin key for the app and the API. Make one with:  node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+      KVESTO_API_KEYS: ${KVESTO_API_KEYS:?set KVESTO_API_KEYS in .env}
+      KVESTO_SECRET: ${KVESTO_SECRET:-}
+      KVESTO_PUBLIC_URL: ${KVESTO_PUBLIC_URL:-}
+      # Sign-in for your team (optional; see docs/guide/self-hosting.md):
+      # KVESTO_OIDC_ISSUER: https://accounts.example.com
+      # KVESTO_OIDC_CLIENT_ID: kvesto
+      # KVESTO_OIDC_CLIENT_SECRET: ...
+      # KVESTO_OIDC_ADMINS: you@example.com
+    restart: unless-stopped
+volumes:
+  kvesto-data:

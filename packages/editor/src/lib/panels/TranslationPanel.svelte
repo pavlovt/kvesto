@@ -123,7 +123,7 @@
   const controlClass = "kv:font-inherit kv:text-[0.85rem]";
   const buttonClass = `${controlClass} kv:cursor-pointer`;
   const barClass = "kv:flex kv:flex-wrap kv:gap-2 kv:[align-items:end]";
-  const cellClass = "kv:border-b kv:border-b-ui-border kv:py-[0.3rem] kv:px-[0.4rem] kv:text-left kv:align-top";
+  const cellClass = "kv:border-b kv:border-b-ui-border kv:py-[0.3rem] kv:px-[0.4rem] kv:text-start kv:align-top";
   const translationClass = (missing: boolean, review: boolean) =>
     `${controlClass} kv:w-full kv:box-border kv:resize-y` +
     (missing ? " kv:bg-ui-warn-soft" : "") +

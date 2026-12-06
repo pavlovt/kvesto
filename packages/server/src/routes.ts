@@ -1,5 +1,21 @@
 import { createRoute, z } from "@hono/zod-openapi";
+import { ConditionSchema } from "@kvesto/schema";
 import {
+  DeleteTestQuery,
+  DeleteTestResult,
+  TestResponsesRequest,
+  TestResponsesResult,
+  ChoiceSourceChoices,
+  QuotaCheckRequest,
+  QuotaCheckResult,
+  QuotaProgress,
+  DraftQuery,
+  PublishRequest,
+  SurveyVersionInfo,
+  SurveyVersionList,
+  VersionParams,
+  ChoiceSourceParams,
+  ChoiceSourceRequest,
   ErrorBody,
   FileAnswer,
   FileParams,
@@ -77,8 +93,53 @@ export const getSurvey = createRoute({
   path: "/surveys/{id}",
   tags: ["Surveys"],
   summary: "Get a survey definition",
+  description: "What respondents see: the published version once there is one. `?draft=true` gives the draft (for editors).",
+  request: { params: SurveyIdParam, query: DraftQuery },
+  responses: { 200: json(Survey, "The survey"), 403: error("Drafts are for editors"), 404: error("Not found") },
+});
+
+export const publishSurvey = createRoute({
+  method: "post",
+  path: "/surveys/{id}/publish",
+  ...admin,
+  tags: ["Versions"],
+  summary: "Publish the draft as a new version",
+  description:
+    "Freezes the draft as the next version and makes it what respondents see. A version never changes afterwards; " +
+    "each response records the version it answered. Editing the survey (PUT) changes only the draft.",
+  request: { params: SurveyIdParam, body: { ...json(PublishRequest, "An optional note"), required: false } },
+  responses: { 201: json(SurveyVersionInfo, "The new version"), 404: error("Not found"), 501: error("This repository does not keep versions") },
+});
+
+export const listVersions = createRoute({
+  method: "get",
+  path: "/surveys/{id}/versions",
+  ...admin,
+  tags: ["Versions"],
+  summary: "List the published versions, newest first",
   request: { params: SurveyIdParam },
-  responses: { 200: json(Survey, "The survey"), 404: error("Not found") },
+  responses: { 200: json(SurveyVersionList, "The versions"), 404: error("Not found"), 501: error("This repository does not keep versions") },
+});
+
+export const getVersion = createRoute({
+  method: "get",
+  path: "/surveys/{id}/versions/{version}",
+  ...admin,
+  tags: ["Versions"],
+  summary: "One published version, as it was",
+  request: { params: VersionParams },
+  responses: { 200: json(Survey, "The survey as published"), 404: error("Not found"), 501: error("This repository does not keep versions") },
+});
+
+export const rollbackSurvey = createRoute({
+  method: "post",
+  path: "/surveys/{id}/versions/{version}/rollback",
+  ...admin,
+  tags: ["Versions"],
+  summary: "Go back to an earlier version",
+  description: "Copies that version into the draft and publishes it as a new version, so history is never rewritten.",
+  request: { params: VersionParams },
+  responses: { 201: json(SurveyVersionInfo, "The new version"), 404: error("Not found"), 501: error("This repository does not keep versions") },
 });
 
 export const putSurvey = createRoute({
@@ -124,7 +185,7 @@ export const submitResponse = createRoute({
     401: error("The survey needs an identified respondent"),
     403: error("The survey is not open"),
     404: error("Survey not found"),
-    409: error("The survey is full, this respondent answered already, or the same answers were just sent"),
+    409: error("The survey is full, a quota is full (`quota` says which), this respondent answered already, or the same answers were just sent"),
     413: error("The response's files are over the response quota"),
     429: error("Too many requests (see Retry-After)"),
   },
@@ -179,6 +240,78 @@ export const resumeResponse = createRoute({
   },
 });
 
+export const choiceSource = createRoute({
+  method: "post",
+  path: "/surveys/{id}/choice-sources/{name}",
+  tags: ["Surveys"],
+  summary: "Get the choices of a remote source",
+  description:
+    "For a question with `choicesFrom: { source }`. The server calls the URL it was configured with for that name " +
+    "(`createApp({ choiceSources })`), never one the request names, checks it is not a private address, and caches the " +
+    "answer. Only sources a question of the survey uses can be asked for.",
+  request: { params: ChoiceSourceParams, body: { ...json(ChoiceSourceRequest, "The parameters"), required: true } },
+  responses: {
+    200: json(ChoiceSourceChoices, "The choices"),
+    400: error("A parameter the source needs is missing"),
+    404: error("No such survey, or the survey has no question using this source"),
+    502: error("The source could not be reached, was refused, or answered with something unusable"),
+  },
+});
+
+export const quotaCheck = createRoute({
+  method: "post",
+  path: "/surveys/{id}/quota-check",
+  tags: ["Surveys"],
+  summary: "Which quotas are full for these answers",
+  description:
+    "For a survey with `quotas`. The runner asks when the respondent leaves a page, so it can end them or skip them " +
+    "ahead. It says only which quotas are full, never how many responses there are. Submitting is checked again, " +
+    "atomically, whatever this said.",
+  request: { params: SurveyIdParam, body: { ...json(QuotaCheckRequest, "The answers so far"), required: true } },
+  responses: { 200: json(QuotaCheckResult, "The full quotas that these answers fall in"), 404: error("Survey not found"), 429: error("Too many requests (see Retry-After)") },
+});
+
+export const quotaProgress = createRoute({
+  method: "get",
+  path: "/surveys/{id}/quotas",
+  ...admin,
+  tags: ["Surveys"],
+  summary: "How full each quota is",
+  description: "The survey's quotas with the completed responses counted towards each. Test responses are not counted.",
+  request: { params: SurveyIdParam },
+  responses: { 200: json(QuotaProgress, "One entry per quota"), 404: error("Survey not found"), ...refused },
+});
+
+export const createTestResponses = createRoute({
+  method: "post",
+  path: "/surveys/{id}/test-responses",
+  ...admin,
+  tags: ["Responses"],
+  summary: "Fill the survey with test responses",
+  description:
+    "Makes random responses that follow the survey's logic and rules and stores them with `meta.test: true`. " +
+    "Test responses are left out of lists, exports, summaries, response limits and webhooks unless asked for with `test=include`.",
+  request: { params: SurveyIdParam, body: { ...json(TestResponsesRequest, "How many"), required: true } },
+  responses: {
+    201: json(TestResponsesResult, "The stored test responses"),
+    404: error("Survey not found"),
+  },
+});
+
+export const deleteTestResponses = createRoute({
+  method: "delete",
+  path: "/surveys/{id}/responses",
+  ...admin,
+  tags: ["Responses"],
+  summary: "Delete all test responses",
+  description: "Only test responses are removed; real ones are left alone. `test=true` is required.",
+  request: { params: SurveyIdParam, query: DeleteTestQuery },
+  responses: {
+    200: json(DeleteTestResult, "How many were deleted"),
+    404: error("Survey not found"),
+  },
+});
+
 export const listResponses = createRoute({
   method: "get",
   path: "/surveys/{id}/responses",
@@ -214,6 +347,7 @@ export const exportResponses = createRoute({
 const ACTIONS = z.enum([
   "survey:list", "survey:read", "survey:write", "response:create", "response:read", "response:read-pii",
   "response:delete", "file:upload", "file:read", "webhook:manage", "token:manage", "audit:read",
+  "workspace:manage", "workspace:list", "workspace:create", "user:manage", "report:manage", "response:review", "response:edit",
 ]);
 export const ApiToken = z
   .object({
@@ -225,6 +359,8 @@ export const ApiToken = z
     createdAt: z.string(),
     lastUsedAt: z.string().nullable(),
     revokedAt: z.string().nullable(),
+    userId: z.string().nullable().optional(),
+    workspaceId: z.string().nullable().optional(),
   })
   .openapi("ApiToken");
 const NewApiToken = z
@@ -382,6 +518,16 @@ export const hostedSurvey = createRoute({
   responses: { 200: text("text/html", "The survey page"), 404: text("text/html", "No such survey") },
 });
 
+export const shortLink = createRoute({
+  method: "get",
+  path: "/l/{id}",
+  tags: ["Hosted"],
+  summary: "A short link to the survey page",
+  description: "Redirects to `/s/{id}`, for links that are printed or shown as a QR code.",
+  request: { params: SurveyIdParam },
+  responses: { 302: { description: "Redirect to the survey page" }, 404: text("text/html", "No such survey") },
+});
+
 export const embedScript = createRoute({
   method: "get",
   path: "/s/embed.js",
@@ -476,4 +622,487 @@ export const getFile = createRoute({
     403: error("The link has expired or isn't signed"),
     404: error("Not found"),
   },
+});
+
+// ── Users and workspaces (M85) ──
+
+const RoleName = z.enum(["owner", "editor", "analyst", "viewer"]);
+const UserBody = z
+  .object({
+    id: z.string(),
+    email: z.string().nullable(),
+    name: z.string().nullable(),
+    createdAt: z.string(),
+    lastSeenAt: z.string(),
+    disabled: z.boolean(),
+  })
+  .openapi("User");
+const WorkspaceBody = z.object({ id: z.string(), name: z.string(), slug: z.string(), createdAt: z.string() }).openapi("Workspace");
+const WorkspaceWithRole = WorkspaceBody.extend({ role: RoleName }).openapi("WorkspaceWithRole");
+const InvitationBody = z
+  .object({
+    id: z.string(),
+    workspaceId: z.string(),
+    email: z.string(),
+    role: RoleName,
+    expiresAt: z.string(),
+    createdBy: z.string().nullable(),
+    createdAt: z.string(),
+    usedAt: z.string().nullable(),
+    revokedAt: z.string().nullable(),
+  })
+  .openapi("Invitation");
+const workspaceParam = z.string().openapi({ param: { name: "workspaceId", in: "path" } });
+const userParam = z.string().openapi({ param: { name: "userId", in: "path" } });
+const notUsers = error("This repository does not store users");
+const noUser = error("No such user, workspace or member");
+
+export const getMe = createRoute({
+  method: "get",
+  path: "/me",
+  tags: ["Workspaces"],
+  summary: "The signed-in user and their workspaces",
+  ...admin,
+  responses: {
+    200: json(z.object({ user: UserBody, workspaces: z.array(WorkspaceWithRole) }), "The user, and each workspace with their role"),
+    404: error("Not signed in as a user (an API key has no user)"),
+    501: notUsers,
+    ...refused,
+  },
+});
+
+export const listUsers = createRoute({
+  method: "get",
+  path: "/users",
+  tags: ["Workspaces"],
+  summary: "List every user (site administrators)",
+  ...admin,
+  responses: { 200: json(z.object({ items: z.array(UserBody) }), "Users, oldest first"), 501: notUsers, ...refused },
+});
+
+export const setUserDisabled = createRoute({
+  method: "put",
+  path: "/users/{userId}/disabled",
+  tags: ["Workspaces"],
+  summary: "Disable or enable a user",
+  description: "A disabled user is refused on their next request, and the tokens they created are revoked.",
+  ...admin,
+  request: {
+    params: z.object({ userId: userParam }),
+    body: { ...json(z.object({ disabled: z.boolean() }), "Whether the user is disabled"), required: true },
+  },
+  responses: { 204: { description: "Done" }, 404: noUser, 501: notUsers, ...refused },
+});
+
+export const createWorkspace = createRoute({
+  method: "post",
+  path: "/workspaces",
+  tags: ["Workspaces"],
+  summary: "Create a workspace",
+  description: "The creator becomes its owner.",
+  ...admin,
+  request: {
+    body: {
+      ...json(
+        z.object({ name: z.string().min(1).max(100), slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,59}$/).optional() }),
+        "The name, and a slug (default: made from the name)",
+      ),
+      required: true,
+    },
+  },
+  responses: { 201: json(WorkspaceBody, "The workspace"), 404: error("Not signed in as a user"), 409: error("The slug is taken"), 501: notUsers, ...refused },
+});
+
+export const listWorkspaces = createRoute({
+  method: "get",
+  path: "/workspaces",
+  tags: ["Workspaces"],
+  summary: "The workspaces you belong to",
+  ...admin,
+  responses: { 200: json(z.object({ items: z.array(WorkspaceWithRole) }), "Workspaces with your role"), 501: notUsers, ...refused },
+});
+
+export const listMembers = createRoute({
+  method: "get",
+  path: "/workspaces/{workspaceId}/members",
+  tags: ["Workspaces"],
+  summary: "List a workspace's members",
+  ...admin,
+  request: { params: z.object({ workspaceId: workspaceParam }) },
+  responses: { 200: json(z.object({ items: z.array(z.object({ user: UserBody, role: RoleName })) }), "Members"), 404: noUser, 501: notUsers, ...refused },
+});
+
+export const setMember = createRoute({
+  method: "put",
+  path: "/workspaces/{workspaceId}/members/{userId}",
+  tags: ["Workspaces"],
+  summary: "Change a member's role",
+  description: "The workspace always keeps at least one owner.",
+  ...admin,
+  request: {
+    params: z.object({ workspaceId: workspaceParam, userId: userParam }),
+    body: { ...json(z.object({ role: RoleName }), "The new role"), required: true },
+  },
+  responses: { 204: { description: "Done" }, 404: noUser, 409: error("That would leave no owner"), 501: notUsers, ...refused },
+});
+
+export const removeMember = createRoute({
+  method: "delete",
+  path: "/workspaces/{workspaceId}/members/{userId}",
+  tags: ["Workspaces"],
+  summary: "Remove a member",
+  description: "They are refused on their next request, and the tokens they created in the workspace are revoked.",
+  ...admin,
+  request: { params: z.object({ workspaceId: workspaceParam, userId: userParam }) },
+  responses: { 204: { description: "Removed" }, 404: noUser, 409: error("The last owner can not be removed"), 501: notUsers, ...refused },
+});
+
+export const createInvitation = createRoute({
+  method: "post",
+  path: "/workspaces/{workspaceId}/invitations",
+  tags: ["Workspaces"],
+  summary: "Invite someone by email",
+  description:
+    "The reply has the invitation's token once, and its link. With `sendMail` set, the link is also mailed. " +
+    "The link works once, for the person who signs in with that email, until it expires.",
+  ...admin,
+  request: {
+    params: z.object({ workspaceId: workspaceParam }),
+    body: {
+      ...json(z.object({ email: z.string().email().max(254), role: RoleName, expiresInDays: z.number().int().min(1).max(30).optional() }), "Who, with which role"),
+      required: true,
+    },
+  },
+  responses: {
+    201: json(z.object({ invitation: InvitationBody, token: z.string(), link: z.string() }), "The invitation, shown once"),
+    404: noUser,
+    501: notUsers,
+    ...refused,
+  },
+});
+
+export const listInvitations = createRoute({
+  method: "get",
+  path: "/workspaces/{workspaceId}/invitations",
+  tags: ["Workspaces"],
+  summary: "List a workspace's invitations",
+  ...admin,
+  request: { params: z.object({ workspaceId: workspaceParam }) },
+  responses: { 200: json(z.object({ items: z.array(InvitationBody) }), "Invitations"), 404: noUser, 501: notUsers, ...refused },
+});
+
+export const revokeInvitation = createRoute({
+  method: "delete",
+  path: "/workspaces/{workspaceId}/invitations/{invitationId}",
+  tags: ["Workspaces"],
+  summary: "Revoke an invitation that has not been used",
+  ...admin,
+  request: { params: z.object({ workspaceId: workspaceParam, invitationId: z.string().openapi({ param: { name: "invitationId", in: "path" } }) }) },
+  responses: { 204: { description: "Revoked" }, 404: error("No such open invitation"), 501: notUsers, ...refused },
+});
+
+export const acceptInvitation = createRoute({
+  method: "post",
+  path: "/invitations/accept",
+  tags: ["Workspaces"],
+  summary: "Accept an invitation",
+  description: "The signed-in user joins the workspace with the invited role. Only the invited email may accept, and only once.",
+  ...admin,
+  request: { body: { ...json(z.object({ token: z.string().min(3).max(200) }), "The token from the invitation link"), required: true } },
+  responses: {
+    200: json(z.object({ workspace: WorkspaceBody, role: RoleName }), "The workspace joined"),
+    404: error("No such invitation, or not signed in as a user"),
+    410: error("The invitation expired, was used, or was revoked"),
+    501: notUsers,
+    ...refused,
+  },
+});
+
+export const shareSurvey = createRoute({
+  method: "put",
+  path: "/surveys/{id}/shares/{userId}",
+  tags: ["Workspaces"],
+  summary: "Give a user a role on one survey",
+  description: "For someone outside the survey's workspace. `null` takes the role away.",
+  ...admin,
+  request: {
+    params: z.object({ id: z.string().openapi({ param: { name: "id", in: "path" } }), userId: userParam }),
+    body: { ...json(z.object({ role: RoleName.nullable() }), "The role, or null"), required: true },
+  },
+  responses: { 204: { description: "Done" }, 404: noUser, 501: notUsers, ...refused },
+});
+
+// ── The self-hosted app (M86) ──
+
+export const appPage = createRoute({
+  method: "get",
+  path: "/app",
+  tags: ["App"],
+  summary: "The self-hosted app: survey list, editor and results in one page",
+  description: "Only with `createApp({ app: true })`. Signs in with the server's own sign-in or an admin key.",
+  responses: { 200: text("text/html", "The app"), 501: text("text/html", "The editor and dashboard packages are not installed") },
+});
+
+export const appAsset = createRoute({
+  method: "get",
+  path: "/app/assets/{file}",
+  tags: ["App"],
+  summary: "Files the app page loads",
+  request: { params: z.object({ file: z.enum(["app.js", "app.css", "editor.js", "dashboard.js"]).openapi({ param: { name: "file", in: "path" } }) }) },
+  responses: { 200: text("text/plain", "The file"), 501: text("text/plain", "The editor and dashboard packages are not installed") },
+});
+
+// ── The question library (M64) ──
+
+const LibraryItemBody = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    element: z.record(z.string(), z.unknown()).openapi({ description: "A question or panel, in the survey JSON format" }),
+    createdAt: z.string(),
+    createdBy: z.string().optional(),
+  })
+  .openapi("LibraryItem");
+const noLibrary = error("This repository does not store a library");
+
+export const listLibrary = createRoute({
+  method: "get",
+  path: "/library",
+  tags: ["Library"],
+  summary: "The saved questions and panels of the workspace",
+  description: "Name the workspace with the `X-Kvesto-Workspace` header; without it, the items that belong to no workspace.",
+  ...admin,
+  responses: { 200: json(z.object({ items: z.array(LibraryItemBody) }), "Saved items, oldest first"), 501: noLibrary, ...refused },
+});
+
+export const saveLibraryItem = createRoute({
+  method: "post",
+  path: "/library",
+  tags: ["Library"],
+  summary: "Save a question or panel for reuse",
+  description: "The element is checked as part of a survey, so it must be valid on its own.",
+  ...admin,
+  request: {
+    body: {
+      ...json(z.object({ name: z.string().min(1).max(100), element: z.record(z.string(), z.unknown()) }), "A name and the element"),
+      required: true,
+    },
+  },
+  responses: { 201: json(LibraryItemBody, "The saved item"), 400: json(ErrorBody, "Not a valid element"), 501: noLibrary, ...refused },
+});
+
+export const deleteLibraryItem = createRoute({
+  method: "delete",
+  path: "/library/{itemId}",
+  tags: ["Library"],
+  summary: "Delete a saved item",
+  ...admin,
+  request: { params: z.object({ itemId: z.string().openapi({ param: { name: "itemId", in: "path" } }) }) },
+  responses: { 204: { description: "Deleted" }, 404: error("No such item in this workspace"), 501: noLibrary, ...refused },
+});
+
+// ── Shared reports (M61) ──
+
+export const ReportConfigBody = z
+  .object({
+    status: z.enum(["complete", "all"]).optional(),
+    from: z.string().max(40).optional(),
+    to: z.string().max(40).optional(),
+    hidden: z.record(z.string().max(100), z.string().max(500)).optional(),
+    where: ConditionSchema.optional(),
+    excludeFlagged: z.boolean().optional(),
+    crossTabs: z.array(z.object({ row: z.string().max(100), column: z.string().max(100) })).max(20).optional(),
+    funnel: z.boolean().optional(),
+    timing: z.boolean().optional(),
+    locale: z.string().max(35).optional(),
+  })
+  .openapi("ReportConfig");
+const ReportInfo = z
+  .object({
+    id: z.string(),
+    surveyId: z.string(),
+    name: z.string(),
+    config: ReportConfigBody,
+    minimum: z.number().int().nullable(),
+    expiresAt: z.string().nullable(),
+    createdBy: z.string().nullable(),
+    createdAt: z.string(),
+    revokedAt: z.string().nullable(),
+  })
+  .openapi("Report");
+const reportParams = z.object({ id: z.string().openapi({ param: { name: "id", in: "path" } }), reportId: z.string().openapi({ param: { name: "reportId", in: "path" } }) });
+const noReports = error("This repository does not store reports");
+
+export const createReport = createRoute({
+  method: "post",
+  path: "/surveys/{id}/reports",
+  tags: ["Reports"],
+  summary: "Save a view of the results and share it with a link",
+  description:
+    "The reply holds the token once; open `GET /reports/shared` with it as `Authorization: Bearer`. A shared report holds numbers only: no answers, texts, files or `pii` questions, and nothing for a group smaller than the minimum (the survey's `settings.reportMinimum`, default 5, or `minimum` here if it is higher).",
+  ...admin,
+  request: {
+    params: SurveyIdParam,
+    body: {
+      ...json(
+        z.object({ name: z.string().min(1).max(100), config: ReportConfigBody.default({}), minimum: z.number().int().min(1).max(1000).optional(), expiresAt: z.string().datetime().optional() }),
+        "The report's name, what it shows, and when the link stops working",
+      ),
+      required: true,
+    },
+  },
+  responses: { 201: json(ReportInfo.extend({ token: z.string() }), "The report and its token, shown once"), 400: json(ErrorBody, "Not a valid report"), 404: error("Survey not found"), 501: noReports, ...refused },
+});
+
+export const listReports = createRoute({
+  method: "get",
+  path: "/surveys/{id}/reports",
+  tags: ["Reports"],
+  summary: "The saved reports of a survey",
+  ...admin,
+  request: { params: SurveyIdParam },
+  responses: { 200: json(z.object({ items: z.array(ReportInfo) }), "Reports, oldest first, without tokens"), 404: error("Survey not found"), 501: noReports, ...refused },
+});
+
+export const revokeReport = createRoute({
+  method: "delete",
+  path: "/surveys/{id}/reports/{reportId}",
+  tags: ["Reports"],
+  summary: "Stop sharing a report",
+  ...admin,
+  request: { params: reportParams },
+  responses: { 204: { description: "Revoked" }, 404: error("No such report"), 501: noReports, ...refused },
+});
+
+export const sharedReport = createRoute({
+  method: "get",
+  path: "/reports/shared",
+  tags: ["Reports"],
+  summary: "A shared report, with its token",
+  description: "Needs only the report's own token (`Authorization: Bearer kvr_…`); it opens nothing else.",
+  responses: {
+    200: json(z.record(z.string(), z.unknown()).openapi({ description: "The report: counts per question, cross-tabs and optionally the funnel and time spent" }), "The report"),
+    401: error("Missing, invalid, revoked or expired token"),
+    501: noReports,
+  },
+});
+
+// ── Response management and approvals (M78) ──
+
+const ReviewBody = z
+  .object({
+    responseId: z.string(),
+    status: z.string(),
+    assignee: z.string().nullable(),
+    tags: z.array(z.string()),
+    notes: z.array(z.object({ id: z.string(), at: z.string(), by: z.string(), text: z.string() })),
+    decisions: z.array(z.object({ step: z.string(), by: z.string(), decision: z.enum(["approve", "reject"]), comment: z.string().optional(), at: z.string() })),
+    /** The approval step waiting for a decision, if the survey has a workflow and it is not finished. */
+    pendingStep: z.object({ name: z.string(), approvers: z.array(z.string()) }).nullable(),
+    updatedAt: z.string().nullable(),
+  })
+  .openapi("ResponseReview");
+const noReviews = error("This repository does not store reviews");
+
+export const getReview = createRoute({
+  method: "get",
+  path: "/surveys/{id}/responses/{responseId}/review",
+  tags: ["Review"],
+  summary: "How a response is being handled",
+  description: "A response nobody has touched is `new`, with no assignee, tags or notes.",
+  ...admin,
+  request: { params: ResponseParams },
+  responses: { 200: json(ReviewBody, "The review"), 404: error("No such response"), 501: noReviews, ...refused },
+});
+
+export const updateReview = createRoute({
+  method: "patch",
+  path: "/surveys/{id}/responses/{responseId}/review",
+  tags: ["Review"],
+  summary: "Change a response's status, assignee or tags, or add a note",
+  description:
+    "Statuses are `new`, `in-review`, `approved`, `rejected` and the survey's `settings.reviewStatuses`. With an approval workflow, `approved` and `rejected` are reached through `POST …/decisions`. The answers are never touched.",
+  ...admin,
+  request: {
+    params: ResponseParams,
+    body: {
+      ...json(
+        z.object({
+          status: z.string().min(1).max(40).optional(),
+          assignee: z.string().min(1).max(200).nullable().optional(),
+          tags: z.array(z.string().min(1).max(40)).max(30).optional(),
+          note: z.string().min(1).max(5000).optional(),
+        }),
+        "What to change",
+      ),
+      required: true,
+    },
+  },
+  responses: { 200: json(ReviewBody, "The review"), 400: json(ErrorBody, "Not a valid change"), 404: error("No such response"), 501: noReviews, ...refused },
+});
+
+export const decideResponse = createRoute({
+  method: "post",
+  path: "/surveys/{id}/responses/{responseId}/decisions",
+  tags: ["Review"],
+  summary: "Approve or reject a response at its current approval step",
+  description:
+    "For surveys with `settings.workflow`. A signed-in user must be one of the step's approvers (or an owner). Approving the last step approves the response, rejecting at any step rejects it. Sends mail to the next step's approvers and, with `reply`, to the respondent; emits `response.reviewed`.",
+  ...admin,
+  request: {
+    params: ResponseParams,
+    body: {
+      ...json(
+        z.object({
+          decision: z.enum(["approve", "reject"]),
+          comment: z.string().max(2000).optional(),
+          reply: z.object({ to: z.string().email().max(200), message: z.string().min(1).max(5000) }).optional(),
+        }),
+        "The decision",
+      ),
+      required: true,
+    },
+  },
+  responses: { 200: json(ReviewBody, "The review after the decision"), 400: json(ErrorBody, "No step is waiting"), 404: error("No such response"), 501: noReviews, ...refused },
+});
+
+const RevisionBody = z
+  .object({ id: z.string(), responseId: z.string(), at: z.string(), by: z.string(), reason: z.string().nullable(), before: z.record(z.string(), z.unknown()), after: z.record(z.string(), z.unknown()) })
+  .openapi("ResponseRevision");
+
+export const editResponse = createRoute({
+  method: "put",
+  path: "/surveys/{id}/responses/{responseId}/answers",
+  tags: ["Review"],
+  summary: "Correct a response's answers",
+  description:
+    "Only for surveys with `settings.responseEdits`. The given answers replace those of the same questions and are validated like a submission; the answers before are kept as a revision (who, when, why). `GET …/revisions` lists them, and `responses.csv?answers_as=original` exports the answers as first submitted.",
+  ...admin,
+  request: {
+    params: ResponseParams,
+    body: { ...json(z.object({ answers: z.record(z.string(), z.unknown()), reason: z.string().max(500).optional() }), "The corrected answers"), required: true },
+  },
+  responses: { 200: json(RevisionBody, "The revision"), 400: json(ErrorBody, "Invalid answers, or edits are off"), 404: error("No such response"), 501: noReviews, ...refused },
+});
+
+export const listRevisions = createRoute({
+  method: "get",
+  path: "/surveys/{id}/responses/{responseId}/revisions",
+  tags: ["Review"],
+  summary: "The corrections made to a response, oldest first",
+  ...admin,
+  request: { params: ResponseParams },
+  responses: { 200: json(z.object({ items: z.array(RevisionBody) }), "Revisions; the first one's `before` is the original"), 404: error("No such response"), 501: noReviews, ...refused },
+});
+
+export const recomputeQuality = createRoute({
+  method: "post",
+  path: "/surveys/{id}/quality/recompute",
+  tags: ["Responses"],
+  summary: "Work out the quality flags of every completed response again",
+  description:
+    "For surveys with `settings.quality`. The median time moves as responses arrive, so `speeder` flags change; this updates `meta.quality` on all completed responses. Flags never block or delete a response.",
+  ...admin,
+  request: { params: SurveyIdParam },
+  responses: { 200: json(z.object({ checked: z.number().int(), flagged: z.number().int() }), "How many responses were checked and how many have a flag"), 400: error("The survey has no quality settings"), 404: error("Survey not found"), ...refused },
 });

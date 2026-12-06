@@ -54,6 +54,7 @@
     "@kvesto/core": "workspace:^"
   },
   "devDependencies": {
+    "@types/node": "^22.20.0",
     "esbuild": "^0.25.12",
     "typescript": "5.9.3",
     "vitest": "3.2.7"
@@ -63,5 +64,8 @@
   },
   "publishConfig": {
     "access": "public"
+  },
+  "bin": {
+    "kvesto": "./dist/bin.js"
   }
 }

@@ -1,11 +1,19 @@
+import { matchingQuotas, quotaRefusalOf } from "./quotas.js";
 import { answeredInBrowser, browserId, closedReasonOf, rememberAnswered, surveyAvailability, type ClosedReason } from "./availability.js";
 import {
   localizeSurvey,
+  ChoiceSchema,
+  OTHER_CHOICE,
+  otherKey,
+  type Choice,
   type Element,
+  type EndScreen,
+  ITEM_CHOICE,
   allQuestions,
   fileRules,
   isQuestion,
   migrateSurvey,
+  OTHER_SUFFIX,
   walkElements,
   type Panel,
   type RepeatItem,
@@ -21,13 +29,15 @@ import {
 } from "@kvesto/schema";
 import type { ProgressDraft, SurveyStorage } from "./storage.js";
 import { fileToDataUrl } from "./files.js";
-import { evaluateCondition, isEmptyAnswer, repeatItems, resolveLogic, visibleElements, type LogicOptions, type SurveyLogic } from "./logic.js";
+import { evaluateCondition, isEmptyAnswer, repeatChoices, repeatItems, repeatTarget, resolveLogic, visibleElements, type LogicOptions, type SurveyLogic } from "./logic.js";
 import { surveyVariables, unknownFunctions, type EvaluateOptions, type ExpressionFunctions } from "./expression.js";
 import { pipeText } from "./piping.js";
+import { estimateMinutes, estimateSeconds, pickEndScreen, redirectUrl } from "./screens.js";
+import { SEED_PATTERN, hasRandomization, newSeed, randomizeSurvey } from "./random.js";
 import { message } from "./i18n.js";
 import { checkQuestionTypes } from "./question-types.js";
 import { scoreSurvey, type SurveyScore } from "./scoring.js";
-import { defaultAnswer, itemKey, validateAnswer, validateFile, validateRepeat, validationTargets } from "./validate.js";
+import { defaultAnswer, itemKey, itemKeyOf, validateAnswer, validateFile, validateRepeat, validationTargets, type ItemPath } from "./validate.js";
 import type { CustomValidators } from "./validators.js";
 
 export interface CreateSurveyOptions {
@@ -43,10 +53,22 @@ export interface CreateSurveyOptions {
   initialAnswers?: Answers;
   /** Extra data stored with the response (e.g. source, user id). */
   meta?: Record<string, unknown>;
+  /** The seed for random orders and A/B groups. Leave it out for a new random one; use `model.seed` to read it. */
+  seed?: string;
   /** Functions for the survey's `custom` validators, by name. Register the same ones on the server. */
   validators?: CustomValidators;
   /** Functions the survey's expressions may call, by name. Register the same ones on the server. */
   functions?: ExpressionFunctions;
+  /**
+   * The sources of questions with `choicesFrom: { source }`, by name. Each gets the answers of the question's
+   * `dependsOn` questions (by id) and returns the choices, so the core makes no network calls of its own; see
+   * `httpChoiceSource` for one that asks the server.
+   */
+  choiceSources?: Record<string, ChoiceSource>;
+  /** The functions a trigger can `call`, by name. A survey that calls a name that isn't here fails to load. */
+  actions?: Record<string, HostAction>;
+  /** Called when a host action throws or rejects; the survey carries on. Default: log to the console. */
+  onActionError?: (name: string, error: unknown) => void;
   /** The clock for `today()` and `age()` in expressions. Default: the system clock. */
   now?: () => Date;
   /**
@@ -88,6 +110,24 @@ export interface CreateSurveyOptions {
   hiddenFromUrl?: string | URL;
 }
 
+/** What a host action (`{ type: "call" }` trigger) can see and do. */
+export interface HostActionContext {
+  /** A copy of the answers and of the survey's variables at the moment the trigger fired. */
+  answers: Answers;
+  variables: Record<string, unknown>;
+  locale: string;
+  /** Set an answer, the way a `setValue` trigger does: rules and other triggers run again. Does nothing once the survey is disposed. */
+  setValue(question: string, value: AnswerValue | undefined): void;
+  skipToPage(page: string): void;
+  complete(): void;
+  /** Fires on `dispose()`, so a function can stop what it is doing. */
+  signal: AbortSignal;
+}
+export type HostAction = (context: HostActionContext) => void | Promise<void>;
+
+/** Gives the choices of a remote source for the answers it depends on. Throw (or reject) when it can't. */
+export type ChoiceSource = (params: Record<string, AnswerValue | undefined>) => Choice[] | Promise<Choice[]>;
+
 export interface CompletionResult {
   surveyId: string;
   response: ResponseInput;
@@ -119,6 +159,13 @@ export interface SurveyState {
   isLastPage: boolean;
   /** Ids of file questions with an upload in progress. */
   uploading: string[];
+  /** Ids of questions whose remote choices are being fetched, and of those whose fetch failed. */
+  loadingChoices: string[];
+  failedChoices: string[];
+  /** True while a host action called with `wait` is running: Next and Submit are refused. */
+  waiting: boolean;
+  /** Goes up every time remote choices arrive, so a renderer knows to build the options again. */
+  choicesVersion: number;
   /**
    * The steps of the one-question-at-a-time layout: every visible top-level
    * element (question, panel or block) of every visible page, in order.
@@ -133,9 +180,11 @@ export interface SurveyState {
   submitError: string | null;
   /** Why the survey is closed: not open yet, closed, full, already answered, or sign-in needed. */
   closedReason: ClosedReason | null;
+  /** The id of the quota that is full, when `closedReason` is "full" because of one (see `quotas` on the survey). */
+  closedQuota: string | null;
 }
 
-type BaseState = Pick<SurveyState, "answers" | "errors" | "pageIndex" | "status" | "submitError" | "uploading" | "stepId" | "closedReason">;
+type BaseState = Pick<SurveyState, "answers" | "errors" | "pageIndex" | "status" | "submitError" | "uploading" | "stepId" | "closedReason" | "closedQuota">;
 
 /** One screen of the one-question-at-a-time layout. */
 export interface Step {
@@ -158,12 +207,18 @@ export class SurveyModel {
   readonly survey: Survey;
   /** The locale texts are shown in. */
   readonly locale: string;
+  /** The seed of this respondent's random orders and A/B groups; undefined when the survey has none. */
+  readonly seed: string | undefined;
   /** The hidden field values this response carries. */
   readonly hidden: Record<string, string>;
   private state: SurveyState;
   private listeners = new Set<Listener>();
-  /** Repeating panels by id, and which repeating panel each inner question belongs to. */
+  /** The repeating panels outside other repeating panels, by id. */
   private readonly repeats = new Map<string, Panel>();
+  /** Every repeating panel, by id, and the repeating panel each is inside (if any). */
+  private readonly allRepeats = new Map<string, Panel>();
+  private readonly parentRepeat = new Map<string, string>();
+  /** The innermost repeating panel each of its questions belongs to. */
   private readonly repeatOf = new Map<string, string>();
   /** Questions outside repeating panels, in survey order. */
   private readonly topQuestions: Question[] = [];
@@ -180,25 +235,55 @@ export class SurveyModel {
   private surveyDeadline: number | null = null;
   private pageDeadline: { pageIndex: number; at: number } | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** Seconds spent on each page (and, shown one question at a time, each question), sent as `meta.timings`. */
+  private readonly timings: Record<string, number> = {};
+  private timedSince = 0;
   private disposed = false;
   private progressTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Remote choices (M45): the questions that have them, what each was last asked with, and what is in flight. */
+  private remote: { q: Question; source: string; dependsOn: string[] }[] = [];
+  private asked = new Map<string, string>();
+  private asking = new Map<string, number>();
+  private loadingChoices = new Set<string>();
+  private failedChoices = new Set<string>();
+  private choicesVersion = 0;
+  /** Host actions (M87): how many calls with `wait` are running, and what stops them all on `dispose()`. */
+  private waiting = 0;
+  private readonly abort = new AbortController();
   private progressSaving: Promise<string | undefined> = Promise.resolve(undefined);
 
   constructor(private readonly options: CreateSurveyOptions) {
     const source = migrateSurvey(options.survey);
     this.locale = options.locale ?? source.defaultLocale ?? "en";
     // Every display text resolved for the locale once, so everything below sees plain strings.
-    this.survey = localizeSurvey(source, this.locale);
+    const localized = localizeSurvey(source, this.locale);
+    // A survey with random orders or A/B groups is shown the way the seed says: a given one, one saved with
+    // resumed progress, or a new one. It goes to the server in `meta.seed`.
+    const given = options.seed ?? options.resume?.meta?.seed;
+    this.seed = hasRandomization(localized) ? (typeof given === "string" && SEED_PATTERN.test(given) ? given : newSeed()) : undefined;
+    this.survey = this.seed ? randomizeSurvey(localized, this.seed, this.locale) : localized;
     const typeProblems = checkQuestionTypes(this.survey);
     if (typeProblems.length) throw new Error(typeProblems.join("; "));
+    const unknownActions = [...new Set((localized.triggers ?? []).flatMap((t) => (t.action.type === "call" && !Object.hasOwn(options.actions ?? {}, t.action.name) ? [t.action.name] : [])))];
+    if (unknownActions.length) {
+      throw new Error(`The survey's triggers call unknown actions: ${unknownActions.join(", ")}. Register them with createSurvey({ actions }).`);
+    }
     const missing = unknownFunctions(this.survey, options.functions);
     if (missing.length) {
       throw new Error(`The survey's expressions call unknown functions: ${missing.join(", ")}. Register them with createSurvey({ functions }).`);
     }
     walkElements(this.survey, (el, at) => {
-      if (at.repeat) this.repeatOf.set(el.id, at.repeat);
-      else if (el.type === "panel" && el.repeat) this.repeats.set(el.id, el);
-      else if (isQuestion(el)) this.topQuestions.push(el);
+      const inner = at.repeats?.at(-1);
+      if (el.type === "panel" && el.repeat) {
+        this.allRepeats.set(el.id, el);
+        if (inner) this.parentRepeat.set(el.id, inner);
+        else this.repeats.set(el.id, el);
+      } else if (inner) this.repeatOf.set(el.id, inner);
+      else if (isQuestion(el)) {
+        this.topQuestions.push(el);
+        const from = (el as { choicesFrom?: { source?: string; dependsOn?: string[] } }).choicesFrom;
+        if (from?.source !== undefined) this.remote.push({ q: el, source: from.source, dependsOn: from.dependsOn ?? [] });
+      }
     });
     const variables = surveyVariables(this.survey);
     this.hidden = collectHidden(this.survey, options.hidden, options.hiddenFromUrl);
@@ -209,6 +294,10 @@ export class SurveyModel {
     const answers: Answers = { ...(options.initialAnswers ?? {}), ...(options.resume?.answers ?? {}) };
     for (const q of this.topQuestions) {
       if (answers[q.id] === undefined && q.defaultValue !== undefined) answers[q.id] = q.defaultValue as AnswerValue;
+      // A grid whose respondents add rows starts with its minimum number of them.
+      if (answers[q.id] === undefined && q.type === "grid" && q.addRows && q.minRows) {
+        answers[q.id] = Object.fromEntries(Array.from({ length: q.minRows }, (_, i) => [`r${i + 1}`, {}]));
+      }
     }
     // Repeating panels start with their minimum number of items.
     for (const [id, panel] of this.repeats) {
@@ -226,6 +315,7 @@ export class SurveyModel {
       uploading: [],
       stepId: null,
       closedReason: available.open ? null : available.reason,
+      closedQuota: null,
     });
     const resumePage = options.resume?.pageIndex;
     if (resumePage !== undefined && resumePage > 0 && resumePage < this.survey.pages.length) {
@@ -236,8 +326,10 @@ export class SurveyModel {
       if (q.resetIf) this.resetState.set(q.id, evaluateCondition(q.resetIf, this.state.logic.answers, undefined, this.logicOptions));
     }
     this.applyRules();
+    if (this.syncChoiceSources()) this.state = this.compute(this.state);
     const limit = this.survey.settings?.quiz?.timeLimit;
     if (limit) this.surveyDeadline = this.now() + limit * 1000;
+    this.timedSince = this.now();
     this.armTimer();
     // Triggers whose condition already holds at the start (from prefilled answers) don't run.
     (this.survey.triggers ?? []).forEach((t, i) => {
@@ -253,6 +345,7 @@ export class SurveyModel {
   private runTriggers(): void {
     const triggers = this.survey.triggers ?? [];
     let complete = false;
+    const calls: { name: string; wait: boolean }[] = [];
     for (let round = 0; round < 10 && triggers.length; round++) {
       const { logic } = this.state;
       let answers: Answers | null = null;
@@ -283,6 +376,9 @@ export class SurveyModel {
           case "complete":
             complete = true;
             break;
+          case "call":
+            calls.push({ name: a.name, wait: a.wait === true });
+            break;
         }
       });
       if (answers) {
@@ -296,15 +392,103 @@ export class SurveyModel {
     }
     // After the listeners have seen the change.
     if (complete) queueMicrotask(() => void this.complete());
+    for (const call of calls) this.callAction(call.name, call.wait);
+  }
+
+  /** Run a host action. It starts after the current change has settled, so it never runs inside the trigger loop. */
+  private callAction(name: string, wait: boolean): void {
+    const run = this.options.actions?.[name];
+    if (!run || this.disposed) return;
+    const alive = () => !this.disposed && !this.abort.signal.aborted;
+    const context: HostActionContext = {
+      answers: { ...this.state.logic.answers },
+      variables: { ...this.state.logic.variables },
+      locale: this.locale,
+      setValue: (question, value) => {
+        if (alive() && this.state.status === "running") this.setValue(question, value);
+      },
+      skipToPage: (page) => {
+        const index = this.survey.pages.findIndex((p) => p.id === page);
+        if (alive() && this.state.status === "running" && index >= 0 && this.state.logic.visiblePages.has(page)) this.update({ pageIndex: index, stepId: null });
+      },
+      complete: () => {
+        if (alive()) void this.complete();
+      },
+      signal: this.abort.signal,
+    };
+    if (wait) {
+      this.waiting++;
+      this.state = this.compute(this.state);
+      for (const l of this.listeners) l(this.state);
+    }
+    void Promise.resolve()
+      .then(() => run(context))
+      .catch((e) => {
+        if (!alive()) return;
+        if (this.options.onActionError) this.options.onActionError(name, e);
+        else console.error(`[kvesto] the action "${name}" failed`, e);
+      })
+      .finally(() => {
+        if (!wait) return;
+        this.waiting--;
+        if (this.disposed) return;
+        this.state = this.compute(this.state);
+        for (const l of this.listeners) l(this.state);
+      });
   }
 
   /** A new item of a repeating panel, with the `defaultValue` of its questions. */
-  private newItem(panel: Panel): RepeatItem {
-    const item: RepeatItem = {};
-    walkElements({ pages: [{ elements: panel.elements }] }, (el) => {
-      if (isQuestion(el) && el.defaultValue !== undefined) item[el.id] = el.defaultValue as RepeatItem[string];
-    });
+  private newItem(panel: Panel, choice?: string): RepeatItem {
+    const item: RepeatItem = choice === undefined ? {} : { [ITEM_CHOICE]: choice };
+    const { questions, repeats } = validationTargets(panel.elements);
+    for (const q of questions) if (q.defaultValue !== undefined) item[q.id] = q.defaultValue as RepeatItem[string];
+    // Panels repeated inside the item start with their minimum number of items.
+    for (const inner of repeats) {
+      const min = inner.repeat?.min ?? 0;
+      if (min > 0) item[inner.id] = Array.from({ length: min }, () => this.newItem(inner));
+    }
     return item;
+  }
+
+  /**
+   * The items of a repeating panel that follows a `count`, brought to the counted number, and the same for the
+   * panels repeated inside them. Null when nothing changed. `outer` holds the answers of the item around the
+   * panel, for `{$item.q}` in a nested panel's count.
+   */
+  private syncItems(panel: Panel, items: RepeatItem[], logic: SurveyLogic["items"][string] | undefined, answers: Answers, outer: Answers | undefined): RepeatItem[] | null {
+    let out = items;
+    let changed = false;
+    const choices = repeatChoices(panel, answers);
+    if (choices) {
+      // One item per picked choice, in the order picked: an item (with its answers) stays with its choice.
+      const byChoice = new Map(out.flatMap((it) => (typeof it[ITEM_CHOICE] === "string" ? [[it[ITEM_CHOICE] as string, it] as const] : [])));
+      const next = choices.map((c) => byChoice.get(c) ?? this.newItem(panel, c));
+      if (next.length !== out.length || next.some((it, i) => it !== out[i])) {
+        out = next;
+        changed = true;
+      }
+    }
+    const target = repeatTarget(panel, answers, { ...this.logicOptions, ...(outer ? { item: outer } : {}) });
+    if (target !== null && out.length !== target) {
+      out = target > out.length ? [...out, ...Array.from({ length: target - out.length }, () => this.newItem(panel))] : out.slice(0, target);
+      changed = true;
+    }
+    const inner = validationTargets(panel.elements).repeats;
+    if (inner.length) {
+      out = out.map((item, i) => {
+        const il = logic?.[i];
+        if (!il) return item;
+        let copy: RepeatItem | null = null;
+        for (const p of inner) {
+          if (!il.visiblePanels.has(p.id)) continue;
+          const next = this.syncItems(p, repeatItems(item[p.id]), il.items[p.id], answers, il.answers);
+          if (next) (copy ??= { ...item })[p.id] = next;
+        }
+        if (copy) changed = true;
+        return copy ?? item;
+      });
+    }
+    return changed ? out : null;
   }
 
   /**
@@ -335,6 +519,14 @@ export class SurveyModel {
             }
           }
         }
+      }
+      // A repeating panel with `count` follows the answer it counts by.
+      for (const [id, panel] of this.repeats) {
+        if (!logic.visiblePanels.has(id)) continue;
+        const synced = this.syncItems(panel, repeatItems((next ?? this.state.answers)[id]), logic.items[id], logic.answers, undefined);
+        if (!synced) continue;
+        next ??= { ...this.state.answers };
+        next[id] = synced;
       }
       if (!next) return;
       this.state = this.compute({ ...this.state, answers: next });
@@ -381,6 +573,23 @@ export class SurveyModel {
   /** The quiz score of the current answers (visible questions only). */
   score(): SurveyScore {
     return scoreSurvey(this.survey, this.state.logic.answers, this.state.logic.visibleQuestions);
+  }
+
+  /**
+   * The end screen for the answers as they stand: the first of the survey's `endScreens` whose condition holds
+   * (null when none does, then `completedText` applies), and the address to send the respondent to, if that
+   * screen has one and its host is allowed.
+   */
+  endScreen(): { screen: EndScreen | null; redirect: string | null; delay: number } {
+    const { logic } = this.state;
+    const screen = pickEndScreen(this.survey.endScreens, (s) => evaluateCondition(s.when!, logic.answers, undefined, this.logicOptions));
+    const redirect = screen?.redirect ? redirectUrl(screen.redirect.url, { ...this.hidden, ...logic.variables, ...logic.answers }, this.survey.settings?.redirectHosts) : null;
+    return { screen, redirect, delay: screen?.redirect?.delay ?? 0 };
+  }
+
+  /** About how long the questions the respondent sees now take, in whole minutes (at least 1). */
+  estimateMinutes(): number {
+    return estimateMinutes(estimateSeconds(this.survey, this.state.logic));
   }
 
   /** The token of the saved progress, once progress has been saved (or resumed). */
@@ -432,6 +641,8 @@ export class SurveyModel {
    */
   dispose(): void {
     this.disposed = true;
+    this.abort.abort();
+    this.asking.clear();
     clearTimeout(this.timer);
   }
 
@@ -482,9 +693,37 @@ export class SurveyModel {
   }
 
   private repeat(panelId: string): Panel {
-    const panel = this.repeats.get(panelId);
+    const panel = this.allRepeats.get(panelId);
     if (!panel) throw new Error(`"${panelId}" is not a repeating panel`);
     return panel;
+  }
+
+  /** The answers, with `change` applied to the items of `panelId` inside the item at `parent`. */
+  private editItems(answers: Answers, panelId: string, parent: ItemPath, change: (items: RepeatItem[]) => RepeatItem[] | undefined): Answers {
+    const go = (holder: Answers | RepeatItem, depth: number): Answers => {
+      const copy = { ...holder } as Answers;
+      if (depth === parent.length) {
+        const next = change(repeatItems(holder[panelId]));
+        if (next === undefined) delete copy[panelId];
+        else copy[panelId] = next;
+        return copy;
+      }
+      const seg = parent[depth]!;
+      const items = repeatItems(holder[seg.panel]);
+      if (!items[seg.index]) throw new Error(`"${seg.panel}" has no item ${seg.index}`);
+      copy[seg.panel] = items.map((it, i) => (i === seg.index ? (go(it, depth + 1) as RepeatItem) : it));
+      return copy;
+    };
+    return go(answers, 0);
+  }
+
+  /** Check that `parent` leads, through the panels around `panelId`, to where `panelId` is. */
+  private checkPath(panelId: string, parent: ItemPath): void {
+    let expected = this.parentRepeat.get(panelId);
+    for (let i = parent.length - 1; i >= 0; i--, expected = expected ? this.parentRepeat.get(expected) : undefined) {
+      if (parent[i]!.panel !== expected) throw new Error(`"${panelId}" is not inside item ${parent[i]!.index} of "${parent[i]!.panel}"`);
+    }
+    if (expected) throw new Error(`"${panelId}" is inside "${expected}": pass the item it is in`);
   }
 
   /**
@@ -492,71 +731,107 @@ export class SurveyModel {
    * panel id with its whole list of items.
    */
   setValue(questionId: string, value: AnswerValue | undefined): void {
-    if (this.repeats.has(questionId)) return this.setItems(questionId, repeatItems(value), value === undefined);
-    const q = this.question(questionId);
-    const inside = this.repeatOf.get(questionId);
+    if (this.repeats.has(questionId)) return this.setItems(questionId, [], () => (value === undefined ? undefined : repeatItems(value)));
+    const [id, isOther] = this.splitOther(questionId);
+    const q = this.question(id);
+    const inside = this.repeatOf.get(id);
     if (inside) throw new Error(`"${questionId}" is inside repeating panel "${inside}": use setItemValue`);
     if (q.type === "computed") throw new Error(`"${questionId}" is computed from other answers`);
     if (q.readOnly) throw new Error(`"${questionId}" is read-only`);
+    if (!isOther) value = this.applyExclusive(q, this.state.answers[id], value);
     const answers = { ...this.state.answers };
     if (value === undefined) delete answers[questionId];
     else answers[questionId] = value;
     const errors = { ...this.state.errors };
-    delete errors[questionId];
+    delete errors[id];
     this.update({ answers, errors });
     this.options.onChange?.(this.state.answers, questionId);
   }
 
-  /** The items of a repeating panel. */
-  getItems(panelId: string): RepeatItem[] {
+  /**
+   * `"q1.other"` is the text typed into the "Other" choice of question `q1`: returns `["q1", true]`. Any other id
+   * comes back as it is. Throws when the question has no "Other".
+   */
+  private splitOther(id: string): [string, boolean] {
+    if (!id.endsWith(OTHER_SUFFIX)) return [id, false];
+    const base = id.slice(0, -OTHER_SUFFIX.length);
+    const q = this.question(base);
+    if (!("other" in q) || !q.other) throw new Error(`"${base}" has no "Other" choice`);
+    return [base, true];
+  }
+
+  /** An exclusive choice ("None of the above") clears the other picks, and picking another one clears it. */
+  private applyExclusive(q: Question, before: AnswerValue | undefined, value: AnswerValue | undefined): AnswerValue | undefined {
+    if (q.type !== "multiple-choice" || !Array.isArray(value) || !q.choices.some((c) => c.exclusive)) return value;
+    const exclusive = new Set(q.choices.filter((c) => c.exclusive).map((c) => c.value));
+    const was = new Set(Array.isArray(before) ? (before as string[]) : []);
+    const picked = value as string[];
+    const added = picked.filter((v) => !was.has(v));
+    const newExclusive = added.find((v) => exclusive.has(v));
+    if (newExclusive !== undefined) return [newExclusive];
+    return added.length ? picked.filter((v) => !exclusive.has(v)) : value;
+  }
+
+  /**
+   * The items of a repeating panel. For a panel inside another repeating panel, `parent` names the items
+   * around it, outermost first: `[{ panel: "kids", index: 0 }]`.
+   */
+  getItems(panelId: string, parent: ItemPath = []): RepeatItem[] {
     this.repeat(panelId);
-    return repeatItems(this.state.answers[panelId]);
+    this.checkPath(panelId, parent);
+    let holder: Answers | RepeatItem = this.state.answers;
+    for (const seg of parent) holder = repeatItems(holder[seg.panel])[seg.index] ?? {};
+    return repeatItems(holder[panelId]);
   }
 
   /** Add an empty item to a repeating panel. Returns false when it already has `max` items. */
-  addItem(panelId: string): boolean {
-    const { repeat } = this.repeat(panelId);
-    const items = this.getItems(panelId);
-    if (repeat?.max !== undefined && items.length >= repeat.max) return false;
-    this.setItems(panelId, [...items, this.newItem(this.repeat(panelId))]);
+  addItem(panelId: string, parent: ItemPath = []): boolean {
+    const panel = this.repeat(panelId);
+    const items = this.getItems(panelId, parent);
+    if (panel.repeat?.count || panel.repeat?.from || (panel.repeat?.max !== undefined && items.length >= panel.repeat.max)) return false;
+    this.setItems(panelId, parent, (list) => [...list, this.newItem(panel)]);
     return true;
   }
 
   /** Remove an item from a repeating panel. Returns false when it has only `min` items. */
-  removeItem(panelId: string, index: number): boolean {
+  removeItem(panelId: string, index: number, parent: ItemPath = []): boolean {
     const { repeat } = this.repeat(panelId);
-    const items = this.getItems(panelId);
-    if (index < 0 || index >= items.length || items.length <= (repeat?.min ?? 0)) return false;
-    this.setItems(panelId, items.filter((_, i) => i !== index));
+    const items = this.getItems(panelId, parent);
+    if (repeat?.count || repeat?.from || index < 0 || index >= items.length || items.length <= (repeat?.min ?? 0)) return false;
+    this.setItems(panelId, parent, (list) => list.filter((_, i) => i !== index));
     return true;
   }
 
   /** Set an answer to a question inside one item of a repeating panel. Pass `undefined` to clear it. */
-  setItemValue(panelId: string, index: number, questionId: string, value: AnswerValue | undefined): void {
+  setItemValue(panelId: string, index: number, questionId: string, value: AnswerValue | undefined, parent: ItemPath = []): void {
     this.repeat(panelId);
-    if (this.repeatOf.get(questionId) !== panelId) throw new Error(`"${questionId}" is not a question of "${panelId}"`);
-    const items = this.getItems(panelId);
+    const [id, isOther] = this.splitOther(questionId);
+    if (this.repeatOf.get(id) !== panelId) throw new Error(`"${questionId}" is not a question of "${panelId}"`);
+    const items = this.getItems(panelId, parent);
     if (index < 0 || index >= items.length) throw new Error(`"${panelId}" has no item ${index}`);
-    const item: RepeatItem = { ...items[index] };
-    if (value === undefined) delete item[questionId];
-    else item[questionId] = value as RepeatItem[string];
-    const next = items.map((it, i) => (i === index ? item : it));
+    if (!isOther) value = this.applyExclusive(this.question(id), items[index]![id] as AnswerValue | undefined, value);
+    const answers = this.editItems(this.state.answers, panelId, parent, (list) =>
+      list.map((it, i) => {
+        if (i !== index) return it;
+        const item: RepeatItem = { ...it };
+        if (value === undefined) delete item[questionId];
+        else item[questionId] = value as RepeatItem[string];
+        return item;
+      }),
+    );
     const errors = { ...this.state.errors };
-    delete errors[itemKey(panelId, index, questionId)];
-    this.update({ answers: { ...this.state.answers, [panelId]: next }, errors });
-    this.options.onChange?.(this.state.answers, panelId);
+    delete errors[itemKeyOf([...parent, { panel: panelId, index }], id)];
+    this.update({ answers, errors });
+    this.options.onChange?.(this.state.answers, (parent[0] ?? { panel: panelId }).panel);
   }
 
-  /** Replace a repeating panel's items. Item errors are cleared, since indexes may have moved. */
-  private setItems(panelId: string, items: RepeatItem[], clear = false): void {
-    const answers = { ...this.state.answers };
-    if (clear) delete answers[panelId];
-    else answers[panelId] = items;
-    const errors = Object.fromEntries(
-      Object.entries(this.state.errors).filter(([k]) => k !== panelId && !k.startsWith(`${panelId}.`)),
-    );
+  /** Replace a repeating panel's items. Errors of its items are cleared, since indexes may have moved. */
+  private setItems(panelId: string, parent: ItemPath, change: (items: RepeatItem[]) => RepeatItem[] | undefined): void {
+    const answers = this.editItems(this.state.answers, panelId, parent, change);
+    const prefix = [...parent.map((s) => `${s.panel}.${s.index}`), panelId].join(".");
+    const errors = Object.fromEntries(Object.entries(this.state.errors).filter(([k]) => k !== prefix && !k.startsWith(`${prefix}.`)));
     this.update({ answers, errors });
-    this.options.onChange?.(this.state.answers, panelId);
+    this.options.onChange?.(this.state.answers, (parent[0] ?? { panel: panelId }).panel);
   }
 
   /**
@@ -565,18 +840,20 @@ export class SurveyModel {
    * adapter's `uploadFile`, or embedded as a data URL when there is none.
    * Returns false (and sets an error) if any file was rejected or failed.
    */
-  async addFiles(questionId: string, files: Iterable<File>): Promise<boolean> {
+  async addFiles(questionId: string, files: Iterable<File>, item?: ItemPath): Promise<boolean> {
     const question = this.question(questionId);
     if (question.type !== "file" && question.type !== "signature") throw new Error(`"${questionId}" is not a file question`);
     const q = fileRules(question);
     const list = [...files];
+    // Inside a repeating panel the answer, its error and its upload are those of one item.
+    const key = item ? itemKeyOf(item, questionId) : questionId;
     // A new signature replaces the old one.
     const current = () => {
-      const v = this.state.answers[questionId];
+      const v = this.valueAt(questionId, item);
       return Array.isArray(v) && question.type !== "signature" ? (v as FileAnswer[]) : [];
     };
     const fail = (message: string) => {
-      this.update({ errors: { ...this.state.errors, [questionId]: message } });
+      this.update({ errors: { ...this.state.errors, [key]: message } });
       return false;
     };
     if (current().length + list.length > q.maxFiles) {
@@ -586,29 +863,42 @@ export class SurveyModel {
       const err = validateFile(q, f, this.locale);
       if (err) return fail(err);
     }
-    this.update({ uploading: [...this.state.uploading, questionId] });
+    this.update({ uploading: [...this.state.uploading, key] });
     try {
       const upload = this.options.storage?.uploadFile?.bind(this.options.storage);
       const uploaded = await Promise.all(
         list.map((f) => (upload ? upload(this.survey.id, questionId, f) : fileToDataUrl(f))),
       );
-      this.setValue(questionId, [...current(), ...uploaded]);
+      this.setAt(questionId, [...current(), ...uploaded], item);
       return true;
     } catch (err) {
       return fail(message(this.locale, "uploadFailed", { error: err instanceof Error ? err.message : String(err) }));
     } finally {
       const rest = [...this.state.uploading];
-      rest.splice(rest.indexOf(questionId), 1);
+      rest.splice(rest.indexOf(key), 1);
       this.update({ uploading: rest });
     }
   }
 
-  /** Remove one attached file from a file question's answer. */
-  removeFile(questionId: string, index: number): void {
-    const v = this.state.answers[questionId];
+  /** The answer to a question, at the top level or inside the item at the end of `item`. */
+  private valueAt(questionId: string, item: ItemPath | undefined): AnswerValue | undefined {
+    if (!item?.length) return this.state.answers[questionId];
+    const last = item.at(-1)!;
+    return this.getItems(last.panel, item.slice(0, -1))[last.index]?.[questionId] as AnswerValue | undefined;
+  }
+
+  private setAt(questionId: string, value: AnswerValue | undefined, item: ItemPath | undefined): void {
+    if (!item?.length) return this.setValue(questionId, value);
+    const last = item.at(-1)!;
+    this.setItemValue(last.panel, last.index, questionId, value, item.slice(0, -1));
+  }
+
+  /** Remove one attached file from a file question's answer. `item` is the item it is in, for a question in a repeating panel. */
+  removeFile(questionId: string, index: number, item?: ItemPath): void {
+    const v = this.valueAt(questionId, item);
     if (!Array.isArray(v)) return;
     const next = (v as FileAnswer[]).filter((_, i) => i !== index);
-    this.setValue(questionId, next.length ? next : undefined);
+    this.setAt(questionId, next.length ? next : undefined, item);
   }
 
   /** Validates the given page (default: current). Hidden questions are skipped. Returns true when it has no errors. */
@@ -726,6 +1016,7 @@ export class SurveyModel {
     if (!next) return false;
     this.update({ pageIndex: next.pageIndex, stepId: next.id });
     this.queueProgress();
+    if (next.pageIndex !== step.pageIndex) this.checkQuotas();
     return true;
   }
 
@@ -739,11 +1030,66 @@ export class SurveyModel {
   }
 
   next(): boolean {
-    if (this.state.isLastPage || this.state.uploading.length || !this.validatePage()) return false;
+    if (this.state.isLastPage || this.state.uploading.length || this.waiting || !this.validatePage()) return false;
     const nextIndex = this.visiblePageIndexes().find((i) => i > this.state.pageIndex);
     if (nextIndex === undefined) return false;
     this.update({ pageIndex: nextIndex, stepId: null });
     this.queueProgress();
+    this.checkQuotas();
+    return true;
+  }
+
+  /**
+   * Ask the storage which quotas are full for the answers so far. A respondent who is in a full quota is ended, or
+   * sent on to the page the quota names. The check runs in the background, and Submit waits for it.
+   */
+  private checkQuotas(): void {
+    const storage = this.options.storage;
+    if (!storage?.checkQuotas || !this.survey.quotas?.length || !matchingQuotas(this.survey, this.state.logic.answers).length) return;
+    this.waiting++;
+    this.state = this.compute(this.state);
+    for (const l of this.listeners) l(this.state);
+    void Promise.resolve()
+      .then(() => storage.checkQuotas!(this.survey.id, { ...this.state.logic.answers }))
+      .then((full) => {
+        if (this.disposed || this.state.status !== "running") return;
+        const hit = full[0];
+        if (!hit) return;
+        if (hit.action === "end") {
+          this.update({ status: "closed", closedReason: "full", closedQuota: hit.id, submitError: null });
+          return;
+        }
+        const index = this.survey.pages.findIndex((p) => p.id === hit.page);
+        if (index >= 0 && this.state.logic.visiblePages.has(hit.page!)) this.update({ pageIndex: index, stepId: null });
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        this.waiting--;
+        if (this.disposed) return;
+        this.state = this.compute(this.state);
+        for (const l of this.listeners) l(this.state);
+      });
+  }
+
+  /**
+   * Check every visible page without submitting (for a review page). The first page with a problem is shown and
+   * false returned; true means the answers can be submitted.
+   */
+  review(): boolean {
+    if (this.state.status !== "running" || this.state.uploading.length) return false;
+    for (const i of this.visiblePageIndexes()) {
+      if (!this.validatePage(i)) {
+        this.update({ pageIndex: i, stepId: null });
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Go to a visible page (for the "change" links of a review page). */
+  goToPage(pageIndex: number): boolean {
+    if (this.state.status !== "running" || !this.visiblePageIndexes().includes(pageIndex)) return false;
+    this.update({ pageIndex, stepId: null });
     return true;
   }
 
@@ -761,7 +1107,7 @@ export class SurveyModel {
    * answered is submitted without checking.
    */
   async complete({ timedOut = false }: { timedOut?: boolean } = {}): Promise<CompletionResult | null> {
-    if (this.state.status !== "running" || (this.state.uploading.length && !timedOut)) return null;
+    if (this.state.status !== "running" || ((this.state.uploading.length || this.waiting) && !timedOut)) return null;
     if (!timedOut) {
       for (const i of this.visiblePageIndexes()) {
         if (!this.validatePage(i)) {
@@ -791,6 +1137,7 @@ export class SurveyModel {
     const meta: Record<string, unknown> = {
       ...this.options.meta,
       ...this.browserMeta(),
+      ...this.timingsMeta(),
       ...(antiSpam?.honeypot ? { honeypot: this.honeypot } : {}),
       ...(challenge ? { challenge } : {}),
       ...(Object.keys(this.hidden).length ? { hidden: { ...this.hidden } } : {}),
@@ -819,7 +1166,7 @@ export class SurveyModel {
     } catch (err) {
       // The server refused because the survey closed, filled up or was answered already: show that, not an error.
       const closed = closedReasonOf(err);
-      if (closed) this.update({ status: "closed", closedReason: closed, submitError: null });
+      if (closed) this.update({ status: "closed", closedReason: closed, closedQuota: quotaRefusalOf(err)?.id ?? null, submitError: null });
       else this.update({ status: "running", submitError: err instanceof Error ? err.message : String(err) });
       return null;
     }
@@ -832,17 +1179,114 @@ export class SurveyModel {
   }
 
   /** `{ browserId }` for a survey limited to one response per browser, so the server can enforce it. */
-  private browserMeta(): { browserId: string } | undefined {
-    if (this.survey.settings?.oneResponsePer !== "browser") return undefined;
-    const id = browserId();
-    return id ? { browserId: id } : undefined;
+  /** What the server needs to know about this browser: its id (one response per browser) and the seed. */
+  private browserMeta(): { browserId?: string; seed?: string } | undefined {
+    const id = this.survey.settings?.oneResponsePer === "browser" ? browserId() : undefined;
+    if (!id && !this.seed) return undefined;
+    return { ...(id ? { browserId: id } : {}), ...(this.seed ? { seed: this.seed } : {}) };
+  }
+
+  /**
+   * Ask the sources of remote choices again for the questions whose parameters changed. A parent that changed clears
+   * the picks below it at once, and the fetch that comes back for an older set of answers is ignored.
+   */
+  private syncChoiceSources(): boolean {
+    let changed = false;
+    for (const { q, source, dependsOn } of this.remote) {
+      const answers = this.state.answers;
+      const params = Object.fromEntries(dependsOn.map((id) => [id, answers[id]]));
+      const key = JSON.stringify(params);
+      const before = this.asked.get(q.id);
+      if (before === key) continue;
+      this.asked.set(q.id, key);
+      changed = true;
+      const ticket = (this.asking.get(q.id) ?? 0) + 1;
+      this.asking.set(q.id, ticket);
+      this.failedChoices.delete(q.id);
+      const filled = dependsOn.every((id) => {
+        const v = answers[id];
+        return v !== undefined && v !== null && v !== "" && !(Array.isArray(v) && v.length === 0);
+      });
+      const run = this.options.choiceSources?.[source];
+      if (!filled || !run) {
+        if (filled && !run) this.failedChoices.add(q.id);
+        this.loadingChoices.delete(q.id);
+        this.setRemoteChoices(q, [], before !== undefined);
+        continue;
+      }
+      this.loadingChoices.add(q.id);
+      // A changed parent clears the old picks now; the new choices may keep none of them anyway.
+      if (before !== undefined) this.setRemoteChoices(q, [], true);
+      Promise.resolve()
+        .then(() => run(params as Record<string, AnswerValue | undefined>))
+        .then((list) => {
+          if (this.disposed || this.asking.get(q.id) !== ticket) return;
+          const checked = ChoiceSchema.array().max(5000).safeParse(list);
+          if (!checked.success) throw new Error("The choice source returned something that isn't a list of choices");
+          this.loadingChoices.delete(q.id);
+          this.setRemoteChoices(q, checked.data, true, true);
+        })
+        .catch((e) => {
+          if (this.disposed || this.asking.get(q.id) !== ticket) return;
+          console.error(`[kvesto] the choice source "${source}" failed`, e);
+          this.loadingChoices.delete(q.id);
+          this.failedChoices.add(q.id);
+          this.setRemoteChoices(q, [], true, true);
+        });
+    }
+    return changed;
+  }
+
+  /**
+   * Put new remote choices on a question and drop the picks that are not among them. `keepKnown` keeps the picks
+   * the new choices still have (a list that arrived for a question the respondent had answered, e.g. a resumed one).
+   */
+  private setRemoteChoices(q: Question, choices: Choice[], notify: boolean, keepKnown = false) {
+    (q as { choices: Choice[] }).choices = choices;
+    this.choicesVersion++;
+    const values = new Set(choices.map((c) => c.value));
+    const answers = { ...this.state.answers };
+    const keep = (v: unknown) => keepKnown && typeof v === "string" && (values.has(v) || v === OTHER_CHOICE);
+    const was = answers[q.id];
+    if (Array.isArray(was)) {
+      const next = was.filter(keep);
+      if (next.length !== was.length) {
+        if (next.length) answers[q.id] = next as AnswerValue;
+        else delete answers[q.id];
+      }
+    } else if (was !== undefined && !keep(was)) delete answers[q.id];
+    if (answers[q.id] === undefined) delete answers[otherKey(q.id)];
+    const changed = Object.keys(answers).length !== Object.keys(this.state.answers).length || answers[q.id] !== this.state.answers[q.id];
+    if (changed) this.update({ answers });
+    else if (notify) this.update({});
+  }
+
+  /** Adds the time since the last change to the page (and question) the respondent was on. */
+  private tick() {
+    const now = this.now();
+    if (this.state.status === "running" && now > this.timedSince) {
+      const seconds = (now - this.timedSince) / 1000;
+      const page = this.survey.pages[this.state.pageIndex];
+      if (page) this.timings[page.id] = (this.timings[page.id] ?? 0) + seconds;
+      if (this.state.stepId) this.timings[this.state.stepId] = (this.timings[this.state.stepId] ?? 0) + seconds;
+    }
+    this.timedSince = now;
+  }
+
+  private timingsMeta(): { timings?: Record<string, number> } {
+    this.tick();
+    // To a tenth of a second; what rounds to nothing (an instant skip) is left out.
+    const entries = Object.entries(this.timings).map(([id, s]) => [id, Math.round(s * 10) / 10] as const).filter(([, s]) => s > 0);
+    return entries.length ? { timings: Object.fromEntries(entries) } : {};
   }
 
   private update(patch: Partial<BaseState>) {
+    this.tick();
     this.state = this.compute({ ...this.state, ...patch });
     if (patch.answers) {
       this.applyRules();
       this.runTriggers();
+      if (this.syncChoiceSources()) this.state = this.compute(this.state);
     }
     if (patch.pageIndex !== undefined || patch.status !== undefined) this.armTimer();
     for (const l of this.listeners) l(this.state);
@@ -872,7 +1316,12 @@ export class SurveyModel {
       status: s.status,
       submitError: s.submitError,
       closedReason: s.closedReason,
+      closedQuota: s.closedQuota,
       uploading: s.uploading,
+      loadingChoices: [...this.loadingChoices],
+      failedChoices: [...this.failedChoices],
+      choicesVersion: this.choicesVersion,
+      waiting: this.waiting > 0,
       survey: this.survey,
       page,
       questions: visibleElements(page, logic),

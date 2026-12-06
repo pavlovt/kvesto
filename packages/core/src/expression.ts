@@ -27,6 +27,8 @@ export type ExpressionFunctions = Record<string, ExpressionFunction>;
 export interface EvaluateOptions {
   /** Answers of the current item of a repeating panel, for `{$item.q}` references. */
   item?: Answers;
+  /** Answers of the item around the current one, when a repeating panel is inside another, for `{$parent.q}`. */
+  parent?: Answers;
   /** Extra functions, by name. Built-in functions cannot be replaced. */
   functions?: ExpressionFunctions;
   /** The clock for `today()` and `age()`. Default: the system clock. */
@@ -209,8 +211,8 @@ const BUILTINS: Record<string, Builtin> = {
 export const BUILTIN_FUNCTIONS: readonly string[] = ["iif", "score", "maxScore", ...Object.keys(BUILTINS)];
 
 /** Look up a reference such as `{q}`, `{matrix.row}` or `{$item.q}`. */
-function lookup(node: Extract<ExpressionNode, { type: "ref" }>, answers: Answers, item: Answers | undefined): unknown {
-  let v: unknown = (node.scope === "item" ? (item ?? {}) : answers)[node.name];
+function lookup(node: Extract<ExpressionNode, { type: "ref" }>, answers: Answers, item: Answers | undefined, parent?: Answers): unknown {
+  let v: unknown = (node.scope === "item" ? (item ?? {}) : node.scope === "parent" ? (parent ?? {}) : answers)[node.name];
   for (const part of node.path) v = isRecord(v) ? v[part] : undefined;
   return v === undefined ? null : v;
 }
@@ -238,7 +240,7 @@ export function evaluateNode(
         if (!n.scope && options.variables && Object.hasOwn(options.variables, n.name)) {
           if (variables.has(n.name)) return variables.get(n.name);
           if (depth >= MAX_VARIABLE_DEPTH) throw new ExpressionEvaluationError(`Variable "${n.name}" is nested too deeply`);
-          const v = evaluateNode(compileExpression(options.variables[n.name]!), answers, { ...options, item: undefined }, depth + 1, variables);
+          const v = evaluateNode(compileExpression(options.variables[n.name]!), answers, { ...options, item: undefined, parent: undefined }, depth + 1, variables);
           const value = v === undefined ? null : v;
           variables.set(n.name, value);
           return value;
@@ -246,7 +248,7 @@ export function evaluateNode(
         if (!n.scope && options.hidden && Object.hasOwn(options.hidden, n.name) && !Object.hasOwn(answers, n.name)) {
           return options.hidden[n.name]!;
         }
-        return lookup(n, answers, options.item);
+        return lookup(n, answers, options.item, options.parent);
       case "unary": {
         const v = run(n.arg);
         if (n.op === "not") return !isTruthy(v);

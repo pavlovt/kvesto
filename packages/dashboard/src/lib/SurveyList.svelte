@@ -51,13 +51,13 @@
   } else {
     table.kv-dash-list class="kv:border-collapse kv:bg-ui-surface kv:min-w-[24rem]" {
       thead > tr {
-        th class="{cell} kv:text-left" 'Survey'
-        th.kv-dash-num class="{cell} kv:text-right kv:tabular-nums" 'Responses'
+        th class="{cell} kv:text-start" 'Survey'
+        th.kv-dash-num class="{cell} kv:text-end kv:tabular-nums" 'Responses'
       }
       tbody {
         each surveys as survey (survey.id) {
           tr {
-            td class="{cell} kv:text-left" {
+            td class="{cell} kv:text-start" {
               if href {
                 a href={href(survey.id)} '{survey.title}'
               } else {
@@ -68,10 +68,10 @@
                 ) '{survey.title}'
               }
             }
-            td.kv-dash-num class="{cell} kv:text-right kv:tabular-nums" '{survey.responseCount ?? 0}'
+            td.kv-dash-num class="{cell} kv:text-end kv:tabular-nums" '{survey.responseCount ?? 0}'
           }
         } else {
-          tr > td class="{cell} kv:text-left" colspan=2 '{emptyText}'
+          tr > td class="{cell} kv:text-start" colspan=2 '{emptyText}'
         }
       }
     }

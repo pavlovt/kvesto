@@ -31,7 +31,8 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./serve": "./dist/serve.js"
   },
   "files": [
     "dist",
@@ -64,6 +65,8 @@
     "zod": "^4.1.0"
   },
   "devDependencies": {
+    "@kvesto/dashboard": "workspace:^",
+    "@kvesto/editor": "workspace:^",
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.20.0",
     "drizzle-kit": "^0.31.0",
@@ -77,5 +80,17 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "peerDependencies": {
+    "@kvesto/dashboard": "workspace:^",
+    "@kvesto/editor": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@kvesto/dashboard": {
+      "optional": true
+    },
+    "@kvesto/editor": {
+      "optional": true
+    }
   }
 }

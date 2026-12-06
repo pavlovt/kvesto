@@ -1,0 +1,198 @@
+import { createHmac } from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
+import { anyAuthorize, createApp, createSqliteDb, drizzleRepository, newToken, tokenAuth, userAuth, type Mail, type Role } from "../src/index.js";
+
+const SECRET = "session-secret-for-tests";
+const ADMIN = "admin-key-for-review-tests";
+
+const survey = {
+  schemaVersion: 1,
+  id: "app",
+  title: "Application",
+  settings: {
+    responseEdits: true,
+    reviewStatuses: ["shortlisted"],
+    workflow: [
+      { name: "Team lead", approvers: ["lead@example.com"] },
+      { name: "Finance", approvers: ["money@example.com"], when: { question: "amount", op: "gt", value: 1000 } },
+    ],
+  },
+  pages: [
+    {
+      id: "p",
+      elements: [
+        { id: "name", type: "text", title: "Name", required: true },
+        { id: "amount", type: "slider", min: 0, max: 100000, title: "Amount" },
+        { id: "iban", type: "text", title: "IBAN", pii: true },
+      ],
+    },
+  ],
+};
+
+const cookieFor = (sub: string, email: string, role: Role) => {
+  const body = Buffer.from(JSON.stringify({ sub, email, name: sub, role, exp: Math.floor(Date.now() / 1000) + 86_400 })).toString("base64url");
+  return `kvesto_session=${body}.${createHmac("sha256", SECRET).update(body).digest("base64url")}`;
+};
+
+async function setup(extra: { survey?: unknown } = {}) {
+  const repository = drizzleRepository(createSqliteDb(":memory:"));
+  const mails: Mail[] = [];
+  const events: string[] = [];
+  const app = createApp({
+    repository,
+    publicUrl: "http://k.test",
+    sendMail: (m) => void mails.push(m),
+    onResponse: (event) => void events.push(event),
+    authorize: anyAuthorize(userAuth({ store: repository, sessionSecret: SECRET }), tokenAuth({ store: repository, adminKeys: [ADMIN] })),
+  });
+  const send = (method: string, path: string, body?: unknown, who: { cookie?: string; token?: string } = { token: ADMIN }) =>
+    app.request(`http://k.test${path}`, {
+      method,
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      headers: { "content-type": "application/json", origin: "http://k.test", ...(who.cookie ? { cookie: who.cookie } : {}), ...(who.token ? { authorization: `Bearer ${who.token}` } : {}) },
+    });
+  expect((await send("POST", "/surveys", extra.survey ?? survey)).status).toBe(201);
+  const answersOf = async (id: string) => ((await (await send("GET", "/surveys/app/responses?status=all&limit=100")).json()) as { items: { id: string; answers: Record<string, unknown>; meta?: unknown }[] }).items.find((r) => r.id === id)!;
+  const respond = async (answers: Record<string, unknown>) => ((await (await send("POST", "/surveys/app/responses", { answers }, {})).json()) as { id: string }).id;
+  return { repository, app, send, respond, answersOf, mails, events };
+}
+
+describe("response review (M78)", () => {
+  it("starts as new and keeps status, assignee, tags and notes next to the answers", async () => {
+    const { send, respond, events, answersOf } = await setup();
+    const id = await respond({ name: "Ann", amount: 50, iban: "BG80" });
+    const path = `/surveys/app/responses/${id}/review`;
+    expect(await (await send("GET", path)).json()).toMatchObject({ status: "new", assignee: null, tags: [], notes: [], pendingStep: null, updatedAt: null });
+    const changed = await (await send("PATCH", path, { status: "shortlisted", assignee: "kim@example.com", tags: ["vip", "vip", "late"], note: "call back" })).json();
+    expect(changed).toMatchObject({ status: "shortlisted", assignee: "kim@example.com", tags: ["vip", "late"] });
+    expect(changed.notes).toHaveLength(1);
+    expect(changed.notes[0]).toMatchObject({ text: "call back", by: "admin-key" });
+    // The response itself is as it was.
+    const stored = await answersOf(id);
+    expect(stored.answers).toEqual({ name: "Ann", amount: 50, iban: "BG80" });
+    expect(stored.meta).toBeUndefined();
+    expect((await send("PATCH", path, { status: "bogus" })).status).toBe(400);
+    expect(events).toContain("response.reviewed");
+  });
+
+  it("filters the list and the export by review status, assignee and tag", async () => {
+    const { send, respond } = await setup({ survey: { ...survey, settings: { reviewStatuses: ["shortlisted"] } } });
+    const [a, b, c] = [await respond({ name: "A" }), await respond({ name: "B" }), await respond({ name: "C" })];
+    await send("PATCH", `/surveys/app/responses/${a}/review`, { status: "shortlisted", tags: ["x"], assignee: "kim" });
+    await send("PATCH", `/surveys/app/responses/${b}/review`, { status: "rejected" });
+    const ids = async (q: string) => ((await (await send("GET", `/surveys/app/responses?${q}`)).json()) as { items: { id: string }[] }).items.map((r) => r.id).sort();
+    expect(await ids("review=shortlisted")).toEqual([a]);
+    expect(await ids("review=rejected")).toEqual([b]);
+    expect(await ids("review=new")).toEqual([c]);
+    expect(await ids("assignee=kim")).toEqual([a]);
+    expect(await ids("tag=x")).toEqual([a]);
+    expect(await ids("tag=nope")).toEqual([]);
+    expect((await (await send("GET", "/surveys/app/responses.csv?review=rejected")).text()).split("\r\n").filter(Boolean)).toHaveLength(2);
+  });
+
+  it("refuses without the review action", async () => {
+    const { send, respond, repository } = await setup();
+    const id = await respond({ name: "Ann" });
+    const { token, record } = newToken({ name: "reader", role: "viewer" });
+    await repository.createToken(record);
+    expect((await send("GET", `/surveys/app/responses/${id}/review`, undefined, { token })).status).toBe(200);
+    expect([401, 403]).toContain((await send("PATCH", `/surveys/app/responses/${id}/review`, { status: "in-review" }, { token })).status);
+    expect([401, 403]).toContain((await send("POST", `/surveys/app/responses/${id}/decisions`, { decision: "approve" }, { token })).status);
+    expect([401, 403]).toContain((await send("PUT", `/surveys/app/responses/${id}/answers`, { answers: { name: "X" } }, { token })).status);
+    expect((await send("PATCH", `/surveys/app/responses/${id}/review`, { status: "in-review" }, {})).status).toBe(401);
+  });
+
+  it("runs a two-step approval, skipping the step whose condition does not hold, and tells the right people", async () => {
+    const { send, respond, mails, events, app } = await setup();
+    const id = await respond({ name: "Ann", amount: 2500 });
+    const review = `/surveys/app/responses/${id}/review`;
+    const decide = (who: { cookie?: string; token?: string }, body: object) => send("POST", `/surveys/app/responses/${id}/decisions`, body, who);
+    // Nothing to decide until it is in review.
+    const first = await (await send("PATCH", review, { status: "in-review" })).json();
+    expect(first.pendingStep).toEqual({ name: "Team lead", approvers: ["lead@example.com"] });
+    await app.audit.flush();
+    expect(mails.map((m) => m.to)).toEqual(["lead@example.com"]);
+    // The approved/rejected statuses come only from decisions.
+    expect((await send("PATCH", review, { status: "approved" })).status).toBe(400);
+    // Someone who is not an approver cannot decide.
+    const stranger = { cookie: cookieFor("s", "stranger@example.com", "editor") };
+    expect((await decide(stranger, { decision: "approve" })).status).toBe(403);
+    const lead = { cookie: cookieFor("l", "lead@example.com", "editor") };
+    const second = await (await decide(lead, { decision: "approve", comment: "ok" })).json();
+    expect(second).toMatchObject({ status: "in-review", pendingStep: { name: "Finance" } });
+    expect(mails.map((m) => m.to)).toEqual(["lead@example.com", "money@example.com"]);
+    const done = await (await decide({ cookie: cookieFor("m", "money@example.com", "editor") }, { decision: "approve", reply: { to: "ann@example.com", message: "Approved, thanks." } })).json();
+    expect(done).toMatchObject({ status: "approved", pendingStep: null });
+    expect(done.decisions.map((d: { step: string; decision: string; by: string }) => [d.step, d.decision, d.by])).toEqual([["Team lead", "approve", "lead@example.com"], ["Finance", "approve", "money@example.com"]]);
+    expect(mails.at(-1)).toMatchObject({ to: "ann@example.com", text: "Approved, thanks." });
+    expect((await decide(lead, { decision: "approve" })).status).toBe(400);
+    expect(events.filter((e) => e === "response.reviewed").length).toBeGreaterThanOrEqual(3);
+
+    // A small amount skips the finance step; a rejection ends it at once.
+    const small = await respond({ name: "Bo", amount: 10 });
+    await send("PATCH", `/surveys/app/responses/${small}/review`, { status: "in-review" });
+    const viaKey = await (await send("POST", `/surveys/app/responses/${small}/decisions`, { decision: "approve" })).json();
+    expect(viaKey).toMatchObject({ status: "approved" });
+    const rejected = await respond({ name: "Cy", amount: 5000 });
+    await send("PATCH", `/surveys/app/responses/${rejected}/review`, { status: "in-review" });
+    expect(await (await send("POST", `/surveys/app/responses/${rejected}/decisions`, { decision: "reject", comment: "no" })).json()).toMatchObject({ status: "rejected", pendingStep: null });
+    // Going back to review starts again.
+    expect((await (await send("PATCH", `/surveys/app/responses/${rejected}/review`, { status: "in-review" })).json()).decisions).toEqual([]);
+  });
+
+  it("keeps a revision for every correction, validates it, and exports the original on request", async () => {
+    const { send, respond, repository, answersOf } = await setup();
+    const id = await respond({ name: "Ann", amount: 50, iban: "BG80" });
+    const answers = `/surveys/app/responses/${id}/answers`;
+    expect((await send("PUT", answers, { answers: { name: "" } })).status).toBe(400); // required
+    expect((await send("PUT", answers, { answers: { name: "Anna", iban: 5 } })).status).toBe(400);
+    const edit = await send("PUT", answers, { answers: { name: "Anna" }, reason: "typo" });
+    expect(edit.status).toBe(200);
+    expect(await edit.json()).toMatchObject({ by: "admin-key", reason: "typo", before: { name: "Ann", amount: 50, iban: "BG80" }, after: { name: "Anna", amount: 50, iban: "BG80" } });
+    await send("PUT", answers, { answers: { name: "Annabel" } });
+    const revisions = (await (await send("GET", `/surveys/app/responses/${id}/revisions`)).json()) as { items: { before: { name: string }; after: { name: string } }[] };
+    expect(revisions.items.map((r) => [r.before.name, r.after.name])).toEqual([["Ann", "Anna"], ["Anna", "Annabel"]]);
+    expect((await answersOf(id)).answers.name).toBe("Annabel");
+    expect((await (await send("GET", "/surveys/app/responses.csv")).text())).toContain("Annabel");
+    const original = await (await send("GET", "/surveys/app/responses.csv?answers_as=original")).text();
+    expect(original).toContain("Ann,");
+    expect(original).not.toContain("Annabel");
+    expect(await repository.originalAnswers("app")).toEqual(new Map([[id, { name: "Ann", amount: 50, iban: "BG80" }]]));
+    // Someone who may not read personal data sees them masked in the history too.
+    const { token, record } = newToken({ name: "editor", actions: ["response:read", "survey:read"] });
+    await repository.createToken(record);
+    const masked = JSON.stringify(await (await send("GET", `/surveys/app/responses/${id}/revisions`, undefined, { token })).json());
+    expect(masked).not.toContain("BG80");
+  });
+
+  it("does not allow edits unless the survey turns them on, and removes the history with the response", async () => {
+    const off = await setup({ survey: { ...survey, settings: {} } });
+    const id = await off.respond({ name: "Ann" });
+    expect((await off.send("PUT", `/surveys/app/responses/${id}/answers`, { answers: { name: "X" } })).status).toBe(400);
+
+    const on = await setup();
+    const rid = await on.respond({ name: "Ann" });
+    await on.send("PUT", `/surveys/app/responses/${rid}/answers`, { answers: { name: "Anna" } });
+    await on.send("PATCH", `/surveys/app/responses/${rid}/review`, { tags: ["x"] });
+    expect((await on.send("DELETE", `/surveys/app/responses/${rid}`)).status).toBe(204);
+    expect(await on.repository.getReview("app", rid)).toBeNull();
+    expect(await on.repository.listRevisions("app", rid)).toEqual([]);
+  });
+
+  it("writes an audit entry for every change", async () => {
+    const onAudit = vi.fn();
+    const repository = drizzleRepository(createSqliteDb(":memory:"));
+    const app = createApp({ repository, authorize: tokenAuth({ store: repository, adminKeys: [ADMIN] }), audit: { onAudit } });
+    const call = (method: string, path: string, body?: unknown) =>
+      app.request(`http://k.test${path}`, { method, ...(body ? { body: JSON.stringify(body) } : {}), headers: { "content-type": "application/json", authorization: `Bearer ${ADMIN}` } });
+    await call("POST", "/surveys", survey);
+    const made = await app.request("http://k.test/surveys/app/responses", { method: "POST", body: JSON.stringify({ answers: { name: "A" } }), headers: { "content-type": "application/json" } });
+    const id = ((await made.json()) as { id: string }).id;
+    await call("PATCH", `/surveys/app/responses/${id}/review`, { status: "in-review" });
+    await call("POST", `/surveys/app/responses/${id}/decisions`, { decision: "approve" });
+    await call("PUT", `/surveys/app/responses/${id}/answers`, { answers: { name: "B" } });
+    await app.audit.flush();
+    const actions = (await repository.listAudit({ limit: 50 })).map((e) => `${e.method} ${e.action}`);
+    expect(actions).toEqual(expect.arrayContaining(["PATCH response:review", "POST response:review", "PUT response:edit"]));
+  });
+});

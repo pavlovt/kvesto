@@ -1,9 +1,11 @@
 import {
+  OTHER_CHOICE,
+  otherKey,
+  resolveChoiceLists,
   textOf,
   signatureFileRules,
   gridCellQuestion,
   isQuestion,
-  panelQuestions,
   walkElements,
   type AnswerValue,
   type Element,
@@ -14,10 +16,12 @@ import {
   type Question,
   type Survey,
 } from "@kvesto/schema";
-import { isEmptyAnswer, repeatItems, resolveLogic, type LogicOptions, type SurveyLogic } from "./logic.js";
+import { fitsDecimals, matchesPattern } from "./mask.js";
+import { ITEM_CHOICE, PHONE_PATTERN } from "@kvesto/schema";
+import { isEmptyAnswer, pickedIn, repeatChoices, repeatItems, repeatTarget, resolveLogic, type LogicOptions, type ItemLogic, type QuestionChoiceStates, type SurveyLogic } from "./logic.js";
 import { runValidators, type CustomValidators } from "./validators.js";
 import { questionType } from "./question-types.js";
-import { message } from "./i18n.js";
+import { labelsFor, message } from "./i18n.js";
 import { isFileUrl } from "./files.js";
 import { compileExpression, evaluateNode, isEmptyValue, surveyVariables, toAnswerValue, toNumber, type EvaluateOptions } from "./expression.js";
 
@@ -123,6 +127,28 @@ export function defaultAnswer(question: Question, answers: Answers, expression: 
 
 const sameAnswer = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
+/** Whether `text` is a real calendar date written YYYY-MM-DD. */
+function validDate(text: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (!m) return false;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
+}
+
+/** Is `value` one of the question's choices, or its "Other"? */
+function isChoice(question: { choices: { value: string }[]; other?: unknown; choicesFrom?: unknown }, value: unknown): boolean {
+  // The choices of a remote source (M45) are the host's: the survey can't say which values exist.
+  if (typeof value === "string" && (question.choicesFrom as { source?: unknown } | undefined)?.source !== undefined) return value !== "" && value.length <= 500;
+  return typeof value === "string" && (question.choices.some((c) => c.value === value) || (!!question.other && value === OTHER_CHOICE));
+}
+
+/** The text of a picked "Other" is required when the question says so. */
+function checkOther(question: Question, picked: unknown[], options: ValidateOptions): string | null {
+  if (!(question as { other?: { required?: boolean } }).other?.required || !picked.includes(OTHER_CHOICE)) return null;
+  const text = options.answers?.[otherKey(question.id)];
+  return typeof text === "string" && text.trim() !== "" ? null : message(options.locale, "otherRequired");
+}
+
 function checkShape(question: Question, value: AnswerValue, required: boolean, options: ValidateOptions): string | null {
   const L = options.locale;
   switch (question.type) {
@@ -130,21 +156,33 @@ function checkShape(question: Question, value: AnswerValue, required: boolean, o
       // Worked out by resolveLogic, never typed in.
       return null;
     case "text":
-    case "comment":
+    case "comment": {
+      const mask = question.type === "text" ? question.mask : undefined;
+      // A number or currency mask stores a number; everything else is text.
+      if (mask && mask.type !== "pattern") {
+        if (typeof value !== "number" || !Number.isFinite(value)) return message(L, "number");
+        return fitsDecimals(mask, value) ? null : message(L, "maskDecimals", { decimals: mask.decimals ?? (mask.type === "currency" ? 2 : 0) });
+      }
       if (typeof value !== "string") return "Expected text.";
       if (question.type === "text" && question.inputType === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
         return "Enter a valid email address.";
       }
+      if (question.type === "text" && question.inputType === "date" && !validDate(value)) return message(L, "date");
+      if (question.type === "text" && question.inputType === "time" && !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return message(L, "time");
+      if (question.type === "text" && question.inputType === "phone" && !PHONE_PATTERN.test(value)) return message(L, "phone");
+      if (mask?.type === "pattern" && !matchesPattern(mask.pattern, value)) return message(L, "maskPattern", { pattern: mask.pattern });
       return null;
+    }
     case "single-choice":
     case "dropdown":
-      return typeof value === "string" && question.choices.some((c) => c.value === value)
-        ? null
-        : message(L, "chooseOne");
-    case "multiple-choice":
-      return Array.isArray(value) && value.every((v) => question.choices.some((c) => c.value === v))
-        ? null
-        : message(L, "chooseMany");
+      if (!(typeof value === "string" && isChoice(question, value))) return message(L, "chooseOne");
+      return checkOther(question, [value], options);
+    case "multiple-choice": {
+      if (!(Array.isArray(value) && value.every((v) => isChoice(question, v)))) return message(L, "chooseMany");
+      const exclusive = question.choices.find((c) => c.exclusive && (value as string[]).includes(c.value));
+      if (exclusive && value.length > 1) return message(L, "exclusiveOnly", { choice: textOf(exclusive.label, L) });
+      return checkOther(question, value, options);
+    }
     case "rating":
       return typeof value === "number" && Number.isInteger(value) && value >= question.min && value <= question.max
         ? null
@@ -172,6 +210,15 @@ function checkShape(question: Question, value: AnswerValue, required: boolean, o
       if (!isRecord(value)) return "Expected one set of answers per row.";
       const rows = new Map(question.rows.map((r) => [r.value, textOf(r.label, L)]));
       const columns = new Map(question.columns.map((c) => [c.value, c]));
+      // Rows the respondent added are keyed by generated ids; they are named by their place in the answer.
+      const added = question.addRows ? Object.keys(value).filter((k) => !rows.has(k)) : [];
+      for (const [i, row] of added.entries()) {
+        if (!/^[A-Za-z0-9_-]{1,64}$/.test(row)) return `Unknown row "${row.slice(0, 40)}".`;
+        rows.set(row, labelsFor(L).gridRow.replace("{n}", String(i + 1)));
+      }
+      const used = added.filter((k) => isRecord(value[k]) && Object.values(value[k] as object).some((c) => !isEmptyAnswer(c as AnswerValue)));
+      if (question.maxRows !== undefined && added.length > question.maxRows) return message(L, "gridMaxRows", { n: question.maxRows });
+      if (required && question.minRows !== undefined && used.length < question.minRows) return message(L, "gridMinRows", { n: question.minRows });
       for (const [row, cells] of Object.entries(value)) {
         if (!rows.has(row)) return `Unknown row "${row}".`;
         if (!isRecord(cells)) return `Expected answers for row "${rows.get(row)}".`;
@@ -279,6 +326,19 @@ function checkShape(question: Question, value: AnswerValue, required: boolean, o
   }
 }
 
+/** An error when a raw answer picks something the question's choice conditions don't allow right now. */
+function unavailablePick(q: Question, raw: AnswerValue | undefined, states: QuestionChoiceStates | undefined, locale: string | undefined): string | null {
+  if (!states) return null;
+  const pick = [...pickedIn(raw, q, states, "hidden"), ...pickedIn(raw, q, states, "disabled")][0];
+  if (pick === undefined) return null;
+  const all = q.type === "matrix" ? [...q.rows, ...q.columns] : "choices" in q && Array.isArray(q.choices) ? q.choices : [];
+  const label = all.find((c) => c.value === pick)?.label;
+  return message(locale, "choiceUnavailable", { choice: label === undefined ? pick : textOf(label, locale) });
+}
+
+/** The answer keys a question owns besides its id. */
+const ownKeys = (q: Question): string[] => ("other" in q && q.other ? [otherKey(q.id)] : []);
+
 export interface AnswerIssue {
   /**
    * Where the problem is, as an error key: a question id, a repeating panel id
@@ -291,6 +351,17 @@ export interface AnswerIssue {
   path: (string | number)[];
 }
 
+/**
+ * Where an item of a repeating panel is: the panels and item numbers leading to it, outermost first. A repeating
+ * panel inside another one is reached through the item of the panel around it.
+ */
+export type ItemPath = { panel: string; index: number }[];
+
+/** The error key of a question inside the item at the end of `path`, e.g. `kids.0.toys.1.name`. */
+export function itemKeyOf(path: ItemPath, questionId: string): string {
+  return [...path.map((s) => `${s.panel}.${s.index}`), questionId].join(".");
+}
+
 /** The error key of a question inside an item of a repeating panel. */
 export function itemKey(panelId: string, index: number, questionId: string): string {
   return `${panelId}.${index}.${questionId}`;
@@ -299,7 +370,8 @@ export function itemKey(panelId: string, index: number, questionId: string): str
 
 /**
  * Validate a repeating panel's answer: the number of items, and every visible
- * question in every item (with that item's conditional logic).
+ * question in every item (with that item's conditional logic), and the panels
+ * repeated inside the items.
  */
 export function validateRepeat(
   panel: Panel,
@@ -307,25 +379,48 @@ export function validateRepeat(
   logic: SurveyLogic,
   options: Pick<ValidateOptions, "validators" | "expression" | "locale"> & { strict?: boolean; partial?: boolean } = {},
 ): AnswerIssue[] {
+  return repeatIssues(panel, value, logic.items[panel.id] ?? [], logic, options, panel.id, [panel.id], undefined);
+}
+
+/**
+ * One repeating panel at any depth. `key` is its error key (`kids`, or `kids.0.toys` inside the first item of
+ * `kids`), `path` the same location in the answers, and `parent` the answers of the item around it, if any.
+ */
+function repeatIssues(
+  panel: Panel,
+  value: AnswerValue | undefined,
+  itemLogic: ItemLogic[],
+  logic: SurveyLogic,
+  options: Pick<ValidateOptions, "validators" | "expression" | "locale"> & { strict?: boolean; partial?: boolean },
+  key: string,
+  path: (string | number)[],
+  parent: Answers | undefined,
+): AnswerIssue[] {
   const issues: AnswerIssue[] = [];
-  const add = (questionId: string, message: string, path: (string | number)[]) => issues.push({ questionId, message, path });
+  const add = (questionId: string, message: string, at: (string | number)[]) => issues.push({ questionId, message, path: at });
   if (value !== undefined && value !== null && (!Array.isArray(value) || repeatItems(value).length !== value.length)) {
-    add(panel.id, "Expected a list of items.", [panel.id]);
+    add(key, "Expected a list of items.", path);
     return issues;
   }
   const raw = repeatItems(value);
   const { min = 0, max } = panel.repeat ?? {};
   const L = options.locale;
   const unit = (n: number) => message(L, n === 1 ? "unitItem" : "unitItems");
-  if (raw.length < min && !options.partial) add(panel.id, message(L, "repeatMin", { n: min, unit: unit(min) }), [panel.id]);
-  if (max !== undefined && raw.length > max) add(panel.id, message(L, "repeatMax", { n: max, unit: unit(max) }), [panel.id]);
+  if (raw.length < min && !options.partial) add(key, message(L, "repeatMin", { n: min, unit: unit(min) }), path);
+  if (max !== undefined && raw.length > max) add(key, message(L, "repeatMax", { n: max, unit: unit(max) }), path);
+  const target = repeatTarget(panel, logic.answers, { ...options.expression, ...(parent ? { item: parent } : {}) });
+  if (target !== null && raw.length !== target && !options.partial) add(key, message(L, "repeatExact", { n: target, unit: unit(target) }), path);
 
-  const questions = panelQuestions<Element>(panel);
-  const known = new Set(questions.map((q) => q.id));
-  const itemLogic = logic.items[panel.id] ?? [];
+  const choices = repeatChoices(panel, logic.answers);
+  if (choices && !options.partial && (raw.length !== choices.length || raw.some((it, i) => it[ITEM_CHOICE] !== choices[i]))) {
+    add(key, message(L, "repeatExact", { n: choices.length, unit: unit(choices.length) }), path);
+  }
+
+  const { questions, repeats: inner } = validationTargets(panel.elements);
+  const known = new Set([...questions.flatMap((q) => [q.id, ...ownKeys(q)]), ...inner.map((p) => p.id), ...(panel.repeat?.from ? [ITEM_CHOICE] : [])]);
   raw.forEach((item, i) => {
     if (options.strict) {
-      for (const k of Object.keys(item)) if (!known.has(k)) add(itemKey(panel.id, i, k), "Unknown question", [panel.id, i, k]);
+      for (const k of Object.keys(item)) if (!known.has(k)) add(itemKey(key, i, k), "Unknown question", [...path, i, k]);
     }
     const il = itemLogic[i];
     if (!il) return;
@@ -334,11 +429,16 @@ export function validateRepeat(
       const message = validateAnswer(q, il.answers[q.id], {
         required: !options.partial && il.requiredQuestions.has(q.id),
         validators: options.validators,
-        answers: { ...logic.answers, ...il.answers },
-        expression: { ...options.expression, item: il.answers },
+        answers: { ...logic.answers, ...parent, ...il.answers },
+        expression: { ...options.expression, item: il.answers, ...(parent ? { parent } : {}) },
         locale: L,
       });
-      if (message) add(itemKey(panel.id, i, q.id), message, [panel.id, i, q.id]);
+      const refused = unavailablePick(q, raw[i]?.[q.id] as AnswerValue | undefined, il.choiceStates[q.id], L);
+      if (message || refused) add(itemKey(key, i, q.id), (refused ?? message)!, [...path, i, q.id]);
+    }
+    for (const p of inner) {
+      if (!il.visiblePanels.has(p.id)) continue;
+      issues.push(...repeatIssues(p, item[p.id] as AnswerValue | undefined, il.items[p.id] ?? [], logic, options, itemKey(key, i, p.id), [...path, i, p.id], il.answers));
     }
   });
   return issues;
@@ -373,11 +473,12 @@ export function validateAnswers(
       partial?: boolean;
     } = {},
 ): { issues: AnswerIssue[]; answers: Answers } {
+  survey = resolveChoiceLists(survey);
   const hidden = options.hidden && Object.keys(options.hidden).length ? { hidden: options.hidden } : {};
   const logic = resolveLogic(survey, answers, { functions: options.functions, now: options.now, ...hidden });
   const expression: EvaluateOptions = { functions: options.functions, now: options.now, variables: surveyVariables(survey), ...hidden };
   const { questions, repeats } = validationTargets(survey.pages.flatMap((p) => p.elements));
-  const known = new Set([...questions, ...repeats].map((q) => q.id));
+  const known = new Set([...questions.flatMap((q) => [q.id, ...ownKeys(q)]), ...repeats.map((p) => p.id)]);
   const issues: AnswerIssue[] = Object.keys(answers)
     .filter((k) => !known.has(k))
     .map((questionId) => ({ questionId, message: "Unknown question", path: [questionId] }));
@@ -397,7 +498,8 @@ export function validateAnswers(
       expression,
       locale: options.locale,
     });
-    if (error) issues.push({ questionId: q.id, message: error, path: [q.id] });
+    const refused = unavailablePick(q, answers[q.id], logic.choiceStates[q.id], options.locale);
+    if (refused ?? error) issues.push({ questionId: q.id, message: (refused ?? error)!, path: [q.id] });
   }
   for (const panel of repeats) {
     if (!logic.visiblePanels.has(panel.id)) continue;

@@ -1,7 +1,7 @@
 import { flushSync } from "svelte";
 import { describe, expect, it } from "vitest";
 import { memoryStorage, registerQuestionType, unregisterQuestionType, type SurveyInput } from "@kvesto/core";
-import { mountDashboard } from "../src/lib/index.js";
+import { mountDashboard, mountSharedReport } from "../src/lib/index.js";
 
 const survey: SurveyInput = {
   schemaVersion: 1,
@@ -114,6 +114,25 @@ describe("mountDashboard", () => {
     mountDashboard(target, { storage, surveyId: "g" });
     await settle();
     expect(target.querySelector(".kv-dash-matrix tbody td")?.textContent).toBe("avg 3.0");
+  });
+});
+
+describe("Other choices", () => {
+  it("lists the texts typed into Other under the question's chart", async () => {
+    const storage = memoryStorage();
+    const s: SurveyInput = {
+      schemaVersion: 1,
+      id: "o",
+      title: "O",
+      pages: [{ id: "p", elements: [{ id: "tool", type: "single-choice", title: "Tool", choices: [{ value: "a", label: "A" }], other: {} }] }],
+    };
+    await storage.saveSurvey(s as never);
+    await storage.saveResponse("o", { answers: { tool: "_other", "tool.other": "Pencil" } });
+    await storage.saveResponse("o", { answers: { tool: "a" } });
+    const target = document.createElement("div");
+    mountDashboard(target, { storage, surveyId: "o" });
+    await settle();
+    expect([...target.querySelectorAll(".kv-other-texts li")].map((li) => li.textContent)).toEqual(["Pencil"]);
   });
 });
 
@@ -304,5 +323,179 @@ describe("table view and filters", () => {
     expect(created[1]!.type).toBe("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     const { unmount } = await import("svelte");
     unmount(view);
+  });
+});
+
+describe("analysis view (M59)", () => {
+  it("cross-tabulates two questions and shows the funnel and time spent", async () => {
+    const storage = memoryStorage();
+    const saved = await storage.saveSurvey(survey as never);
+    for (let i = 0; i < 6; i++) await storage.saveResponse(saved.id, { answers: { nps: i % 2 ? 5 : 1, role: i % 2 ? "dev" : "pm" }, meta: { timings: { p: 10 + i } } });
+    const target = document.createElement("div");
+    mountDashboard(target, { storage, surveyId: saved.id });
+    await settle();
+    [...target.querySelectorAll("button")].find((b) => b.textContent === "Analysis")!.click();
+    await settle();
+    expect(target.querySelector(".kv-dash-funnel")?.textContent).toContain("6 reached");
+    expect(target.querySelector(".kv-dash-timing")?.textContent).toContain("Page");
+    const pick = (label: string, value: string) => {
+      const select = target.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    pick("Rows", "role");
+    pick("Columns", "nps");
+    await settle();
+    expect(target.querySelector(".kv-dash-base")?.textContent).toContain("Base: 6");
+    expect(target.querySelector(".kv-dash-chi")?.textContent).toContain("Chi-square");
+  });
+});
+
+describe("shared reports (M61)", () => {
+  it("creates a link from the current view and revokes it", async () => {
+    const storage = memoryStorage();
+    const saved = await storage.saveSurvey(survey as never);
+    await storage.saveResponse(saved.id, { answers: { nps: 4, role: "dev" } });
+    const calls: { method: string; path: string; body?: unknown }[] = [];
+    const list: { id: string; name: string; expiresAt: null; createdAt: string; revokedAt: string | null }[] = [];
+    const fetchMock = (async (url: string, init: RequestInit) => {
+      const path = new URL(url).pathname;
+      const method = init.method ?? "GET";
+      calls.push({ method, path, ...(init.body ? { body: JSON.parse(String(init.body)) } : {}) });
+      if (method === "POST") {
+        list.push({ id: "r1", name: "Weekly", expiresAt: null, createdAt: "2026-01-01", revokedAt: null });
+        return new Response(JSON.stringify({ id: "r1", token: "kvr_abc_def" }), { status: 201, headers: { "content-type": "application/json" } });
+      }
+      if (method === "DELETE") {
+        list[0]!.revokedAt = "2026-01-02";
+        return new Response(null, { status: 204 });
+      }
+      return new Response(JSON.stringify({ items: list }), { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    const target = document.createElement("div");
+    mountDashboard(target, { storage, surveyId: saved.id, api: { baseUrl: "http://k.test", fetch: fetchMock } });
+    await settle();
+    target.querySelector<HTMLButtonElement>(".kv-dash-share-open")!.click();
+    await settle();
+    const name = target.querySelector<HTMLInputElement>('input[aria-label="Report name"]')!;
+    name.value = "Weekly";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    target.querySelector<HTMLButtonElement>(".kv-dash-share-create")!.click();
+    await settle();
+    expect(target.querySelector(".kv-dash-share-link")?.textContent).toContain("http://k.test/app#report=kvr_abc_def");
+    const post = calls.find((c) => c.method === "POST")!;
+    expect(post.path).toBe("/surveys/feedback/reports");
+    expect(post.body).toMatchObject({ name: "Weekly", config: { status: "complete", funnel: true, timing: true } });
+    target.querySelector<HTMLButtonElement>(".kv-dash-share-revoke")!.click();
+    await settle();
+    expect(calls.some((c) => c.method === "DELETE" && c.path === "/surveys/feedback/reports/r1")).toBe(true);
+    expect(target.querySelector(".kv-dash-share-item")?.textContent).toContain("(revoked)");
+  });
+
+  it("shows a report as counts and hides what is under the minimum", async () => {
+    const report = {
+      survey: { id: "s", title: "Poll" },
+      minimum: 5,
+      base: 9,
+      suppressed: false,
+      hiddenQuestions: 1,
+      questions: [{ id: "team", title: "Team", type: "single-choice", answered: 9, counts: [{ value: "a", label: "A", count: 7 }, { value: "b", label: "B", count: null }] }],
+      crossTabs: [{ row: "team", column: "mood", hidden: true }],
+    };
+    const fetchMock = (async (_url: string, init: RequestInit) => {
+      expect((init.headers as Record<string, string>).authorization).toBe("Bearer kvr_x");
+      return new Response(JSON.stringify(report), { status: 200 });
+    }) as unknown as typeof fetch;
+    const target = document.createElement("div");
+    mountSharedReport(target, { baseUrl: "http://k.test", token: "kvr_x", fetch: fetchMock });
+    await settle();
+    expect(target.querySelector("h1")?.textContent).toBe("Poll");
+    expect([...target.querySelectorAll(".kv-dash-num")].map((e) => e.textContent)).toEqual(["7", "< 5"]);
+    expect(target.textContent).toContain("is not shown: too few responses");
+    const bad = document.createElement("div");
+    mountSharedReport(bad, { baseUrl: "http://k.test", token: "kvr_x", fetch: (async () => new Response("{}", { status: 401 })) as unknown as typeof fetch });
+    await settle();
+    expect(bad.textContent).toContain("not valid any more");
+  });
+});
+
+describe("quality flags (M79)", () => {
+  it("offers to leave out flagged responses, and shows a response's flags", async () => {
+    const storage = memoryStorage();
+    const saved = await storage.saveSurvey(survey as never);
+    await storage.saveResponse(saved.id, { answers: { nps: 4, role: "dev" } });
+    await storage.saveResponse(saved.id, { answers: { nps: 1, role: "pm" }, meta: { quality: { flags: ["speeder"] } } });
+    const target = document.createElement("div");
+    mountDashboard(target, { storage, surveyId: saved.id });
+    await settle();
+    expect(target.textContent).toContain("2 responses");
+    const toggle = target.querySelector<HTMLInputElement>(".kv-dash-leave-out")!;
+    expect(target.querySelector(".kv-dash-toggle")!.textContent).toContain("Leave out 1 flagged response");
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(target.textContent).toContain("1 responses");
+    expect(target.textContent).toContain("Developer");
+    const pm = [...target.querySelectorAll(".kv-dash-bar-row")].find((r) => r.textContent?.includes("PM"))!;
+    expect(pm.querySelector(".kv-dash-num")!.textContent).toBe("0");
+  });
+});
+
+describe("statistical exports (M62)", () => {
+  it("downloads SPSS, Stata and R files of the shown responses", async () => {
+    const storage = memoryStorage();
+    const saved = await storage.saveSurvey(survey as never);
+    await storage.saveResponse(saved.id, { answers: { nps: 4, role: "dev" } });
+    const downloads: string[] = [];
+    const original = URL.createObjectURL;
+    URL.createObjectURL = ((blob: Blob) => (downloads.push(`${blob.size > 0}`), "blob:x")) as typeof URL.createObjectURL;
+    const names: string[] = [];
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+      names.push(this.download);
+    };
+    try {
+      const target = document.createElement("div");
+      mountDashboard(target, { storage, surveyId: saved.id });
+      await settle();
+      for (const cls of [".kv-dash-export-sav", ".kv-dash-export-dta", ".kv-dash-export-r"]) target.querySelector<HTMLButtonElement>(cls)!.click();
+      expect(names).toEqual(["feedback.sav", "feedback.dta", "feedback.csv", "feedback.R"]);
+      expect(downloads.every((d) => d === "true")).toBe(true);
+    } finally {
+      URL.createObjectURL = original;
+      HTMLAnchorElement.prototype.click = click;
+    }
+  });
+});
+
+describe("open text analysis (M60)", () => {
+  const textSurvey: SurveyInput = {
+    schemaVersion: 1,
+    id: "talk",
+    title: "Talk",
+    pages: [{ id: "p", elements: [{ id: "why", type: "comment", title: "Why" }, { id: "email", type: "text", title: "Email", pii: true }] }],
+  };
+
+  it("shows the most used words and phrases, and runs the host's analysis on request", async () => {
+    const storage = memoryStorage();
+    const saved = await storage.saveSurvey(textSurvey as never);
+    for (const why of ["Great support team", "Great support", "Slow delivery"]) await storage.saveResponse(saved.id, { answers: { why, email: "a@b.io" } });
+    const seen: string[][] = [];
+    const analyzeText = async (texts: string[]) => (seen.push(texts), { sentiment: { positive: 2, neutral: 0, negative: 1 }, topics: [{ label: "support", count: 2 }] });
+    const target = document.createElement("div");
+    mountDashboard(target, { storage, surveyId: saved.id, analyzeText });
+    await settle();
+    [...target.querySelectorAll("button")].find((b) => b.textContent === "Analysis")!.click();
+    await settle();
+    expect([...target.querySelectorAll(".kv-dash-word")].map((e) => e.textContent).slice(0, 2)).toEqual(["great (2)", "support (2)"]);
+    expect([...target.querySelectorAll(".kv-dash-phrase")].map((e) => e.textContent)).toEqual(["great support (2)"]);
+    // The personal-data question is not offered.
+    expect([...target.querySelectorAll('select[aria-label="Text question"] option')].map((o) => o.textContent)).toEqual(["Why"]);
+    target.querySelector<HTMLButtonElement>(".kv-dash-analyse")!.click();
+    await settle();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toHaveLength(3);
+    expect(target.querySelector(".kv-dash-sentiment")!.textContent).toBe("Positive 2, neutral 0, negative 1");
+    expect(target.querySelector(".kv-dash-topics")!.textContent).toContain("support (2)");
   });
 });

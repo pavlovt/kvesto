@@ -206,7 +206,7 @@
             option value="" disabled '{c.question} (can’t be used here)'
           }
           each sources as src (src.id) {
-            option value={src.id} '{src.label}{src.scope ? " (same item)" : ""}'
+            option value={src.id} '{src.label}{src.scope === "parent" ? " (item around)" : src.scope ? " (same item)" : ""}'
           }
         }
         if s && s.type === "matrix" {

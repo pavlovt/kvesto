@@ -1,14 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { and, count, desc, eq, gte, inArray, lt, lte, or, sql } from "drizzle-orm";
-import type { SurveyStorage, SurveySummary } from "@kvesto/core";
+import { and, count, desc, eq, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
+import type { LibraryItem, LibraryStorage, SurveyStorage, SurveySummary } from "@kvesto/core";
 import { textOf, walkElements, type Answers, type ResponseInput, type Survey, type SurveyResponse } from "@kvesto/schema";
 import { createEncryption, mapAnswerValues, openAnswers, type EncryptionOptions } from "./encryption.js";
 
 /** The survey's title in its default locale, for listings. */
 const titleOf = (survey: Survey) => textOf(survey.title, survey.defaultLocale, survey.defaultLocale);
-import { apiTokens, auditLog, files, responses, surveys, webhookDeliveries, webhooks } from "./db/schema.js";
+import { apiTokens, auditLog, files, libraryItems, quotaHits, reports, responseReviews, responseRevisions, responses, surveys, surveyVersions, webhookDeliveries, webhooks } from "./db/schema.js";
 import type { StoredToken, TokenStore } from "./tokens.js";
 import type { AuditStore } from "./audit.js";
+import type { FileStore } from "./file-store.js";
+import { workspaceStore, type WorkspaceStore } from "./workspaces.js";
 import type { KvestoAction } from "./auth.js";
 import type { KvestoDb } from "./db/sqlite.js";
 
@@ -38,6 +40,27 @@ export interface ResponseFilter {
   /** Created on or after / on or before (ISO strings, compared as text). */
   from?: string;
   to?: string;
+  /**
+   * Test responses (`meta.test`, made by `POST /surveys/{id}/test-responses`): left out by default, so summaries,
+   * exports, limits and quotas never count them; `include` adds them, `only` lists just them.
+   */
+  test?: "exclude" | "include" | "only";
+  /** Only the responses to this published version of the survey. */
+  surveyVersion?: number;
+  /** Review state (M78): `new` also matches a response nobody has touched. */
+  reviewStatus?: string;
+  assignee?: string;
+  tag?: string;
+  /** Quality flags (M79): only responses with this flag in `meta.quality.flags`, or (`unflagged`) only those with none. */
+  flag?: string;
+  unflagged?: boolean;
+}
+
+/** One publish of a survey. */
+export interface SurveyVersionInfo {
+  version: number;
+  createdAt: string;
+  note?: string;
 }
 
 /** Where a page of responses starts: after this one (newest first). */
@@ -76,16 +99,39 @@ export interface RespondentRecord {
   key?: string | null;
 }
 
-export interface SurveyRepository extends Required<Omit<SurveyStorage, "uploadFile" | "saveProgress" | "loadProgress">> {
+/** A quota a response counts towards, with its limit (M46). */
+export interface QuotaLimit {
+  id: string;
+  limit: number;
+}
+
+/** Thrown by `saveResponse` and `updateResponse` when the response would go over a quota. Nothing was stored. */
+export class QuotaFullError extends Error {
+  constructor(readonly quotaId: string) {
+    super(`Quota "${quotaId}" is full`);
+  }
+}
+
+export interface SurveyRepository extends Required<Omit<SurveyStorage, "uploadFile" | "saveProgress" | "loadProgress" | "checkQuotas" | keyof LibraryStorage>> {
   saveResponse(
     surveyId: string,
     input: ResponseInput,
-    opts?: { resumeToken?: string; respondent?: RespondentRecord; tokenHash?: string },
+    opts?: { resumeToken?: string; respondent?: RespondentRecord; tokenHash?: string; quotas?: QuotaLimit[] },
   ): Promise<SurveyResponse>;
+  /** Completed responses counted towards each quota of a survey. */
+  quotaCounts(surveyId: string): Promise<Record<string, number>>;
   /** Delete one response. Returns it, or null when there was none. */
   deleteResponse(surveyId: string, responseId: string): Promise<SurveyResponse | null>;
   /** Delete a survey's responses created before `before` (an ISO time). Returns them. */
   deleteResponsesBefore(surveyId: string, before: string): Promise<SurveyResponse[]>;
+  /** The survey as it is being edited. `loadSurvey` gives what respondents see: the published version, once there is one. */
+  loadDraft?(id: string): Promise<Survey | null>;
+  /** Freeze the draft as a new version and make it the one respondents see. Null when there is no such survey. */
+  publishSurvey?(id: string, note?: string): Promise<SurveyVersionInfo | null>;
+  listVersions?(id: string): Promise<SurveyVersionInfo[]>;
+  loadVersion?(id: string, version: number): Promise<Survey | null>;
+  /** Delete every test response of a survey. Returns how many. */
+  deleteTestResponses(surveyId: string): Promise<number>;
   /** Delete these files of a survey. Returns how many. */
   deleteFiles(surveyId: string, fileIds: string[]): Promise<number>;
   surveyExists(id: string): Promise<boolean>;
@@ -102,7 +148,9 @@ export interface SurveyRepository extends Required<Omit<SurveyStorage, "uploadFi
   /** A response with its token hash, for checking a resume token. */
   loadResponse(surveyId: string, responseId: string): Promise<{ response: SurveyResponse; tokenHash: string | null } | null>;
   /** Replace a response's answers and meta, and set its status. */
-  updateResponse(surveyId: string, responseId: string, input: ResponseInput): Promise<SurveyResponse>;
+  updateResponse(surveyId: string, responseId: string, input: ResponseInput, opts?: { quotas?: QuotaLimit[] }): Promise<SurveyResponse>;
+  /** Replace the meta of a response, and nothing else (answers and status stay). */
+  setResponseMeta(surveyId: string, responseId: string, meta: Record<string, unknown>): Promise<void>;
   createWebhook(webhook: Omit<StoredWebhook, "id" | "createdAt">): Promise<StoredWebhook>;
   listWebhooks(surveyId: string): Promise<StoredWebhook[]>;
   deleteWebhook(surveyId: string, webhookId: string): Promise<boolean>;
@@ -133,10 +181,11 @@ function toResponse(row: typeof responses.$inferSelect): SurveyResponse {
     createdAt: row.createdAt,
     ...(row.updatedAt ? { updatedAt: row.updatedAt } : {}),
     ...(row.respondentId ? { respondentId: row.respondentId } : {}),
+    ...(row.surveyVersion != null ? { surveyVersion: row.surveyVersion } : {}),
   };
 }
 
-const byFilter = (surveyId: string, { status = "complete", hidden = {}, answers = {}, from, to }: ResponseFilter = {}) =>
+const byFilter = (surveyId: string, { status = "complete", hidden = {}, answers = {}, from, to, test = "exclude", surveyVersion, reviewStatus, assignee, tag, flag, unflagged }: ResponseFilter = {}) =>
   and(
     eq(responses.surveyId, surveyId),
     ...(status === "all" ? [] : [eq(responses.status, status)]),
@@ -144,6 +193,19 @@ const byFilter = (surveyId: string, { status = "complete", hidden = {}, answers 
     ...Object.entries(hidden).map(([name, value]) => sql`json_extract(${responses.meta}, ${`$.hidden.${name}`}) = ${value}`),
     // Numbers and booleans compare as their text, so `score:5` matches 5.
     ...Object.entries(answers).map(([q, value]) => sql`CAST(json_extract(${responses.answers}, ${`$.${q}`}) AS TEXT) = ${value}`),
+    ...(test === "include" ? [] : [sql`json_extract(${responses.meta}, '$.test') ${test === "only" ? sql`=` : sql`IS NOT`} 1`]),
+    ...(surveyVersion !== undefined ? [eq(responses.surveyVersion, surveyVersion)] : []),
+    ...(reviewStatus
+      ? [
+          reviewStatus === "new"
+            ? sql`NOT EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = ${responses.id} AND rr.status <> 'new')`
+            : sql`EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = ${responses.id} AND rr.status = ${reviewStatus})`,
+        ]
+      : []),
+    ...(assignee ? [sql`EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = ${responses.id} AND rr.assignee = ${assignee})`] : []),
+    ...(tag ? [sql`EXISTS (SELECT 1 FROM response_reviews rr, json_each(rr.tags) t WHERE rr.response_id = ${responses.id} AND t.value = ${tag})`] : []),
+    ...(flag ? [sql`EXISTS (SELECT 1 FROM json_each(${responses.meta}, '$.quality.flags') f WHERE f.value = ${flag})`] : []),
+    ...(unflagged ? [sql`COALESCE(json_array_length(${responses.meta}, '$.quality.flags'), 0) = 0`] : []),
     ...(from ? [gte(responses.createdAt, from)] : []),
     ...(to ? [lte(responses.createdAt, to)] : []),
   );
@@ -151,9 +213,88 @@ const byFilter = (surveyId: string, { status = "complete", hidden = {}, answers 
 export interface DrizzleRepositoryOptions {
   /** Encrypt answers to `pii` questions and uploaded files at rest. */
   encryption?: EncryptionOptions;
+  /**
+   * Keep the bytes of uploaded files here (for example `s3FileStore({ … })`) instead of in the database, which then
+   * holds only their details. Files uploaded before it was set stay where they are and are still served.
+   */
+  fileStore?: FileStore;
 }
 
-export type DrizzleRepository = SurveyRepository & TokenStore & AuditStore & {
+/** Which surveys a listing shows (M85): those of some workspaces, and optionally those that belong to none. */
+export interface SurveyScope {
+  workspaceIds: string[];
+  includeUnassigned: boolean;
+}
+
+/** The question library (M64): saved questions and panels, per workspace. */
+export interface LibraryStore {
+  /** The items of a workspace, or those that belong to none when `workspaceId` is null; oldest first. */
+  listLibraryItems(workspaceId: string | null): Promise<LibraryItem[]>;
+  addLibraryItem(input: { name: string; element: Record<string, unknown> }, workspaceId: string | null, createdBy: string | null): Promise<LibraryItem>;
+  /** False when the workspace has no such item. */
+  removeLibraryItem(id: string, workspaceId: string | null): Promise<boolean>;
+}
+
+/** A saved report (M61). The token is shown once, when it is made. */
+export interface StoredReport {
+  id: string;
+  surveyId: string;
+  name: string;
+  config: Record<string, unknown>;
+  /** The smallest group it shows, on top of the survey's own setting. */
+  minimum: number | null;
+  expiresAt: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  revokedAt: string | null;
+}
+
+export interface ReportStore {
+  createReport(report: StoredReport & { hash: string }): Promise<void>;
+  /** A report with its token hash, by id. */
+  findReport(id: string): Promise<(StoredReport & { hash: string }) | null>;
+  listReports(surveyId: string): Promise<StoredReport[]>;
+  /** False when the survey has no such report, or it is revoked already. */
+  revokeReport(surveyId: string, id: string, at: string): Promise<boolean>;
+}
+
+/** How a response is being handled (M78). A response nobody has touched has none: it is `new`. */
+export interface ResponseReview {
+  responseId: string;
+  status: string;
+  assignee: string | null;
+  tags: string[];
+  notes: { id: string; at: string; by: string; text: string }[];
+  decisions: { step: string; by: string; decision: "approve" | "reject"; comment?: string; at: string }[];
+  updatedAt: string;
+}
+
+/** One correction of a response's answers. */
+export interface ResponseRevision {
+  id: string;
+  responseId: string;
+  at: string;
+  by: string;
+  reason: string | null;
+  before: Answers;
+  after: Answers;
+}
+
+export interface ReviewStore {
+  getReview(surveyId: string, responseId: string): Promise<ResponseReview | null>;
+  /** Insert or replace. */
+  saveReview(surveyId: string, review: ResponseReview): Promise<void>;
+  /** Every review of a survey that exists (a response nobody touched has none). */
+  listReviews(surveyId: string): Promise<ResponseReview[]>;
+  /** Replace a response's answers and keep the old ones as a revision. Null when there is no such response. */
+  editAnswers(surveyId: string, responseId: string, answers: Answers, by: string, reason: string | null): Promise<ResponseRevision | null>;
+  listRevisions(surveyId: string, responseId: string): Promise<ResponseRevision[]>;
+  /** The answers as first submitted, for the responses that were edited since. */
+  originalAnswers(surveyId: string): Promise<Map<string, Answers>>;
+}
+
+export type DrizzleRepository = SurveyRepository & TokenStore & AuditStore & WorkspaceStore & LibraryStore & ReportStore & ReviewStore & {
+  listSurveysScoped(scope: SurveyScope): Promise<SurveySummary[]>;
   /**
    * Encrypt everything again with the current key (and encrypt what was stored before encryption was on, or
    * before a question was marked `pii`). Run it after adding a new current key, before dropping the old one.
@@ -164,6 +305,19 @@ export type DrizzleRepository = SurveyRepository & TokenStore & AuditStore & {
 export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOptions = {}): DrizzleRepository {
   const now = () => new Date().toISOString();
   const enc = options.encryption ? createEncryption(options.encryption) : null;
+  const store = options.fileStore ?? null;
+  const objectKey = (surveyId: string, id: string) => `${surveyId}/${id}`;
+  /** Files whose bytes are in the store: with one set, a row with no bytes. */
+  const inStore = sql`length(${files.data}) = 0`;
+  /** Delete the stored bytes of files whose rows are gone. A failure is logged: the row is already deleted. */
+  const dropObjects = async (rows: { surveyId: string; id: string }[]) => {
+    if (!store || !rows.length) return;
+    try {
+      await store.delete(rows.map((r) => objectKey(r.surveyId, r.id)));
+    } catch (e) {
+      console.error("[kvesto] deleting stored files failed; they stay in the bucket", e);
+    }
+  };
   /** The survey's `pii` questions whose answers are encrypted. File answers stay as they are: the files are. */
   const sealedQuestions = async (surveyId: string) => {
     const ids = new Set<string>();
@@ -180,12 +334,115 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
   const read = (row: typeof responses.$inferSelect): SurveyResponse =>
     toResponse(enc ? { ...row, answers: openAnswers(enc, row.answers) as Answers } : row);
 
+  /** Reviews and revisions of responses that no longer exist (deleted, expired or test responses) go with them. */
+  const dropOrphans = async (surveyId: string) => {
+    await db.delete(quotaHits).where(and(eq(quotaHits.surveyId, surveyId), sql`${quotaHits.responseId} NOT IN (SELECT id FROM responses WHERE survey_id = ${surveyId})`)).run();
+    for (const [table, column] of [[responseReviews, responseReviews.responseId], [responseRevisions, responseRevisions.responseId]] as const) {
+      const survey = table === responseReviews ? responseReviews.surveyId : responseRevisions.surveyId;
+      await db.delete(table).where(and(eq(survey, surveyId), sql`${column} NOT IN (SELECT id FROM responses WHERE survey_id = ${surveyId})`)).run();
+    }
+  };
+
+  /** Check each quota has room, then run `store` and count the response towards them. Throws `QuotaFullError` first. */
+  const takeQuotas = (tx: Pick<typeof db, "select" | "insert">, surveyId: string, responseId: string, quotas: QuotaLimit[], store: () => void) => {
+    for (const q of quotas) {
+      const n = tx.select({ n: count() }).from(quotaHits).where(and(eq(quotaHits.surveyId, surveyId), eq(quotaHits.quotaId, q.id))).get()?.n ?? 0;
+      if (n >= q.limit) throw new QuotaFullError(q.id);
+    }
+    store();
+    for (const q of quotas) tx.insert(quotaHits).values({ surveyId, quotaId: q.id, responseId }).run();
+  };
+
+  const publishedVersionOf = async (surveyId: string) =>
+    (await db.select({ v: surveys.publishedVersion }).from(surveys).where(eq(surveys.id, surveyId)).get())?.v ?? null;
+
   const tokenOf = (row: typeof apiTokens.$inferSelect): StoredToken & { hash: string } => ({
     ...row,
     actions: row.actions as KvestoAction[],
     surveyIds: row.surveyIds ?? null,
   });
+  const listSurveys = async (scope?: SurveyScope): Promise<SurveySummary[]> => {
+    const where = scope
+      ? or(
+          scope.workspaceIds.length ? inArray(surveys.workspaceId, scope.workspaceIds) : undefined,
+          scope.includeUnassigned ? isNull(surveys.workspaceId) : undefined,
+        ) ?? sql`0`
+      : undefined;
+    return db
+      .select({ id: surveys.id, title: surveys.title, updatedAt: surveys.updatedAt, responseCount: count(responses.id) })
+      .from(surveys)
+      .leftJoin(responses, and(eq(responses.surveyId, surveys.id), eq(responses.status, "complete")))
+      .where(where)
+      .groupBy(surveys.id)
+      .orderBy(desc(surveys.updatedAt))
+      .all();
+  };
+
   const repo: DrizzleRepository = {
+    ...workspaceStore(db),
+    async listLibraryItems(workspaceId) {
+      const rows = await db
+        .select()
+        .from(libraryItems)
+        .where(workspaceId ? eq(libraryItems.workspaceId, workspaceId) : isNull(libraryItems.workspaceId))
+        .orderBy(libraryItems.createdAt)
+        .all();
+      return rows.map((r) => ({ id: r.id, name: r.name, element: r.element as unknown as LibraryItem["element"], createdAt: r.createdAt, ...(r.createdBy ? { createdBy: r.createdBy } : {}) }));
+    },
+    async addLibraryItem({ name, element }, workspaceId, createdBy) {
+      const row = { id: randomUUID(), workspaceId, name, element, createdBy, createdAt: now() };
+      await db.insert(libraryItems).values(row).run();
+      return { id: row.id, name, element: element as unknown as LibraryItem["element"], createdAt: row.createdAt, ...(createdBy ? { createdBy } : {}) };
+    },
+    async removeLibraryItem(id, workspaceId) {
+      const where = and(eq(libraryItems.id, id), workspaceId ? eq(libraryItems.workspaceId, workspaceId) : isNull(libraryItems.workspaceId));
+      return (await db.delete(libraryItems).where(where).run()).changes > 0;
+    },
+    async getReview(surveyId, responseId) {
+      const row = await db.select().from(responseReviews).where(and(eq(responseReviews.surveyId, surveyId), eq(responseReviews.responseId, responseId))).get();
+      return row ? { responseId: row.responseId, status: row.status, assignee: row.assignee, tags: row.tags, notes: row.notes, decisions: row.decisions, updatedAt: row.updatedAt } : null;
+    },
+    async saveReview(surveyId, review) {
+      const row = { ...review, surveyId };
+      await db.insert(responseReviews).values(row).onConflictDoUpdate({ target: responseReviews.responseId, set: row }).run();
+    },
+    async listReviews(surveyId) {
+      const rows = await db.select().from(responseReviews).where(eq(responseReviews.surveyId, surveyId)).all();
+      return rows.map(({ surveyId: _s, ...review }) => review);
+    },
+    async editAnswers(surveyId, responseId, answers, by, reason) {
+      const found = await this.loadResponse(surveyId, responseId);
+      if (!found) return null;
+      const revision: ResponseRevision = { id: randomUUID(), responseId, at: now(), by, reason, before: found.response.answers, after: answers };
+      await db.update(responses).set({ answers: await seal(surveyId, answers), updatedAt: revision.at }).where(and(eq(responses.surveyId, surveyId), eq(responses.id, responseId))).run();
+      await db.insert(responseRevisions).values({ ...revision, surveyId, before: await seal(surveyId, revision.before), after: await seal(surveyId, revision.after) }).run();
+      return revision;
+    },
+    async listRevisions(surveyId, responseId) {
+      const rows = await db.select().from(responseRevisions).where(and(eq(responseRevisions.surveyId, surveyId), eq(responseRevisions.responseId, responseId))).orderBy(responseRevisions.at).all();
+      const open = (a: Answers) => (enc ? (openAnswers(enc, a) as Answers) : a);
+      return rows.map(({ surveyId: _s, ...r }) => ({ ...r, before: open(r.before), after: open(r.after) }));
+    },
+    async originalAnswers(surveyId) {
+      const rows = await db.select().from(responseRevisions).where(eq(responseRevisions.surveyId, surveyId)).orderBy(responseRevisions.at).all();
+      const out = new Map<string, Answers>();
+      for (const r of rows) if (!out.has(r.responseId)) out.set(r.responseId, enc ? (openAnswers(enc, r.before) as Answers) : r.before);
+      return out;
+    },
+    async createReport(report) {
+      await db.insert(reports).values(report).run();
+    },
+    async findReport(id) {
+      return (await db.select().from(reports).where(eq(reports.id, id)).get()) ?? null;
+    },
+    async listReports(surveyId) {
+      const rows = await db.select().from(reports).where(eq(reports.surveyId, surveyId)).orderBy(reports.createdAt).all();
+      return rows.map(({ hash: _hash, ...report }) => report);
+    },
+    async revokeReport(surveyId, id, at) {
+      return (await db.update(reports).set({ revokedAt: at }).where(and(eq(reports.id, id), eq(reports.surveyId, surveyId), isNull(reports.revokedAt))).run()).changes > 0;
+    },
+    listSurveysScoped: listSurveys,
     async auditTail() {
       const row = await db.select({ seq: auditLog.seq, hash: auditLog.hash }).from(auditLog).orderBy(desc(auditLog.seq)).limit(1).get();
       return { hash: row?.hash ?? null, seq: (row?.seq ?? 0) + 1 };
@@ -218,15 +475,20 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
       const row = await db.select().from(apiTokens).where(eq(apiTokens.id, id)).get();
       return row ? tokenOf(row) : null;
     },
-    async listTokens() {
-      const rows = await db.select().from(apiTokens).orderBy(desc(apiTokens.createdAt)).all();
+    async listTokens(workspaceId) {
+      const rows = await db
+        .select()
+        .from(apiTokens)
+        .where(workspaceId ? eq(apiTokens.workspaceId, workspaceId) : undefined)
+        .orderBy(desc(apiTokens.createdAt))
+        .all();
       return rows.map((r) => {
         const { hash: _h, ...rest } = tokenOf(r);
         return rest;
       });
     },
-    async revokeToken(id, at) {
-      return (await db.update(apiTokens).set({ revokedAt: at }).where(eq(apiTokens.id, id)).run()).changes > 0;
+    async revokeToken(id, at, workspaceId) {
+      return (await db.update(apiTokens).set({ revokedAt: at }).where(and(eq(apiTokens.id, id), workspaceId ? eq(apiTokens.workspaceId, workspaceId) : undefined)).run()).changes > 0;
     },
     async touchToken(id, at) {
       await db.update(apiTokens).set({ lastUsedAt: at }).where(eq(apiTokens.id, id)).run();
@@ -259,11 +521,14 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
         changedResponses++;
       }
       let changedFiles = 0;
-      for (const { id } of await db.select({ id: files.id }).from(files).all()) {
+      for (const { id, surveyId } of await db.select({ id: files.id, surveyId: files.surveyId }).from(files).all()) {
         const row = (await db.select({ data: files.data }).from(files).where(eq(files.id, id)).get())!;
-        const data = new Uint8Array(row.data);
-        if (enc.keyOf(data) === enc.current) continue;
-        await db.update(files).set({ data: enc.sealBytes(enc.openBytes(data)) }).where(eq(files.id, id)).run();
+        const external = store !== null && row.data.length === 0;
+        const data = external ? await store.get(objectKey(surveyId, id)) : new Uint8Array(row.data);
+        if (!data || enc.keyOf(data) === enc.current) continue;
+        const sealed = enc.sealBytes(enc.openBytes(data));
+        if (external) await store.put(objectKey(surveyId, id), sealed, "application/octet-stream");
+        else await db.update(files).set({ data: sealed }).where(eq(files.id, id)).run();
         changedFiles++;
       }
       return { responses: changedResponses, files: changedFiles };
@@ -273,6 +538,32 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
     },
     async loadSurvey(id) {
       const row = await db.select().from(surveys).where(eq(surveys.id, id)).get();
+      if (!row) return null;
+      if (row.publishedVersion == null) return row.definition;
+      return (await repo.loadVersion!(id, row.publishedVersion)) ?? row.definition;
+    },
+    async loadDraft(id) {
+      const row = await db.select().from(surveys).where(eq(surveys.id, id)).get();
+      return row?.definition ?? null;
+    },
+    async publishSurvey(id, note) {
+      return db.transaction((tx) => {
+        const row = tx.select().from(surveys).where(eq(surveys.id, id)).get();
+        if (!row) return null;
+        const last = tx.select({ v: sql<number>`max(${surveyVersions.version})` }).from(surveyVersions).where(eq(surveyVersions.surveyId, id)).get();
+        const version = (last?.v ?? 0) + 1;
+        const createdAt = now();
+        tx.insert(surveyVersions).values({ surveyId: id, version, definition: row.definition, note: note ?? null, createdAt }).run();
+        tx.update(surveys).set({ publishedVersion: version }).where(eq(surveys.id, id)).run();
+        return { version, createdAt, ...(note ? { note } : {}) };
+      });
+    },
+    async listVersions(id) {
+      const rows = await db.select().from(surveyVersions).where(eq(surveyVersions.surveyId, id)).orderBy(desc(surveyVersions.version)).all();
+      return rows.map((r) => ({ version: r.version, createdAt: r.createdAt, ...(r.note ? { note: r.note } : {}) }));
+    },
+    async loadVersion(id, version) {
+      const row = await db.select().from(surveyVersions).where(and(eq(surveyVersions.surveyId, id), eq(surveyVersions.version, version))).get();
       return row?.definition ?? null;
     },
     async createSurvey(survey) {
@@ -296,19 +587,20 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
       return survey;
     },
     async deleteSurvey(id) {
+      const stored = store ? await db.select({ id: files.id, surveyId: files.surveyId }).from(files).where(and(eq(files.surveyId, id), inStore)).all() : [];
+      await db.delete(reports).where(eq(reports.surveyId, id)).run();
+      await db.delete(responseReviews).where(eq(responseReviews.surveyId, id)).run();
+      await db.delete(responseRevisions).where(eq(responseRevisions.surveyId, id)).run();
+      await db.delete(quotaHits).where(eq(quotaHits.surveyId, id)).run();
       await db.delete(surveys).where(eq(surveys.id, id)).run();
+      await dropObjects(stored);
     },
-    async listSurveys(): Promise<SurveySummary[]> {
-      const rows = await db
-        .select({ id: surveys.id, title: surveys.title, updatedAt: surveys.updatedAt, responseCount: count(responses.id) })
-        .from(surveys)
-        .leftJoin(responses, and(eq(responses.surveyId, surveys.id), eq(responses.status, "complete")))
-        .groupBy(surveys.id)
-        .orderBy(desc(surveys.updatedAt))
-        .all();
-      return rows;
+    listSurveys: () => listSurveys(),
+    async quotaCounts(surveyId) {
+      const rows = await db.select({ id: quotaHits.quotaId, n: count() }).from(quotaHits).where(eq(quotaHits.surveyId, surveyId)).groupBy(quotaHits.quotaId).all();
+      return Object.fromEntries(rows.map((r) => [r.id, r.n]));
     },
-    async saveResponse(surveyId: string, input: ResponseInput, opts?: { respondent?: RespondentRecord; tokenHash?: string }) {
+    async saveResponse(surveyId: string, input: ResponseInput, opts?: { respondent?: RespondentRecord; tokenHash?: string; quotas?: QuotaLimit[] }) {
       const ts = now();
       const row = {
         id: randomUUID(),
@@ -321,8 +613,11 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
         resumeTokenHash: opts?.tokenHash ?? null,
         respondentId: opts?.respondent?.id ?? null,
         respondentKey: opts?.respondent?.key ?? null,
+        surveyVersion: await publishedVersionOf(surveyId),
       };
-      await db.insert(responses).values(row).run();
+      // The count and the insert are one synchronous transaction, so two responses can't both take the last place.
+      if (opts?.quotas?.length) db.transaction((tx) => takeQuotas(tx, surveyId, row.id, opts.quotas!, () => void tx.insert(responses).values(row).run()), { behavior: "immediate" });
+      else await db.insert(responses).values(row).run();
       return toResponse({ ...row, answers: input.answers });
     },
     async savePartialResponse(surveyId, input, tokenHash, respondent) {
@@ -338,6 +633,7 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
         resumeTokenHash: tokenHash,
         respondentId: respondent?.id ?? null,
         respondentKey: respondent?.key ?? null,
+        surveyVersion: await publishedVersionOf(surveyId),
       };
       await db.insert(responses).values(row).run();
       return toResponse({ ...row, answers: input.answers });
@@ -350,30 +646,50 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
         .get();
       return row ? { response: read(row), tokenHash: row.resumeTokenHash } : null;
     },
-    async updateResponse(surveyId, responseId, input) {
+    async setResponseMeta(surveyId, responseId, meta) {
+      await db.update(responses).set({ meta }).where(and(eq(responses.surveyId, surveyId), eq(responses.id, responseId))).run();
+    },
+    async updateResponse(surveyId, responseId, input, opts) {
       const status = input.status ?? "complete";
-      await db
-        .update(responses)
-        .set({ answers: await seal(surveyId, input.answers), meta: input.meta ?? null, status, updatedAt: now() })
-        .where(and(eq(responses.surveyId, surveyId), eq(responses.id, responseId)))
-        .run();
+      const set = { answers: await seal(surveyId, input.answers), meta: input.meta ?? null, status, updatedAt: now() };
+      const where = and(eq(responses.surveyId, surveyId), eq(responses.id, responseId));
+      // With `quotas` (even none), the response's place in the quotas is worked out again from its new answers.
+      if (opts?.quotas) {
+        db.transaction((tx) => {
+          tx.delete(quotaHits).where(and(eq(quotaHits.surveyId, surveyId), eq(quotaHits.responseId, responseId))).run();
+          takeQuotas(tx, surveyId, responseId, opts.quotas!, () => void tx.update(responses).set(set).where(where).run());
+        }, { behavior: "immediate" });
+      } else await db.update(responses).set(set).where(where).run();
       return (await this.loadResponse(surveyId, responseId))!.response;
     },
     async deleteResponse(surveyId, responseId) {
       const found = await this.loadResponse(surveyId, responseId);
       if (!found) return null;
       await db.delete(responses).where(and(eq(responses.surveyId, surveyId), eq(responses.id, responseId))).run();
+      await dropOrphans(surveyId);
       return found.response;
     },
     async deleteResponsesBefore(surveyId, before) {
       const where = and(eq(responses.surveyId, surveyId), lt(responses.createdAt, before));
       const rows = await db.select().from(responses).where(where).all();
-      if (rows.length) await db.delete(responses).where(where).run();
+      if (rows.length) {
+        await db.delete(responses).where(where).run();
+        await dropOrphans(surveyId);
+      }
       return rows.map(read);
+    },
+    async deleteTestResponses(surveyId) {
+      const changes = (await db.delete(responses).where(byFilter(surveyId, { status: "all", test: "only" })).run()).changes;
+      await dropOrphans(surveyId);
+      return changes;
     },
     async deleteFiles(surveyId, fileIds) {
       if (!fileIds.length) return 0;
-      return (await db.delete(files).where(and(eq(files.surveyId, surveyId), inArray(files.id, fileIds))).run()).changes;
+      const where = and(eq(files.surveyId, surveyId), inArray(files.id, fileIds));
+      const stored = store ? await db.select({ id: files.id, surveyId: files.surveyId }).from(files).where(and(where, inStore)).all() : [];
+      const deleted = (await db.delete(files).where(where).run()).changes;
+      await dropObjects(stored);
+      return deleted;
     },
     async hasRespondent(surveyId, key) {
       const row = await db
@@ -459,7 +775,10 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
     },
     async saveFile(input, data) {
       const file: StoredFile = { ...input, id: randomUUID(), createdAt: now() };
-      await db.insert(files).values({ ...file, data: enc ? enc.sealBytes(data) : data }).run();
+      const sealed = enc ? enc.sealBytes(data) : data;
+      // The bytes first: a file row without its bytes would be served as empty.
+      if (store) await store.put(objectKey(file.surveyId, file.id), sealed, "application/octet-stream");
+      await db.insert(files).values({ ...file, data: store ? new Uint8Array(0) : sealed }).run();
       return file;
     },
     async fileBytes(surveyId) {
@@ -477,15 +796,13 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
     },
     async deleteOrphanFiles(before) {
       // A response refers to a file through its URL, which ends in the file id.
-      const result = await db
-        .delete(files)
-        .where(
-          and(
-            lt(files.createdAt, before),
-            sql`not exists (select 1 from ${responses} where ${responses.surveyId} = ${files.surveyId} and instr(${responses.answers}, ${files.id}) > 0)`,
-          ),
-        )
-        .run();
+      const where = and(
+        lt(files.createdAt, before),
+        sql`not exists (select 1 from ${responses} where ${responses.surveyId} = ${files.surveyId} and instr(${responses.answers}, ${files.id}) > 0)`,
+      );
+      const stored = store ? await db.select({ id: files.id, surveyId: files.surveyId }).from(files).where(and(where, inStore)).all() : [];
+      const result = await db.delete(files).where(where).run();
+      await dropObjects(stored);
       return result.changes;
     },
     async loadFile(surveyId, fileId) {
@@ -496,7 +813,11 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
         .get();
       if (!row) return null;
       const { data, ...file } = row;
-      return { file, data: enc ? enc.openBytes(new Uint8Array(data)) : new Uint8Array(data) };
+      // With a store set, a row with no bytes has them there (an empty file stays empty if the store doesn't have it).
+      const stored = store && data.length === 0 ? await store.get(objectKey(surveyId, fileId)) : null;
+      if (store && data.length === 0 && !stored && file.size > 0) return null;
+      const bytes = stored ?? new Uint8Array(data);
+      return { file, data: enc && bytes.length ? enc.openBytes(bytes) : bytes };
     },
   };
   return repo;

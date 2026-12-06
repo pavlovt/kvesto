@@ -1,6 +1,6 @@
 import { repeatItems } from "./logic.js";
 import { questionType } from "./question-types.js";
-import { allQuestions, localizeSurvey, textOf, walkElements, type LocalizedText, type AnswerValue, type GridAnswer, type MatrixAnswer, type FileAnswer, type Question, type Survey, type SurveyResponse } from "@kvesto/schema";
+import { OTHER_CHOICE, otherKey, allQuestions, localizeSurvey, textOf, walkElements, type LocalizedText, type AnswerValue, type GridAnswer, type MatrixAnswer, type FileAnswer, type Question, type Survey, type SurveyResponse } from "@kvesto/schema";
 
 export interface MatrixRowSummary {
   value: string;
@@ -43,6 +43,16 @@ export interface PanelHeading {
   title?: string;
 }
 
+/** A standard score for a rating question with a `metric`. */
+export interface MetricSummary {
+  type: "nps" | "csat" | "ces" | "likert";
+  /** NPS: -100 to 100. CSAT and Likert: the % in the top two points. CES: the average. */
+  score: number;
+  unit: "points" | "%" | "avg";
+  /** The groups the score is made of, each as a share of the answers (0 to 100). */
+  parts: { key: string; count: number; percent: number }[];
+}
+
 export interface QuestionSummary {
   question: Question;
   /** The panels the question sits in, outermost first (for group headings). Empty when it is not in a panel. */
@@ -54,8 +64,12 @@ export interface QuestionSummary {
   counts?: { value: string; label: string; count: number }[];
   /** For rating questions, and computed questions with numbers. */
   average?: number;
+  /** For rating questions with a `metric`: the standard score. */
+  metric?: MetricSummary;
   /** For text and comment questions: the most recent answers. */
   samples?: string[];
+  /** For choice questions with an "Other": the most recent texts typed into it. */
+  otherTexts?: string[];
   /** For matrix questions: column counts per row. */
   matrix?: MatrixRowSummary[];
   /** For grid questions: per row, a summary of each column. */
@@ -74,17 +88,26 @@ export function summarizeResponses(survey: Survey, responses: SurveyResponse[], 
   const headings = new Map<string, PanelHeading>();
   const panelsOf = new Map<string, PanelHeading[]>();
   const repeatOf = new Map<string, string>();
+  /** The repeating panels around each question, outermost first. */
+  const chainOf = new Map<string, string[]>();
   walkElements(survey, (el, at) => {
     if (el.type === "panel") headings.set(el.id, { id: el.id, ...(el.title ? { title: textOf(el.title) } : {}) });
     else panelsOf.set(el.id, at.panels.map((id) => headings.get(id)!));
-    if (at.repeat) repeatOf.set(el.id, at.repeat);
+    if (at.repeats) {
+      repeatOf.set(el.id, at.repeats.at(-1)!);
+      chainOf.set(el.id, at.repeats);
+    }
   });
   // A question inside a repeating panel is summarised over every item of every response.
-  const answersTo = (questionId: string): (AnswerValue | undefined)[] => {
-    const repeat = repeatOf.get(questionId);
-    return repeat
-      ? responses.flatMap((r) => repeatItems(r.answers[repeat]).map((item) => item[questionId]))
-      : responses.map((r) => r.answers[questionId]);
+  const answersTo = (questionId: string, key = questionId): (AnswerValue | undefined)[] => {
+    const chain = chainOf.get(questionId);
+    if (!chain) return responses.map((r) => r.answers[key]);
+    // Every item of the outer panel, and every item of the panel inside it.
+    return responses.flatMap((r) => {
+      let items = repeatItems(r.answers[chain[0]!]);
+      for (const inner of chain.slice(1)) items = items.flatMap((item) => repeatItems(item[inner]));
+      return items.map((item) => item[key]);
+    });
   };
   return allQuestions(survey)
     .map((question) => {
@@ -106,7 +129,14 @@ export function summarizeResponses(survey: Survey, responses: SurveyResponse[], 
         case "single-choice":
         case "dropdown":
         case "multiple-choice":
-          summary.counts = tally(question.choices, (v) => (Array.isArray(v) ? v : [String(v)]));
+          summary.counts = tally(
+            question.other ? [...question.choices, { value: OTHER_CHOICE, label: question.other.label === undefined ? "Other" : textOf(question.other.label) }] : question.choices,
+            (v) => (Array.isArray(v) ? v : [String(v)]),
+          );
+          if (question.other) {
+            const texts = answersTo(question.id, otherKey(question.id)).filter((t): t is string => typeof t === "string" && t !== "");
+            if (texts.length) summary.otherTexts = texts.slice(-sampleSize).reverse();
+          }
           break;
         case "boolean":
           summary.counts = tally(
@@ -122,12 +152,17 @@ export function summarizeResponses(survey: Survey, responses: SurveyResponse[], 
           summary.counts = tally(opts.map((o) => ({ value: o, label: o })), (v) => [String(v)]);
           const nums = values.filter((v): v is number => typeof v === "number");
           if (nums.length) summary.average = nums.reduce((a, b) => a + b, 0) / nums.length;
+          if (question.metric && nums.length) summary.metric = ratingMetric(question.metric, question.min, question.max, nums);
           break;
         }
         case "text":
-        case "comment":
+        case "comment": {
+          // A number or amount mask stores numbers: average them.
+          const nums = values.filter((v): v is number => typeof v === "number");
+          if (nums.length) summary.average = nums.reduce((a, b) => a + b, 0) / nums.length;
           summary.samples = values.slice(-sampleSize).reverse().map(String);
           break;
+        }
         case "computed": {
           // Numbers get an average; anything else is shown like text.
           const nums = values.filter((v): v is number => typeof v === "number");
@@ -153,9 +188,15 @@ export function summarizeResponses(survey: Survey, responses: SurveyResponse[], 
           });
           break;
         case "grid":
-          summary.grid = question.rows.map((row) => {
+          // Rows respondents added are summed up together as one row.
+          const declared = new Set(question.rows.map((r) => r.value));
+          const gridRows = [
+            ...question.rows.map((r) => ({ value: r.value, label: r.label, has: (k: string) => k === r.value })),
+            ...(question.addRows ? [{ value: "*", label: "Added rows", has: (k: string) => !declared.has(k) }] : []),
+          ];
+          summary.grid = gridRows.map((row) => {
             const cellsOf = values
-              .map((v) => (v && typeof v === "object" && !Array.isArray(v) ? (v as GridAnswer)[row.value] : undefined))
+              .flatMap((v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.entries(v as GridAnswer).filter(([k]) => row.has(k)).map(([, cells]) => cells) : []))
               .filter((c): c is GridAnswer[string] => Boolean(c) && typeof c === "object");
             return {
               value: row.value,
@@ -276,4 +317,25 @@ export function completionStats(survey: Survey, responses: SurveyResponse[], loc
     rate: responses.length ? completed / responses.length : 0,
     reached: questions.map((q, i) => ({ id: q.id, title: textOf(q.title), count: furthest.filter((f) => f >= i).length })),
   };
+}
+
+/** The score of a metric from the numbers people gave. `nums` is not empty. */
+export function ratingMetric(type: MetricSummary["type"], min: number, max: number, nums: number[]): MetricSummary {
+  const n = nums.length;
+  const part = (key: string, test: (v: number) => boolean) => {
+    const count = nums.filter(test).length;
+    return { key, count, percent: Math.round((count / n) * 1000) / 10 };
+  };
+  const round = (x: number) => Math.round(x * 10) / 10;
+  if (type === "nps") {
+    const parts = [part("promoters", (v) => v >= 9), part("passives", (v) => v >= 7 && v <= 8), part("detractors", (v) => v <= 6)];
+    return { type, score: round(parts[0]!.percent - parts[2]!.percent), unit: "points", parts };
+  }
+  if (type === "ces") {
+    const parts = [part("agree", (v) => v >= max - 1), part("neutral", (v) => v > min + 1 && v < max - 1), part("disagree", (v) => v <= min + 1)];
+    return { type, score: round(nums.reduce((a, b) => a + b, 0) / n), unit: "avg", parts };
+  }
+  // CSAT and Likert: the top two points against the bottom two.
+  const parts = [part("top", (v) => v >= max - 1), part("middle", (v) => v > min + 1 && v < max - 1), part("bottom", (v) => v <= min + 1)];
+  return { type, score: parts[0]!.percent, unit: "%", parts };
 }

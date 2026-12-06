@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
-import { apiKeyAuth } from "./auth.js";
+import { apiKeyAuth, type Authorize } from "./auth.js";
 import { createSqliteDb } from "./db/sqlite.js";
 import { encryptionFromEnv } from "./encryption.js";
+import { s3FileStore } from "./file-store.js";
+import { oidcLogin, anyAuthorize } from "./oidc.js";
 import { drizzleRepository } from "./repository.js";
+import { ROLES, tokenAuth, type Role } from "./tokens.js";
+import { userAuth } from "./workspaces.js";
 
 const port = Number(process.env.PORT ?? 3000);
 const dbFile = process.env.KVESTO_DB ?? "kvesto.db";
@@ -21,7 +25,21 @@ const adminOrigins = (process.env.KVESTO_ADMIN_ORIGINS ?? (keys.length ? "" : "h
 
 // `id:base64key,id:base64key` (32-byte keys, the first one current) encrypts pii answers and files at rest.
 const encryption = encryptionFromEnv(process.env.KVESTO_ENCRYPTION_KEYS);
-const repository = drizzleRepository(createSqliteDb(dbFile), encryption ? { encryption } : {});
+// Uploaded files go to an S3-compatible bucket when KVESTO_S3_BUCKET is set (credentials from the KVESTO_S3_* variables);
+// KVESTO_S3_ENDPOINT points at MinIO, R2 and the like. Otherwise they stay in the database.
+const bucket = process.env.KVESTO_S3_BUCKET;
+const fileStore = bucket
+  ? s3FileStore({
+      bucket,
+      region: process.env.KVESTO_S3_REGION ?? "us-east-1",
+      accessKeyId: process.env.KVESTO_S3_ACCESS_KEY_ID ?? "",
+      secretAccessKey: process.env.KVESTO_S3_SECRET_ACCESS_KEY ?? "",
+      ...(process.env.KVESTO_S3_ENDPOINT ? { endpoint: process.env.KVESTO_S3_ENDPOINT } : {}),
+      ...(process.env.KVESTO_S3_PREFIX ? { prefix: process.env.KVESTO_S3_PREFIX } : {}),
+    })
+  : undefined;
+const repositoryDb = createSqliteDb(dbFile);
+const repository = drizzleRepository(repositoryDb, { ...(encryption ? { encryption } : {}), ...(fileStore ? { fileStore } : {}) });
 
 // `kvesto-server reencrypt`: encrypt everything with the current key, then exit.
 if (process.argv[2] === "reencrypt") {
@@ -30,9 +48,55 @@ if (process.argv[2] === "reencrypt") {
   process.exit(0);
 }
 
+// Sign-in with OpenID Connect (needs KVESTO_SECRET to sign the session). The people in KVESTO_OIDC_ADMINS (emails) are
+// owners everywhere; everyone else gets KVESTO_OIDC_DEFAULT_ROLE (default "viewer", or "none" to refuse them) for surveys
+// with no workspace, and the role of their membership in a workspace's surveys. KVESTO_OIDC_ALLOWED_DOMAINS limits
+// who may sign in by email domain.
+const oidcIssuer = process.env.KVESTO_OIDC_ISSUER;
+const list = (v: string | undefined) => (v ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+let login: ReturnType<typeof oidcLogin> | undefined;
+let authorize: Authorize | undefined = keys.length ? apiKeyAuth({ keys }) : undefined;
+if (oidcIssuer) {
+  const secret = process.env.KVESTO_SECRET;
+  const clientId = process.env.KVESTO_OIDC_CLIENT_ID;
+  const publicUrl = process.env.KVESTO_PUBLIC_URL;
+  if (!secret || !clientId || !publicUrl) {
+    console.error("Sign-in needs KVESTO_SECRET, KVESTO_OIDC_CLIENT_ID and KVESTO_PUBLIC_URL as well as KVESTO_OIDC_ISSUER");
+    process.exit(1);
+  }
+  const admins = list(process.env.KVESTO_OIDC_ADMINS);
+  const domains = list(process.env.KVESTO_OIDC_ALLOWED_DOMAINS);
+  const fallback = process.env.KVESTO_OIDC_DEFAULT_ROLE ?? "viewer";
+  if (fallback !== "none" && !ROLES.includes(fallback as Role)) {
+    console.error(`KVESTO_OIDC_DEFAULT_ROLE must be none, ${ROLES.join(", ")}`);
+    process.exit(1);
+  }
+  login = oidcLogin({
+    issuer: oidcIssuer,
+    clientId,
+    ...(process.env.KVESTO_OIDC_CLIENT_SECRET ? { clientSecret: process.env.KVESTO_OIDC_CLIENT_SECRET } : {}),
+    redirectUri: `${publicUrl.replace(/\/$/, "")}/auth/callback`,
+    sessionSecret: secret,
+    afterLogin: "/app",
+    role: (claims) => {
+      const email = typeof claims.email === "string" ? claims.email.toLowerCase() : "";
+      if (domains.length && !domains.includes(email.split("@")[1] ?? "")) return null;
+      if (admins.includes(email)) return "owner";
+      return fallback === "none" ? null : (fallback as Role);
+    },
+  });
+  authorize = anyAuthorize(
+    userAuth({ store: repository, sessionSecret: secret }),
+    tokenAuth({ store: repository, workspaces: repository, adminKeys: keys }),
+  );
+}
+
 const app = createApp({
   repository,
-  ...(keys.length ? { authorize: apiKeyAuth({ keys }) } : {}),
+  ...(authorize ? { authorize } : {}),
+  // The editor, dashboard and survey list in one page at /app, on this origin. KVESTO_APP=off turns it off.
+  app: process.env.KVESTO_APP !== "off",
+  ...(process.env.KVESTO_PUBLIC_URL ? { publicUrl: process.env.KVESTO_PUBLIC_URL } : {}),
   adminCors: adminOrigins.length ? adminOrigins : false,
   // Rate limits are on unless KVESTO_RATE_LIMIT=off. Behind a proxy, set KVESTO_TRUST_PROXY to the number of proxies.
   rateLimit: process.env.KVESTO_RATE_LIMIT !== "off",
@@ -42,6 +106,27 @@ const app = createApp({
   ...(process.env.KVESTO_SECRET ? { signingSecret: process.env.KVESTO_SECRET, respondentSecret: process.env.KVESTO_SECRET } : {}),
 });
 
-serve({ fetch: app.fetch, port }, (info) => {
-  console.log(`Kvesto API on http://localhost:${info.port} (docs at /docs, database ${dbFile})`);
+if (login) app.route("/", login.routes); // /auth/login, /auth/callback, /auth/me, /auth/logout
+
+const server = serve({ fetch: app.fetch, port }, (info) => {
+  console.log(`Kvesto on http://localhost:${info.port} (app at /app, API docs at /docs, database ${dbFile})`);
 });
+
+// Graceful shutdown: stop taking connections, let requests in flight finish, close the database, then exit.
+let stopping = false;
+const stop = (signal: string) => {
+  if (stopping) return;
+  stopping = true;
+  console.log(`${signal}: shutting down`);
+  const force = setTimeout(() => process.exit(1), 10_000);
+  force.unref();
+  server.close(() => {
+    void app.audit.flush().then(() => {
+      app.webhooks.stop();
+      repositoryDb.$client.close();
+      process.exit(0);
+    });
+  });
+};
+process.on("SIGTERM", () => stop("SIGTERM"));
+process.on("SIGINT", () => stop("SIGINT"));

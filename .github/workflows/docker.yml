@@ -1,0 +1,33 @@
+name: Docker image
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - Dockerfile
+      - docker-compose.yml
+      - packages/server/**
+      - packages/editor/**
+      - packages/dashboard/**
+      - .github/workflows/docker.yml
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -t kvesto .
+      # The image starts, answers on /health and serves the app page.
+      - run: |
+          docker run -d --name kvesto -p 3000:3000 -e KVESTO_API_KEYS=ci-key kvesto
+          for i in $(seq 1 30); do curl -sf localhost:3000/health && break; sleep 1; done
+          curl -sf localhost:3000/health
+          curl -sf localhost:3000/app | grep -q "app/assets/app.js"
+          curl -sf -H "authorization: Bearer ci-key" localhost:3000/surveys
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:3000/surveys)" = 401
+          docker stop -t 10 kvesto
+          test "$(docker inspect kvesto --format '{{.State.ExitCode}}')" = 0

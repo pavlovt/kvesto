@@ -26,7 +26,8 @@ export const HOSTED_CSP =
   "connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors *";
 
 /** The page for one survey. `id` is a validated survey id, so it is safe in an attribute. */
-export function hostedPage(id: string, title: string): string {
+export function hostedPage(id: string, title: string, share: { description?: string; url?: string } = {}): string {
+  const description = share.description?.replace(/\s+/g, " ").trim().slice(0, 300);
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -34,6 +35,13 @@ export function hostedPage(id: string, title: string): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title>
 <meta property="og:title" content="${escapeHtml(title)}">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="${escapeHtml(title)}">${description ? `
+<meta name="description" content="${escapeHtml(description)}">
+<meta property="og:description" content="${escapeHtml(description)}">
+<meta name="twitter:description" content="${escapeHtml(description)}">` : ""}${share.url ? `
+<meta property="og:url" content="${escapeHtml(share.url)}">` : ""}
 <link rel="stylesheet" href="assets/kvesto.css">
 <link rel="stylesheet" href="assets/page.css">
 </head>

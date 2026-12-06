@@ -1,4 +1,6 @@
 import type { Answers, FileAnswer, ResponseInput, Survey, SurveyResponse } from "@kvesto/schema";
+import type { LibraryStorage } from "./library.js";
+import type { QuotaRefusal } from "./quotas.js";
 
 export interface SurveySummary {
   id: string;
@@ -32,7 +34,7 @@ export interface ProgressDraft {
   meta?: Record<string, unknown>;
 }
 
-export interface SurveyStorage {
+export interface SurveyStorage extends Partial<LibraryStorage> {
   loadSurvey(id: string): Promise<Survey | null>;
   saveSurvey(survey: Survey): Promise<Survey>;
   /**
@@ -40,6 +42,11 @@ export interface SurveyStorage {
    * saved under that token is completed instead of a new one created.
    */
   saveResponse(surveyId: string, response: ResponseInput, options?: { resumeToken?: string }): Promise<SurveyResponse>;
+  /**
+   * The quotas that are full for these answers (M46). The runner asks when the respondent leaves a page, to end
+   * them or skip them ahead before they have answered everything.
+   */
+  checkQuotas?(surveyId: string, answers: Answers): Promise<QuotaRefusal[]>;
   /** Save unfinished answers and return the token to update or resume them with. */
   saveProgress?(surveyId: string, draft: ProgressDraft): Promise<{ token: string }>;
   /** Load the unfinished answers saved under a token, or null. */

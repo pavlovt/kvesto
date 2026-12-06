@@ -1,5 +1,7 @@
 import { textOf, type Survey, type SurveyResponse } from "@kvesto/schema";
 import { fileToDataUrl } from "../files.js";
+import type { LibraryItem } from "../library.js";
+import { fullQuotas } from "../quotas.js";
 import { newId, type ProgressDraft, type SurveyStorage } from "../storage.js";
 
 export interface LocalStorageOptions {
@@ -46,6 +48,21 @@ export function localStorageStorage(options: LocalStorageOptions = {}): Required
           ? [{ id, title: textOf(s.title, s.defaultLocale, s.defaultLocale), responseCount: read<SurveyResponse[]>(`responses:${id}`, []).length }]
           : [];
       });
+    },
+    async listLibrary() {
+      return read<LibraryItem[]>("library", []);
+    },
+    async saveLibraryItem({ name, element }) {
+      const item: LibraryItem = { id: newId(), name, element, createdAt: new Date().toISOString() };
+      write("library", [...read<LibraryItem[]>("library", []), item]);
+      return item;
+    },
+    async deleteLibraryItem(id) {
+      write("library", read<LibraryItem[]>("library", []).filter((x) => x.id !== id));
+    },
+    async checkQuotas(surveyId, answers) {
+      const survey = read<Survey | null>(`survey:${surveyId}`, null);
+      return survey ? fullQuotas(survey, answers, read<SurveyResponse[]>(`responses:${surveyId}`, [])) : [];
     },
     // Drafts stay in this browser, one per survey: the token only tells a new draft from an old one.
     async saveProgress(surveyId, draft) {

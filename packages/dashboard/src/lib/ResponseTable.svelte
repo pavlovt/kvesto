@@ -1,11 +1,13 @@
 <script lang="ts">
-  import { MASKED, responseColumns, responseRow, type Survey, type SurveyResponse } from "@kvesto/core";
+  import { MASKED, responseColumns, responseRow, storedFlags, type HttpStorageOptions, type Survey, type SurveyResponse } from "@kvesto/core";
+  import ReviewPanel from "./ReviewPanel.svelte";
 
   let {
     survey,
     responses,
     pageSize = 25,
     ondelete,
+    api,
   }: {
     survey: Survey;
     responses: SurveyResponse[];
@@ -13,7 +15,10 @@
     pageSize?: number;
     /** Delete a response for good. Without it, there is no Delete button. */
     ondelete?: (responseId: string) => Promise<void>;
+    /** The Kvesto server: with it, a response has a Review panel (status, assignee, tags, notes and approvals). */
+    api?: HttpStorageOptions;
   } = $props();
+  let reviewing = $state(false);
 
   const columns = $derived(responseColumns(survey, responses));
   const rows = $derived(responses.map((r) => ({ response: r, cells: responseRow(survey, columns, r) })));
@@ -77,7 +82,7 @@
 
   // Tailwind classes (prefixed `kv:`; see dashboard.css).
   const cellClass =
-    "kv:border-b kv:border-b-ui-border kv:py-[0.35rem] kv:px-[0.6rem] kv:text-left kv:align-top kv:whitespace-nowrap " +
+    "kv:border-b kv:border-b-ui-border kv:py-[0.35rem] kv:px-[0.6rem] kv:text-start kv:align-top kv:whitespace-nowrap " +
     "kv:max-w-[20rem] kv:overflow-hidden kv:text-ellipsis";
   const sortMarks = { ascending: "kv:after:content-['_▲']", descending: "kv:after:content-['_▼']", none: "" };
   const sortButton = (key: string) =>
@@ -140,11 +145,17 @@
         ) {
           .kv-dash-detail-head class="kv:flex kv:gap-2 kv:items-center" {
             h2 class="kv:text-[1rem] kv:[margin:0_auto_0_0]" 'Response {when(opened.response.createdAt)}'
+            if api {
+              button.kv-dash-review-toggle type=button class={headButton} aria-pressed={reviewing} onclick={() => (reviewing = !reviewing)} 'Review'
+            }
             button type=button class={headButton} onclick={printOne} 'Print'
             if ondelete {
               button.kv-dash-delete type=button class="{headButton} kv:text-ui-danger" onclick={deleteOne} '{confirmDelete ? "Really delete?" : "Delete"}'
             }
             button type=button class={headButton} onclick={() => (open = null)} 'Close'
+          }
+          if storedFlags(opened.response).length {
+            p.kv-dash-flags class="kv:m-0 kv:mt-1 kv:text-[0.9rem]" 'Quality flags: {storedFlags(opened.response).join(", ")}'
           }
           dl {
             each columns as col (col.key) {
@@ -155,6 +166,9 @@
                 }
               }
             }
+          }
+          if api && reviewing {
+            ReviewPanel api={api} survey={survey} responseId={opened.response.id}
           }
           if deleteError {
             p.kv-dash-error class="kv:text-ui-danger" 'Could not delete: {deleteError}'

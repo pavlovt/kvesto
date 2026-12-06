@@ -37,12 +37,12 @@
   const handle =
     "kv:font-inherit kv:text-[0.8rem] kv:py-[0.1rem] kv:px-[0.2rem] kv:cursor-pointer kv:touch-none kv:bg-transparent kv:[border:0] " +
     "kv:text-ui-subtle kv:hover:text-ui-accent kv:focus-visible:text-ui-accent kv:aria-pressed:text-ui-accent";
-  const list = "kv:list-none kv:[margin:0.25rem_0_0] kv:pt-0 kv:pr-0 kv:pl-3 kv:grid kv:gap-[0.2rem]";
+  const list = "kv:list-none kv:[margin:0.25rem_0_0] kv:pt-0 kv:pe-0 kv:ps-3 kv:grid kv:gap-[0.2rem]";
   const empty = (dropping: boolean) =>
     "kv:text-ui-subtle kv:italic kv:py-[0.2rem] kv:px-[0.35rem]" +
     (dropping ? " kv:[outline:2px_dashed_var(--kv-ui-accent,#2563eb)] kv:rounded-[0.3rem]" : "");
   const selectButton = (selected: boolean) =>
-    "kv:flex-1 kv:flex kv:gap-[0.4rem] kv:items-baseline kv:text-left kv:border kv:rounded-[0.3rem] kv:py-[0.2rem] kv:px-[0.35rem] " +
+    "kv:flex-1 kv:flex kv:gap-[0.4rem] kv:items-baseline kv:text-start kv:border kv:rounded-[0.3rem] kv:py-[0.2rem] kv:px-[0.35rem] " +
     "kv:cursor-pointer kv:font-inherit kv:[font-size:inherit] kv:min-w-0 kv:touch-none " +
     (selected ? "kv:bg-ui-accent-soft kv:border-ui-accent-line" : "kv:bg-transparent kv:border-transparent kv:hover:bg-ui-hover");
 </script>

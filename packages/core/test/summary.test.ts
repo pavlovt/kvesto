@@ -60,3 +60,52 @@ describe("summarizeResponses for new types", () => {
     expect(byId.screenshot!.answered).toBe(2);
   });
 });
+
+describe("score presets", () => {
+  const metricOf = (min: number, max: number, metric: string, values: number[]) => {
+    const survey = SurveySchema.parse({ schemaVersion: 1, id: "s", title: "S", pages: [{ id: "p", elements: [{ id: "q", type: "rating", title: "Q", min, max, metric }] }] });
+    return summarizeResponses(survey, values.map((v, i) => r({ q: v }, i + 1)))[0]!.metric!;
+  };
+
+  it("NPS is the share of promoters (9–10) minus the share of detractors (0–6)", () => {
+    const m = metricOf(0, 10, "nps", [10, 9, 9, 8, 7, 6, 3, 0, 10, 5]);
+    expect(m.parts).toEqual([
+      { key: "promoters", count: 4, percent: 40 },
+      { key: "passives", count: 2, percent: 20 },
+      { key: "detractors", count: 4, percent: 40 },
+    ]);
+    expect(m.score).toBe(0);
+    expect(metricOf(0, 10, "nps", [10, 10, 9, 7]).score).toBe(75);
+    expect(metricOf(0, 10, "nps", [0, 1, 2, 8]).score).toBe(-75);
+  });
+
+  it("CSAT is the share of the top two points", () => {
+    const m = metricOf(1, 5, "csat", [5, 4, 4, 3, 2, 1, 5, 5]);
+    expect(m.score).toBe(62.5);
+    expect(m.unit).toBe("%");
+    expect(m.parts.map((p) => p.count)).toEqual([5, 1, 2]);
+  });
+
+  it("CES is the average, with the share agreeing", () => {
+    const m = metricOf(1, 7, "ces", [7, 6, 5, 2, 1, 7]);
+    expect(m.score).toBe(4.7);
+    expect(m.unit).toBe("avg");
+    expect(m.parts[0]).toEqual({ key: "agree", count: 3, percent: 50 });
+  });
+
+  it("Likert reports who agrees and who disagrees, on any scale of three points or more", () => {
+    const m = metricOf(1, 7, "likert", [7, 6, 4, 2, 1, 1]);
+    expect(m.score).toBe(33.3);
+    expect(m.parts.map((p) => p.key)).toEqual(["top", "middle", "bottom"]);
+    expect(m.parts[2]!.count).toBe(3);
+  });
+
+  it("has no score without answers, and the schema checks the scale", () => {
+    const survey = SurveySchema.parse({ schemaVersion: 1, id: "s", title: "S", pages: [{ id: "p", elements: [{ id: "q", type: "rating", title: "Q", min: 0, max: 10, metric: "nps" }] }] });
+    expect(summarizeResponses(survey, [r({}, 1)])[0]!.metric).toBeUndefined();
+    const bad = SurveySchema.safeParse({ schemaVersion: 1, id: "s", title: "S", pages: [{ id: "p", elements: [{ id: "q", type: "rating", title: "Q", min: 1, max: 5, metric: "nps" }] }] });
+    expect(bad.success).toBe(false);
+    const two = SurveySchema.safeParse({ schemaVersion: 1, id: "s", title: "S", pages: [{ id: "p", elements: [{ id: "q", type: "rating", title: "Q", min: 1, max: 2, metric: "likert" }] }] });
+    expect(two.success).toBe(false);
+  });
+});

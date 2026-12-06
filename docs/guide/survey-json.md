@@ -46,6 +46,64 @@ A survey is a JSON document in a versioned format (`schemaVersion: 1`). The form
 
 `dropdown` also takes `searchable: true`, which lets respondents type to find a choice in a long list.
 
+### Choice options
+
+`single-choice`, `multiple-choice` and `dropdown` take these:
+
+- `other: { label?, required? }` adds an "Other" choice with a text box. The answer holds the reserved value
+  `"_other"` (a choice cannot use it), and the typed text is kept under the answer key `<questionId>.other`.
+  Question ids cannot contain dots, so the key never clashes. The text is dropped when "Other" is not picked, and
+  with `required: true` it must be filled in.
+- `exclusive: true` on a choice of a multiple-choice question ("None of the above"): picking it clears the other
+  choices and picking another clears it. An answer that combines it with anything else is refused.
+- `selectAll: true` on `multiple-choice` adds a "Select all" control. It is not stored as a value.
+- `visibleIf` and `enableIf` on a choice, and on the rows and columns of a `matrix`, take the usual conditions on
+  earlier questions. A hidden choice is not offered and is dropped from the submitted answer; a disabled one is shown
+  but cannot be picked. The server refuses an answer that picks a hidden or disabled choice.
+- `columns` (1 to 6) lays a long list of choices out in columns.
+- `choiceLists` on the survey defines lists once, and a question uses one as `"choices": { "list": "countries" }`.
+  A list is translated once too, and its choices cannot have conditions (they would refer to different questions).
+
+### Carrying choices forward
+
+`choicesFrom` builds a question's choices from an earlier choice, ranking or matrix question (a matrix gives its
+rows), and `choices` is left out:
+
+```json
+{ "id": "favourite", "type": "single-choice", "title": "Which one do you like best?",
+  "choicesFrom": { "question": "brands", "filter": "selected" } }
+```
+
+`filter` is `selected` (the default: what was picked, or for a matrix the rows that were answered), `unselected`, or
+`all`. The carried choices keep the source's labels and order. They behave like choices with a `visibleIf`, so an
+answer that is no longer offered is dropped and the server refuses it. A hidden or unanswered source has no picks:
+`selected` offers nothing (show the question only `when` the source is answered), and `unselected` offers
+everything. Scores, exclusive flags and conditions of the source's choices are not carried.
+
+## Dates, times, phone numbers, addresses and masks
+
+A `text` question has these `inputType`s: `date` (checked as a real `YYYY-MM-DD` date), `time` (`HH:mm`), and
+`phone`. `range` validators take dates for `date` and `HH:mm` times for `time`.
+
+A phone number is stored in international form, `+359888123456`. Without options the respondent types it with its
+`+`. With `phone: { "countries": ["BG", "DE"], "defaultCountry": "DE" }` the question offers a country list, and the
+national number is typed after it (a leading 0 is dropped).
+
+An address is a `multi-text` with the usual parts (street, city, region, postal code, country, each with its
+`autocomplete` token): the editor's palette adds one. An autocomplete hook for addresses is not built in.
+
+`mask` shapes typing, and the stored answer has no separators:
+
+```json
+{ "id": "zip", "type": "text", "title": "Postal code", "mask": { "type": "pattern", "pattern": "99-999" } }
+```
+
+- `pattern`: `9` is a digit, `a` a letter, `*` a letter or digit, anything else is shown as it is. Typing,
+  pasting and deleting keep the shape. The answer is `"12345"`, and a shorter one fails validation.
+- `number` (`decimals`, `thousands`) and `currency` (`currency` as `EUR`, `decimals`, default 2): the digits are
+  grouped and the decimal separator follows the locale, and the answer is a number (`1234.5`). A currency shows its
+  symbol next to the input.
+
 ## Checking a survey
 
 ```ts
@@ -103,7 +161,28 @@ is stored under the panel id as a list of items, each keyed by question id:
 A condition inside a repeating panel compares the same item with `"scope": "item"`, or any earlier question outside
 the panel without it. Questions outside cannot refer to questions inside, since those have one answer per item. The
 runner starts with `min` items; `SurveyModel` has `addItem`, `removeItem`, `setItemValue` and `getItems`, and item
-errors use keys like `children.0.name`. Repeating panels cannot be nested, and cannot hold file questions yet.
+errors use keys like `children.0.name`.
+
+Four more options finish the container:
+
+- `repeat.count` is an expression (`"{howMany}"`) that sets the number of items from an answer. The respondent then
+  has no add or remove buttons, and the server checks the count.
+- `repeat.from` is the id of an earlier choice question: the panel then has one item for each choice picked there, in
+  the order picked ("which of these brands do you know?" then "rate each one"). The respondent cannot add or remove
+  items. An item stays with its choice, so its answers are kept when other choices are added or removed (an item whose
+  choice is unpicked is dropped, and comes back empty if the choice is picked again). The item's choice is stored under
+  `$choice`, and `{$choice}` in the panel's titles, questions and item title shows its label (`"itemTitle": "About
+  {$choice}"`). It cannot be used with `count`, and `max` keeps the first choices picked.
+- `repeat.layout: "table"` draws one row per item, with a heading for each question.
+- A repeating panel can hold another repeating panel (two levels). Its items live inside the outer item, under its own
+  id: `{ "kids": [{ "name": "Ana", "toys": [{ "toy": "Car" }] }] }`. In the inner panel `scope: "item"` is the inner
+  item, `"scope": "parent"` (`{$parent.q}` in expressions) is the item around it, and error keys look like
+  `kids.0.toys.1.toy`. `SurveyModel` names the item around with a path:
+  `model.addItem("toys", [{ panel: "kids", index: 0 }])`.
+- Repeating panels can hold file and signature questions; each item keeps its own files.
+
+A `grid` can let respondents add rows: set `addRows: true` (with `minRows`, `maxRows` and `addRowLabel`). Added rows
+get generated ids (`r1`, `r2`, …) next to any fixed `rows`, and `rows` may then be empty.
 
 ## Conditional logic
 
@@ -293,6 +372,203 @@ rating answer moves on by itself (`autoAdvance: false` turns that off). Logic st
 it, so hidden questions and pages are skipped. Custom UIs can use `model.nextStep()`, `model.prevStep()`,
 `state.steps` and `state.stepIndex`. `progressBar: true` adds the bar to the page layout too.
 
+## Random order and A/B groups
+
+- `choicesOrder` on a choice question is `"random"` (a new order for each respondent), `"asc"` or `"desc"` (sorted by
+  label). A choice with `pinned: true`, an exclusive choice ("None of the above") and the "Other" choice keep their
+  place.
+- `randomize: true` on a page or panel shuffles its questions and panels. Content blocks and images stay where
+  they are.
+- `settings.randomizePages` shuffles the pages. The first and the last page stay in place.
+- `randomGroup` on pages or panels that sit next to each other and share a name: each respondent sees only one of
+  them, picked at random (an A/B test).
+
+Every random choice comes from a seed. The runner picks one for each respondent (`createSurvey({ seed })` sets it,
+`model.seed` reads it, and resumed progress keeps it) and sends it as `meta.seed`, so the response says what that
+respondent saw: apply `randomizeSurvey(survey, seed)` from `@kvesto/core` to get that survey. The server does the
+same before checking the answers, and refuses a response to a survey with `randomGroup` that has no valid seed. A
+condition that refers to a question that a shuffle has moved after it sees that question's answer as it stands
+(not yet hidden by its own condition), so keep conditions within the questions that stay in order.
+
+## Start and end screens
+
+`startScreen` puts a screen before the first page: an optional `title` (the survey title by default), `description`,
+`imageUrl` with `imageAlt`, `buttonLabel`, and "About N minutes", worked out from the questions this respondent will
+see (`"showEstimate": false` leaves it out). It is skipped when progress is resumed further on.
+
+`endScreens` are shown after submitting. The first one whose `when` condition holds is used (one without `when`
+always holds), and `completedText` when none does. A screen has a `title`, a `text` that takes answer placeholders,
+an image, and an optional redirect:
+
+```json
+{ "settings": { "redirectHosts": ["example.com", "*.partner.org"] },
+  "endScreens": [
+    { "id": "promoter", "when": { "question": "nps", "op": "gte", "value": 9 }, "title": "Thank you!",
+      "redirect": { "url": "https://example.com/review?name={name}&ref={source}", "delay": 3 } },
+    { "id": "other", "title": "Thanks for your feedback" } ] }
+```
+
+The redirect address starts with a fixed `https://host/` whose host must be in `settings.redirectHosts`, or
+`@kvesto/schema` refuses the survey and the runner refuses to follow it, so a survey cannot be turned into an open
+redirect. The `{placeholders}` after it are answers, hidden fields and variables, URL-encoded. Until the redirect
+happens the screen shows a link to it; pass `onRedirect(url)` to the runner to handle the navigation yourself.
+`model.endScreen()` gives the chosen screen and its address.
+
+## Quotas
+
+`quotas` limits how many completed responses of a kind the survey takes, for example a panel that needs 200 of each
+age group:
+
+```json
+"quotas": [
+  { "id": "young", "name": "Under 30", "limit": 200, "when": { "question": "age", "op": "lt", "value": 30 },
+    "action": "end", "message": "Thank you, we have all the answers we need from your group." },
+  { "id": "men", "name": "Men", "limit": 100, "when": { "question": "sex", "op": "eq", "value": "m" },
+    "action": "skipToPage", "page": "thanks" }
+]
+```
+
+A response counts towards every quota whose `when` holds for its answers. The server counts completed responses
+(not drafts, and not test responses) and checks the limit and stores the response in one step, so concurrent
+submissions can never take more places than there are: the one over the limit is refused with `409`, `reason: "full"`
+and the `quota` that is full, and nothing is stored. Deleting a response frees its place.
+
+Waiting until the end would waste a respondent's time, so the runner asks the server (`POST /surveys/{id}/quota-check`,
+which says which quotas are full and nothing more) when the respondent leaves a page, and only while their answers fall
+in a quota. With `"action": "end"` the survey then ends with the quota's `message` (the survey's closed message when it
+has none); with `"skipToPage"` the respondent is taken to the `page` (it has to be a page they can see). The check runs
+in the background, so the next page may show for a moment, and Submit waits for it. Submitting is checked again whatever
+the check said, and a refused submission ends the survey for both actions. `memoryStorage` and `localStorageStorage`
+count their own responses for previews; they don't stop the submission.
+
+`GET /surveys/{id}/quotas` (needs `response:read`) gives each quota's `count`, `limit` and whether it is `full`, and
+the dashboard shows them as bars above the results when it is given an `api`.
+
+## Review page, editing and emails
+
+- `settings.reviewPage: true` ends the survey with a page that lists every answer by page, each with a **Change**
+  link, and a Submit button. The last button before it reads "Review".
+- `mountSurvey(el, { survey, initialAnswers, mode: "display" })` shows a stored response as read-only text (no
+  inputs), for a back office or printing. `reviewPages()` and `answerLines()` give the same text as data.
+- `settings.allowEdit: true` lets whoever holds a response's resume token open it again (`/resume`) and change it with
+  `PATCH`. It stays submitted (it can't go back to a draft) and no emails are sent again.
+- `settings.notify: { to: [emails], includeAnswers? }` emails the owners about each completed response, with a link;
+  answers marked `pii` are never in it. `settings.autoresponder: { question, subject?, message, includeAnswers? }`
+  emails the respondent at the address in that email question (`{piping}` works in the subject and message).
+  The server sends nothing itself: pass `createApp({ sendMail, publicUrl })`. A failed send is logged and the response
+  is kept.
+
+## Remote and cascading choices
+
+`choicesFrom: { source: "cities", dependsOn: ["country"] }` asks the host for the choices. The host registers the
+source by name, so the core makes no network calls of its own:
+
+```js
+createSurvey({
+  survey,
+  choiceSources: {
+    cities: ({ country }) => fetch(`/api/cities?c=${country}`).then((r) => r.json()), // [{ value, label }]
+  },
+});
+```
+
+The source runs once the `dependsOn` questions are answered, and again whenever one of them changes. The picks below a
+changed parent are cleared at once, and an answer that arrives for older parameters is ignored. While it loads the
+question has the class `kv-loading`; a failed source leaves no choices and the class `kv-choices-failed`. Remote
+choices are not allowed inside repeating panels.
+
+To let the server do the fetching, list the sources in `createApp({ choiceSources: { cities: { url:
+"https://api.example.com/cities?country={country}", items: "data", valueField: "id", labelField: "name" } } })` and use
+`httpChoiceSource({ baseUrl, surveyId, name: "cities" })` as the source. The URL is fixed by the host; only the
+declared `dependsOn` answers fill its `{placeholders}` (URL-encoded), the address must pass the same checks as
+webhooks, and answers are cached for `cacheSeconds` (300 by default). The server accepts any value for such a question.
+
+## Test responses
+
+`generateResponses(survey, { count: 50, seed: "demo" })` returns random answers that follow the survey's logic (hidden
+questions stay empty, repeating panels get items) and its rules (lengths, ranges, masks, exclusive choices). The same
+seed gives the same answers. Files, signatures and custom question types are not generated.
+
+On the server, `POST /surveys/{id}/test-responses` with `{ count, seed? }` stores them marked `meta.test: true`.
+Lists, exports, summaries and `maxResponses` leave them out; add `test=include` (or `test=only`) to a list or export to
+see them, and `DELETE /surveys/{id}/responses?test=true` removes all of them. A respondent's own `meta.test` is
+ignored.
+
+## Score presets (NPS, CSAT, CES, Likert)
+
+A `rating` question can carry a `metric`, and the dashboard (and `summarizeResponses`) then reports the standard score
+instead of a plain average:
+
+| `metric` | Scale | Score |
+|----------|-------|-------|
+| `nps` | 0 to 10 | % promoters (9–10) minus % detractors (0–6), from -100 to 100 |
+| `csat` | 1 to 5 | % in the top two points |
+| `ces` | 1 to 7 | the average, with the % who agree (6–7) |
+| `likert` | any scale of 3 points or more | % in the top two points (agree), with the % in the bottom two |
+
+The schema refuses a scale that isn't the usual one for `nps`, `csat` and `ces`. `lowLabel` and `highLabel` show what the
+two ends mean under the scale. The editor's palette has a ready-made NPS, CSAT, CES and Likert question.
+
+## Calling the host from a trigger
+
+`{ "type": "call", "name": "lookupVat", "wait": true }` is a trigger action that runs a function your page registers:
+
+```js
+createSurvey({
+  survey,
+  actions: {
+    lookupVat: async ({ answers, setValue, signal }) => {
+      const company = await fetch(`/api/vat/${answers.vat}`, { signal }).then((r) => r.json());
+      setValue("company", company.name);
+    },
+  },
+  onActionError: (name, error) => report(name, error), // default: console.error
+});
+```
+
+The function runs when the trigger's condition becomes true (not on every change while it stays true). Its context has a
+copy of the answers and variables, the locale, `setValue(question, value)` (rules and other triggers run again),
+`skipToPage(page)`, `complete()` and an `AbortSignal` that fires on `dispose()`; after that, `setValue` does nothing.
+With `wait: true` Next and Submit are disabled and the form has `aria-busy="true"` until it settles. A function that
+throws doesn't stop the survey. A survey whose triggers call a name you didn't register fails in `createSurvey`. The
+server doesn't run triggers; it checks the answers they set like any other.
+
+## Typed answers
+
+Write the survey as a TypeScript constant and get the type of its answers:
+
+```ts
+import { defineSurvey, type InferAnswers } from "@kvesto/core";
+
+export const poll = defineSurvey({
+  schemaVersion: 1,
+  id: "poll",
+  title: "Poll",
+  pages: [{ id: "p", elements: [
+    { id: "name", type: "text", title: "Name", required: true },
+    { id: "color", type: "single-choice", title: "Colour", choices: [{ value: "red", label: "Red" }, { value: "blue", label: "Blue" }] },
+  ] }],
+} as const);
+
+type Answers = InferAnswers<typeof poll>; // { name: string; color?: "red" | "blue" }
+```
+
+Required questions are required keys; choices are literal unions (from a shared list too); an Other choice adds
+`"_other"`; matrices, grids and multi-text are objects; a repeating panel is an array of its items' answers. Panels that
+don't repeat are looked through, and content blocks and computed values have no answer. `as const` keeps the literals.
+Choices from a remote source or carried from another question are plain `string`s.
+
+## Versions
+
+A survey that was never published is live as you edit it. Once you call `POST /surveys/{id}/publish` (with an optional
+`{ "note": "…" }`), that publish is a numbered version that never changes, and it is what respondents get from
+`GET /surveys/{id}`, the hosted page and the checks on their answers. `PUT /surveys/{id}` from then on changes only the
+draft, which editors read with `GET /surveys/{id}?draft=true`; publish again to release it. Every response carries
+`surveyVersion`, and `GET /surveys/{id}/responses?version=2` lists one version's responses. `GET /surveys/{id}/versions`
+lists the versions, `GET /surveys/{id}/versions/{n}` reads one, and `POST /surveys/{id}/versions/{n}/rollback` copies it
+into the draft and publishes it as a new version, so history is never rewritten. `diffSurveys(before, after)` (in
+`@kvesto/core`) lists what changed between two versions.
+
 ## Hidden fields
 
 Declare values your site passes in without a visible question, such as a campaign or your own user id:
@@ -331,6 +607,157 @@ token goes in the body, never the URL). Partial answers are checked, but nothing
 only the token can change a partial response; a completed one can't be changed. Lists and counts leave partial
 responses out unless asked (`?status=partial` or `?status=all`). The dashboard shows the completion rate and where
 people stop, and can include partial responses in the results.
+
+## Templates and the question library
+
+`surveyTemplates` lists four starter surveys (customer feedback, NPS, event registration, job application) and
+`getTemplate("nps")` gives a copy you can edit. The editor's Templates tab starts a survey from one.
+
+Pass `library` to the editor (an `httpStorage`, or `localStorageStorage()` in a browser) and a Library tab saves the
+selected question or panel for reuse, and adds saved ones to any survey. On the server the library belongs to the
+workspace named by the `X-Kvesto-Workspace` header. Conditions are left out of what is saved, because they point
+at other questions of the survey it came from.
+
+## Lint and the command line
+
+`lintSurvey(survey)` finds things the schema allows but people regret. Each issue has a `rule`, a `severity`
+(`warning` for a likely mistake, `hint` for a design suggestion), a message, the element or page it is about and its
+JSON `path`. The editor's Issues tab shows the same issues.
+
+| Rule | Severity | Finds |
+|---|---|---|
+| `image-alt` | warning | an image with empty alt text |
+| `unreachable` | warning | a page or element whose `visibleIf` can never be true |
+| `never-true` | warning | an impossible `requiredIf`, `enableIf`, `resetIf`, trigger or end screen condition |
+| `required-hidden` | warning | a required question that can never be shown |
+| `long-survey` | hint | more than 50 questions (`maxQuestions`) |
+| `unbalanced-rating` | hint | a rating with an even number of points |
+| `no-none-option` | hint | a multiple-choice with no "other" or exclusive choice |
+| `wide-matrix` | hint | a matrix with more than 5 columns (`maxMatrixColumns`) |
+
+The `kvesto` command does the same from a terminal:
+
+```powershell
+npx kvesto validate survey.json
+npx kvesto lint survey.json --strict
+npx kvesto export survey.json responses.json --out responses.csv
+npx kvesto serve
+```
+
+`lint` exits with 1 when there is a warning (with `--strict`, a hint too), `--json` prints the issues as JSON.
+`export` reads the responses as an array or as the `{ items }` the API returns. `serve` starts `@kvesto/server`, which
+you install separately.
+
+## Analysing results
+
+`crossTab(survey, responses, rowId, columnId)` counts how many answered each pair of choices. Each cell has its count,
+the row and column percentages, the count expected if the two questions were independent, and (when both questions
+take one answer) a z test of the column against the other columns: `differs` is `higher` or `lower` when the share is
+different at the 5% level (`alpha` changes that). With two single-answer questions the result also has Pearson's
+chi-square test of independence; it is left out for multiple choice, where one response is in several cells. `base`
+is the number of responses that answered both questions.
+
+The runner records the seconds spent on each page (and on each question, in a survey shown one question at a time) in
+`meta.timings`. `timingSummary` gives the median, mean and 90th percentile for each, `funnel` counts how many
+responses reached each page, and `metricTrend(survey, responses, questionId, "week")` gives an NPS, CSAT, CES or
+Likert score by `day`, `week` (from Monday) or `month`. The dashboard's **Analysis** view shows all of these.
+
+### Open text
+
+`textFrequencies(answers, { locale: "bg" })` returns the words and two-word phrases people use most, most used first,
+with the number of answers each is in. Small words are left out for `en`, `bg`, `de`, `fr` and `es` (add your own with
+`stopWords`, or `keepStopWords: true` to keep the built-in ones in); a phrase shows from the second time it is said.
+The dashboard's **Analysis** view shows this for each text question that is not marked `pii`.
+
+For sentiment or topics, give the dashboard (or call `analyzeOpenText` yourself) a function of your own:
+
+```ts
+mountDashboard(target, {
+  storage,
+  analyzeText: async (texts, { questionId, title, locale }) => ({
+    sentiment: { positive: 12, neutral: 5, negative: 3 },
+    topics: [{ label: "delivery", count: 7 }],
+  }),
+});
+```
+
+Kvesto calls no model itself. The function gets the answers of one question (at most 500), never an answer to a `pii`
+question and never a masked one, and what it returns is shown as it is.
+
+## Shared reports
+
+To give someone the results without the responses, open **Share this view** under the dashboard results, name the
+report and create its link. It saves the dates, filters, cross-tab, funnel and times you have chosen, and the link
+(`/app#report=…`, or `GET /reports/shared` with the token as a Bearer header) shows only numbers. The token opens that
+report and nothing else, can expire, and is revoked from the same card (or `DELETE /surveys/{id}/reports/{reportId}`).
+
+A shared report never contains an answer, a typed text, a file or a question marked `pii`. It also hides every group
+smaller than the survey's `settings.reportMinimum` (default 5; a report can ask for a higher one): a count under it shows
+as `< 5`, cross-tab cells under it are hidden, and a filter or cross-tab with too few responses shows nothing, so a small
+segment cannot single out a person. The threshold lowers the risk, it does not remove it: someone given the same report
+with slightly different filters can still subtract one total from another, so keep the minimum high for small surveys.
+
+## Reviewing and approving responses
+
+A response can be handled without changing it: `PATCH /surveys/{id}/responses/{responseId}/review` sets a `status`
+(`new`, `in-review`, `approved`, `rejected`, or any of `settings.reviewStatuses`), an `assignee`, `tags` and adds a
+`note`. The list and the CSV export filter by `?review=`, `?assignee=` and `?tag=` (`review=new` also finds responses
+nobody has touched). In the dashboard, open a response in the table and press **Review**.
+
+For an approval process, list the steps in `settings.workflow`:
+
+```json
+"workflow": [
+  { "name": "Team lead", "approvers": ["lead@example.com"] },
+  { "name": "Finance", "approvers": ["money@example.com"], "when": { "question": "amount", "op": "gt", "value": 1000 } }
+]
+```
+
+When a response goes to `in-review`, the first step's approvers are mailed (through `sendMail`). Each
+`POST …/decisions` with `approve` or `reject` (and a comment, and optionally a `reply` mailed to the respondent) moves
+it on: the last approval makes it `approved`, a rejection `rejected`. A signed-in user must be listed as an approver (by
+id or email) unless they are an owner; admin keys and tokens may decide. A step whose `when` does not hold for the
+answers is skipped. Every change is in the audit log and fires `response.reviewed`.
+
+With `"responseEdits": true`, `PUT …/answers` corrects answers. They are checked like a submission, the old answers are
+kept as a revision (`GET …/revisions`), and `responses.csv?answers_as=original` exports the answers as first submitted.
+The new actions are `response:review` and `response:edit`.
+
+## Response quality flags
+
+Add `"quality": {}` to a survey's `settings` and the server marks each completed response that shows signs of
+careless or repeated answering, in `meta.quality` (`{ "flags": ["speeder"], "seconds": 12.4 }`). Nothing is blocked or
+deleted: the flags are for whoever reads the results.
+
+| Flag | Raised when | Setting |
+| --- | --- | --- |
+| `speeder` | it took less than a fraction of the median time (needs the page times the runner records, and at least 5 responses with one) | `speederFraction`, default 0.33 |
+| `straightline` | the same column was picked in every answered row of a matrix, or the same cells in every row of a grid, across at least this many rows | `straightlineRows`, default 5 |
+| `duplicate` | an earlier response has exactly the same answers, within this many minutes | `duplicateWindowMinutes`, default 60 |
+| `lowEffort` | a text answer is one repeated character, all text answers are identical, or all are under 3 characters | none |
+| `attentionFailed` | a question with `"attentionCheck": { "expected": "b" }` was answered otherwise (or skipped) | none |
+
+The median moves as responses arrive, so `POST /surveys/{id}/quality/recompute` works every flag out again. Filter with
+`?flag=speeder` or `?unflagged=true` (the list and `responses.csv`). The dashboard has a **Leave out flagged responses**
+toggle that also applies to shared reports. Responses that fail the honeypot or the CAPTCHA are refused, so there is
+nothing to flag. The flag functions are exported from `@kvesto/core` (`qualityFlags`, `qualityReport`).
+
+## Exporting for SPSS, Stata and R
+
+```ts
+import { responsesToSav, responsesToDta, responsesToR } from "@kvesto/export";
+
+responsesToSav(survey, responses, { weights: { r1: 1.4 } }); // Uint8Array: write it to survey.sav
+responsesToDta(survey, responses);                           // Uint8Array: survey.dta (Stata 14 and later)
+const { csv, script } = responsesToR(survey, responses);     // survey.csv and survey.R, side by side
+```
+
+The dashboard has the same three under **SPSS**, **Stata** and **R**. Each question becomes variables named from its
+id: a single choice is a number (1, 2, 3 in the order of the choices) with its labels, a multiple-choice question has a
+0/1 variable for each choice (`likes_x`), yes/no is 0/1, ratings and sliders are numbers, and everything else is text.
+Unanswered questions are missing values. `weights` (a map of response id to weight, or a function) adds a `weight`
+variable: SPSS uses it as the file's weight, in Stata analyse with `[pw=weight]`, in R pass it to your survey design.
+Text is cut at 255 bytes in `.sav` and 2045 in `.dta`; the CSV that goes with the R script keeps all of it.
 
 ## Privacy
 

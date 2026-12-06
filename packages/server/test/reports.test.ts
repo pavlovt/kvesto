@@ -1,0 +1,106 @@
+import { describe, expect, it } from "vitest";
+import { createApp, createSqliteDb, drizzleRepository, tokenAuth } from "../src/index.js";
+
+const ADMIN = "admin-key-for-report-tests";
+const survey = {
+  schemaVersion: 1,
+  id: "poll",
+  title: "Poll",
+  settings: { reportMinimum: 3 },
+  pages: [
+    {
+      id: "p",
+      elements: [
+        { id: "team", type: "single-choice", title: "Team", choices: [{ value: "a", label: "A" }, { value: "b", label: "B" }] },
+        { id: "mood", type: "single-choice", title: "Mood", choices: [{ value: "up", label: "Up" }, { value: "down", label: "Down" }] },
+        { id: "email", type: "text", inputType: "email", title: "Email", pii: true },
+        { id: "why", type: "comment", title: "Why" },
+      ],
+    },
+  ],
+};
+
+async function setup() {
+  const repository = drizzleRepository(createSqliteDb(":memory:"));
+  const app = createApp({ repository, authorize: tokenAuth({ store: repository, adminKeys: [ADMIN] }) });
+  const send = (method: string, path: string, body?: unknown, token = ADMIN) =>
+    app.request(`http://x.test${path}`, {
+      method,
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    });
+  expect((await send("POST", "/surveys", survey)).status).toBe(201);
+  const answer = (team: string, mood: string, n: number) =>
+    Promise.all(Array.from({ length: n }, () => send("POST", "/surveys/poll/responses", { answers: { team, mood, email: "ann@example.com", why: "private words" } }, "")));
+  await answer("a", "up", 5);
+  await answer("b", "down", 2);
+  const make = async (body: Record<string, unknown> = {}) => (await (await send("POST", "/surveys/poll/reports", { name: "Weekly", config: { crossTabs: [{ row: "team", column: "mood" }] }, ...body })).json()) as { id: string; token: string };
+  return { send, make };
+}
+
+describe("shared reports (M61)", () => {
+  it("shows numbers behind a token, never answers or personal data, and hides small groups", async () => {
+    const { send, make } = await setup();
+    const report = await make();
+    expect(report.token).toMatch(/^kvr_/);
+    const res = await send("GET", "/reports/shared", undefined, report.token);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const text = await res.text();
+    expect(text).not.toContain("ann@example.com");
+    expect(text).not.toContain("private words");
+    const body = JSON.parse(text) as { base: number; minimum: number; questions: { id: string; counts?: { value: string; count: number | null }[] }[]; hiddenQuestions: number };
+    expect(body).toMatchObject({ base: 7, minimum: 3, hiddenQuestions: 2 });
+    expect(body.questions.map((q) => q.id)).toEqual(["team", "mood"]);
+    // 2 people are in team B: under the minimum, so the count is hidden; the 5 is shown.
+    expect(body.questions[0]!.counts!.map((c) => c.count)).toEqual([5, null]);
+  });
+
+  it("returns nothing but the base when the report's filter leaves fewer than the minimum", async () => {
+    const { send, make } = await setup();
+    const report = await make({ config: { where: { question: "team", op: "eq", value: "b" } } });
+    const body = await (await send("GET", "/reports/shared", undefined, report.token)).json();
+    expect(body).toMatchObject({ suppressed: true, base: 2, questions: [], crossTabs: [] });
+  });
+
+  it("a report can raise the minimum above the survey's", async () => {
+    const { send, make } = await setup();
+    const report = await make({ minimum: 8 });
+    const body = await (await send("GET", "/reports/shared", undefined, report.token)).json();
+    expect(body).toMatchObject({ minimum: 8, suppressed: true });
+  });
+
+  it("a report token opens only its report", async () => {
+    const { send, make } = await setup();
+    const { token } = await make();
+    for (const [method, path] of [["GET", "/surveys"], ["GET", "/surveys/poll/responses"], ["GET", "/surveys/poll/responses.csv"], ["GET", "/surveys/poll/reports"], ["POST", "/tokens"], ["GET", "/audit"]] as const) {
+      expect((await send(method, path, method === "POST" ? {} : undefined, token)).status, `${method} ${path}`).toBe(401);
+    }
+    // And a normal API token or nothing at all does not open a report either.
+    expect((await send("GET", "/reports/shared", undefined, "")).status).toBe(401);
+    expect((await send("GET", "/reports/shared", undefined, ADMIN)).status).toBe(401);
+    expect((await send("GET", "/reports/shared", undefined, "kvr_aaaaaaaaaaaaaaaa_" + "x".repeat(43))).status).toBe(401);
+    expect((await send("GET", "/reports/shared", undefined, token.slice(0, -1) + (token.endsWith("a") ? "b" : "a"))).status).toBe(401);
+  });
+
+  it("stops working when revoked or expired, and is listed without its token", async () => {
+    const { send, make } = await setup();
+    const report = await make();
+    const expired = await make({ expiresAt: new Date(Date.now() - 1000).toISOString() });
+    expect((await send("GET", "/reports/shared", undefined, expired.token)).status).toBe(401);
+    const list = (await (await send("GET", "/surveys/poll/reports")).json()) as { items: Record<string, unknown>[] };
+    expect(list.items).toHaveLength(2);
+    expect(JSON.stringify(list)).not.toContain(report.token);
+    expect(list.items[0]).not.toHaveProperty("hash");
+    expect((await send("DELETE", `/surveys/poll/reports/${report.id}`)).status).toBe(204);
+    expect((await send("GET", "/reports/shared", undefined, report.token)).status).toBe(401);
+    expect((await send("DELETE", `/surveys/poll/reports/${report.id}`)).status).toBe(404);
+  });
+
+  it("needs the report action to make one, and checks the questions", async () => {
+    const { send } = await setup();
+    expect((await send("POST", "/surveys/poll/reports", { name: "x" }, "")).status).toBe(401);
+    expect((await send("POST", "/surveys/poll/reports", { name: "x", config: { crossTabs: [{ row: "nope", column: "mood" }] } })).status).toBe(400);
+    expect((await send("POST", "/surveys/none/reports", { name: "x" })).status).toBe(404);
+  });
+});

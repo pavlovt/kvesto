@@ -94,7 +94,7 @@
   // Tailwind classes used more than once (prefixed `kv:`; see dashboard.css).
   const formClass = "kv:flex kv:flex-wrap kv:gap-3 kv:[align-items:end] kv:[margin:0.75rem_0_1rem] kv:text-[0.9rem]";
   const labelClass = "kv:flex kv:flex-col kv:gap-[0.2rem]";
-  const cellClass = "kv:border-b kv:border-b-ui-border kv:py-[0.35rem] kv:px-[0.6rem] kv:text-left kv:align-top kv:whitespace-nowrap";
+  const cellClass = "kv:border-b kv:border-b-ui-border kv:py-[0.35rem] kv:px-[0.6rem] kv:text-start kv:align-top kv:whitespace-nowrap";
   const fieldClass = "kv:font-inherit kv:text-[0.85rem]";
   const buttonClass = "kv:font-inherit kv:text-[0.85rem] kv:cursor-pointer";
 </script>
@@ -157,8 +157,8 @@
           each tokens as t (t.id) {
             tr class={status(t) !== 'Active' ? 'kv:text-ui-muted' : ''} class:kv-dash-partial={status(t) !== "Active"} {
               td class={cellClass} '{t.name}'
-              td.kv-dash-wrap class="kv:border-b kv:border-b-ui-border kv:py-[0.35rem] kv:px-[0.6rem] kv:text-left kv:align-top kv:whitespace-normal kv:max-w-[20rem]" '{t.actions.join(", ")}'
-              td.kv-dash-wrap class="kv:border-b kv:border-b-ui-border kv:py-[0.35rem] kv:px-[0.6rem] kv:text-left kv:align-top kv:whitespace-normal kv:max-w-[20rem]" '{t.surveyIds ? t.surveyIds.join(", ") : "All"}'
+              td.kv-dash-wrap class="kv:border-b kv:border-b-ui-border kv:py-[0.35rem] kv:px-[0.6rem] kv:text-start kv:align-top kv:whitespace-normal kv:max-w-[20rem]" '{t.actions.join(", ")}'
+              td.kv-dash-wrap class="kv:border-b kv:border-b-ui-border kv:py-[0.35rem] kv:px-[0.6rem] kv:text-start kv:align-top kv:whitespace-normal kv:max-w-[20rem]" '{t.surveyIds ? t.surveyIds.join(", ") : "All"}'
               td class={cellClass} '{day(t.expiresAt, "Never")}'
               td class={cellClass} '{day(t.lastUsedAt, "–")}'
               td class={cellClass} '{status(t)}'

@@ -36,9 +36,10 @@ describe("repeating panels in the schema", () => {
     expect(issues((s) => void (inner(s)[0]!.visibleIf = { question: "hasKids", op: "eq", value: true }))).toEqual([]);
   });
 
-  it("rejects nested repeats, file questions inside repeats and min > max", () => {
-    expect(issues((s) => void inner(s).push({ id: "deep", type: "panel", repeat: {}, elements: [] }))[0]).toMatch(/cannot be nested/);
-    expect(issues((s) => void inner(s).push({ id: "doc", type: "file", title: "Doc" }))[0]).toMatch(/File questions/);
+  it("accepts one repeat inside another and files inside repeats, rejects a third level and min > max", () => {
+    expect(issues((s) => void inner(s).push({ id: "toys", type: "panel", repeat: {}, elements: [] }))).toEqual([]);
+    expect(issues((s) => void inner(s).push({ id: "toys", type: "panel", repeat: {}, elements: [{ id: "deep", type: "panel", repeat: {}, elements: [] }] }))[0]).toMatch(/two levels deep/);
+    expect(issues((s) => void inner(s).push({ id: "doc", type: "file", title: "Doc" }))).toEqual([]);
     expect(issues((s) => void ((s.pages[0]!.elements[1] as { repeat: unknown }).repeat = { min: 3, max: 2 }))[0]).toMatch(/max must be/);
   });
 });

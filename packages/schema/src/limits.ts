@@ -132,6 +132,11 @@ export function surveyLimitIssues(doc: unknown, limits: Partial<SurveyLimits> = 
     checkConditions(page, ["pages", i]);
     visit(page.elements, ["pages", i, "elements"], 0);
   });
+  if (isObject(doc.choiceLists)) {
+    for (const [name, items] of Object.entries(doc.choiceLists)) {
+      if (Array.isArray(items) && items.length > l.choices) add({ path: ["choiceLists", name], message: `More than ${l.choices} choices` });
+    }
+  }
   if (elements > l.elements) add({ path: ["pages"], message: `More than ${l.elements} elements` });
   return issues;
 }

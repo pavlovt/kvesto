@@ -2,6 +2,8 @@
   import type { HttpStorageOptions, SurveyStorage } from "@kvesto/core";
 
   export interface DashboardProps {
+    /** Your own analysis of open text answers (M60): sentiment, topics. It never gets answers to `pii` questions. */
+    analyzeText?: import("@kvesto/core").AnalyzeText;
     /** Needs `listSurveys`, `loadSurvey` and `listResponses` (all bundled adapters have them). */
     storage: Pick<SurveyStorage, "listSurveys" | "loadSurvey" | "listResponses">;
     /** Open this survey's results first instead of the list. */
@@ -24,7 +26,7 @@
   import ApiTokens from "./ApiTokens.svelte";
   import AuditLog from "./AuditLog.svelte";
 
-  let { storage, surveyId, locale, theme = "light", api }: DashboardProps = $props();
+  let { storage, surveyId, locale, theme = "light", api, analyzeText }: DashboardProps = $props();
   let section = $state<"surveys" | "tokens" | "audit">("surveys");
   // The menu's choice is remembered in this browser; `theme` is the default until one is made.
   const themeKey = "kvesto-dashboard-theme";
@@ -62,7 +64,7 @@
     data-kv-ui-theme={uiTheme}
   ) {
     select.kv-dash-ui-theme(
-      class="kv:absolute kv:top-0 kv:right-0 kv:font-inherit kv:text-[0.85rem]"
+      class="kv:absolute kv:top-0 kv:end-0 kv:font-inherit kv:text-[0.85rem]"
       aria-label="Dashboard theme"
       value={uiTheme}
       onchange={(e) => setTheme(e.currentTarget.value as typeof uiTheme)}
@@ -88,7 +90,7 @@
         class="kv:font-inherit kv:[font-size:inherit] kv:text-ui-accent kv:bg-transparent kv:[border:0] kv:p-0 kv:cursor-pointer"
         onclick={() => (selected = null)}
       ) '← All surveys'
-      SurveyResults storage={storage} surveyId={selected} locale={locale} api={api}
+      SurveyResults storage={storage} surveyId={selected} locale={locale} api={api} analyzeText={analyzeText}
     } else {
       h1 class="kv:text-[1.5rem] kv:[margin:0_0_0.75rem]" 'Surveys'
       SurveyList storage={storage} onselect={(id) => (selected = id)}

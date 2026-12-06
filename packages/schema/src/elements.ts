@@ -42,8 +42,10 @@ export interface ElementLocation {
   index: number;
   /** Ids of the panels around the element, outermost first. Empty at the top of a page. */
   panels: string[];
-  /** Id of the repeating panel the element is inside, if any. Its answers live in that panel's items. */
+  /** Id of the outermost repeating panel the element is inside, if any: the answer key its answers live under. */
   repeat?: string;
+  /** Ids of every repeating panel around the element, outermost first. Empty when it is not in one. */
+  repeats?: string[];
   /** Path from the survey root, e.g. `["pages", 0, "elements", 2, "elements", 0]`, for error messages. */
   path: (string | number)[];
 }
@@ -83,21 +85,21 @@ export function walkElements<E extends ElementLike>(
     elements: readonly E[],
     pageIndex: number,
     panels: string[],
-    repeat: string | undefined,
+    repeats: string[],
     path: (string | number)[],
   ): boolean => {
     for (const [index, element] of elements.entries()) {
       const at = [...path, "elements", index];
-      const verdict = visit(element, { pageIndex, index, panels, ...(repeat ? { repeat } : {}), path: at });
+      const verdict = visit(element, { pageIndex, index, panels, ...(repeats.length ? { repeat: repeats[0], repeats } : {}), path: at });
       if (verdict === false) return false;
       if (verdict === "skip" || !isPanel(element)) continue;
-      const inner = repeat ?? (isRepeatingPanel(element) ? element.id : undefined);
+      const inner = isRepeatingPanel(element) ? [...repeats, element.id] : repeats;
       if (!walk(childrenOf(element), pageIndex, [...panels, element.id], inner, at)) return false;
     }
     return true;
   };
   for (const [pageIndex, page] of survey.pages.entries()) {
-    if (!walk(page.elements, pageIndex, [], undefined, ["pages", pageIndex])) return false;
+    if (!walk(page.elements, pageIndex, [], [], ["pages", pageIndex])) return false;
   }
   return true;
 }

@@ -62,6 +62,35 @@ app.route("/", login.routes); // /auth/login, /auth/callback, /auth/me, /auth/lo
   `trustedOrigins` (or, without `Origin`, `Sec-Fetch-Site` is `same-origin`). Token requests don't send cookies and
   aren't affected.
 
+### Users and workspaces
+
+For a team, swap `login.authorize` for `userAuth`: people get a user record on first sign-in, workspaces hold
+surveys, and the role for a request is the person's membership in the survey's workspace (not a claim).
+
+```ts
+const authorize = anyAuthorize(
+  userAuth({ store: repository, sessionSecret: process.env.KVESTO_SECRET! }),
+  tokenAuth({ store: repository, workspaces: repository, adminKeys: [process.env.KVESTO_ADMIN_KEY!] }),
+);
+```
+
+- `POST /workspaces` creates a workspace (its creator is the owner); `GET /me` shows you and your workspaces.
+  Name the workspace of a request with the `X-Kvesto-Workspace` header (or `?workspace=`): `POST /surveys` then
+  puts the new survey in it, and `GET /surveys` lists only its surveys. Without it, you see the surveys of all your
+  workspaces and those that belong to none.
+- A survey with no workspace keeps today's behaviour: the role from the sign-in (`oidcLogin`'s `role` hook) decides.
+  For a survey in a workspace, a member's workspace role decides; someone outside it has no access, unless the
+  survey is shared with them: `PUT /surveys/{id}/shares/{userId}` with `{ "role": "viewer" }`.
+- Invitations: `POST /workspaces/{id}/invitations` with an email and role returns a single-use token and link
+  (`/accept-invitation#token=…`, which your page passes to `POST /invitations/accept`). With `sendMail` set, the
+  link is mailed. It works for the invited email only, once, for 7 days by default.
+- Removing a member (`DELETE /workspaces/{id}/members/{userId}`) or disabling a user (`PUT /users/{id}/disabled`,
+  for site administrators: the global `owner` role) takes effect on their next request and revokes the tokens they
+  created. A workspace always keeps one owner.
+- Tokens made inside a workspace belong to their creator and that workspace: they are refused once the creator
+  leaves or is disabled, never do more than the creator's current role, and reach only that workspace's surveys.
+- The audit log records `user:<id>`. `joinWorkspace` makes new users members of a workspace with their sign-in role.
+
 ## Audit log
 
 Every admin request (refused ones too) adds an entry: who (`token:<id>`, `user:<sub>`, `admin-key`, `api-key`, or
@@ -95,6 +124,15 @@ whose keys are taken. File answers (name, type, URL) stay readable; the files th
 answers can't be used in the `answer=` list filter.
 
 ## Uploads
+
+By default the bytes of uploaded files are rows in the database. To keep them in an S3-compatible bucket (AWS S3,
+MinIO, Cloudflare R2, Backblaze…) pass `drizzleRepository(db, { fileStore: s3FileStore({ bucket, region,
+accessKeyId, secretAccessKey, endpoint? }) })`, or set `KVESTO_S3_BUCKET`, `KVESTO_S3_REGION`,
+`KVESTO_S3_ACCESS_KEY_ID`, `KVESTO_S3_SECRET_ACCESS_KEY` (and `KVESTO_S3_ENDPOINT`, `KVESTO_S3_PREFIX`) for
+`kvesto-server`. The database then holds each file's details only; encryption at rest still applies (the bucket gets
+sealed bytes); deleting a survey, a file or an orphan upload deletes the object. Files saved before the store was set
+are still served from the database. A `FileStore` is three functions (`put`, `get`, `delete`), so another storage
+is a few lines.
 
 Every upload's real type is read from its first bytes. A file whose content doesn't match its declared type (HTML
 sent as a PNG, a program as a JPEG) is refused, and so is an image or PDF with markup near its start (a polyglot).

@@ -20,6 +20,49 @@ export const SurveyResponse = named(SurveyResponseSchema, "SurveyResponse");
 export const ResponseUpdate = named(ResponseUpdateSchema, "ResponseUpdate", {
   description: "More answers for a partial response, or its submission (status complete), with its resume token.",
 });
+export const ChoiceSourceParams = z.object({
+  id: z.string().openapi({ param: { name: "id", in: "path" }, example: "customer-feedback" }),
+  name: z.string().openapi({ param: { name: "name", in: "path" }, example: "cities" }),
+});
+export const ChoiceSourceRequest = z
+  .object({ params: z.record(z.string(), z.unknown()).default({}).openapi({ description: "The answers of the question's `dependsOn` questions, by id" }) })
+  .openapi("ChoiceSourceRequest");
+export const ChoiceSourceChoices = z
+  .array(z.object({ value: z.string(), label: z.string() }))
+  .openapi("ChoiceSourceChoices", { description: "The choices a source gave, as `{ value, label }`" });
+export const QuotaRefusalBody = z.object({ id: z.string(), name: z.string(), action: z.enum(["end", "skipToPage"]), page: z.string().optional() }).openapi("QuotaRefusal");
+export const QuotaCheckRequest = z
+  .object({ answers: z.record(z.string(), z.unknown()).default({}).openapi({ description: "The answers so far" }) })
+  .openapi("QuotaCheckRequest");
+export const QuotaCheckResult = z.object({ full: z.array(QuotaRefusalBody) }).openapi("QuotaCheckResult", { description: "The quotas that are full for those answers" });
+export const QuotaProgress = z
+  .object({
+    items: z.array(z.object({ id: z.string(), name: z.string(), limit: z.number().int(), count: z.number().int(), full: z.boolean(), action: z.enum(["end", "skipToPage"]) })),
+  })
+  .openapi("QuotaProgress");
+export const TestResponsesRequest = z
+  .object({
+    count: z.number().int().min(1).max(500).default(10),
+    seed: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional().openapi({ description: "The same seed makes the same responses" }),
+  })
+  .openapi("TestResponsesRequest");
+export const TestResponsesResult = z.object({ created: z.number().int(), ids: z.array(z.string()) }).openapi("TestResponsesResult");
+export const DeleteTestQuery = z.object({
+  test: z.literal("true").openapi({ param: { name: "test", in: "query", description: "Must be true: only test responses can be deleted this way" } }),
+});
+export const DeleteTestResult = z.object({ deleted: z.number().int() }).openapi("DeleteTestResult");
+export const VersionParams = z.object({
+  id: z.string().openapi({ param: { name: "id", in: "path" } }),
+  version: z.coerce.number().int().min(1).openapi({ param: { name: "version", in: "path" } }),
+});
+export const PublishRequest = z.object({ note: z.string().max(300).optional() }).openapi("PublishRequest");
+export const SurveyVersionInfo = z
+  .object({ version: z.number().int(), createdAt: z.string(), note: z.string().optional() })
+  .openapi("SurveyVersionInfo");
+export const SurveyVersionList = z.array(SurveyVersionInfo).openapi("SurveyVersionList");
+export const DraftQuery = z.object({
+  draft: z.enum(["true"]).optional().openapi({ param: { name: "draft", in: "query", description: "The draft being edited, not the published version (needs the survey:write action)" } }),
+});
 export const ResumeRequest = z.object({ token: z.string().min(1).max(200) }).openapi("ResumeRequest");
 export const FileAnswer = named(FileAnswerSchema, "FileAnswer", {
   description: "An uploaded file as it appears in an answer. Put it in the file question's answer array.",
@@ -69,6 +112,8 @@ export const ErrorBody = z
       .optional(),
     /** Why a survey takes no responses: "not-open", "closed", "full", "answered" or "sign-in". */
     reason: z.enum(["not-open", "closed", "full", "answered", "sign-in", "spam", "duplicate"]).optional(),
+    /** The quota that is full, when that is why the response was refused (`reason` is then "full"). */
+    quota: z.object({ id: z.string(), name: z.string(), action: z.enum(["end", "skipToPage"]), page: z.string().optional() }).optional(),
   })
   .openapi("Error");
 
@@ -95,6 +140,20 @@ export const Pagination = z.object({
   from: z.string().max(40).optional().openapi({ param: { name: "from", in: "query" } }),
   /** Created on or before this date (the whole day) or date-time. */
   to: z.string().max(40).optional().openapi({ param: { name: "to", in: "query" } }),
+  /** Only the responses to this published version of the survey. */
+  version: z.coerce.number().int().min(1).optional().openapi({ param: { name: "version", in: "query" } }),
+  /** Test responses: left out (default), `include`d, or `only` them. */
+  test: z.enum(["exclude", "include", "only"]).default("exclude").openapi({ param: { name: "test", in: "query" } }),
+  /** Review status (M78): `new`, `in-review`, `approved`, `rejected` or one of the survey's own. `new` includes responses nobody has touched. */
+  review: z.string().max(40).optional().openapi({ param: { name: "review", in: "query" } }),
+  /** Only the responses assigned to this user (id or email). */
+  assignee: z.string().max(200).optional().openapi({ param: { name: "assignee", in: "query" } }),
+  /** Only the responses with this tag. */
+  tag: z.string().max(40).optional().openapi({ param: { name: "tag", in: "query" } }),
+  /** Quality flag (M79): `speeder`, `straightline`, `duplicate`, `lowEffort` or `attentionFailed`. */
+  flag: z.enum(["speeder", "straightline", "duplicate", "lowEffort", "attentionFailed"]).optional().openapi({ param: { name: "flag", in: "query" } }),
+  /** `true`: leave out every response with a quality flag. */
+  unflagged: z.enum(["true", "false"]).optional().openapi({ param: { name: "unflagged", in: "query" } }),
   /** The `nextCursor` of the previous page: faster than `offset` for large surveys. */
   cursor: z.string().max(200).optional().openapi({ param: { name: "cursor", in: "query" } }),
 });
@@ -105,12 +164,14 @@ export const ExportQuery = Pagination.omit({ limit: true, offset: true, cursor: 
     .enum(["true", "false"])
     .default("false")
     .openapi({ param: { name: "values", in: "query", description: "true for choice values instead of labels" } }),
+  /** The answers as submitted (`original`) or as corrected since (`current`, default; M78). */
+  answers_as: z.enum(["current", "original"]).default("current").openapi({ param: { name: "answers_as", in: "query" } }),
 });
 
 export const WebhookInput = z
   .object({
     url: z.string().url().max(2000).openapi({ example: "https://example.com/hooks/kvesto" }),
-    events: z.array(z.enum(["response.completed", "response.updated"])).min(1).default(["response.completed"]),
+    events: z.array(z.enum(["response.completed", "response.updated", "response.reviewed"])).min(1).default(["response.completed"]),
   })
   .openapi("WebhookInput");
 

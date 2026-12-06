@@ -1,4 +1,7 @@
-import type { FileAnswer, Survey, SurveyResponse } from "@kvesto/schema";
+import type { Choice, FileAnswer, Survey, SurveyResponse } from "@kvesto/schema";
+import type { ChoiceSource } from "../model.js";
+import type { LibraryItem } from "../library.js";
+import type { QuotaRefusal } from "../quotas.js";
 import type { SurveyStorage, SurveySummary } from "../storage.js";
 
 export interface HttpStorageOptions {
@@ -85,6 +88,7 @@ export function httpStorage(options: HttpStorageOptions): Required<SurveyStorage
             token: opts.resumeToken,
           }))!
         : (await request<SurveyResponse>("POST", `/surveys/${enc(surveyId)}/responses`, withStart(surveyId, response)))!,
+    checkQuotas: async (surveyId, answers) => (await request<{ full: QuotaRefusal[] }>("POST", `/surveys/${enc(surveyId)}/quota-check`, { answers }))!.full,
     // A partial response on the server; the token is `responseId.secret`, and the secret never goes in a URL.
     saveProgress: async (surveyId, draft) => {
       const body = { answers: draft.answers, status: "partial", meta: { ...draft.meta, progress: { pageIndex: draft.pageIndex, stepId: draft.stepId ?? null } } };
@@ -117,11 +121,35 @@ export function httpStorage(options: HttpStorageOptions): Required<SurveyStorage
         if (page.items.length < 500 || all.length >= page.total) return all;
       }
     },
+    listLibrary: async () => (await request<{ items: LibraryItem[] }>("GET", "/library"))!.items,
+    saveLibraryItem: async (input) => (await request<LibraryItem>("POST", "/library", input))!,
+    deleteLibraryItem: async (id) => {
+      await request<void>("DELETE", `/library/${enc(id)}`);
+    },
     uploadFile: async (surveyId, questionId, file) => {
       const form = new FormData();
       form.set("questionId", questionId);
       form.set("file", file, file.name);
       return (await request<FileAnswer>("POST", `/surveys/${enc(surveyId)}/files`, form))!;
     },
+  };
+}
+
+/**
+ * A choice source (see `createSurvey({ choiceSources })`) that asks the server's `/choice-sources` route, which
+ * fetches the host's configured URL for it: `choiceSources: { cities: httpChoiceSource({ baseUrl, surveyId, name: "cities" }) }`.
+ */
+export function httpChoiceSource(options: HttpStorageOptions & { surveyId: string; name: string }): ChoiceSource {
+  const base = options.baseUrl.replace(/\/+$/, "");
+  const doFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
+  return async (params) => {
+    const extra = typeof options.headers === "function" ? await options.headers() : (options.headers ?? {});
+    const res = await doFetch(`${base}/surveys/${encodeURIComponent(options.surveyId)}/choice-sources/${encodeURIComponent(options.name)}`, {
+      method: "POST",
+      headers: { accept: "application/json", "content-type": "application/json", ...extra },
+      body: JSON.stringify({ params }),
+    });
+    if (!res.ok) throw new HttpStorageError(res.status, await res.json().catch(() => undefined));
+    return (await res.json()) as Choice[];
   };
 }

@@ -110,6 +110,26 @@
 .kv-nav button { font: inherit; @apply py-2 px-4 cursor-pointer; }
 .kv-next { border: 0; background: var(--kv-color-primary); @apply text-on-primary rounded-kv; }
 .kv-question[hidden] { @apply hidden; }
+.kv-phone, .kv-mask-field { @apply flex gap-2 items-center; }
+.kv-phone input, .kv-mask-field input { @apply flex-1 min-w-0; }
+.kv-phone-country { font: inherit; padding: var(--kv-control-padding); border-radius: var(--kv-control-radius, 0); }
+.kv-mask-unit { @apply text-muted; }
+.kv-review, .kv-display { @apply grid gap-4; }
+.kv-review-title, .kv-review-page-title { @apply m-0; }
+.kv-review-page { @apply grid gap-2 justify-items-start; }
+.kv-review-list { @apply grid gap-x-4 gap-y-1 m-0 w-full; grid-template-columns: minmax(8rem, 1fr) 2fr; }
+.kv-review-question { @apply font-semibold; }
+.kv-review-answer { @apply m-0 break-words; }
+.kv-review-empty { @apply text-muted; }
+.kv-review-item { @apply col-span-full border-s-2 border-border ps-3 grid gap-1; }
+.kv-review-change { font: inherit; @apply cursor-pointer; }
+.kv-start, .kv-end { @apply grid gap-3 justify-items-start; }
+.kv-start-image, .kv-end-image { @apply max-w-full h-auto rounded-kv-large; }
+.kv-start-title, .kv-end-title { @apply m-0; }
+.kv-start-description, .kv-end-text, .kv-start-estimate { @apply m-0; }
+.kv-start-estimate { @apply text-muted; }
+.kv-start-button { font: inherit; border: 0; background: var(--kv-color-primary); @apply text-on-primary rounded-kv py-2 px-4 cursor-pointer; }
+.kv-end-redirect { @apply text-muted; }
 .kv-panel { @apply border border-border rounded-kv-large m-0 pt-3 px-4 pb-4 grid gap-[0.4rem]; }
 .kv-panel[hidden] { @apply hidden; }
 .kv-panel-title { @apply font-bold py-0 px-1; }
@@ -124,7 +144,7 @@
 .kv-matrix-scroll { @apply overflow-x-auto; }
 .kv-matrix { @apply border-collapse; }
 .kv-matrix th, .kv-matrix td { @apply py-[0.35rem] px-[0.6rem] text-center; }
-.kv-matrix tbody th { @apply text-left font-normal; }
+.kv-matrix tbody th { @apply text-start font-normal; }
 .kv-matrix tbody tr:nth-child(odd) { background: var(--kv-color-stripe); }
 .kv-matrix-cell { @apply block cursor-pointer; }
 .kv-ranking-hint, .kv-file-status { @apply m-0 text-[0.9em] opacity-75; }
@@ -135,9 +155,9 @@
 .kv-ranking-label { @apply flex-1; }
 .kv-ranking-item button, .kv-ranking-keep, .kv-file-remove { font: inherit; @apply cursor-pointer; }
 .kv-ranking-keep { justify-self: start; }
-.kv-files { @apply m-0 pl-[1.2rem]; }
+.kv-files { @apply m-0 ps-[1.2rem]; }
 .kv-grid { @apply border-collapse; }
-.kv-grid th, .kv-grid td { @apply py-[0.3rem] px-2 text-left; }
+.kv-grid th, .kv-grid td { @apply py-[0.3rem] px-2 text-start; }
 .kv-grid tbody th { @apply font-normal; }
 .kv-grid input, .kv-grid select { font: inherit; @apply py-[0.3rem] px-[0.45rem] min-w-24; }
 .kv-block[hidden] { @apply hidden; }
@@ -169,26 +189,39 @@
 .kv-quiz-score { @apply font-bold text-[1.1em] m-0; }
 .kv-quiz-passed { @apply text-[#15803d] m-0; }
 .kv-quiz-failed { @apply text-error m-0; }
-.kv-quiz-answers { @apply grid gap-2 pl-[1.2rem]; }
+.kv-quiz-answers { @apply grid gap-2 ps-[1.2rem]; }
 .kv-quiz-answers p { @apply mt-[0.1rem] mx-0 mb-0; }
-.kv-quiz-wrong { @apply border-l-3 border-l-error pl-2; }
-.kv-quiz-right { @apply border-l-3 border-l-[#15803d] pl-2; }
+.kv-quiz-wrong { @apply border-s-3 border-s-error ps-2; }
+.kv-quiz-right { @apply border-s-3 border-s-[#15803d] ps-2; }
 .kv-quiz-feedback { @apply italic text-muted; }
 .kv-error-summary { @apply border-2 border-error rounded-kv py-[0.6rem] px-[0.9rem]; }
 .kv-error-summary[hidden] { @apply hidden; }
 .kv-error-summary-title { @apply mt-0 mx-0 mb-[0.3rem] font-bold text-error; }
-.kv-error-summary ul { @apply m-0 pl-[1.2rem]; }
+.kv-error-summary ul { @apply m-0 ps-[1.2rem]; }
 .kv-error-summary a { @apply text-error; }
 .kv-signature-typed input { font: inherit; padding: var(--kv-control-padding); @apply w-[min(100%,24rem)]; }
 /* Targets of at least 24 by 24 CSS pixels (WCAG 2.5.8), and a visible focus everywhere. */
 .kv-survey input[type="radio"], .kv-survey input[type="checkbox"] { @apply w-[1.15rem] h-[1.15rem] m-[0.2rem]; }
 .kv-survey .kv-choice, .kv-survey .kv-rating-item, .kv-survey .kv-matrix-cell { @apply min-h-6 inline-flex items-center gap-[0.3rem]; }
 .kv-survey .kv-choice { @apply flex; }
+/* A repeating panel as a table: one row per item, one column per question. */
+.kv-survey .kv-repeat--table .kv-repeat-columns, .kv-survey .kv-repeat--table .kv-repeat-item > .kv-panel-body { @apply grid gap-2; grid-template-columns: repeat(var(--kv-repeat-cols, 1), minmax(0, 1fr)); }
+.kv-survey .kv-repeat--table .kv-repeat-columns { @apply font-bold text-[0.9rem]; }
+.kv-survey .kv-repeat--table .kv-repeat-item { @apply flex items-start gap-2; }
+.kv-survey .kv-repeat--table .kv-repeat-item > .kv-panel-body { @apply flex-1; }
+.kv-survey .kv-repeat--table .kv-repeat-item-head { @apply order-2; }
+.kv-survey .kv-repeat--table .kv-repeat-item-title, .kv-survey .kv-repeat--table .kv-question-title { @apply absolute w-px h-px p-0 -m-px overflow-hidden whitespace-nowrap; clip: rect(0 0 0 0); }
+.kv-survey .kv-choices { @apply gap-x-4; }
+.kv-survey .kv-choices .kv-choice { break-inside: avoid; }
+.kv-survey .kv-other-text { @apply w-full mt-1; }
 .kv-survey button { @apply min-h-6 min-w-6; }
 .kv-survey :focus-visible { @apply outline-2 outline-primary outline-offset-2; }
 .kv-sr-only { @apply absolute w-px h-px p-0 -m-px overflow-hidden whitespace-nowrap; clip: rect(0 0 0 0); border: 0; }
 /* The anti-spam honeypot: out of sight and out of the tab order, but not display:none (some bots skip those). */
-.kv-survey .kv-hp { @apply absolute -left-[10000px] w-px h-px overflow-hidden; }
+.kv-survey .kv-rating-ends { @apply flex justify-between gap-4 text-[0.85rem] opacity-70; }
+.kv-survey .kv-loading { @apply opacity-60 cursor-progress; }
+.kv-survey .kv-choices-failed select { @apply border-red-600; }
+.kv-survey .kv-hp { @apply absolute -start-[10000px] w-px h-px overflow-hidden; }
 
 /* Printing a survey: the questions and answers, without buttons, timers or progress. */
 @media print {

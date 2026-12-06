@@ -50,9 +50,9 @@ export type SurveyProps = CreateSurveyOptions &
 
 const MODEL_KEYS = [
   "survey", "storage", "onComplete", "onChange", "initialAnswers", "meta", "validators", "functions", "now",
-  "locale", "resume", "autoSaveProgress", "onProgress", "hidden", "hiddenFromUrl",
+  "locale", "resume", "autoSaveProgress", "onProgress", "hidden", "hiddenFromUrl", "choiceSources", "actions", "onActionError",
 ] as const;
-const RENDER_KEYS = ["labels", "sanitizeHtml", "layout", "progressBar", "autoAdvance", "theme"] as const;
+const RENDER_KEYS = ["labels", "sanitizeHtml", "layout", "progressBar", "autoAdvance", "theme", "onRedirect", "mode"] as const;
 
 /** Renders a survey with Kvesto's DOM renderer. Import `@kvesto/core/styles.css` (or your own CSS) for the look. */
 export function Survey(props: SurveyProps): ReactElement {

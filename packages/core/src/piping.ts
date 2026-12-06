@@ -2,7 +2,7 @@
  * Answer piping: `{questionId}` placeholders in display text, filled with the
  * current answer. The result is plain text, never HTML.
  */
-import { allQuestions, isCustomQuestion, replacePlaceholders, textOf, type Answers, type LocalizedText, type Question, type Survey } from "@kvesto/schema";
+import { ITEM_CHOICE, OTHER_CHOICE, allQuestions, isCustomQuestion, replacePlaceholders, textOf, type Answers, type LocalizedText, type Question, type Survey } from "@kvesto/schema";
 
 export interface PipeOptions {
   /** Answers of the current item of a repeating panel, for `{$item.q}`. */
@@ -48,7 +48,9 @@ export function formatAnswer(question: Question | undefined, value: unknown, pat
   }
   if (question?.type === "computed") return formatComputed(question, value);
   if (question && !isCustomQuestion(question) && "choices" in question) {
-    const label = (c: unknown) => textOf(question.choices.find((x) => x.value === c)?.label) || String(c);
+    const other = "other" in question ? question.other : undefined;
+    const label = (c: unknown) =>
+      c === OTHER_CHOICE && other ? textOf(other.label) || "Other" : textOf(question.choices.find((x) => x.value === c)?.label) || String(c);
     return Array.isArray(value) ? value.map(label).join(", ") : label(value);
   }
   if (typeof value === "boolean") return yesNo(value, question?.type === "boolean" ? question : undefined);
@@ -83,6 +85,13 @@ export function formatComputed(
 export function pipeText(text: string | LocalizedText, survey: Survey, answers: Answers, options: PipeOptions = {}): string {
   const questions = questionsById(survey);
   return replacePlaceholders(textOf(text, survey.defaultLocale, survey.defaultLocale), (p) => {
+    if (p.name === ITEM_CHOICE) {
+      // The choice an item of a panel that repeats `from` a question is for: its label in that question.
+      const value = options.item?.[ITEM_CHOICE];
+      if (typeof value !== "string") return "";
+      const source = [...questions.values()].find((q) => !isCustomQuestion(q) && "choices" in q && q.choices.some((c) => c.value === value));
+      return formatAnswer(source, value, [], options);
+    }
     const question = questions.get(p.name);
     if (!question) {
       if (!p.scope && !p.path.length && options.values && Object.hasOwn(options.values, p.name)) {

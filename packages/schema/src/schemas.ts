@@ -4,11 +4,18 @@
  * Every survey document carries a `schemaVersion`. Bump `SURVEY_SCHEMA_VERSION`
  * when the format changes in a breaking way and add a migration in `migrate.ts`.
  */
+import { COUNTRY_DIAL } from "./phone.js";
+import {
+  REDIRECT_HOST_PATTERN,
+  redirectHostAllowed,
+  redirectHostOf,
+} from "./redirect.js";
 import { regexRisk } from "./regex.js";
 import { answerLimitIssues, surveyLimitIssues } from "./limits.js";
 import { z } from "zod";
 import { isQuestion, walkElements } from "./elements.js";
 import { textPlaceholders } from "./placeholders.js";
+import { resolvedChoices } from "./choices.js";
 import { LOCALE_PATTERN, type LocalizedText } from "./i18n.js";
 import { ExpressionError, MAX_EXPRESSION_LENGTH, expressionRefs, parseExpression, type ExpressionRef } from "./expression.js";
 
@@ -66,10 +73,11 @@ export const ComparisonSchema = z.object({
   row: z.string().min(1).optional(),
   /**
    * Inside a repeating panel: `"item"` compares the answer in the same item
-   * (an earlier question of that panel). Without it, the question must be
-   * outside every repeating panel.
+   * (an earlier question of that panel), and `"parent"` the answer in the
+   * item around it (when the panel is inside another repeating panel).
+   * Without a scope, the question must be outside every repeating panel.
    */
-  scope: z.literal("item").optional(),
+  scope: z.enum(["item", "parent"]).optional(),
   op: ConditionOperatorSchema,
   /** Omitted for `empty` / `notEmpty`; an array for `in` / `notIn`. */
   value: z.union([ConditionValueSchema, z.array(ConditionValueSchema)]).optional(),
@@ -121,7 +129,12 @@ export const ConditionSchema: z.ZodType<Condition> = z.lazy(() =>
 /** An optional error message shown instead of the validator's default one. */
 const validatorMessage = { message: DisplayTextSchema.optional() };
 const bound = z.number().int().nonnegative();
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a YYYY-MM-DD date");
+const isoDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Use a YYYY-MM-DD date");
+const isoTime = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use an HH:mm time");
 
 /** Longest regular expression accepted in a `pattern` validator. */
 export const MAX_PATTERN_LENGTH = 500;
@@ -156,8 +169,8 @@ export const LengthValidatorSchema = z.object({
  */
 export const RangeValidatorSchema = z.object({
   type: z.literal("range"),
-  min: z.union([z.number(), isoDate]).optional(),
-  max: z.union([z.number(), isoDate]).optional(),
+  min: z.union([z.number(), isoDate, isoTime]).optional(),
+  max: z.union([z.number(), isoDate, isoTime]).optional(),
   ...validatorMessage,
 });
 
@@ -236,6 +249,8 @@ const questionBase = {
    * `response:read-pii`.
    */
   pii: z.boolean().optional(),
+  /** An attention check (M79): a response that answers this otherwise is flagged `attentionFailed`. Never blocks a submission. */
+  attentionCheck: z.object({ expected: z.lazy(() => ItemAnswerValueSchema) }).optional(),
   /** Editable only while this condition holds; otherwise shown read-only. */
   enableIf: ConditionSchema.optional(),
   /** Clear the answer whenever this condition becomes true (for example when an earlier choice changes). */
@@ -257,7 +272,98 @@ export const ChoiceSchema = z.object({
   label: RequiredDisplayTextSchema,
   /** Assessments: what picking this choice scores. */
   score: z.number().optional(),
+  /**
+   * "None of the above": on a multiple-choice question, picking this choice clears the others and picking
+   * another clears this one, and an answer that combines it with another choice is refused.
+   */
+  exclusive: z.boolean().optional(),
+  /** Offer this choice (or matrix row or column) only while this condition holds. A hidden pick is dropped from the answer. */
+  visibleIf: ConditionSchema.optional(),
+  /** Show this choice, but not selectable, until this condition holds. */
+  enableIf: ConditionSchema.optional(),
+  /** Keep this choice in its place when the question's choices are shuffled or sorted (`choicesOrder`). */
+  pinned: z.boolean().optional(),
 });
+
+/** The value an answer holds when the respondent picks the "Other" choice (see `other` on choice questions). */
+export const OTHER_CHOICE = "_other" as const;
+/** The answer key of the text typed into "Other": the question id plus this suffix. Ids cannot contain dots. */
+export const OTHER_SUFFIX = ".other" as const;
+/** Where the typed "Other" text of a question is kept in the answers. */
+export const otherKey = (questionId: string): string =>
+  `${questionId}${OTHER_SUFFIX}`;
+
+/** An "Other" choice with a text box. */
+export const OtherOptionSchema = z.object({
+  /** The label of the choice. Default "Other". */
+  label: DisplayTextSchema.optional(),
+  /** The text must be filled in when "Other" is picked. */
+  required: z.boolean().optional(),
+});
+
+/** Use one of the survey's shared `choiceLists` instead of listing the choices here. */
+export const ChoiceListRefSchema = z.object({
+  list: z.string().min(1).max(128),
+});
+export type ChoiceListRef = z.infer<typeof ChoiceListRefSchema>;
+
+/**
+ * The choices of a question: written out, or a reference to a shared list (`{ "list": "countries" }`).
+ * Typed as plain choices: references are replaced by the list's choices wherever a survey is run or checked
+ * (`resolveChoiceLists`), so code that works on a resolved survey never sees one.
+ */
+const ChoicesSchema = z.union([
+  z.array(ChoiceSchema),
+  ChoiceListRefSchema,
+]) as unknown as z.ZodType<
+  z.infer<typeof ChoiceSchema>[],
+  z.input<typeof ChoiceSchema>[] | ChoiceListRef
+>;
+
+/**
+ * Build a question's choices from an earlier choice, ranking or matrix question (a matrix gives its rows).
+ * `selected` offers what was picked (for a matrix, the rows that were answered), `unselected` what was not,
+ * `all` everything. A question whose source is hidden or unanswered has no picks: it offers nothing for
+ * `selected`, and everything for `unselected`.
+ */
+export const ChoicesFromQuestionSchema = z.object({
+  question: id,
+  filter: z.enum(["selected", "unselected", "all"]).default("selected"),
+});
+
+/**
+ * Ask the host for the choices: a named source registered with `createSurvey({ choiceSources })` (a list of
+ * countries, the cities of a region). `dependsOn` names earlier questions whose answers go to the source as
+ * parameters; the choices are fetched again, and the picks that no longer apply cleared, when one of them changes.
+ * The questions that depend on each other and the one that uses them are outside repeating panels.
+ */
+export const ChoicesFromSourceSchema = z.object({
+  source: z
+    .string()
+    .regex(/^[A-Za-z][\w.-]{0,63}$/, "Use letters, digits, '.', '_' or '-'"),
+  dependsOn: z.array(id).max(5).optional(),
+});
+
+export const ChoicesFromSchema = z.union([
+  ChoicesFromQuestionSchema,
+  ChoicesFromSourceSchema,
+]);
+export type ChoicesFrom = z.infer<typeof ChoicesFromSchema>;
+
+/** Options the single-choice, multiple-choice and dropdown questions share. */
+const choiceOptions = {
+  /** Take the choices from an earlier question instead of writing them (leave `choices` out). */
+  choicesFrom: ChoicesFromSchema.optional(),
+  /** Add an "Other" choice with a text box. The typed text is kept under the answer key `<question id>.other`. */
+  other: OtherOptionSchema.optional(),
+  /** How many columns to lay a long list of choices out in. */
+  columns: z.number().int().min(1).max(6).optional(),
+  /**
+   * The order the choices are shown in: shuffled for each respondent (`random`), or sorted by label. Choices with
+   * `pinned`, the "Other" choice and exclusive choices ("None of the above") keep their place.
+   */
+  choicesOrder: z.enum(["random", "asc", "desc"]).optional(),
+};
 
 /** An image source: an http(s) URL, a relative path, or a `data:image/…` URL. Never `javascript:` and the like. */
 export const ImageSourceSchema = z
@@ -271,11 +377,62 @@ export const ImageSourceSchema = z
 /** A choice shown as a picture. The label is the picture's text alternative too. */
 export const ImageChoiceSchema = ChoiceSchema.extend({ imageUrl: ImageSourceSchema });
 
+/**
+ * A mask shapes what the respondent types, and the stored answer is what they meant: for `pattern` the typed
+ * characters without the literals (`"12345"` for `"99-999"`), for `number` and `currency` a number.
+ * In a pattern, `9` is a digit, `a` a letter and `*` a letter or digit; anything else is shown as it is.
+ */
+export const MaskSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("pattern"),
+    pattern: z
+      .string()
+      .min(1)
+      .max(64)
+      .regex(/[9a*]/, "A pattern needs at least one 9, a or *"),
+  }),
+  z.object({
+    type: z.literal("number"),
+    decimals: z.number().int().min(0).max(6).optional(),
+    thousands: z.boolean().optional(),
+  }),
+  z.object({
+    type: z.literal("currency"),
+    currency: z
+      .string()
+      .regex(/^[A-Z]{3}$/, "Use an ISO 4217 code such as EUR"),
+    decimals: z.number().int().min(0).max(6).optional(),
+  }),
+]);
+export type Mask = z.infer<typeof MaskSchema>;
+
+/** Phone numbers are stored in international form (`+359888123456`). */
+export const PhoneOptionsSchema = z.object({
+  /** Offer a list of countries (ISO 3166 codes) to pick the dial code from. Without it the number is typed with its `+`. */
+  countries: z
+    .array(z.string().regex(/^[A-Z]{2}$/))
+    .min(1)
+    .max(250)
+    .optional(),
+  /** The country selected first. */
+  defaultCountry: z
+    .string()
+    .regex(/^[A-Z]{2}$/)
+    .optional(),
+});
+export type PhoneOptions = z.infer<typeof PhoneOptionsSchema>;
+
 export const TextQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("text"),
   placeholder: DisplayTextSchema.optional(),
-  inputType: z.enum(["text", "email", "number", "date", "url", "tel"]).optional(),
+  inputType: z
+    .enum(["text", "email", "number", "date", "time", "url", "tel", "phone"])
+    .optional(),
+  /** Shape typing as it goes (a pattern, a number or an amount). The stored answer has no separators. */
+  mask: MaskSchema.optional(),
+  /** For `inputType: "phone"`: the countries to pick the dial code from, and the one to start with. */
+  phone: PhoneOptionsSchema.optional(),
   /**
    * The HTML `autocomplete` token, so browsers can fill personal data (WCAG 1.3.5), e.g. "name", "email",
    * "postal-code". Email, phone and URL inputs get one by default.
@@ -293,19 +450,26 @@ export const CommentQuestionSchema = z.object({
 export const SingleChoiceQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("single-choice"),
-  choices: z.array(ChoiceSchema).min(1),
+  choices: ChoicesSchema.default([]),
+  ...choiceOptions,
 });
 
 export const MultipleChoiceQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("multiple-choice"),
-  choices: z.array(ChoiceSchema).min(1),
+  choices: ChoicesSchema.default([]),
+  ...choiceOptions,
+  /** Add a "Select all" control. It is not stored as a value. */
+  selectAll: z.boolean().optional(),
 });
 
 export const DropdownQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("dropdown"),
-  choices: z.array(ChoiceSchema).min(1),
+  choices: ChoicesSchema.default([]),
+  other: choiceOptions.other,
+  choicesFrom: choiceOptions.choicesFrom,
+  choicesOrder: choiceOptions.choicesOrder,
   /** Type to filter the choices, for long lists. */
   searchable: z.boolean().optional(),
 });
@@ -361,11 +525,26 @@ export const ImageChoiceQuestionSchema = z.object({
   multiple: z.boolean().optional(),
 });
 
+/**
+ * A standard score the dashboard works out for a rating question: `nps` (0 to 10: % promoters minus % detractors),
+ * `csat` (% of the top two points), `ces` (the average, on 1 to 7) and `likert` (% agreeing in the top two points
+ * and % disagreeing in the bottom two). The scale has to be the usual one for nps, csat and ces.
+ */
+export const RatingMetricSchema = z.enum(["nps", "csat", "ces", "likert"]);
+export type RatingMetric = z.infer<typeof RatingMetricSchema>;
+/** The scale each metric is defined on (a Likert scale may have any length of 3 or more). */
+export const RATING_METRIC_SCALES: Record<"nps" | "csat" | "ces", [number, number]> = { nps: [0, 10], csat: [1, 5], ces: [1, 7] };
+
 export const RatingQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("rating"),
   min: z.number().int().default(1),
   max: z.number().int().default(5),
+  /** Report a standard score for this question (see `RatingMetricSchema`). */
+  metric: RatingMetricSchema.optional(),
+  /** What the lowest and highest points mean ("Not at all likely", "Extremely likely"). */
+  lowLabel: DisplayTextSchema.optional(),
+  highLabel: DisplayTextSchema.optional(),
 });
 
 export const BooleanQuestionSchema = z.object({
@@ -416,8 +595,17 @@ export const GridColumnSchema = z.object({
 export const GridQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("grid"),
-  rows: z.array(ChoiceSchema).min(1),
+  /** The fixed rows. May be empty when respondents add their own with `addRows`. */
+  rows: z.array(ChoiceSchema).default([]),
   columns: z.array(GridColumnSchema).min(1),
+  /** Let respondents add rows of their own. Their rows are keyed by generated ids (`r1`, `r2`, …). */
+  addRows: z.boolean().optional(),
+  /** With `addRows`: the runner starts with this many added rows, and answers need at least this many. */
+  minRows: z.number().int().nonnegative().optional(),
+  /** With `addRows`: most rows a respondent can add. */
+  maxRows: z.number().int().positive().optional(),
+  /** Text of the add button. */
+  addRowLabel: DisplayTextSchema.optional(),
 });
 
 /** Order a list of choices. Answer: every choice value, most preferred first. */
@@ -472,6 +660,11 @@ export const TriggerActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("skipToPage"), page: id }),
   /** Submit the survey. */
   z.object({ type: z.literal("complete") }),
+  /**
+   * Call a function the host registered with `createSurvey({ actions })` (look something up, check a code). With
+   * `wait`, Next and Submit stay disabled until it has finished.
+   */
+  z.object({ type: z.literal("call"), name: id, wait: z.boolean().optional() }),
 ]);
 
 /**
@@ -570,6 +763,10 @@ export interface Panel {
   visibleIf?: Condition;
   /** Make the panel repeatable: respondents add and remove copies of its contents. */
   repeat?: Repeat;
+  /** Show the questions of this panel in a different random order for each respondent. */
+  randomize?: boolean;
+  /** Panels next to each other with the same group name: each respondent sees only one, picked at random. */
+  randomGroup?: string;
   elements: Element[];
 }
 
@@ -589,7 +786,24 @@ export interface Repeat {
   removeLabel?: DisplayText;
   /** Title of each item; `{n}` is replaced by the item number. */
   itemTitle?: DisplayText;
+  /**
+   * An expression (usually `{question}`) for the number of items, from an earlier answer. The runner keeps the
+   * panel at that many items, between `min` and `max`, and the add and remove buttons go away.
+   */
+  count?: string;
+  /** `"table"` shows each item as a row, with one column per question. Default `"list"`. */
+  layout?: "list" | "table";
+  /**
+   * The id of an earlier choice question (outside any repeating panel). The panel has one item for each choice picked
+   * there, in the order picked, and keeps the item of a choice (and its answers) when other choices are added or
+   * removed. Each item holds its choice under `$choice`, and `{$choice}` in the panel's texts shows the choice's label.
+   * Not together with `count`; the add and remove buttons go away.
+   */
+  from?: string;
 }
+
+/** The key of an item's choice in a panel that repeats `from` a question. */
+export const ITEM_CHOICE = "$choice";
 
 export const RepeatSchema: z.ZodType<Repeat> = z.object({
   min: z.number().int().nonnegative().optional(),
@@ -597,6 +811,9 @@ export const RepeatSchema: z.ZodType<Repeat> = z.object({
   addLabel: DisplayTextSchema.optional(),
   removeLabel: DisplayTextSchema.optional(),
   itemTitle: DisplayTextSchema.optional(),
+  count: ExpressionTextSchema.optional(),
+  layout: z.enum(["list", "table"]).optional(),
+  from: id.optional(),
 });
 
 /** Longest content block text accepted. */
@@ -633,72 +850,216 @@ export type ImageElement = z.infer<typeof ImageElementSchema>;
 export type DisplayElement = ContentElement | ImageElement;
 
 /** How the survey is presented and behaves. Every field is optional. */
-export const SurveySettingsSchema = z.looseObject({
-  /** `"page"` shows a page at a time (default); `"question"` one question (or panel, or block) at a time. */
-  layout: z.enum(["page", "question"]).optional(),
-  /** Show a progress bar. Default: on in the question layout, off in the page layout. */
-  progressBar: z.boolean().optional(),
-  /** In the question layout, go on by itself after a single-choice, yes/no or rating answer. Default true. */
-  autoAdvance: z.boolean().optional(),
-  /** Make the survey a quiz: scores, a pass mark, time limits. */
-  get quiz() {
-    return QuizSettingsSchema.optional();
-  },
+export const SurveySettingsSchema = z
+  .looseObject({
+    /** `"page"` shows a page at a time (default); `"question"` one question (or panel, or block) at a time. */
+    layout: z.enum(["page", "question"]).optional(),
+    /** Show a progress bar. Default: on in the question layout, off in the page layout. */
+    progressBar: z.boolean().optional(),
+    /** In the question layout, go on by itself after a single-choice, yes/no or rating answer. Default true. */
+    autoAdvance: z.boolean().optional(),
+    /** Make the survey a quiz: scores, a pass mark, time limits. */
+    get quiz() {
+      return QuizSettingsSchema.optional();
+    },
+    /**
+     * The look: a preset ("light", "dark", "auto", "compact", "contrast"), or theme variables without their
+     * `--kv-` prefix, optionally with a `preset` to start from. The renderer's `theme` option overrides it.
+     */
+    theme: z
+      .union([
+        z.enum(["light", "dark", "auto", "compact", "contrast"]),
+        z.record(
+          z
+            .string()
+            .regex(
+              /^[a-z0-9-]+$/,
+              "Use the variable name without --kv-, such as color-primary",
+            ),
+          z
+            .string()
+            .max(200)
+            .regex(/^[^;{}<>\\]*$/, "Not a CSS value"),
+        ),
+      ])
+      .optional(),
+    /** When the survey opens (ISO date-time with a zone). Before then it shows `closedMessage` and takes no responses. */
+    opensAt: z.iso.datetime({ offset: true }).optional(),
+    /** When the survey closes (ISO date-time with a zone). */
+    closesAt: z.iso.datetime({ offset: true }).optional(),
+    /** Stop taking responses after this many complete ones. */
+    maxResponses: z.number().int().positive().max(100_000_000).optional(),
+    /**
+     * One response per browser (kept in the browser, so easy to get around) or per respondent (the id the server's
+     * `identifyRespondent` gives, enforced by the server).
+     */
+    oneResponsePer: z.enum(["browser", "respondent"]).optional(),
+    /** Shared reports (M61) hide any breakdown, filter or cross-tab with fewer responses than this. Default 5. */
+    reportMinimum: z.number().int().min(1).max(1000).optional(),
+    /**
+     * Quality flags (M79): with this set (even as `{}`), the server stores `meta.quality` on each completed response
+     * with the flags it triggers. Flags never block a submission.
+     */
+    quality: z
+      .object({
+        /** `speeder`: finished in less than this fraction of the median time. Default 0.33. */
+        speederFraction: z.number().gt(0).max(1).optional(),
+        /** `straightline`: the same column picked in at least this many rows of a matrix or grid. Default 5. */
+        straightlineRows: z.number().int().min(3).max(100).optional(),
+        /** `duplicate`: the same answers as another response within this many minutes. Default 60. */
+        duplicateWindowMinutes: z.number().int().min(1).max(10080).optional(),
+      })
+      .optional(),
+    /** Extra review statuses besides `new`, `in-review`, `approved` and `rejected` (M78). */
+    reviewStatuses: z.array(z.string().min(1).max(40).regex(/^[a-z0-9][a-z0-9-]*$/)).max(20).optional(),
+    /** Whether an administrator may correct a response's answers (every edit is kept as a revision). Off unless set (M78). */
+    responseEdits: z.boolean().optional(),
+    /**
+     * Approval steps (M78): each response goes through them in order. A step applies when its `when` holds for the
+     * response; `approvers` are user ids or email addresses (also the people mailed when it becomes the current step).
+     */
+    workflow: z
+      .array(
+        z.object({
+          name: z.string().min(1).max(100),
+          approvers: z.array(z.string().min(1).max(200)).min(1).max(20),
+          when: ConditionSchema.optional(),
+        }),
+      )
+      .max(10)
+      .optional(),
+    /** The sites an end screen may redirect to (`example.com`, or `*.example.com` for its subdomains). None: no redirects. */
+    redirectHosts: z
+      .array(z.string().max(255).regex(REDIRECT_HOST_PATTERN))
+      .max(50)
+      .optional(),
+    /** Show the pages in a different random order for each respondent (the first and last page stay in place). */
+    randomizePages: z.boolean().optional(),
+    /** Before submitting, show every answer on one page with a way back to change it. */
+    reviewPage: z.boolean().optional(),
+    /**
+     * A respondent may change a submitted response with the token they got (the server accepts the edit and keeps
+     * the response complete).
+     */
+    allowEdit: z.boolean().optional(),
+    /** Tell these addresses about each completed response (needs the server's `sendMail`). */
+    notify: z
+      .object({
+        to: z.array(z.string().email().max(254)).min(1).max(10),
+        /** Put the answers in the email, as far as `pii` masking allows. Default true. */
+        includeAnswers: z.boolean().optional(),
+      })
+      .optional(),
+    /** Email the respondent after they submit (needs the server's `sendMail`), to the address they gave. */
+    autoresponder: z
+      .object({
+        /** The email question (a text question with `inputType: "email"`) that holds the address. */
+        question: id,
+        subject: DisplayTextSchema.optional(),
+        /** The message. Takes answer placeholders such as `{name}`. */
+        message: DisplayTextSchema,
+        /** Add a copy of their answers. Default false, since the address might not be theirs. */
+        includeAnswers: z.boolean().optional(),
+      })
+      .optional(),
+    /** Only respondents the server identifies (signed in to the host system) may answer. */
+    requireRespondent: z.boolean().optional(),
+    /**
+     * Keep nothing that identifies the respondent: no respondent id (only a salted hash, enough to enforce
+     * `oneResponsePer`), no hidden fields except those in `anonymousHidden`, and no client meta beyond progress.
+     */
+    anonymous: z.boolean().optional(),
+    /** Hidden fields an anonymous survey still keeps because they don't identify anyone, such as a campaign. */
+    anonymousHidden: z.array(id).optional(),
+    /** Delete responses (and their files) this many days after they were created. */
+    retentionDays: z.number().int().min(1).max(36_500).optional(),
+    /** Shown instead of the survey when it isn't open, is full, or was already answered. */
+    closedMessage: DisplayTextSchema.optional(),
+    /** Bot friction, enforced by the server. All optional. */
+    antiSpam: z
+      .object({
+        /** A field people can't see; a response that fills it in is refused. */
+        honeypot: z.boolean().optional(),
+        /** Refuse responses submitted sooner than this many seconds after the survey was loaded. */
+        minSeconds: z.number().int().min(1).max(3600).optional(),
+        /** Require a CAPTCHA token, checked by the server's `verifyChallenge`. */
+        challenge: z.boolean().optional(),
+        /** Refuse the same answers from the same address and browser within this many seconds. */
+        duplicateWindow: z.number().int().min(1).max(86_400).optional(),
+      })
+      .optional(),
+  })
+  .refine(
+    (s) =>
+      !s.opensAt ||
+      !s.closesAt ||
+      Date.parse(s.opensAt) < Date.parse(s.closesAt),
+    {
+      message: "closesAt must be after opensAt",
+      path: ["closesAt"],
+    },
+  );
+export type SurveySettings = z.infer<typeof SurveySettingsSchema>;
+
+/** A screen before the first page: a title, a text, a picture and a start button. */
+export const StartScreenSchema = z.object({
+  title: DisplayTextSchema.optional(),
+  description: DisplayTextSchema.optional(),
+  imageUrl: ImageSourceSchema.optional(),
+  /** The picture's text alternative. */
+  imageAlt: DisplayTextSchema.optional(),
+  buttonLabel: DisplayTextSchema.optional(),
+  /** Show "About N minutes", worked out from the questions the respondent will see. Default true. */
+  showEstimate: z.boolean().optional(),
+});
+export type StartScreen = z.infer<typeof StartScreenSchema>;
+
+/**
+ * A screen after the respondent submits. The first one whose `when` holds is shown (one without `when` always
+ * holds), and the survey's `completedText` when none does.
+ */
+export const EndScreenSchema = z.object({
+  id,
+  when: ConditionSchema.optional(),
+  title: DisplayTextSchema.optional(),
+  /** Takes answer placeholders such as `{name}`. */
+  text: DisplayTextSchema.optional(),
+  imageUrl: ImageSourceSchema.optional(),
+  imageAlt: DisplayTextSchema.optional(),
   /**
-   * The look: a preset ("light", "dark", "auto", "compact", "contrast"), or theme variables without their
-   * `--kv-` prefix, optionally with a `preset` to start from. The renderer's `theme` option overrides it.
+   * Send the respondent on to another site after `delay` seconds (default 0). The URL starts with a fixed
+   * `https://host/` whose host is in `settings.redirectHosts`; after that it may hold `{question}` and
+   * `{hiddenField}` placeholders, filled in with the value URL-encoded.
    */
-  theme: z
-    .union([
-      z.enum(["light", "dark", "auto", "compact", "contrast"]),
-      z.record(
-        z.string().regex(/^[a-z0-9-]+$/, "Use the variable name without --kv-, such as color-primary"),
-        z.string().max(200).regex(/^[^;{}<>\\]*$/, "Not a CSS value"),
-      ),
-    ])
-    .optional(),
-  /** When the survey opens (ISO date-time with a zone). Before then it shows `closedMessage` and takes no responses. */
-  opensAt: z.iso.datetime({ offset: true }).optional(),
-  /** When the survey closes (ISO date-time with a zone). */
-  closesAt: z.iso.datetime({ offset: true }).optional(),
-  /** Stop taking responses after this many complete ones. */
-  maxResponses: z.number().int().positive().max(100_000_000).optional(),
-  /**
-   * One response per browser (kept in the browser, so easy to get around) or per respondent (the id the server's
-   * `identifyRespondent` gives, enforced by the server).
-   */
-  oneResponsePer: z.enum(["browser", "respondent"]).optional(),
-  /** Only respondents the server identifies (signed in to the host system) may answer. */
-  requireRespondent: z.boolean().optional(),
-  /**
-   * Keep nothing that identifies the respondent: no respondent id (only a salted hash, enough to enforce
-   * `oneResponsePer`), no hidden fields except those in `anonymousHidden`, and no client meta beyond progress.
-   */
-  anonymous: z.boolean().optional(),
-  /** Hidden fields an anonymous survey still keeps because they don't identify anyone, such as a campaign. */
-  anonymousHidden: z.array(id).optional(),
-  /** Delete responses (and their files) this many days after they were created. */
-  retentionDays: z.number().int().min(1).max(36_500).optional(),
-  /** Shown instead of the survey when it isn't open, is full, or was already answered. */
-  closedMessage: DisplayTextSchema.optional(),
-  /** Bot friction, enforced by the server. All optional. */
-  antiSpam: z
+  redirect: z
     .object({
-      /** A field people can't see; a response that fills it in is refused. */
-      honeypot: z.boolean().optional(),
-      /** Refuse responses submitted sooner than this many seconds after the survey was loaded. */
-      minSeconds: z.number().int().min(1).max(3600).optional(),
-      /** Require a CAPTCHA token, checked by the server's `verifyChallenge`. */
-      challenge: z.boolean().optional(),
-      /** Refuse the same answers from the same address and browser within this many seconds. */
-      duplicateWindow: z.number().int().min(1).max(86_400).optional(),
+      url: z.string().min(1).max(2000),
+      delay: z.number().int().min(0).max(60).optional(),
     })
     .optional(),
-}).refine((s) => !s.opensAt || !s.closesAt || Date.parse(s.opensAt) < Date.parse(s.closesAt), {
-  message: "closesAt must be after opensAt",
-  path: ["closesAt"],
 });
-export type SurveySettings = z.infer<typeof SurveySettingsSchema>;
+export type EndScreen = z.infer<typeof EndScreenSchema>;
+
+/**
+ * A quota (M46): at most `limit` completed responses whose answers satisfy `when`. The server counts them and
+ * refuses the response that would go over, atomically. A respondent who falls in a full quota is ended (`end`) or sent
+ * on to another page (`skipToPage`) as soon as the runner has asked the server, which it does when they leave a page.
+ */
+export const QuotaSchema = z.object({
+  id,
+  /** Shown in the dashboard. */
+  name: z.string().min(1).max(100),
+  /** Which responses count towards it, and which ones it keeps out once it is full. */
+  when: ConditionSchema,
+  /** The most completed responses that satisfy `when`. */
+  limit: z.number().int().min(1).max(1_000_000),
+  action: z.enum(["end", "skipToPage"]),
+  /** For `skipToPage`: the id of the page to go to. */
+  page: id.optional(),
+  /** Shown to a respondent who is ended because the quota is full. Default: the survey's closed message. */
+  message: DisplayTextSchema.optional(),
+});
+export type Quota = z.infer<typeof QuotaSchema>;
 
 /** Quiz settings: scoring is on when this is set. */
 export const QuizSettingsSchema = z.object({
@@ -722,6 +1083,8 @@ export interface PanelInput {
   description?: DisplayText;
   visibleIf?: Condition;
   repeat?: Repeat;
+  randomize?: boolean;
+  randomGroup?: string;
   elements: ElementInput[];
 }
 
@@ -742,6 +1105,16 @@ export const PanelSchema: z.ZodType<Panel, PanelInput> = z
     description: DisplayTextSchema.optional(),
     visibleIf: ConditionSchema.optional(),
     repeat: RepeatSchema.optional(),
+    /** Show the questions of this panel in a different random order for each respondent. */
+    randomize: z.boolean().optional(),
+    /**
+     * Give several panels with the same group name and each respondent sees only one of them, picked at random
+     * (an A/B test). The group is the panels next to each other that share the name.
+     */
+    randomGroup: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{1,64}$/)
+      .optional(),
     get elements() {
       return z.array(ElementSchema);
     },
@@ -759,6 +1132,16 @@ export const PageSchema = z.object({
   visibleIf: ConditionSchema.optional(),
   /** Seconds the respondent has for this page; then the survey moves on (or submits on the last page). */
   timeLimit: z.number().int().positive().max(86_400).optional(),
+  /** Show the questions of this page in a different random order for each respondent. */
+  randomize: z.boolean().optional(),
+  /**
+   * Give several pages with the same group name and each respondent sees only one of them, picked at random
+   * (an A/B test). The group is the pages next to each other that share the name.
+   */
+  randomGroup: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,64}$/)
+    .optional(),
   /** Questions and panels, in order. */
   elements: z.array(ElementSchema),
 });
@@ -810,13 +1193,26 @@ export function validatorProblem(question: Question, validator: Validator): stri
       const kind =
         question.type === "rating" || question.type === "slider" || (question.type === "text" && question.inputType === "number")
           ? "number"
-          : question.type === "text" && question.inputType === "date"
+          : question.type === "text" &&
+              (question.inputType === "date" || question.inputType === "time")
             ? "string"
             : null;
-      if (!kind) return 'range only applies to ratings and text questions with inputType "number" or "date"';
+      if (!kind)
+        return 'range only applies to ratings and text questions with inputType "number", "date" or "time"';
       for (const v of [validator.min, validator.max]) {
         if (v !== undefined && typeof v !== kind) {
-          return kind === "number" ? "range bounds must be numbers here" : "range bounds must be YYYY-MM-DD dates here";
+          return kind === "number"
+            ? "range bounds must be numbers here"
+            : "range bounds must be YYYY-MM-DD dates (HH:mm times for time) here";
+        }
+        const shape =
+          question.type === "text" && question.inputType === "time"
+            ? /^\d{2}:\d{2}$/
+            : /^\d{4}-\d{2}-\d{2}$/;
+        if (kind === "string" && typeof v === "string" && !shape.test(v)) {
+          return question.type === "text" && question.inputType === "time"
+            ? "range bounds must be HH:mm times here"
+            : "range bounds must be YYYY-MM-DD dates here";
         }
       }
       return null;
@@ -867,6 +1263,14 @@ export const SurveySchema = z
     pages: z.array(PageSchema).min(1),
     /** Shown after the respondent submits. Takes answer placeholders such as `{name}`. */
     completedText: DisplayTextSchema.optional(),
+    /** A screen shown before the first page. */
+    startScreen: StartScreenSchema.optional(),
+    /** Screens shown after submitting, chosen by condition. */
+    endScreens: z.array(EndScreenSchema).max(20).optional(),
+    /** Limits on how many completed responses of a kind the survey takes (M46). */
+    quotas: z.array(QuotaSchema).max(50).optional(),
+    /** Lists of choices shared by several questions, used as `choices: { "list": "name" }`. */
+    choiceLists: z.record(id, z.array(ChoiceSchema).min(1)).optional(),
     /** Named values worked out from answers, usable in expressions and piping as `{name}`. */
     variables: z.array(VariableSchema).optional(),
     /** Actions run when a condition becomes true: set or copy a value, skip to a page, or submit. */
@@ -887,11 +1291,32 @@ export const SurveySchema = z
     translationsToReview: z.record(z.string().regex(LOCALE_PATTERN), z.array(z.string())).optional(),
   })
   .superRefine((survey, ctx) => {
-    for (const issue of surveyLimitIssues(survey)) ctx.addIssue({ code: "custom", ...issue });
+    for (const issue of surveyLimitIssues(survey))
+      ctx.addIssue({ code: "custom", ...issue });
+    for (const [name, list] of Object.entries(survey.choiceLists ?? {})) {
+      if (!uniqueValues(list))
+        ctx.addIssue({
+          code: "custom",
+          path: ["choiceLists", name],
+          message: "Choice values must be unique",
+        });
+      if (list.some((c) => c.visibleIf || c.enableIf)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["choiceLists", name],
+          message:
+            "Choices in a shared list cannot have conditions: they would refer to different questions",
+        });
+      }
+    }
     // Questions seen so far, in survey order (conditions may only look back), with the repeating panel they are in.
     const seen = new Map<string, { question: Question; repeat: string | undefined }>();
     const repeats = new Set<string>();
-    const repeatOf = (panels: string[]) => panels.find((p) => repeats.has(p));
+    // The repeating panel around each repeating panel, if any.
+    const parentRepeat = new Map<string, string | undefined>();
+    /** The innermost repeating panel among these panels. */
+    const repeatOf = (panels: string[]) =>
+      [...panels].reverse().find((p) => repeats.has(p));
     const checkCondition = (
       condition: Condition | undefined,
       path: (string | number)[],
@@ -905,16 +1330,31 @@ export const SurveySchema = z
         const target = seen.get(c.question);
         const issue = (message: string) => ctx.addIssue({ code: "custom", path, message });
         if (!target || !earlierOnly.has(c.question)) {
-          issue(`Condition refers to "${c.question}", which is not an earlier question`);
-        } else if (c.scope === "item" && !repeat) {
-          issue(`scope "item" can only be used inside a repeating panel`);
+          issue(
+            `Condition refers to "${c.question}", which is not an earlier question`,
+          );
+        } else if (c.scope && !repeat) {
+          issue(`scope "${c.scope}" can only be used inside a repeating panel`);
+        } else if (c.scope === "parent" && !parentRepeat.get(repeat!)) {
+          issue(
+            `scope "parent" needs a repeating panel inside another repeating panel`,
+          );
         } else if (c.scope === "item" && target.repeat !== repeat) {
           issue(`"${c.question}" is not in the same repeating panel`);
-        } else if (c.scope !== "item" && target.repeat) {
+        } else if (
+          c.scope === "parent" &&
+          target.repeat !== parentRepeat.get(repeat!)
+        ) {
+          issue(
+            `"${c.question}" is not in the repeating panel around this one`,
+          );
+        } else if (!c.scope && target.repeat) {
           issue(
             repeat === target.repeat
               ? `"${c.question}" is in this repeating panel: add "scope": "item" to compare the same item`
-              : `"${c.question}" is inside a repeating panel, so it has no single answer here`,
+              : parentRepeat.get(repeat!) === target.repeat
+                ? `"${c.question}" is in the repeating panel around this one: add "scope": "parent"`
+                : `"${c.question}" is inside a repeating panel, so it has no single answer here`,
           );
         } else if (c.row !== undefined && (target.question.type !== "matrix" || !target.question.rows.some((r) => r.value === c.row))) {
           issue(`"${c.row}" is not a row of matrix question "${c.question}"`);
@@ -932,18 +1372,34 @@ export const SurveySchema = z
       const out: string[] = [];
       for (const r of refs) {
         const target = seen.get(r.name);
-        const shown = `{${r.scope ? "$item." : ""}${[r.name, ...r.path].join(".")}}`;
+        const shown = `{${r.scope ? `$${r.scope}.` : ""}${[r.name, ...r.path].join(".")}}`;
         const variable = variableDeps.get(r.name);
         if (hiddenNames.has(r.name) && !r.scope) {
           if (r.path.length) out.push(`${shown}: a hidden field has no parts`);
         } else if (variable && !r.scope) {
           const later = [...variable].filter((q) => !earlierOnly.has(q));
           if (r.path.length) out.push(`${shown}: a variable has no parts`);
-          else if (later.length) out.push(`${shown} uses ${later.map((q) => `"${q}"`).join(", ")}, which does not come earlier`);
-        } else if (!target || !earlierOnly.has(r.name)) out.push(`${shown} does not refer to an earlier question`);
-        else if (r.scope === "item" && !repeat) out.push(`${shown}: $item can only be used inside a repeating panel`);
-        else if (r.scope === "item" && target.repeat !== repeat) out.push(`${shown}: "${r.name}" is not in the same repeating panel`);
-        else if (r.scope !== "item" && target.repeat) {
+          else if (later.length)
+            out.push(
+              `${shown} uses ${later.map((q) => `"${q}"`).join(", ")}, which does not come earlier`,
+            );
+        } else if (!target || !earlierOnly.has(r.name))
+          out.push(`${shown} does not refer to an earlier question`);
+        else if (r.scope && !repeat)
+          out.push(
+            `${shown}: $${r.scope} can only be used inside a repeating panel`,
+          );
+        else if (
+          r.scope === "parent" &&
+          (!parentRepeat.get(repeat!) ||
+            target.repeat !== parentRepeat.get(repeat!))
+        ) {
+          out.push(
+            `${shown}: "${r.name}" is not in the repeating panel around this one`,
+          );
+        } else if (r.scope === "item" && target.repeat !== repeat)
+          out.push(`${shown}: "${r.name}" is not in the same repeating panel`);
+        else if (!r.scope && target.repeat) {
           out.push(
             repeat === target.repeat
               ? `${shown}: "${r.name}" is in this repeating panel, use {$item.${r.name}} for the same item`
@@ -1064,12 +1520,42 @@ export const SurveySchema = z
       checkText(el.description, [...path, "description"], earlier, repeat);
       if (el.type === "panel") {
         if (el.repeat) {
-          if (repeat) {
-            ctx.addIssue({ code: "custom", path: [...path, "repeat"], message: "Repeating panels cannot be nested" });
+          if (repeat && parentRepeat.get(repeat)) {
+            ctx.addIssue({
+              code: "custom",
+              path: [...path, "repeat"],
+              message: "Repeating panels can be nested two levels deep at most",
+            });
           }
           repeats.add(el.id);
+          parentRepeat.set(el.id, repeat);
           // `{$item.q}` in an item title may use any question of the item.
-          checkText(el.repeat.itemTitle, [...path, "repeat", "itemTitle"], earlier, repeat, { itemRefs: false });
+          checkText(
+            el.repeat.itemTitle,
+            [...path, "repeat", "itemTitle"],
+            earlier,
+            repeat,
+            { itemRefs: false },
+          );
+          checkExpression(
+            el.repeat.count,
+            [...path, "repeat", "count"],
+            earlier,
+            repeat,
+          );
+          const { from } = el.repeat;
+          if (from !== undefined) {
+            const source = seen.get(from);
+            if (el.repeat.count !== undefined) {
+              ctx.addIssue({ code: "custom", path: [...path, "repeat", "from"], message: "A panel follows either `count` or `from`, not both" });
+            } else if (!source || !earlier.has(from)) {
+              ctx.addIssue({ code: "custom", path: [...path, "repeat", "from"], message: `"${from}" is not an earlier question` });
+            } else if (source.repeat) {
+              ctx.addIssue({ code: "custom", path: [...path, "repeat", "from"], message: `"${from}" is inside a repeating panel, so it has no single answer here` });
+            } else if (isCustomQuestion(source.question) || !("choices" in source.question)) {
+              ctx.addIssue({ code: "custom", path: [...path, "repeat", "from"], message: `"${from}" has no choices to repeat over` });
+            }
+          }
           const { min, max } = el.repeat;
           if (min !== undefined && max !== undefined && min > max) {
             ctx.addIssue({ code: "custom", path: [...path, "repeat", "max"], message: "max must be at least min" });
@@ -1082,22 +1568,256 @@ export const SurveySchema = z
       checkCondition(q.enableIf, [...path, "enableIf"], earlier, repeat);
       checkCondition(q.resetIf, [...path, "resetIf"], earlier, repeat);
       checkExpression(q.defaultExpr, [...path, "defaultExpr"], earlier, repeat);
-      if (q.type === "computed") checkExpression(q.expr, [...path, "expr"], earlier, repeat);
-      if (repeat && (q.type === "file" || q.type === "signature")) {
-        ctx.addIssue({ code: "custom", path: [...path, "type"], message: `${q.type === "file" ? "File" : "Signature"} questions are not supported in repeating panels yet` });
+      if (q.type === "computed")
+        checkExpression(q.expr, [...path, "expr"], earlier, repeat);
+      if (q.type === "rating" && q.metric) {
+        const scale = q.metric === "likert" ? undefined : RATING_METRIC_SCALES[q.metric];
+        if (scale && (q.min !== scale[0] || q.max !== scale[1])) {
+          ctx.addIssue({ code: "custom", path: [...path, "metric"], message: `${q.metric} is scored on ${scale[0]} to ${scale[1]}` });
+        } else if (!scale && q.max - q.min < 2) {
+          ctx.addIssue({ code: "custom", path: [...path, "metric"], message: "A Likert scale has at least three points" });
+        }
       }
-      if (!isCustomQuestion(q) && "choices" in q && !uniqueValues(q.choices)) {
-        ctx.addIssue({ code: "custom", path: [...path, "choices"], message: "Choice values must be unique" });
+      if (!isCustomQuestion(q) && "choices" in q) {
+        const written = q.choices as unknown;
+        if (!Array.isArray(written)) {
+          const name = (written as ChoiceListRef).list;
+          if (!survey.choiceLists || !Object.hasOwn(survey.choiceLists, name)) {
+            ctx.addIssue({
+              code: "custom",
+              path: [...path, "choices", "list"],
+              message: `No choice list "${name}"`,
+            });
+          }
+        } else {
+          if (!uniqueValues(q.choices))
+            ctx.addIssue({
+              code: "custom",
+              path: [...path, "choices"],
+              message: "Choice values must be unique",
+            });
+          q.choices.forEach((c, ci) =>
+            checkText(
+              c.label,
+              [...path, "choices", ci, "label"],
+              earlier,
+              repeat,
+            ),
+          );
+        }
+        const from = (q as { choicesFrom?: ChoicesFrom }).choicesFrom;
+        if (from) {
+          if (!Array.isArray(written) || written.length) {
+            ctx.addIssue({
+              code: "custom",
+              path: [...path, "choices"],
+              message: "Leave choices out when choicesFrom builds them",
+            });
+          }
+          if ("source" in from) {
+            if (repeat)
+              ctx.addIssue({
+                code: "custom",
+                path: [...path, "choicesFrom", "source"],
+                message:
+                  "A remote source can't be used inside a repeating panel",
+              });
+            (from.dependsOn ?? []).forEach((dep, di) => {
+              const d = seen.get(dep);
+              if (!d)
+                ctx.addIssue({
+                  code: "custom",
+                  path: [...path, "choicesFrom", "dependsOn", di],
+                  message: `"${dep}" is not an earlier question`,
+                });
+              else if (d.repeat)
+                ctx.addIssue({
+                  code: "custom",
+                  path: [...path, "choicesFrom", "dependsOn", di],
+                  message: `"${dep}" is in a repeating panel`,
+                });
+            });
+          } else {
+            const source = seen.get(from.question);
+            const carries =
+              source &&
+              (
+                [
+                  "single-choice",
+                  "multiple-choice",
+                  "dropdown",
+                  "ranking",
+                  "matrix",
+                ] as string[]
+              ).includes(source.question.type);
+            if (!source) {
+              ctx.addIssue({
+                code: "custom",
+                path: [...path, "choicesFrom", "question"],
+                message: `"${from.question}" is not an earlier question`,
+              });
+            } else if (!carries) {
+              ctx.addIssue({
+                code: "custom",
+                path: [...path, "choicesFrom", "question"],
+                message: `"${from.question}" is not a choice, ranking or matrix question`,
+              });
+            } else if (
+              source.repeat !== repeat &&
+              !(repeat && parentRepeat.get(repeat) === source.repeat)
+            ) {
+              ctx.addIssue({
+                code: "custom",
+                path: [...path, "choicesFrom", "question"],
+                message: `"${from.question}" is in a different repeating panel`,
+              });
+            }
+          }
+        } else if (Array.isArray(written) && written.length === 0) {
+          ctx.addIssue({
+            code: "custom",
+            path: [...path, "choices"],
+            message:
+              "A choice question needs at least one choice, or choicesFrom",
+          });
+        }
+        const choices = resolvedChoices(q.choices, survey.choiceLists);
+        if (
+          "other" in q &&
+          q.other &&
+          choices.some((c) => c.value === OTHER_CHOICE)
+        ) {
+          ctx.addIssue({
+            code: "custom",
+            path: [...path, "choices"],
+            message: `"${OTHER_CHOICE}" is reserved for the "Other" choice`,
+          });
+        }
+        choices.forEach((c, ci) => {
+          if (c.exclusive && q.type !== "multiple-choice") {
+            ctx.addIssue({
+              code: "custom",
+              path: [...path, "choices", ci, "exclusive"],
+              message: "exclusive only applies to multiple-choice questions",
+            });
+          }
+        });
+        if (Array.isArray(written)) {
+          q.choices.forEach((c, ci) => {
+            checkCondition(
+              c.visibleIf,
+              [...path, "choices", ci, "visibleIf"],
+              earlier,
+              repeat,
+            );
+            checkCondition(
+              c.enableIf,
+              [...path, "choices", ci, "enableIf"],
+              earlier,
+              repeat,
+            );
+          });
+        }
       }
-      if (!isCustomQuestion(q) && "choices" in q) q.choices.forEach((c, ci) => checkText(c.label, [...path, "choices", ci, "label"], earlier, repeat));
+      if (q.type === "text") {
+        if (q.mask && q.inputType && q.inputType !== "text") {
+          ctx.addIssue({
+            code: "custom",
+            path: [...path, "mask"],
+            message: 'A mask needs inputType "text" (or none)',
+          });
+        }
+        if (q.phone && q.inputType !== "phone") {
+          ctx.addIssue({
+            code: "custom",
+            path: [...path, "phone"],
+            message: 'phone options need inputType "phone"',
+          });
+        }
+        for (const code of [
+          ...(q.phone?.countries ?? []),
+          ...(q.phone?.defaultCountry ? [q.phone.defaultCountry] : []),
+        ]) {
+          if (!Object.hasOwn(COUNTRY_DIAL, code))
+            ctx.addIssue({
+              code: "custom",
+              path: [...path, "phone"],
+              message: `No dial code for country "${code}"`,
+            });
+        }
+        if (
+          q.phone?.defaultCountry &&
+          q.phone.countries &&
+          !q.phone.countries.includes(q.phone.defaultCountry)
+        ) {
+          ctx.addIssue({
+            code: "custom",
+            path: [...path, "phone", "defaultCountry"],
+            message: "defaultCountry must be one of countries",
+          });
+        }
+      }
       if (q.type === "matrix") {
-        if (!uniqueValues(q.rows)) ctx.addIssue({ code: "custom", path: [...path, "rows"], message: "Row values must be unique" });
+        for (const key of ["rows", "columns"] as const) {
+          q[key].forEach((c, ci) => {
+            checkCondition(
+              c.visibleIf,
+              [...path, key, ci, "visibleIf"],
+              earlier,
+              repeat,
+            );
+            checkCondition(
+              c.enableIf,
+              [...path, key, ci, "enableIf"],
+              earlier,
+              repeat,
+            );
+          });
+        }
+        if (!uniqueValues(q.rows))
+          ctx.addIssue({
+            code: "custom",
+            path: [...path, "rows"],
+            message: "Row values must be unique",
+          });
         if (!uniqueValues(q.columns)) {
           ctx.addIssue({ code: "custom", path: [...path, "columns"], message: "Column values must be unique" });
         }
       }
       if (q.type === "grid") {
-        if (!uniqueValues(q.rows)) ctx.addIssue({ code: "custom", path: [...path, "rows"], message: "Row values must be unique" });
+        if (!q.addRows && q.rows.length === 0)
+          ctx.addIssue({
+            code: "custom",
+            path: [...path, "rows"],
+            message: "A grid needs rows, or addRows",
+          });
+        if (
+          !q.addRows &&
+          (q.minRows !== undefined || q.maxRows !== undefined)
+        ) {
+          ctx.addIssue({
+            code: "custom",
+            path: [...path, q.minRows !== undefined ? "minRows" : "maxRows"],
+            message: "minRows and maxRows need addRows",
+          });
+        }
+        if (
+          q.minRows !== undefined &&
+          q.maxRows !== undefined &&
+          q.minRows > q.maxRows
+        ) {
+          ctx.addIssue({
+            code: "custom",
+            path: [...path, "maxRows"],
+            message: "maxRows must be at least minRows",
+          });
+        }
+        if (!uniqueValues(q.rows))
+          ctx.addIssue({
+            code: "custom",
+            path: [...path, "rows"],
+            message: "Row values must be unique",
+          });
         if (!uniqueValues(q.columns)) {
           ctx.addIssue({ code: "custom", path: [...path, "columns"], message: "Column values must be unique" });
         }
@@ -1166,7 +1886,94 @@ export const SurveySchema = z
     // The survey's title and description come before every question; the completion text after all of them.
     checkText(survey.title, ["title"], new Set(), undefined);
     checkText(survey.description, ["description"], new Set(), undefined);
-    checkText(survey.completedText, ["completedText"], new Set(seen.keys()), undefined);
+    checkText(
+      survey.completedText,
+      ["completedText"],
+      new Set(seen.keys()),
+      undefined,
+    );
+    const auto = survey.settings?.autoresponder;
+    if (auto) {
+      const q = seen.get(auto.question);
+      if (
+        !q ||
+        q.question.type !== "text" ||
+        q.question.inputType !== "email" ||
+        q.repeat
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["settings", "autoresponder", "question"],
+          message: `"${auto.question}" is not an email question outside repeating panels`,
+        });
+      }
+      checkText(
+        auto.subject,
+        ["settings", "autoresponder", "subject"],
+        all,
+        undefined,
+      );
+      checkText(
+        auto.message,
+        ["settings", "autoresponder", "message"],
+        all,
+        undefined,
+      );
+    }
+    const quotaIds = new Set<string>();
+    const pageIds = new Set(survey.pages.map((p) => p.id));
+    survey.quotas?.forEach((quota, i) => {
+      const at = ["quotas", i];
+      if (quotaIds.has(quota.id)) ctx.addIssue({ code: "custom", path: [...at, "id"], message: `Duplicate quota id "${quota.id}"` });
+      quotaIds.add(quota.id);
+      checkCondition(quota.when, [...at, "when"], all, undefined);
+      checkText(quota.message, [...at, "message"], all, undefined);
+      if (quota.action === "skipToPage" && !(quota.page && pageIds.has(quota.page))) {
+        ctx.addIssue({ code: "custom", path: [...at, "page"], message: quota.page ? `"${quota.page}" is not a page` : "skipToPage needs the id of a page" });
+      }
+      if (quota.action === "end" && quota.page) ctx.addIssue({ code: "custom", path: [...at, "page"], message: "page is only for skipToPage" });
+    });
+    const start = survey.startScreen;
+    if (start)
+      for (const k of ["title", "description"] as const)
+        checkText(start[k], ["startScreen", k], new Set(), undefined);
+    const ends = new Set<string>();
+    survey.endScreens?.forEach((screen, i) => {
+      const at = ["endScreens", i];
+      if (ends.has(screen.id))
+        ctx.addIssue({
+          code: "custom",
+          path: [...at, "id"],
+          message: `Duplicate end screen id "${screen.id}"`,
+        });
+      ends.add(screen.id);
+      checkCondition(screen.when, [...at, "when"], all, undefined);
+      checkText(screen.title, [...at, "title"], all, undefined);
+      checkText(screen.text, [...at, "text"], all, undefined);
+      if (screen.redirect) {
+        const host = redirectHostOf(screen.redirect.url);
+        if (!host) {
+          ctx.addIssue({
+            code: "custom",
+            path: [...at, "redirect", "url"],
+            message:
+              "Start the URL with https://host/ (the host can't hold placeholders)",
+          });
+        } else if (!redirectHostAllowed(host, survey.settings?.redirectHosts)) {
+          ctx.addIssue({
+            code: "custom",
+            path: [...at, "redirect", "url"],
+            message: `"${host}" is not in settings.redirectHosts`,
+          });
+        }
+        checkText(
+          screen.redirect.url,
+          [...at, "redirect", "url"],
+          all,
+          undefined,
+        );
+      }
+    });
   });
 
 /** One uploaded file, as stored in an answer. */
@@ -1198,7 +2005,21 @@ export const ItemAnswerValueSchema = z.union([
 ]);
 
 /** One item of a repeating panel: answers keyed by question id. */
-export const RepeatItemSchema = z.record(z.string(), ItemAnswerValueSchema);
+export type RepeatItem = {
+  [questionId: string]: z.infer<typeof ItemAnswerValueSchema> | RepeatItem[];
+};
+export const RepeatItemSchema: z.ZodType<RepeatItem> = z
+  .lazy(() =>
+    // A repeating panel inside a repeating panel keeps its items under its own id, inside the outer item.
+    z.record(
+      z.string(),
+      z.union([ItemAnswerValueSchema, z.array(RepeatItemSchema)]),
+    ),
+  )
+  .meta({
+    id: "RepeatItem",
+    description: "One item of a repeating panel: answers keyed by question id.",
+  }) as z.ZodType<RepeatItem>;
 
 /** The answer of a repeating panel: its items, in order. */
 export const RepeatAnswerSchema = z.array(RepeatItemSchema);
@@ -1262,6 +2083,8 @@ export const SurveyResponseSchema = ResponseInputSchema.extend({
   resumeToken: z.string().optional(),
   /** Who answered, from the server's `identifyRespondent`. Not kept for anonymous surveys. Set by the server only. */
   respondentId: z.string().max(200).optional(),
+  /** The published version of the survey the response answered (set by the server; absent before the first publish). */
+  surveyVersion: z.number().int().positive().optional(),
 });
 
 export type Choice = z.infer<typeof ChoiceSchema>;
@@ -1282,7 +2105,6 @@ export type Survey = z.infer<typeof SurveySchema>;
 /** Survey JSON as authored, before defaults are applied. */
 export type SurveyInput = z.input<typeof SurveySchema>;
 export type AnswerValue = z.infer<typeof AnswerValueSchema>;
-export type RepeatItem = z.infer<typeof RepeatItemSchema>;
 export type Answers = z.infer<typeof AnswersSchema>;
 export type ResponseInput = z.infer<typeof ResponseInputSchema>;
 export type SurveyResponse = z.infer<typeof SurveyResponseSchema>;

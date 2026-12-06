@@ -7,10 +7,16 @@
     noun = "option",
     min = 1,
     images = false,
+    exclusive = false,
+    pinned = false,
     defaultLocale = "en",
   }: {
     items: (Choice & { imageUrl?: string })[];
     onchange: (items: (Choice & { imageUrl?: string })[]) => void;
+    /** Also offer "None of the above" per entry (multiple choice). */
+    exclusive?: boolean;
+    /** Also offer "keep in place" per entry (when the choices are shuffled or sorted). */
+    pinned?: boolean;
     /** Also edit an image URL per entry (image choices). */
     images?: boolean;
     /** Labels may be translated: the field edits this locale's text and keeps the others. */
@@ -68,6 +74,18 @@
           onclick={() => move(i, 1)}
         ) '↓'
         button type=button class={rowButton} title="Remove" aria-label="Remove {noun} {i + 1}" disabled={items.length <= min} onclick={() => remove(i)} '×'
+        if exclusive {
+          label.kv-choice-exclusive class="kv:col-span-full kv:flex kv:items-center kv:gap-[0.4rem] kv:text-[0.8rem]" {
+            input type=checkbox checked={Boolean(item.exclusive)} aria-label="{noun} {i + 1} excludes the others" onchange={(e) => edit(i, { exclusive: e.currentTarget.checked || undefined })}
+            span '"None of the above": picking it clears the other choices'
+          }
+        }
+        if pinned {
+          label.kv-choice-pinned class="kv:col-span-full kv:flex kv:items-center kv:gap-[0.4rem] kv:text-[0.8rem]" {
+            input type=checkbox checked={Boolean(item.pinned)} aria-label="{noun} {i + 1} keeps its place" onchange={(e) => edit(i, { pinned: e.currentTarget.checked || undefined })}
+            span 'Keep this choice in place when the order changes'
+          }
+        }
         if images {
           input.kv-choice-image(
             class="{field} kv:col-span-full"

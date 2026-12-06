@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { Survey, SurveyInput, SurveyStorage, TranslateFn } from "@kvesto/core";
+  import type { LibraryStorage, Survey, SurveyInput, SurveyStorage, TranslateFn } from "@kvesto/core";
 
   export interface SurveyEditorProps {
     /** Survey to start from. Defaults to a small example survey. */
@@ -13,7 +13,12 @@
     /** Show the live preview. Default true. */
     preview?: boolean;
     /** The view to open with: the visual designer, the translations or the JSON source. Default "design". */
-    view?: "design" | "theme" | "translations" | "json";
+    view?: "design" | "theme" | "translations" | "json" | "issues" | "templates" | "library";
+    /**
+     * Where saved questions live (the question library): `listLibrary`, `saveLibraryItem` and `deleteLibraryItem`, which
+     * `httpStorage` has (per workspace) and the in-browser storages keep locally. Without it there is no Library tab.
+     */
+    library?: LibraryStorage;
     /**
      * Machine translation for the Translations tab, e.g. a call to an AI model:
      * gets texts by key and returns translations by key. Drafts are marked for
@@ -36,11 +41,15 @@
   import Outline from "./panels/Outline.svelte";
   import PropertyPanel from "./panels/PropertyPanel.svelte";
   import TranslationPanel from "./panels/TranslationPanel.svelte";
+  import IssuesPanel from "./panels/IssuesPanel.svelte";
+  import TemplatesPanel from "./panels/TemplatesPanel.svelte";
+  import LibraryPanel from "./panels/LibraryPanel.svelte";
+  import { lintSurvey, type ElementInput, type LintIssue, type SurveyTemplate } from "@kvesto/core";
   import ThemePanel from "./panels/ThemePanel.svelte";
   import SharePanel from "./panels/SharePanel.svelte";
   import { OutlineDrag } from "./panels/drag.svelte.js";
 
-  let { survey = starterSurvey, storage, onchange, onsave, preview = true, view = "design", translate, theme = "light", publicUrl }: SurveyEditorProps =
+  let { survey = starterSurvey, storage, onchange, onsave, preview = true, view = "design", translate, theme = "light", publicUrl, library }: SurveyEditorProps =
     $props();
   // The toolbar menu's choice is remembered in this browser; `theme` is the default until one is made.
   const themeKey = "kvesto-editor-theme";
@@ -63,7 +72,7 @@
   // svelte-ignore state_referenced_locally
   let uiTheme = $state(savedTheme() ?? theme);
   // svelte-ignore state_referenced_locally
-  let tab = $state<"design" | "theme" | "translations" | "json">(view);
+  let tab = $state<"design" | "theme" | "translations" | "json" | "issues" | "templates" | "library">(view);
 
   // The `survey` prop is only the starting point; edits live in the document.
   // svelte-ignore state_referenced_locally
@@ -85,12 +94,30 @@
     }
   });
 
+  /** A template replaces the survey, but keeps its id so that saving does not overwrite another survey. One undo brings the old one back. */
+  function useTemplate(template: SurveyTemplate) {
+    doc.replace({ ...structuredClone(template.survey), id: doc.survey.id });
+    doc.select(null);
+    tab = "design";
+  }
+
+  function insertFromLibrary(element: ElementInput) {
+    if (doc.addElement(structuredClone(element))) tab = "design";
+  }
+
+  function pickIssue(issue: LintIssue) {
+    tab = "design";
+    if (issue.elementId) doc.select(issue.elementId);
+  }
+
   const parsed = $derived.by(() => {
     const result = SurveySchema.safeParse(docState.survey);
     if (result.success) return { survey: result.data, error: null };
     const error = result.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("\n");
     return { survey: null, error };
   });
+
+  const issueCount = $derived(parsed.survey ? lintSurvey(parsed.survey).length : 0);
 
   $effect(() => {
     if (parsed.survey) onchange?.(parsed.survey);
@@ -173,7 +200,7 @@
 <template lang="braceml">
   snippet toolbar() {
     .kv-editor-toolbar class={bar} {
-      .kv-editor-tabs class="kv:flex kv:mr-2" role=tablist {
+      .kv-editor-tabs class="kv:flex kv:me-2" role=tablist {
         button(
           type=button
           role=tab
@@ -206,6 +233,32 @@
           class:kv-editor-tab-on={tab === "theme"}
           onclick={() => (tab = "theme")}
         ) 'Theme'
+        button(
+          type=button
+          role=tab
+          aria-selected={tab === "issues"}
+          class={tabClass(tab === 'issues')}
+          class:kv-editor-tab-on={tab === "issues"}
+          onclick={() => (tab = "issues")}
+        ) 'Issues{issueCount ? ` (${issueCount})` : ""}'
+        button(
+          type=button
+          role=tab
+          aria-selected={tab === "templates"}
+          class={tabClass(tab === 'templates')}
+          class:kv-editor-tab-on={tab === "templates"}
+          onclick={() => (tab = "templates")}
+        ) 'Templates'
+        if library {
+          button(
+            type=button
+            role=tab
+            aria-selected={tab === "library"}
+            class={tabClass(tab === 'library')}
+            class:kv-editor-tab-on={tab === "library"}
+            onclick={() => (tab = "library")}
+          ) 'Library'
+        }
       }
       select.kv-editor-ui-theme aria-label="Editor theme" value={uiTheme} onchange={(e) => setTheme(e.currentTarget.value as typeof uiTheme)} {
         option value="light" 'Light'
@@ -229,7 +282,7 @@
       if storage {
         button.kv-editor-primary(
           type=button
-          class="{barButton} kv:ml-auto kv:bg-ui-accent kv:text-ui-on-accent kv:[border:0] kv:rounded-md"
+          class="{barButton} kv:ms-auto kv:bg-ui-accent kv:text-ui-on-accent kv:[border:0] kv:rounded-md"
           onclick={save}
           disabled={!parsed.survey}
         ) 'Save'
@@ -319,6 +372,21 @@
             @render livePreview()
           }
         }
+      }
+    } else if tab === "templates" {
+      section.kv-editor-pane.kv-editor-templates class={pane} {
+        h2 class={heading} 'Templates'
+        TemplatesPanel onuse={useTemplate}
+      }
+    } else if tab === "library" && library {
+      section.kv-editor-pane.kv-editor-library class={pane} {
+        h2 class={heading} 'Question library'
+        LibraryPanel library={library} selected={docState.selected ? (doc.find(docState.selected)?.element ?? null) : null} oninsert={insertFromLibrary}
+      }
+    } else if tab === "issues" {
+      section.kv-editor-pane.kv-editor-issues class={pane} {
+        h2 class={heading} 'Issues'
+        IssuesPanel survey={parsed.survey} onpick={pickIssue}
       }
     } else if tab === "translations" {
       section.kv-editor-pane.kv-editor-translations class={pane} {

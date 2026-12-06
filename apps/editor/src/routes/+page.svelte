@@ -4,5 +4,5 @@
 </script>
 
 <template lang="braceml">
-  SurveyEditor storage={storage}
+  SurveyEditor storage={storage} library={storage}
 </template>

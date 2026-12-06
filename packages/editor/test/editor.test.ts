@@ -34,7 +34,7 @@ describe("mountEditor", () => {
     const survey = { schemaVersion: 1 as const, id: "s", title: "S", pages: [{ id: "p", elements: [] }] };
     mountEditor(target, { survey, preview: false, view: "json", onchange: (s) => changes.push(s) });
     flushSync();
-    expect(target.querySelectorAll(".kv-editor-palette button")).toHaveLength(22); // one per question type, panel, repeating panel, text block, image and consent
+    expect(target.querySelectorAll(".kv-editor-palette button")).toHaveLength(28); // one per question type, panel, repeating panel, text block, image, consent, phone, address and the four score presets
     expect(target.querySelector(".kv-editor-primary")).toBeNull(); // no Save without storage
 
     const rating = [...target.querySelectorAll("button")].find((b) => b.textContent === "rating")!;
@@ -77,5 +77,28 @@ describe("mountEditor", () => {
     textarea.dispatchEvent(new Event("input", { bubbles: true }));
     flushSync();
     expect(target.querySelector(".kv-editor-error")?.textContent).toBeTruthy();
+  });
+});
+
+describe("issues panel", () => {
+  it("lists the lint issues of the survey and selects the element", () => {
+    const target = document.createElement("div");
+    document.body.append(target);
+    const survey = {
+      schemaVersion: 1 as const,
+      id: "s",
+      title: "S",
+      pages: [{ id: "p", elements: [{ type: "image" as const, id: "pic", src: "https://example.com/a.png", alt: "" }] }],
+    };
+    const editor = mountEditor(target, { survey, preview: false, view: "issues" });
+    flushSync();
+    const items = target.querySelectorAll(".kv-issue");
+    expect(items).toHaveLength(1);
+    expect(items[0]!.getAttribute("data-rule")).toBe("image-alt");
+    expect([...target.querySelectorAll("[role=tab]")].some((t) => t.textContent === "Issues (1)")).toBe(true);
+    ([...items[0]!.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Show"))!).click();
+    flushSync();
+    expect(target.querySelector(".kv-issue")).toBeNull(); // back on the design tab
+    editor.destroy();
   });
 });

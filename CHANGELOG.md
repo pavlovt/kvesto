@@ -7,6 +7,164 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ## Unreleased
 
+### Added
+
+- Survey versions (M63): `POST /surveys/{id}/publish` freezes the draft as the next version and makes it what
+  respondents see; editing (`PUT`) changes only the draft, which editors read with `GET /surveys/{id}?draft=true`.
+  Each response records `surveyVersion`, `GET /surveys/{id}/responses?version=n` lists one version's responses,
+  `GET /surveys/{id}/versions[/{n}]` lists and reads versions, and `POST …/versions/{n}/rollback` publishes an old
+  version again as a new one. `diffSurveys(before, after)` in core lists added, removed, changed and moved elements,
+  pages and survey fields. Needs a database migration (`0007_survey_versions`, applied on start).
+- Cross-tabs, timing and funnels (M59): `crossTab(survey, responses, rowId, columnId)` in core counts two questions
+  against each other (single and multiple choice, dropdown, image choice, tags, yes/no and ratings) with row and
+  column percentages, a base size, Pearson's chi-square test and a column-proportion z test that marks higher and lower
+  cells (checked against published critical values and a textbook worked example). The runner now records the
+  seconds spent on each page, and on each question shown one at a time, in `meta.timings` (the server keeps only
+  plausible numbers). `timingSummary` gives the median, mean and 90th percentile, `funnel` shows where people stop
+  page by page, and `metricTrend` charts an NPS, CSAT, CES or Likert score by day, week or month. The dashboard has an
+  Analysis view with all of them.
+- Saved and shared reports (M61): `POST /surveys/{id}/reports` saves the dashboard's view (dates, filters, a cross-tab,
+  the funnel and times) and returns a token once; `GET /reports/shared` with `Authorization: Bearer kvr_…` opens that
+  report and nothing else. A shared report holds counts only: no answers, texts, files or `pii` questions, and nothing
+  for a group smaller than the minimum (`settings.reportMinimum`, default 5, which a report may raise): small counts show
+  as "< N", small cross-tab cells and totals are hidden, and a filter that leaves fewer responses shows nothing. Reports
+  expire, can be revoked, and are listed without tokens. New action `report:manage` (owners, editors and analysts),
+  `buildReport` in core, a Share card in the dashboard, `mountSharedReport`, and a report page at `/app#report=…` in the
+  self-hosted app. Needs a database migration (`0010_reports`, applied on start).
+- Response management and approvals (M78): each response has a review (status `new`, `in-review`, `approved`, `rejected`
+  or the survey's own `settings.reviewStatuses`, an assignee, tags and internal notes), kept next to the response so
+  its answers do not change: `GET|PATCH /surveys/{id}/responses/{responseId}/review`. The response list and the CSV
+  export filter by `review`, `assignee` and `tag`. With `settings.workflow` (steps with approvers and an optional
+  `when`), `POST …/decisions` approves or rejects the current step: approvers are checked, the next step's approvers are
+  mailed through `sendMail`, a `reply` can write to the respondent, and a `response.reviewed` webhook and `onResponse`
+  event fire. With `settings.responseEdits`, `PUT …/answers` corrects answers (validated; `pii` answers stay encrypted)
+  and keeps a revision of who changed what and why (`GET …/revisions`); `responses.csv?answers_as=original` exports the
+  answers as first submitted. New actions `response:review` and `response:edit`: custom `authorize` functions must handle
+  them (`apiKeyAuth` treats them as admin-only). The dashboard's response detail has a Review panel. Needs a database
+  migration (`0011_response_reviews`, applied on start).
+- Response quality flags (M79): with `settings.quality` (even `{}`), the server stores `meta.quality` on each completed
+  response: its flags and how long it took. `speeder` (under a fraction of the median time, from the M59 timings, default
+  0.33), `straightline` (the same column in every row of a matrix or grid, from 5 rows), `duplicate` (the same answers as an
+  earlier response within 60 minutes), `lowEffort` (repeated characters, identical or a couple-of-letters text answers) and
+  `attentionFailed` (a question with `attentionCheck: { expected }` answered otherwise). Flags never block a submission, and
+  a value sent by the client is ignored. `POST /surveys/{id}/quality/recompute` works them out again as the median moves;
+  the list and CSV export filter with `?flag=` and `?unflagged=true`; the dashboard shows a response's flags and can leave
+  flagged responses out of the results and of shared reports. The flag functions (`qualityFlags`, `qualityReport`…) are pure and
+  live in core.
+- Statistical exports (M62): `@kvesto/export` writes `responsesToSav` (SPSS, with variable and value labels, long variable
+  names and the weight variable as the file's weight), `responsesToDta` (Stata format 118, Unicode, with labels) and
+  `responsesToR` (a CSV and a script that makes labelled factors), all without a dependency. Choices are coded 1, 2, 3… in the
+  survey's order, a multiple-choice question becomes a 0/1 variable per choice, yes/no, ratings, sliders and number inputs
+  are numbers, and the rest is text (cut at 255 bytes in `.sav` and 2045 in `.dta`; the CSV for R keeps all of it). `weights`
+  (a map or a function) adds a `weight` variable. The dashboard's results have SPSS, Stata and R buttons.
+- Open text analysis (M60): `textFrequencies(texts, { locale })` in core counts the words and two-word phrases used in text
+  answers, leaving out stop words for English, Bulgarian, German, French and Spanish (more through `stopWords`), and
+  `analyzeOpenText(survey, responses, questionId, analyzeText)` passes the answers of one question to a function of your
+  own for sentiment or topics. Kvesto bundles no AI provider, and the function never gets answers to `pii` questions or
+  masked answers. The dashboard's Analysis view lists the most used words and phrases of a text question and, when you
+  give `mountDashboard` an `analyzeText`, shows what it returns.
+- Loop over picked choices (M44): `repeat: { from: "brands" }` makes a panel with one item for each choice picked in an
+  earlier choice question, in the order picked. There are no add or remove buttons, an item keeps its answers when
+  other choices are added or removed, and `{$choice}` in the panel's texts shows the item's choice (stored as
+  `$choice` in the item). The editor has a "Repeat from" field.
+- Quotas (M46): `quotas: [{ id, name, when, limit, action: "end" | "skipToPage", page?, message? }]` limit how many completed
+  responses of a kind a survey takes. The server counts them and stores a response in one step (a new `quota_hits` table,
+  migration `0012_quotas`), so a quota can't be overfilled by simultaneous submissions: the response over the limit gets
+  `409` with `reason: "full"` and the `quota`. The runner asks `POST /surveys/{id}/quota-check` when the respondent
+  leaves a page and ends them (with the quota's `message`) or skips them ahead; `GET /surveys/{id}/quotas` and the
+  dashboard show how full each quota is. Test responses and drafts are not counted.
+- Templates and a question library (M64): `surveyTemplates` and `getTemplate(id)` in core are four starter surveys
+  (customer feedback, NPS, event registration, job application) that pass the schema, have nothing to lint and have
+  no axe violations. The editor's Templates tab replaces the survey with one (keeping its id; one undo brings the old
+  one back), and, given `library`, a Library tab saves the selected question or panel (without conditions) and adds
+  saved ones to any survey. `SurveyStorage` gets optional `listLibrary`, `saveLibraryItem` and `deleteLibraryItem`
+  (memory, localStorage and HTTP adapters have them); the server keeps a library per workspace
+  (`GET|POST /library`, `DELETE /library/{id}`, migration `0009_library_items`).
+- Self-hosted app (M86): `createApp({ app: true })` serves `/app`, one page with the survey list, "New survey", the
+  editor (with Publish) and the results, on the same origin as the API and the survey pages, signed in with an admin key
+  or the server's OpenID Connect sign-in. `kvesto-server` turns it on by default and reads the OIDC settings
+  (`KVESTO_OIDC_*`) and `KVESTO_PUBLIC_URL`; it shuts down gracefully on SIGTERM. A `Dockerfile`, `.dockerignore`,
+  `docker-compose.yml`, a workflow that builds the image and checks it starts, and a "Self-hosting" guide with the
+  settings table and how to back up the SQLite file.
+- File storage adapter (M68): `drizzleRepository(db, { fileStore })` keeps uploaded files' bytes in an S3-compatible
+  bucket (`s3FileStore`, Signature Version 4 with no SDK, checked against AWS's published example; or your own
+  three-function `FileStore`) instead of the database. `kvesto-server` reads `KVESTO_S3_*` variables.
+- Users and workspaces (M85): `users`, `workspaces`, `memberships`, per-survey shares and invitations tables
+  (migration `0008_users_workspaces`), `userAuth` (the role for a request comes from the person's membership in the
+  survey's workspace; the first sign-in creates the user), routes for `/me`, `/users`, `/workspaces`, members,
+  invitations (single-use, expiring, bound to an email, mailed through `sendMail`) and `PUT /surveys/{id}/shares/{userId}`.
+  Tokens made in a workspace belong to their creator and stop when the creator is removed, disabled or demoted. A
+  survey with no workspace behaves as before. New actions `workspace:manage`, `workspace:list`, `workspace:create`
+  and `user:manage`.
+- CLI and survey lint (M72): `kvesto validate|lint|export|serve` (`lint --json`, `--strict` also fails on hints), and
+  `lintSurvey(survey)` in core with eight rules: image without alt text, a page or question that can never be shown,
+  a condition that can never be true, a required question that can never be shown, a very long survey, a rating with
+  no middle, a multiple-choice with no "none" option, a matrix too wide for a phone. The editor's new Issues tab runs
+  the same rules and jumps to each element. `@kvesto/server` now exports `./serve`.
+- Typed answers (M71): `defineSurvey({ … } as const)` and `InferAnswers<typeof survey>` give a TypeScript type for a
+  survey's answers: choices as literal unions (shared lists too), `"_other"` for an Other choice, matrices, grids and
+  multi-text as objects, repeating panels as arrays of their items, and required questions as required keys. Covered
+  by type tests (`test/typed.test-d.ts`, run by `vitest`).
+- Share helpers (M58): the editor's Share tab shows a QR code of the survey's short link (with an SVG download; the
+  encoder is built in, `qrSvg` and `qrMatrix` are exported), `GET /l/{id}` redirects to the survey page, and the hosted
+  page has description, Open Graph and Twitter tags (plus `og:url` when `createApp({ publicUrl })` is set).
+- Host actions in triggers (M87): a fifth trigger action `{ "type": "call", "name", "wait"? }` runs a function the host
+  registers with `createSurvey({ actions })`. It gets a copy of the answers, `setValue`, `skipToPage`, `complete` and
+  an abort signal that fires on `dispose()`. `wait: true` keeps Next and Submit disabled (with `aria-busy` on the
+  form) until it settles; a function that throws goes to `onActionError` and the survey carries on; a survey that
+  calls an unregistered name fails to load. The editor's trigger list has a "Call a host function" action.
+- Right-to-left layout (M51): the survey form gets `dir="rtl"` for Arabic, Hebrew, Persian, Urdu and the other
+  right-to-left locales (`isRtlLocale(locale)`), and the survey form, the editor and the dashboard now use logical
+  CSS (start and end instead of left and right), so the layout, matrices, rankings and sliders mirror.
+- Score presets (M48): `metric` on a rating question (`nps`, `csat`, `ces`, `likert`) with `lowLabel` and `highLabel`
+  for the ends of the scale. `summarizeResponses` reports the standard score (NPS = % promoters minus % detractors,
+  CSAT and Likert = % in the top two points, CES = the average) and the dashboard shows it. The editor's palette
+  adds NPS, CSAT, CES and Likert questions with the usual wording.
+- Test responses (M77): `generateResponses(survey, { count, seed })` makes random responses that follow the logic
+  and rules (every one passes `validateAnswers`). `POST /surveys/{id}/test-responses` stores them with
+  `meta.test: true`, and `DELETE /surveys/{id}/responses?test=true` removes them. Test responses are left out of
+  lists, exports, summaries and response limits unless a request asks with `test=include` or `test=only`, and a
+  respondent can't mark a response of theirs as a test.
+- Remote and cascading choices (M45): `choicesFrom: { source, dependsOn? }` on single choice, multiple choice and
+  dropdown questions. The host registers named sources with `createSurvey({ choiceSources })` (the core makes no
+  network calls); a changed parent clears the picks below it and fetches again, and an answer that arrives late is
+  ignored. `createApp({ choiceSources })` adds `POST /surveys/{id}/choice-sources/{name}`, which fetches the host's
+  configured URL through the same address checks as webhooks and caches it, and `httpChoiceSource` is the matching
+  client. The server accepts any value for such a question.
+- Review page, display mode and response emails (M50): `settings.reviewPage` shows every answer before submitting,
+  with a "Change" link per page; `mode: "display"` renders a stored response as read-only text; `settings.allowEdit`
+  lets the holder of a response's token change it after submitting (it stays submitted); `settings.notify` and
+  `settings.autoresponder` send emails through a new `sendMail` option of `createApp` (owner copies never include
+  `pii` answers; a mail failure never loses a response). The editor has controls for all of them.
+- Times, phones and masks (M49): `inputType: "time"` and `"phone"` (a country list, stored as `+359888123456`),
+  dates checked as real dates, `range` on times, and `mask` (`pattern`, `number`, `currency`) that shapes typing and
+  stores the unmasked value (a number for number and currency masks). The editor's palette adds phone and address
+  questions and the property panel sets masks.
+- Start screen, end screens and redirects (M47): `startScreen` before the first page (with the time the visible
+  questions take), `endScreens` chosen by condition with piped text, and a redirect with URL-encoded answers and
+  hidden fields. Redirect hosts must be listed in `settings.redirectHosts`, which the schema checks and the runner
+  repeats. The runner takes an `onRedirect` option, and the editor sets all of it.
+- Choice carry-forward (M43): `choicesFrom: { question, filter }` builds a choice question's choices from an
+  earlier choice, ranking or matrix question (`selected`, `unselected` or `all`). Single choice, multiple choice
+  and dropdown take it; the editor sets it under the choices.
+- Randomization (M42): `choicesOrder` (`random`, `asc`, `desc`) with `pinned` choices, `randomize` on pages and
+  panels, `settings.randomizePages`, and A/B groups (`randomGroup`). Each respondent gets a seed (`model.seed`,
+  stored in `meta.seed`); `randomizeSurvey(survey, seed)` rebuilds what they saw and the server checks the answers
+  against it. The editor sets all of them.
+- Finishing the containers (M75): `repeat.count` (the number of items follows an answer), `repeat.layout: "table"`,
+  repeating panels inside repeating panels (two levels, with `scope: "parent"` and `{$parent.q}`), file and signature
+  questions inside repeating panels, and grids where respondents add rows (`addRows`, `minRows`, `maxRows`). The
+  summary and the response table cover inner items, and the editor sets the new options.
+- Choice options and per-choice logic (M74): `other` adds an "Other" choice with a text box (its text is kept under
+  the answer key `<questionId>.other`, and the answer holds the reserved value `_other`); `exclusive` on a choice
+  ("None of the above"); `selectAll` and `columns` on choice questions; `visibleIf` and `enableIf` on choices and
+  on matrix rows and columns (a hidden pick is dropped from the answer, and the server refuses a hidden or disabled
+  one); and survey-level `choiceLists` used as `choices: { "list": "name" }`. The editor sets them in the property
+  panel, the table and CSV exports get a column for the "Other" text, and the dashboard lists the typed texts under
+  the chart. The format stays at version 1. New reserved answer key `<questionId>.other`; the new core helpers are
+  `resolveChoiceLists`, `otherKey` and `OTHER_CHOICE`. Not yet in the editor: conditions on single choices and
+  editing the shared lists (use the Source tab).
+
 ### Changed
 
 - The editor package styles its components with `kv:`-prefixed Tailwind utilities instead of scoped `<style>` blocks

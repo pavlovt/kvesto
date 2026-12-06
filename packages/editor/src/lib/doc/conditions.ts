@@ -31,29 +31,29 @@ export interface ConditionSource {
   label: string;
   type: string;
   /** Set for questions in the same repeating panel as the owner: compares the same item. */
-  scope?: "item";
+  scope?: "item" | "parent";
   question: Loose;
 }
 
 interface Walked {
   element: ElementInput;
   pageIndex: number;
-  /** The repeating panel the element is in, if any. */
-  repeat: string | undefined;
+  /** The repeating panels the element is in, outermost first. */
+  repeats: string[];
 }
 
 function walk(survey: SurveyInput): Walked[] {
   const out: Walked[] = [];
-  const visit = (list: ElementInput[], pageIndex: number, repeat: string | undefined) => {
+  const visit = (list: ElementInput[], pageIndex: number, repeats: string[]) => {
     for (const element of list ?? []) {
-      out.push({ element, pageIndex, repeat });
+      out.push({ element, pageIndex, repeats });
       if (element.type === "panel") {
         const panel = element as PanelInput;
-        visit(panel.elements, pageIndex, repeat ?? (panel.repeat ? panel.id : undefined));
+        visit(panel.elements, pageIndex, panel.repeat ? [...repeats, panel.id] : repeats);
       }
     }
   };
-  survey.pages.forEach((page, i) => visit(page.elements as ElementInput[], i, undefined));
+  survey.pages.forEach((page, i) => visit(page.elements as ElementInput[], i, []));
   return out;
 }
 
@@ -73,7 +73,7 @@ export function conditionSources(
 ): ConditionSource[] {
   const all = walk(survey);
   let end: number;
-  let repeat: string | undefined;
+  let repeats: string[] = [];
   if ("survey" in owner) {
     end = all.length;
   } else if ("page" in owner) {
@@ -84,7 +84,7 @@ export function conditionSources(
     end = all.findIndex((w) => w.element.id === owner.element);
     if (end < 0) return [];
     // A repeating panel's own condition is evaluated outside its items: `repeat` is the panel around the owner.
-    repeat = all[end]!.repeat;
+    repeats = all[end]!.repeats;
   }
   // Hidden fields are known from the start, so every condition may use them.
   const out: ConditionSource[] = ((survey as Loose).hiddenFields ?? []).map((name: string) => ({
@@ -96,12 +96,15 @@ export function conditionSources(
   for (const w of all.slice(0, end)) {
     const el = w.element as Loose;
     if (el.type === "panel" || el.type === "content" || el.type === "image" || (el.type === "grid" && !includeGrids)) continue;
-    if (w.repeat && w.repeat !== repeat) continue;
+    // Questions in the owner's own repeating panel compare the same item; those in the panel around it, the item around.
+    const same = w.repeats.length === repeats.length && w.repeats.every((id, i) => id === repeats[i]);
+    const around = repeats.length === 2 && w.repeats.length === 1 && w.repeats[0] === repeats[0];
+    if (w.repeats.length && !same && !around) continue;
     out.push({
       id: el.id,
       label: labelOf(el),
       type: el.type,
-      ...(w.repeat ? { scope: "item" as const } : {}),
+      ...(w.repeats.length ? { scope: same ? ("item" as const) : ("parent" as const) } : {}),
       question: el,
     });
   }
@@ -225,7 +228,7 @@ export function comparisonFor(source: ConditionSource, previous?: Partial<Compar
     const row = sameQuestion && rows.some((r) => r.value === previous?.row) ? previous!.row : rows[0]?.value;
     if (row !== undefined) out.row = row;
   }
-  if (source.scope) out.scope = "item";
+  if (source.scope) out.scope = source.scope;
   if (value !== undefined) out.value = value;
   return out;
 }
@@ -337,8 +340,9 @@ export function describeCondition(survey: SurveyInput, condition: Condition): st
       const row = (q?.rows as { value: string; label: string }[] | undefined)?.find((r) => r.value === c.row);
       subject += ` › ${row ? textOf(row.label) : c.row}`;
     }
-    if (c.scope === "item") subject += " (same item)";
-    const options: { value: string; label: string }[] = (q?.type === "matrix" ? q.columns : q?.choices) ?? [];
+    if (c.scope) subject += c.scope === "parent" ? " (item around)" : " (same item)";
+    const listed = q?.type === "matrix" ? q.columns : q?.choices;
+    const options: { value: string; label: string }[] = Array.isArray(listed) ? listed : [];
     const word = (v: ConditionValue) => {
       if (typeof v === "boolean") return v ? textOf(q?.labelTrue) || "Yes" : textOf(q?.labelFalse) || "No";
       if (typeof v === "number") return String(v);
@@ -365,7 +369,7 @@ export function expressionError(text: string): string | null {
 
 /** A new expression condition, starting from the last question the owner may use. */
 export function expressionFor(source: ConditionSource | undefined): Condition {
-  return { expr: source ? `{${source.scope ? "$item." : ""}${source.id}} != null` : "" };
+  return { expr: source ? `{${source.scope ? `$${source.scope}.` : ""}${source.id}} != null` : "" };
 }
 
 /** Comparisons and expression references in a condition that refer to a question the owner may not use. */

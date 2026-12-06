@@ -1,6 +1,6 @@
 import { flushSync } from "svelte";
 import { describe, expect, it } from "vitest";
-import { registerQuestionType, unregisterQuestionType, type Survey, type SurveyInput } from "@kvesto/core";
+import { memoryStorage, registerQuestionType, unregisterQuestionType, type Survey, type SurveyInput } from "@kvesto/core";
 import { mountEditor } from "../src/lib/index.js";
 
 const survey: SurveyInput = {
@@ -111,6 +111,56 @@ describe("design view", () => {
       { type: "length", max: 100 },
     ]);
     ui.editor.destroy();
+  });
+
+  it("sets Other, columns and the exclusive option on a choice question", () => {
+    const ui = setup(false);
+    select(ui, "role");
+    const role = () => ui.last().pages[0]!.elements[1] as unknown as { other?: { label?: string; required?: boolean }; columns?: number };
+    const check = (text: string) => ui.$$<HTMLInputElement>(".kv-props-check input").find((i) => i.parentElement?.textContent?.includes(text))!;
+    const toggle = (input: HTMLInputElement) => {
+      input.checked = true;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      flushSync();
+    };
+    toggle(check("Offer"));
+    expect(role().other).toEqual({});
+    ui.type(field(ui, "Other label"), "Something else");
+    expect(role().other).toEqual({ label: "Something else" });
+    toggle(check("The text is required"));
+    expect(role().other).toEqual({ label: "Something else", required: true });
+    ui.type(field(ui, "Columns"), "2");
+    expect(role().columns).toBe(2);
+    // "None of the above" is only offered on multiple choice.
+    expect(ui.$$(".kv-choice-exclusive")).toHaveLength(0);
+    ui.editor.destroy();
+  });
+
+  it("switches a question to a shared list and back", () => {
+    const target = document.createElement("div");
+    document.body.append(target);
+    const changes: Survey[] = [];
+    const editor = mountEditor(target, {
+      survey: {
+        ...survey,
+        choiceLists: { sizes: [{ value: "s", label: "Small" }] },
+        pages: [{ id: "p1", elements: [{ id: "size", type: "dropdown", title: "Size", choices: [{ value: "x", label: "X" }] }] }],
+      },
+      preview: false,
+      onchange: (s) => changes.push(s),
+    });
+    flushSync();
+    target.querySelector<HTMLElement>('[data-outline="size"] .kv-outline-select')!.click();
+    flushSync();
+    const button = (text: string) => [...target.querySelectorAll<HTMLButtonElement>(".kv-props button")].find((b) => b.textContent === text)!;
+    const choices = () => (changes.at(-1)!.pages[0]!.elements[0] as unknown as { choices: unknown }).choices;
+    button("Use a shared list").click();
+    flushSync();
+    expect(choices()).toEqual({ list: "sizes" });
+    button("Write the choices here instead").click();
+    flushSync();
+    expect(choices()).toEqual([{ value: "s", label: "Small" }]);
+    editor.destroy();
   });
 
   it("reorders, duplicates and deletes from the outline, with undo", () => {
@@ -510,5 +560,61 @@ describe("share snippets", () => {
     expect(codes[0]).toBe("https://example.com/api/s/s");
     expect(codes[1]).toBe('<div data-kvesto-survey="s"></div>\n<script src="https://example.com/api/s/embed.js" async></script>');
     editor.destroy();
+  });
+});
+
+describe("templates and the question library", () => {
+  const tab = (ui: UI, name: string) => ui.$$("[role=tab]").find((t) => t.textContent === name)!;
+
+  it("replaces the survey with a template, keeps its id, and one undo brings the survey back", () => {
+    const ui = setup(false);
+    tab(ui, "Templates").click();
+    flushSync();
+    expect(ui.$$(".kv-template").map((t) => t.dataset.template)).toEqual(["customer-feedback", "nps", "event-registration", "job-application"]);
+    ui.$('[data-template="nps"] button').click();
+    flushSync();
+    expect(ui.last().id).toBe("s"); // not "nps"
+    expect(ui.last().pages[0]!.elements[0]!.id).toBe("nps");
+    ui.$(".kv-editor-undo").click();
+    flushSync();
+    expect(ui.last().pages[0]!.elements.map((e) => e.id)).toEqual(["name", "role", "box"]);
+  });
+
+  it("has no Library tab without a library, and saves, inserts and removes items with one", async () => {
+    const without = setup(false);
+    expect(without.$$("[role=tab]").some((t) => t.textContent === "Library")).toBe(false);
+
+    const target = document.createElement("div");
+    document.body.append(target);
+    const library = memoryStorage();
+    const changes: Survey[] = [];
+    mountEditor(target, { survey, preview: false, library, onchange: (s) => changes.push(s) });
+    flushSync();
+    const q = <T extends Element = HTMLElement>(sel: string) => target.querySelector<T>(sel)!;
+    const open = (name: string) => {
+      [...target.querySelectorAll<HTMLElement>("[role=tab]")].find((t) => t.textContent === name)!.click();
+      flushSync();
+    };
+    const press = (label: string) => [...target.querySelectorAll<HTMLElement>(".kv-library-item button")].find((b) => b.textContent === label)!.click();
+    q('[data-outline="role"] .kv-outline-select').click();
+    flushSync();
+    open("Library");
+    expect(q(".kv-library-empty")).not.toBeNull();
+    expect(q<HTMLInputElement>(".kv-library-name").placeholder).toBe("Role");
+    q(".kv-library-add").click();
+    await tick();
+    expect([...target.querySelectorAll(".kv-library-item strong")].map((e) => e.textContent)).toEqual(["Role"]);
+
+    // Added to the survey with ids that are free.
+    press("Add to survey");
+    await tick();
+    const ids = changes.at(-1)!.pages[0]!.elements.map((e) => e.id);
+    expect(ids).toHaveLength(4);
+    expect(new Set(ids).size).toBe(4);
+    open("Library");
+    await tick();
+    press("Delete");
+    await tick();
+    expect(target.querySelector(".kv-library-empty")).not.toBeNull();
   });
 });

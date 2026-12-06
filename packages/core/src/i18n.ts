@@ -11,6 +11,20 @@ export const ENGLISH_LABELS = {
   prev: "Back",
   complete: "Submit",
   completed: "Thank you! Your response has been recorded.",
+  /** The country list in front of a phone number, for screen readers. */
+  phoneCountry: "Country code",
+  /** The review page before submitting: its heading, the button that opens it, the link back to a page, and an empty answer. */
+  reviewTitle: "Check your answers",
+  review: "Review",
+  reviewChange: "Change",
+  reviewNoAnswer: "No answer",
+  /** The button on a start screen. */
+  start: "Start",
+  /** The time estimate on a start screen; `{n}` is the number of minutes. */
+  estimateOne: "About 1 minute",
+  estimateMany: "About {n} minutes",
+  /** A link to the redirect address on an end screen, while the respondent waits for it. */
+  redirecting: "Taking you on… Continue now",
   yes: "Yes",
   no: "No",
   moveUp: "Move up",
@@ -51,6 +65,14 @@ export const ENGLISH_LABELS = {
   closedSignIn: "Please sign in to answer this survey.",
   /** The consent checkbox's label. */
   agree: "I agree",
+  /** The label of the "Other" choice, and the hint on its text box. */
+  other: "Other",
+  otherText: "Please specify",
+  selectAll: "Select all",
+  /** Rows a respondent adds to a grid: the row's name (`{n}` is its number) and the buttons. */
+  gridRow: "Row {n}",
+  addRow: "Add row",
+  removeRow: "Remove row",
 };
 export type Labels = typeof ENGLISH_LABELS;
 
@@ -80,6 +102,13 @@ export const ENGLISH_MESSAGES = {
   url: "Enter a valid web address (http or https).",
   number: "Enter a number.",
   date: "Enter a date.",
+  time: "Enter a time.",
+  timeBetween: "Enter a time between {min} and {max}.",
+  timeMin: "Enter a time at or after {min}.",
+  timeMax: "Enter a time at or before {max}.",
+  phone: "Enter a phone number with its country code, like +359 888 123 456.",
+  maskPattern: "Enter a value like {pattern}.",
+  maskDecimals: "Enter a number with at most {decimals} decimals.",
   numberRange: "Enter a number {bounds}.",
   dateBetween: "Enter a date between {min} and {max}.",
   dateMin: "Enter a date on or after {min}.",
@@ -109,6 +138,9 @@ export const ENGLISH_MESSAGES = {
   fieldEmail: "{label}: enter a valid email address.",
   repeatMin: "Add at least {n} {unit}.",
   repeatMax: "Add at most {n} {unit}.",
+  gridMinRows: "Add at least {n} rows.",
+  gridMaxRows: "Add at most {n} rows.",
+  repeatExact: "Fill in exactly {n} {unit}.",
   unitItem: "item",
   unitItems: "items",
   cellText: "{row}, {column}: expected text.",
@@ -116,6 +148,9 @@ export const ENGLISH_MESSAGES = {
   cellDropdown: "{row}, {column}: choose one of the options.",
   cellBoolean: "{row}, {column}: choose yes or no.",
   cellRequired: "{row}: {column} is required.",
+  otherRequired: "Type your answer for “Other”.",
+  exclusiveOnly: "“{choice}” can't be combined with other options.",
+  choiceUnavailable: "“{choice}” isn't available.",
 };
 export type Messages = typeof ENGLISH_MESSAGES;
 export type MessageKey = keyof Messages;
@@ -542,4 +577,14 @@ export function detectLocale(
     if (m) return m;
   }
   return fallback;
+}
+
+/** Languages written right to left, by their language subtag. */
+const RTL_LANGUAGES = new Set(["ar", "he", "iw", "fa", "ur", "ps", "sd", "ug", "yi", "dv", "ckb", "ku-arab"]);
+
+/** Is this locale (`ar`, `he-IL`, `fa_IR`) written right to left? Also true for a script subtag such as `ku-Arab`. */
+export function isRtlLocale(locale: string | undefined): boolean {
+  const [language = "", ...rest] = (locale ?? "").toLowerCase().replace(/_/g, "-").split("-");
+  if (rest.some((part) => part === "arab" || part === "hebr" || part === "thaa" || part === "adlm")) return true;
+  return RTL_LANGUAGES.has(language);
 }

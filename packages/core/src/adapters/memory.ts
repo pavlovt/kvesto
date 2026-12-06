@@ -1,5 +1,7 @@
 import { textOf, type ResponseInput, type Survey, type SurveyResponse } from "@kvesto/schema";
 import { fileToDataUrl } from "../files.js";
+import type { LibraryItem } from "../library.js";
+import { fullQuotas } from "../quotas.js";
 import { newId, type ProgressDraft, type SurveyStorage, type SurveySummary } from "../storage.js";
 
 /** Keeps everything in memory. Handy for tests, demos and previews. */
@@ -8,6 +10,7 @@ export function memoryStorage(seed: Survey[] = []): Required<SurveyStorage> {
   const responses = new Map<string, SurveyResponse[]>();
   /** Unfinished answers by `surveyId/token`. */
   const drafts = new Map<string, ProgressDraft>();
+  const library = new Map<string, LibraryItem>();
 
   return {
     async loadSurvey(id) {
@@ -28,6 +31,10 @@ export function memoryStorage(seed: Survey[] = []): Required<SurveyStorage> {
         title: textOf(s.title, s.defaultLocale, s.defaultLocale),
         responseCount: responses.get(s.id)?.length ?? 0,
       }));
+    },
+    async checkQuotas(surveyId, answers) {
+      const survey = surveys.get(surveyId);
+      return survey ? fullQuotas(survey, answers, responses.get(surveyId) ?? []) : [];
     },
     async saveProgress(surveyId, draft) {
       const token = draft.token && drafts.has(`${surveyId}/${draft.token}`) ? draft.token : newId();
@@ -53,6 +60,17 @@ export function memoryStorage(seed: Survey[] = []): Required<SurveyStorage> {
     },
     async listResponses(surveyId) {
       return structuredClone(responses.get(surveyId) ?? []);
+    },
+    async listLibrary() {
+      return structuredClone([...library.values()]);
+    },
+    async saveLibraryItem({ name, element }) {
+      const item: LibraryItem = { id: newId(), name, element: structuredClone(element), createdAt: new Date().toISOString() };
+      library.set(item.id, item);
+      return structuredClone(item);
+    },
+    async deleteLibraryItem(id) {
+      library.delete(id);
     },
     // Files live inside the answer as data URLs.
     uploadFile: (_surveyId, _questionId, file) => fileToDataUrl(file),

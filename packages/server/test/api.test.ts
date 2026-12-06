@@ -191,6 +191,24 @@ describe("files", () => {
     expect(saved.status).toBe(201);
   });
 
+  it("accepts an uploaded file inside an item of a repeating panel", async () => {
+    const docs = {
+      schemaVersion: 1,
+      id: "docs",
+      title: "Docs",
+      pages: [{ id: "p", elements: [{ id: "docs", type: "panel", repeat: { min: 1 }, elements: [{ id: "scan", type: "file", title: "Scan", accept: ["image/png"] }] }] }],
+    };
+    expect((await send("POST", "/surveys", docs)).status).toBe(201);
+    const res = await upload("scan", png(), "docs");
+    expect(res.status).toBe(201);
+    const entry = await res.json();
+    const saved = await send("POST", "/surveys/docs/responses", { answers: { docs: [{ scan: [entry] }] } });
+    expect(saved.status).toBe(201);
+    expect((await saved.json()).answers).toEqual({ docs: [{ scan: [entry] }] });
+    const malformed = await send("POST", "/surveys/docs/responses", { answers: { docs: [{ scan: [{ url: entry.url }] }] } });
+    expect(malformed.status).toBe(400);
+  });
+
   it("serves risky types as downloads", async () => {
     const html = { ...uploads, id: "any", pages: [{ id: "p", elements: [{ id: "f", type: "file", title: "F" }] }] };
     await send("POST", "/surveys", html);
@@ -260,6 +278,53 @@ describe("panels", () => {
   });
 });
 
+describe("end screens", () => {
+  const withRedirect = (url: string, hosts?: string[]) => ({
+    schemaVersion: 1,
+    id: "ends",
+    title: "Ends",
+    ...(hosts ? { settings: { redirectHosts: hosts } } : {}),
+    pages: [{ id: "p", elements: [{ id: "q", type: "text", title: "Q" }] }],
+    endScreens: [{ id: "done", title: "Done", redirect: { url } }],
+  });
+
+  it("only stores a redirect to a host the survey lists", async () => {
+    const refused = await send("POST", "/surveys", withRedirect("https://evil.test/x?a={q}", ["example.com"]));
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(await refused.json())).toMatch(/redirectHosts/);
+    expect((await send("POST", "/surveys", withRedirect("https://example.com/x?a={q}"))).status).toBe(400);
+    expect((await send("POST", "/surveys", withRedirect("https://example.com/x?a={q}", ["example.com"]))).status).toBe(201);
+  });
+});
+
+describe("A/B groups", () => {
+  const ab = {
+    schemaVersion: 1,
+    id: "ab",
+    title: "AB",
+    pages: [
+      { id: "a", randomGroup: "offer", elements: [{ id: "qa", type: "text", title: "A", required: true }] },
+      { id: "b", randomGroup: "offer", elements: [{ id: "qb", type: "text", title: "B", required: true }] },
+    ],
+  };
+
+  it("checks the answers against the group the seed picks, and needs a seed", async () => {
+    expect((await send("POST", "/surveys", ab)).status).toBe(201);
+    const { randomizeSurvey } = await import("@kvesto/core");
+    const seed = "seed-7";
+    const shown = randomizeSurvey(ab as never, seed).pages[0]!.id;
+    const [mine, other] = shown === "a" ? ["qa", "qb"] : ["qb", "qa"];
+    const ok = await send("POST", "/surveys/ab/responses", { answers: { [mine!]: "yes" }, meta: { seed } });
+    expect(ok.status).toBe(201);
+    expect((await ok.json()).meta).toEqual({ seed });
+    expect((await send("POST", "/surveys/ab/responses", { answers: { [other!]: "yes" }, meta: { seed } })).status).toBe(400);
+    const none = await send("POST", "/surveys/ab/responses", { answers: { qa: "yes" } });
+    expect(none.status).toBe(400);
+    expect((await none.json()).error).toMatch(/meta\.seed/);
+    expect((await send("POST", "/surveys/ab/responses", { answers: { qa: "yes" }, meta: { seed: "no spaces!" } })).status).toBe(400);
+  });
+});
+
 describe("repeating panels", () => {
   it("validates items and stores them under the panel id", async () => {
     const family = {
@@ -290,6 +355,38 @@ describe("repeating panels", () => {
     const ok = await send("POST", "/surveys/family/responses", { answers: { kids: [{ name: "Ana", age: 7 }, { name: "Ivo" }] } });
     expect(ok.status).toBe(201);
     expect((await ok.json()).answers).toEqual({ kids: [{ name: "Ana", age: 7 }, { name: "Ivo" }] });
+  });
+
+  it("validates and stores a repeating panel inside another", async () => {
+    const nested = {
+      schemaVersion: 1,
+      id: "nested",
+      title: "Nested",
+      pages: [
+        {
+          id: "p1",
+          elements: [
+            {
+              id: "kids",
+              type: "panel",
+              repeat: { min: 1 },
+              elements: [
+                { id: "name", type: "text", title: "Name", required: true },
+                { id: "toys", type: "panel", repeat: { min: 1 }, elements: [{ id: "toy", type: "text", title: "Toy", required: true }] },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    expect((await send("POST", "/surveys", nested)).status).toBe(201);
+    const bad = await send("POST", "/surveys/nested/responses", { answers: { kids: [{ name: "Ana", toys: [{ toy: "Car" }, {}] }] } });
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).issues).toEqual([{ path: ["answers", "kids", 0, "toys", 1, "toy"], message: "This question is required." }]);
+    const answers = { kids: [{ name: "Ana", toys: [{ toy: "Car" }, { toy: "Doll" }] }] };
+    const ok = await send("POST", "/surveys/nested/responses", { answers });
+    expect(ok.status).toBe(201);
+    expect((await ok.json()).answers).toEqual(answers);
   });
 });
 
@@ -449,7 +546,28 @@ describe("documentation", () => {
         "/audit.csv",
         "/tokens",
         "/tokens/{tokenId}",
+        "/library",
+        "/library/{itemId}",
+        "/me",
+        "/users",
+        "/users/{userId}/disabled",
+        "/workspaces",
+        "/workspaces/{workspaceId}/members",
+        "/workspaces/{workspaceId}/members/{userId}",
+        "/workspaces/{workspaceId}/invitations",
+        "/workspaces/{workspaceId}/invitations/{invitationId}",
+        "/invitations/accept",
+        "/surveys/{id}/shares/{userId}",
+        "/surveys/{id}/reports",
+        "/surveys/{id}/reports/{reportId}",
+        "/reports/shared",
+        "/surveys/{id}/quality/recompute",
+        "/surveys/{id}/responses/{responseId}/review",
+        "/surveys/{id}/responses/{responseId}/decisions",
+        "/surveys/{id}/responses/{responseId}/answers",
+        "/surveys/{id}/responses/{responseId}/revisions",
         "/s/{id}",
+        "/l/{id}",
         "/s/embed.js",
         "/s/assets/{file}",
         "/surveys",
@@ -461,6 +579,14 @@ describe("documentation", () => {
         "/surveys/{id}/responses/{responseId}/mine",
         "/surveys/{id}/responses/{responseId}/forget",
         "/surveys/{id}/responses/{responseId}/release",
+        "/surveys/{id}/choice-sources/{name}",
+        "/surveys/{id}/quota-check",
+        "/surveys/{id}/quotas",
+        "/surveys/{id}/publish",
+        "/surveys/{id}/versions",
+        "/surveys/{id}/versions/{version}",
+        "/surveys/{id}/versions/{version}/rollback",
+        "/surveys/{id}/test-responses",
         "/surveys/{id}/files",
         "/surveys/{id}/files/{fileId}",
         "/surveys/{id}/webhooks",
@@ -717,6 +843,17 @@ describe("partial responses", () => {
   });
 });
 
+describe("response timings (M59)", () => {
+  it("keeps meta.timings as seconds per page and drops nonsense", async () => {
+    await send("POST", "/surveys", { schemaVersion: 1, id: "timed", title: "Timed", pages: [{ id: "p1", elements: [{ id: "q", type: "text", title: "Q" }] }] });
+    const post = async (timings: unknown) => (await (await send("POST", "/surveys/timed/responses", { answers: { q: "a" }, meta: { timings } })).json()).meta;
+    expect(await post({ p1: 12.5, q: 3 })).toEqual({ timings: { p1: 12.5, q: 3 } });
+    expect(await post({ p1: 12.5, bad: -1, huge: 1e9, text: "x" })).toEqual({ timings: { p1: 12.5 } });
+    expect(await post("fast")).toBeUndefined();
+    expect(await post([1, 2])).toBeUndefined();
+  });
+});
+
 describe("hidden fields", () => {
   const tracked = {
     schemaVersion: 1,
@@ -872,3 +1009,375 @@ describe("CSV export", () => {
   });
 });
 
+
+describe("choice options and shared lists", () => {
+  const options = {
+    schemaVersion: 1,
+    id: "options",
+    title: "Options",
+    choiceLists: { sizes: [{ value: "s", label: "Small" }, { value: "l", label: "Large" }] },
+    pages: [
+      {
+        id: "p1",
+        elements: [
+          { id: "plan", type: "single-choice", title: "Plan", choices: [{ value: "free", label: "Free" }, { value: "pro", label: "Pro" }] },
+          {
+            id: "extras",
+            type: "multiple-choice",
+            title: "Extras",
+            other: { required: true },
+            choices: [
+              { value: "basic", label: "Basic" },
+              { value: "api", label: "API", visibleIf: { question: "plan", op: "eq", value: "pro" } },
+              { value: "none", label: "None", exclusive: true },
+            ],
+          },
+          { id: "size", type: "dropdown", title: "Size", choices: { list: "sizes" } },
+        ],
+      },
+    ],
+  };
+
+  it("stores a survey with a shared list and checks answers against it", async () => {
+    expect((await send("POST", "/surveys", options)).status).toBe(201);
+    expect((await (await send("GET", "/surveys/options")).json()).pages[0].elements[2].choices).toEqual({ list: "sizes" });
+    const ok = await send("POST", "/surveys/options/responses", { answers: { plan: "free", extras: ["basic", "_other"], "extras.other": "Mug", size: "l" } });
+    expect(ok.status).toBe(201);
+    expect((await ok.json()).answers["extras.other"]).toBe("Mug");
+    expect((await send("POST", "/surveys/options/responses", { answers: { size: "xl" } })).status).toBe(400);
+  });
+
+  it("refuses exclusive combinations, hidden choices and a missing Other text", async () => {
+    await send("POST", "/surveys", options);
+    const issues = async (answers: unknown) => (await (await send("POST", "/surveys/options/responses", { answers })).json()).issues?.map((i: { path: string[] }) => i.path.join("."));
+    expect(await issues({ plan: "free", extras: ["basic", "none"] })).toEqual(["answers.extras"]);
+    expect(await issues({ plan: "free", extras: ["api"] })).toEqual(["answers.extras"]);
+    expect(await issues({ plan: "free", extras: ["_other"] })).toEqual(["answers.extras"]);
+    expect((await send("POST", "/surveys/options/responses", { answers: { plan: "pro", extras: ["api"] } })).status).toBe(201);
+  });
+
+  it("refuses a survey that names a list it does not have", async () => {
+    const broken = { ...options, id: "broken", choiceLists: {} };
+    expect((await send("POST", "/surveys", broken)).status).toBe(400);
+  });
+});
+
+describe("emails and editing a submitted response", () => {
+  const mailing = {
+    schemaVersion: 1,
+    id: "mailing",
+    title: "Mailing",
+    settings: {
+      allowEdit: true,
+      notify: { to: ["owner@example.com"] },
+      autoresponder: { question: "email", subject: "Thanks {name}", message: "We got it, {name}.", includeAnswers: true },
+    },
+    pages: [
+      {
+        id: "p",
+        elements: [
+          { id: "name", type: "text", title: "Name" },
+          { id: "email", type: "text", inputType: "email", title: "Email", pii: true },
+        ],
+      },
+    ],
+  };
+  const setup = async (sendMail: (m: { to: string; subject: string; text: string }) => unknown, survey: unknown = mailing) => {
+    app = createApp({ repository: drizzleRepository(createSqliteDb(":memory:")), authorize: openAccess, sendMail: sendMail as never, publicUrl: "https://forms.example.com/" });
+    expect((await send("POST", "/surveys", survey)).status).toBe(201);
+  };
+  const flush = () => new Promise((r) => setTimeout(r, 10));
+
+  it("tells the owners without personal data, and thanks the respondent", async () => {
+    const mails: { to: string; subject: string; text: string }[] = [];
+    await setup((m) => void mails.push(m));
+    const res = await send("POST", "/surveys/mailing/responses", { answers: { name: "Ana", email: "ana@example.com" } });
+    await flush();
+    const owner = mails.find((m) => m.to === "owner@example.com")!;
+    expect(owner.text).toContain("Name: Ana");
+    expect(owner.text).not.toContain("ana@example.com");
+    expect(owner.text).toContain(`https://forms.example.com/surveys/mailing/responses/${(await res.json()).id}`);
+    const thanks = mails.find((m) => m.to === "ana@example.com")!;
+    expect(thanks.subject).toBe("Thanks Ana");
+    expect(thanks.text).toContain("We got it, Ana.");
+    expect(thanks.text).toContain("Email: ana@example.com");
+    expect(mails).toHaveLength(2);
+  });
+
+  it("sends nothing for a draft, and once when the draft is completed", async () => {
+    const mails: unknown[] = [];
+    await setup((m) => void mails.push(m));
+    const { id, resumeToken } = await (await send("POST", "/surveys/mailing/responses", { answers: { name: "Ana" }, status: "partial" })).json();
+    await flush();
+    expect(mails).toHaveLength(0);
+    const done = await send("PATCH", `/surveys/mailing/responses/${id}`, { token: resumeToken, answers: { name: "Ana", email: "ana@example.com" } });
+    expect(done.status).toBe(200);
+    await flush();
+    expect(mails).toHaveLength(2);
+  });
+
+  it("never loses a response over a mail failure, and sends nothing for an address with line breaks", async () => {
+    const mails: { to: string }[] = [];
+    const fail = vi.spyOn(console, "error").mockImplementation(() => {});
+    await setup((m) => {
+      mails.push(m);
+      throw new Error("smtp down");
+    });
+    const ok = await send("POST", "/surveys/mailing/responses", { answers: { name: "Ana", email: "ana@example.com" } });
+    expect(ok.status).toBe(201);
+    await flush();
+    expect(mails).toHaveLength(2);
+    expect(fail).toHaveBeenCalled();
+    fail.mockRestore();
+    mails.length = 0;
+    const bad = await send("POST", "/surveys/mailing/responses", { answers: { name: "Bob", email: "bob@example.com\r\nBcc: evil@example.com" } });
+    expect(bad.status).toBe(400);
+    await flush();
+    expect(mails).toHaveLength(0);
+  });
+
+  it("lets the token holder change a submitted response, and keeps it submitted", async () => {
+    const mails: unknown[] = [];
+    await setup((m) => void mails.push(m));
+    const { id, resumeToken } = await (await send("POST", "/surveys/mailing/responses", { answers: { name: "Ana", email: "ana@example.com" } })).json();
+    await flush();
+    mails.length = 0;
+    const resumed = await send("POST", `/surveys/mailing/responses/${id}/resume`, { token: resumeToken });
+    expect(resumed.status).toBe(200);
+    expect((await resumed.json()).status).toBe("complete");
+    const edit = (body: unknown) => send("PATCH", `/surveys/mailing/responses/${id}`, body);
+    expect((await edit({ token: `${id}.wrong`, answers: { name: "X", email: "ana@example.com" } })).status).toBe(403);
+    const changed = await edit({ token: resumeToken, answers: { name: "Anna", email: "ana@example.com" } });
+    expect(changed.status).toBe(200);
+    expect((await changed.json()).answers.name).toBe("Anna");
+    expect((await edit({ token: resumeToken, answers: { name: "Anna" }, status: "partial" })).status).toBe(409);
+    await flush();
+    expect(mails).toHaveLength(0);
+  });
+
+  it("keeps submitted responses closed without allowEdit", async () => {
+    await setup(() => {}, { ...mailing, id: "plain", settings: {} });
+    const { id, resumeToken } = await (await send("POST", "/surveys/plain/responses", { answers: { name: "Ana" } })).json();
+    expect((await send("POST", `/surveys/plain/responses/${id}/resume`, { token: resumeToken })).status).toBe(409);
+  });
+});
+
+describe("remote choice sources", () => {
+  const remote = {
+    schemaVersion: 1,
+    id: "where",
+    title: "Where",
+    pages: [
+      {
+        id: "p",
+        elements: [
+          { id: "country", type: "dropdown", title: "Country", choices: [{ value: "bg", label: "Bulgaria" }] },
+          { id: "city", type: "dropdown", title: "City", choicesFrom: { source: "cities", dependsOn: ["country"] } },
+        ],
+      },
+    ],
+  };
+  const calls: string[] = [];
+  const setup = async (url = "https://api.example.com/cities?country={country}") => {
+    calls.length = 0;
+    app = createApp({
+      repository: drizzleRepository(createSqliteDb(":memory:")),
+      authorize: openAccess,
+      choiceSources: { cities: { url, items: "data", valueField: "id", labelField: "name" }, secret: { url: "https://api.example.com/x" } },
+      webhooks: { outbound: { resolve: async (host) => (host === "internal.example.com" ? ["10.0.0.5"] : ["93.184.216.34"]) } },
+      choiceFetch: (async (u: URL) => {
+        calls.push(String(u));
+        return new Response(JSON.stringify({ data: [{ id: "sofia", name: "Sofia" }, { id: "varna", name: "Varna" }, { nope: 1 }] }));
+      }) as never,
+    });
+    expect((await send("POST", "/surveys", remote)).status).toBe(201);
+  };
+  const ask = (name: string, params: unknown, id = "where") => send("POST", `/surveys/${id}/choice-sources/${name}`, { params });
+
+  it("fetches the host's URL with the answers encoded, maps the items and caches them", async () => {
+    await setup();
+    const res = await ask("cities", { country: "b g&x=1" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual([{ value: "sofia", label: "Sofia" }, { value: "varna", label: "Varna" }]);
+    expect(calls).toEqual(["https://api.example.com/cities?country=b%20g%26x%3D1"]);
+    await ask("cities", { country: "b g&x=1" });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("only serves sources a question of the survey uses, and only with the parameters it declared", async () => {
+    await setup();
+    expect((await ask("secret", {})).status).toBe(404);
+    expect((await ask("nothing", {})).status).toBe(404);
+    expect((await ask("cities", {}, "missing")).status).toBe(404);
+    expect((await ask("cities", {})).status).toBe(400);
+    expect((await ask("cities", { other: "x" })).status).toBe(400);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("refuses a URL that points inside the network, and accepts remote answers when responses come", async () => {
+    await setup("https://internal.example.com/cities?country={country}");
+    const res = await ask("cities", { country: "bg" });
+    expect(res.status).toBe(502);
+    expect(JSON.stringify(await res.json())).toMatch(/private network/);
+    expect(calls).toHaveLength(0);
+    const ok = await send("POST", "/surveys/where/responses", { answers: { country: "bg", city: "anything-the-source-gave" } });
+    expect(ok.status).toBe(201);
+  });
+
+  it("refuses a plain http or localhost URL", async () => {
+    await setup("http://localhost:9/cities?country={country}");
+    expect((await ask("cities", { country: "bg" })).status).toBe(502);
+  });
+});
+
+describe("test responses", () => {
+  const poll = {
+    schemaVersion: 1,
+    id: "poll",
+    title: "Poll",
+    settings: { maxResponses: 3 },
+    pages: [
+      {
+        id: "p",
+        elements: [
+          { id: "pick", type: "single-choice", title: "Pick", required: true, choices: [{ value: "a", label: "A" }, { value: "b", label: "B" }] },
+          { id: "why", type: "text", title: "Why", visibleIf: { question: "pick", op: "eq", value: "a" }, required: true },
+        ],
+      },
+    ],
+  };
+  const list = async (query = "") => (await (await send("GET", `/surveys/poll/responses?limit=500${query}`)).json()) as { items: { answers: Record<string, unknown>; meta?: Record<string, unknown> }[]; total: number };
+
+  beforeEach(async () => {
+    expect((await send("POST", "/surveys", poll)).status).toBe(201);
+  });
+
+  it("fills a survey with responses that follow its logic, and keeps them out of lists, exports and limits", async () => {
+    const made = await send("POST", "/surveys/poll/test-responses", { count: 20, seed: "t1" });
+    expect(made.status).toBe(201);
+    expect((await made.json()).created).toBe(20);
+    // Left out by default, so they can't fill up the survey or show in summaries.
+    expect((await list()).total).toBe(0);
+    expect((await (await send("GET", "/surveys/poll/responses/export?format=csv")).text()).trim().split("\n")).toHaveLength(1);
+    expect((await send("POST", "/surveys/poll/responses", { answers: { pick: "b" } })).status).toBe(201);
+    const only = await list("&test=only");
+    expect(only.total).toBe(20);
+    expect(only.items.every((r) => r.meta?.test === true)).toBe(true);
+    for (const r of only.items) expect((r.answers.pick === "a") === (r.answers.why !== undefined)).toBe(true);
+    expect((await list("&test=include")).total).toBe(21);
+  });
+
+  it("is repeatable by seed", async () => {
+    await send("POST", "/surveys/poll/test-responses", { count: 5, seed: "same" });
+    const key = async () => (await list("&test=only")).items.map((r) => JSON.stringify(r.answers)).sort();
+    const one = await key();
+    await send("DELETE", "/surveys/poll/responses?test=true");
+    await send("POST", "/surveys/poll/test-responses", { count: 5, seed: "same" });
+    expect(await key()).toEqual(one);
+  });
+
+  it("deletes only the test responses, and respondents can't mark theirs as tests", async () => {
+    await send("POST", "/surveys/poll/test-responses", { count: 4 });
+    const sent = await send("POST", "/surveys/poll/responses", { answers: { pick: "b" }, meta: { test: true } });
+    expect(sent.status).toBe(201);
+    expect((await sent.json()).meta?.test).toBeUndefined();
+    const gone = await send("DELETE", "/surveys/poll/responses?test=true");
+    expect(await gone.json()).toEqual({ deleted: 4 });
+    expect((await list()).total).toBe(1);
+    expect((await send("DELETE", "/surveys/poll/responses")).status).toBe(400);
+    expect((await send("DELETE", "/surveys/nope/responses?test=true")).status).toBe(404);
+    expect((await send("POST", "/surveys/nope/test-responses", { count: 1 })).status).toBe(404);
+  });
+});
+
+describe("share helpers", () => {
+  it("puts the title, description and address of the survey in the page's share tags, escaped", async () => {
+    app = createApp({ repository: drizzleRepository(createSqliteDb(":memory:")), authorize: openAccess, publicUrl: "https://forms.example.com/" });
+    await send("POST", "/surveys", { ...survey, id: "share", title: "Tea <b>& coffee</b>", description: 'Tell us "what" you drink\nevery day' });
+    const html = await (await send("GET", "/s/share")).text();
+    expect(html).toContain('<meta property="og:title" content="Tea &#60;b&#62;&#38; coffee&#60;/b&#62;">');
+    expect(html).toContain('<meta property="og:description" content="Tell us &#34;what&#34; you drink every day">');
+    expect(html).toContain('<meta name="twitter:card" content="summary">');
+    expect(html).toContain('<meta property="og:url" content="https://forms.example.com/s/share">');
+    expect(html).not.toContain("<b>");
+  });
+
+  it("redirects a short link to the survey page, and 404s for an unknown survey", async () => {
+    await send("POST", "/surveys", survey);
+    const res = await send("GET", "/l/feedback");
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("../s/feedback");
+    expect((await send("GET", "/l/nope")).status).toBe(404);
+  });
+});
+
+describe("survey versions", () => {
+  const v1 = { schemaVersion: 1, id: "ver", title: "First", pages: [{ id: "p", elements: [{ id: "a", type: "text", title: "A", required: true }] }] };
+  const v2 = { ...v1, title: "Second", pages: [{ id: "p", elements: [...v1.pages[0]!.elements, { id: "b", type: "text", title: "B", required: true }] }] };
+  const titleOf = async (path: string) => (await (await send("GET", path)).json()).title;
+
+  beforeEach(async () => {
+    expect((await send("POST", "/surveys", v1)).status).toBe(201);
+  });
+
+  it("keeps showing the published version while the draft is edited, and each response records its version", async () => {
+    const before = await (await send("POST", "/surveys/ver/responses", { answers: { a: "x" } })).json();
+    expect(before.surveyVersion).toBeUndefined();
+    const published = await send("POST", "/surveys/ver/publish", { note: "launch" });
+    expect(published.status).toBe(201);
+    expect(await published.json()).toMatchObject({ version: 1, note: "launch" });
+    expect((await send("PUT", "/surveys/ver", v2)).status).toBe(200);
+    // Respondents still get, and are checked against, the published survey.
+    expect(await titleOf("/surveys/ver")).toBe("First");
+    expect(await titleOf("/surveys/ver?draft=true")).toBe("Second");
+    const first = await send("POST", "/surveys/ver/responses", { answers: { a: "x" } });
+    expect(first.status).toBe(201);
+    expect((await first.json()).surveyVersion).toBe(1);
+    expect((await send("POST", "/surveys/ver/publish", {})).status).toBe(201);
+    expect(await titleOf("/surveys/ver")).toBe("Second");
+    expect((await send("POST", "/surveys/ver/responses", { answers: { a: "x" } })).status).toBe(400);
+    const second = await send("POST", "/surveys/ver/responses", { answers: { a: "x", b: "y" } });
+    expect((await second.json()).surveyVersion).toBe(2);
+  });
+
+  it("never changes an earlier version, and lists responses per version", async () => {
+    await send("POST", "/surveys/ver/publish", {});
+    await send("PUT", "/surveys/ver", v2);
+    await send("POST", "/surveys/ver/responses", { answers: { a: "one" } });
+    await send("POST", "/surveys/ver/publish", {});
+    await send("PUT", "/surveys/ver", { ...v2, title: "Third, still a draft" });
+    await send("POST", "/surveys/ver/responses", { answers: { a: "two", b: "z" } });
+    expect(await titleOf("/surveys/ver/versions/1")).toBe("First");
+    expect(await titleOf("/surveys/ver/versions/2")).toBe("Second");
+    const list = (await (await send("GET", "/surveys/ver/versions")).json()) as { version: number }[];
+    expect(list.map((v) => v.version)).toEqual([2, 1]);
+    const only = async (n: number) => ((await (await send("GET", `/surveys/ver/responses?version=${n}`)).json()) as { items: { answers: { a: string } }[] }).items.map((r) => r.answers.a);
+    expect(await only(1)).toEqual(["one"]);
+    expect(await only(2)).toEqual(["two"]);
+    expect((await send("GET", "/surveys/ver/versions/9")).status).toBe(404);
+  });
+
+  it("rolls back by publishing the old version again as a new one", async () => {
+    await send("POST", "/surveys/ver/publish", {});
+    await send("PUT", "/surveys/ver", v2);
+    await send("POST", "/surveys/ver/publish", {});
+    const back = await send("POST", "/surveys/ver/versions/1/rollback");
+    expect(back.status).toBe(201);
+    expect(await back.json()).toMatchObject({ version: 3, note: "Rolled back to version 1" });
+    expect(await titleOf("/surveys/ver")).toBe("First");
+    expect(await titleOf("/surveys/ver?draft=true")).toBe("First");
+    expect(await titleOf("/surveys/ver/versions/2")).toBe("Second");
+    expect((await send("POST", "/surveys/ver/versions/7/rollback")).status).toBe(404);
+    expect((await send("POST", "/surveys/nope/publish", {})).status).toBe(404);
+  });
+
+  it("gives drafts only to editors", async () => {
+    // Nobody can write here, so seed the survey straight into the repository.
+    const repo = drizzleRepository(createSqliteDb(":memory:"));
+    await repo.createSurvey(v1 as never);
+    app = createApp({ repository: repo, authorize: (_c, r) => r.action !== "survey:write" });
+    expect((await send("GET", "/surveys/ver")).status).toBe(200);
+    expect((await send("GET", "/surveys/ver?draft=true")).status).toBe(403);
+    expect((await send("POST", "/surveys/ver/publish", {})).status).toBe(403);
+  });
+});

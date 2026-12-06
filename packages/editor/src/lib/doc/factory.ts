@@ -2,7 +2,7 @@ import { isCustomQuestion, questionType, registeredQuestionTypes, type ElementIn
 import { usedIds } from "./document.js";
 
 /** What the palette can add: every question type, panels and repeating panels, and content blocks and images. */
-export type PaletteKind = QuestionType | "panel" | "repeat" | "content" | "image" | "consent";
+export type PaletteKind = QuestionType | "panel" | "repeat" | "content" | "image" | "consent" | "phone" | "address" | "nps" | "csat" | "ces" | "likert";
 
 export const QUESTION_TYPES: readonly QuestionType[] = [
   "text",
@@ -31,6 +31,12 @@ export const PALETTE: readonly { kind: PaletteKind; label: string }[] = [
   { kind: "content", label: "text block" },
   { kind: "image", label: "image" },
   { kind: "consent", label: "consent" },
+  { kind: "phone", label: "phone number" },
+  { kind: "address", label: "address" },
+  { kind: "nps", label: "NPS" },
+  { kind: "csat", label: "CSAT" },
+  { kind: "ces", label: "CES" },
+  { kind: "likert", label: "Likert scale" },
 ];
 
 /** The built-in palette plus every custom question type registered so far. */
@@ -71,6 +77,28 @@ export function newElement(kind: PaletteKind, survey: SurveyInput): ElementInput
   const base = { id: `q${n}`, title: `Question ${n}` };
   // A consent checkbox: a yes/no question that has to be ticked; its title is what people agree to.
   if (kind === "consent") return { ...base, type: "boolean", title: "I agree to the processing of my answers as described in the privacy policy.", consent: true };
+  // A phone number is a text question that stores the international form; an address is a multi-text with the usual parts.
+  // Score presets: a rating on the standard scale, with the standard question and the `metric` that scores it.
+  if (kind === "nps") return { ...base, title: "How likely are you to recommend us to a friend or colleague?", type: "rating", min: 0, max: 10, metric: "nps", lowLabel: "Not at all likely", highLabel: "Extremely likely" };
+  if (kind === "csat") return { ...base, title: "How satisfied are you with our service?", type: "rating", min: 1, max: 5, metric: "csat", lowLabel: "Very dissatisfied", highLabel: "Very satisfied" };
+  if (kind === "ces") return { ...base, title: "The company made it easy for me to handle my issue.", type: "rating", min: 1, max: 7, metric: "ces", lowLabel: "Strongly disagree", highLabel: "Strongly agree" };
+  if (kind === "likert") return { ...base, title: "Statement to rate", type: "rating", min: 1, max: 5, metric: "likert", lowLabel: "Strongly disagree", highLabel: "Strongly agree" };
+  if (kind === "phone") return { ...base, title: "Phone number", type: "text", inputType: "phone" };
+  if (kind === "address") {
+    const part = (value: string, label: string, autocomplete: string) => ({ value, label, autocomplete });
+    return {
+      ...base,
+      title: "Address",
+      type: "multi-text",
+      items: [
+        part("street", "Street and number", "street-address"),
+        part("city", "City", "address-level2"),
+        part("region", "Region", "address-level1"),
+        part("postalCode", "Postal code", "postal-code"),
+        part("country", "Country", "country-name"),
+      ],
+    };
+  }
   if (isCustomQuestion({ type: kind })) {
     return { ...base, ...questionType(kind)?.editorDefaults, type: kind } as ElementInput;
   }

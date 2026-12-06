@@ -30,7 +30,7 @@ export type BinaryOperator = "or" | "and" | "=" | "!=" | "<" | "<=" | ">" | ">="
 export type ExpressionNode =
   | { type: "literal"; value: ExpressionLiteral }
   /** `{a.b.c}`: `name` is `a`, `path` is `["b", "c"]`. `scope: "item"` for `{$item.a}`. */
-  | { type: "ref"; name: string; path: string[]; scope?: "item" }
+  | { type: "ref"; name: string; path: string[]; scope?: "item" | "parent" }
   | { type: "unary"; op: "-" | "not"; arg: ExpressionNode }
   | { type: "binary"; op: BinaryOperator; left: ExpressionNode; right: ExpressionNode }
   | { type: "call"; name: string; args: ExpressionNode[] };
@@ -49,7 +49,7 @@ export class ExpressionError extends Error {
 type Token =
   | { kind: "num"; value: number; pos: number }
   | { kind: "str"; value: string; pos: number }
-  | { kind: "ref"; parts: string[]; scope?: "item"; pos: number }
+  | { kind: "ref"; parts: string[]; scope?: "item" | "parent"; pos: number }
   | { kind: "name"; value: string; pos: number }
   | { kind: "op"; value: string; pos: number }
   | { kind: "end"; pos: number };
@@ -100,10 +100,13 @@ function tokenize(text: string): Token[] {
       const close = text.indexOf("}", i);
       if (close < 0) throw new ExpressionError("Missing } after a reference", pos);
       let body = text.slice(i + 1, close).trim();
-      let scope: "item" | undefined;
+      let scope: "item" | "parent" | undefined;
       if (body.startsWith("$item.")) {
         scope = "item";
         body = body.slice("$item.".length);
+      } else if (body.startsWith("$parent.")) {
+        scope = "parent";
+        body = body.slice("$parent.".length);
       }
       const parts = body.split(".");
       if (!body || !parts.every((p) => REF_PART.test(p))) {
@@ -259,7 +262,7 @@ export function parseExpression(text: string): ExpressionNode {
 export interface ExpressionRef {
   name: string;
   path: string[];
-  scope?: "item";
+  scope?: "item" | "parent";
 }
 
 /** Every reference in an expression, in order. */

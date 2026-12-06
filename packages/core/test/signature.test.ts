@@ -74,13 +74,13 @@ describe("signature", () => {
     expect(validateAnswers(survey, {}).issues[0]!.message).toBe("This question is required.");
   });
 
-  it("is not allowed inside repeating panels yet", () => {
+  it("is allowed inside repeating panels", () => {
     const r = SurveySchema.safeParse({
       schemaVersion: 1,
       id: "s",
       title: "S",
       pages: [{ id: "p", elements: [{ id: "r", type: "panel", repeat: {}, elements: [{ id: "sig", type: "signature", title: "Sign" }] }] }],
     });
-    expect(r.error!.issues[0]!.message).toContain("Signature questions are not supported in repeating panels yet");
+    expect(r.success).toBe(true);
   });
 });

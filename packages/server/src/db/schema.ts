@@ -9,7 +9,28 @@ export const surveys = sqliteTable("surveys", {
   definition: text("definition", { mode: "json" }).$type<Survey>().notNull(),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
+  /** The version respondents see (see `survey_versions`). Null: the survey has never been published, so `definition` is live. */
+  publishedVersion: integer("published_version"),
+  /** The workspace the survey belongs to (M85). Null: no workspace, so the global role decides. */
+  workspaceId: text("workspace_id"),
+  /** The user who created it. */
+  createdBy: text("created_by"),
 });
+
+/** Every publish of a survey, as it was. Never changed after it is written. */
+export const surveyVersions = sqliteTable(
+  "survey_versions",
+  {
+    surveyId: text("survey_id")
+      .notNull()
+      .references(() => surveys.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    definition: text("definition", { mode: "json" }).$type<Survey>().notNull(),
+    note: text("note"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [uniqueIndex("survey_versions_idx").on(t.surveyId, t.version)],
+);
 
 export const responses = sqliteTable(
   "responses",
@@ -30,6 +51,8 @@ export const responses = sqliteTable(
     respondentId: text("respondent_id"),
     /** A salted hash of the respondent or browser, for `oneResponsePer`. Unique per survey. */
     respondentKey: text("respondent_key"),
+    /** The published version of the survey this response answered. Null before the survey was published. */
+    surveyVersion: integer("survey_version"),
   },
   (t) => [
     index("responses_survey_id_idx").on(t.surveyId, t.createdAt),
@@ -87,6 +110,9 @@ export const apiTokens = sqliteTable("api_tokens", {
   createdAt: text("created_at").notNull(),
   lastUsedAt: text("last_used_at"),
   revokedAt: text("revoked_at"),
+  /** The user who created the token (M85), and the workspace it works in. Neither: a token from an admin key. */
+  userId: text("user_id"),
+  workspaceId: text("workspace_id"),
 });
 
 /** Where to send events about a survey's responses. */
@@ -127,4 +153,144 @@ export const webhookDeliveries = sqliteTable(
     updatedAt: text("updated_at").notNull(),
   },
   (t) => [index("webhook_deliveries_webhook_id_idx").on(t.webhookId, t.createdAt)],
+);
+
+/** People who signed in (M85). */
+export const users = sqliteTable(
+  "users",
+  {
+    id: text("id").primaryKey(),
+    /** The identity provider's subject (`sub`). */
+    subject: text("subject"),
+    email: text("email"),
+    name: text("name"),
+    createdAt: text("created_at").notNull(),
+    lastSeenAt: text("last_seen_at").notNull(),
+    disabled: integer("disabled", { mode: "boolean" }).notNull().default(false),
+  },
+  (t) => [uniqueIndex("users_subject_idx").on(t.subject)],
+);
+
+export const workspaces = sqliteTable(
+  "workspaces",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    slug: text("slug").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [uniqueIndex("workspaces_slug_idx").on(t.slug)],
+);
+
+export const memberships = sqliteTable(
+  "memberships",
+  {
+    userId: text("user_id").notNull(),
+    workspaceId: text("workspace_id").notNull(),
+    role: text("role").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [uniqueIndex("memberships_idx").on(t.workspaceId, t.userId), index("memberships_user_idx").on(t.userId)],
+);
+
+/** A role on one survey for a user who isn't in its workspace. */
+export const surveyShares = sqliteTable(
+  "survey_shares",
+  {
+    surveyId: text("survey_id").notNull(),
+    userId: text("user_id").notNull(),
+    role: text("role").notNull(),
+  },
+  (t) => [uniqueIndex("survey_shares_idx").on(t.surveyId, t.userId)],
+);
+
+export const invitations = sqliteTable("invitations", {
+  id: text("id").primaryKey(),
+  workspaceId: text("workspace_id").notNull(),
+  email: text("email").notNull(),
+  role: text("role").notNull(),
+  /** SHA-256 of the secret in the invitation link. */
+  hash: text("hash").notNull(),
+  expiresAt: text("expires_at").notNull(),
+  createdBy: text("created_by"),
+  createdAt: text("created_at").notNull(),
+  usedAt: text("used_at"),
+  revokedAt: text("revoked_at"),
+});
+
+/** Questions and panels saved for reuse (M64), per workspace (null: shared by surveys that belong to none). */
+export const libraryItems = sqliteTable(
+  "library_items",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id"),
+    name: text("name").notNull(),
+    element: text("element", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("library_items_workspace_idx").on(t.workspaceId)],
+);
+
+/** Saved, shared reports (M61): a view of the results behind a scoped token. Only the token's hash is kept. */
+export const reports = sqliteTable(
+  "reports",
+  {
+    id: text("id").primaryKey(),
+    surveyId: text("survey_id").notNull(),
+    name: text("name").notNull(),
+    config: text("config", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
+    /** The smallest group the report shows; the survey's own setting counts too. */
+    minimum: integer("minimum"),
+    hash: text("hash").notNull(),
+    expiresAt: text("expires_at"),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+    revokedAt: text("revoked_at"),
+  },
+  (t) => [index("reports_survey_idx").on(t.surveyId)],
+);
+
+/** Which quota each completed response counts towards (M46), so a quota can be counted and kept from overfilling. */
+export const quotaHits = sqliteTable(
+  "quota_hits",
+  {
+    surveyId: text("survey_id").notNull(),
+    quotaId: text("quota_id").notNull(),
+    responseId: text("response_id").notNull(),
+  },
+  (t) => [uniqueIndex("quota_hits_idx").on(t.surveyId, t.quotaId, t.responseId)],
+);
+
+/** How a response is being handled (M78), next to the response so its answers stay as they were. */
+export const responseReviews = sqliteTable(
+  "response_reviews",
+  {
+    responseId: text("response_id").primaryKey(),
+    surveyId: text("survey_id").notNull(),
+    status: text("status").notNull().default("new"),
+    assignee: text("assignee"),
+    tags: text("tags", { mode: "json" }).$type<string[]>().notNull(),
+    notes: text("notes", { mode: "json" }).$type<{ id: string; at: string; by: string; text: string }[]>().notNull(),
+    /** Each approval step decided so far, in order. */
+    decisions: text("decisions", { mode: "json" }).$type<{ step: string; by: string; decision: "approve" | "reject"; comment?: string; at: string }[]>().notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [index("response_reviews_survey_idx").on(t.surveyId, t.status)],
+);
+
+/** What an administrator changed in a response's answers: who, when, and the answers before and after. */
+export const responseRevisions = sqliteTable(
+  "response_revisions",
+  {
+    id: text("id").primaryKey(),
+    responseId: text("response_id").notNull(),
+    surveyId: text("survey_id").notNull(),
+    at: text("at").notNull(),
+    by: text("by").notNull(),
+    reason: text("reason"),
+    before: text("before", { mode: "json" }).$type<Answers>().notNull(),
+    after: text("after", { mode: "json" }).$type<Answers>().notNull(),
+  },
+  (t) => [index("response_revisions_response_idx").on(t.responseId, t.at)],
 );

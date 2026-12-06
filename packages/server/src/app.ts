@@ -26,6 +26,10 @@ import {
   scoreSurvey,
   fileRules,
   findElement,
+  allQuestions,
+  buildReport,
+  DEFAULT_REPORT_MINIMUM,
+  type ReportConfig,
   registerQuestionType,
   formatBytes,
   unknownFunctions,
@@ -37,7 +41,19 @@ import {
   type Answers,
   type SurveyResponse,
   type Survey,
+  SEED_PATTERN,
+  hasRandomGroups,
+  matchingQuotas,
+  refusalOf,
+  medianSeconds,
+  qualityFlags,
+  qualityReport,
+  generateResponses,
+  newSeed,
+  randomizeSurvey,
+  SurveySchema,
 } from "@kvesto/core";
+import { responseMails, type SendMail } from "./mail.js";
 import { openAccess, type Authorize, type KvestoAction } from "./auth.js";
 import {
   clientAddress,
@@ -50,12 +66,17 @@ import {
   type RateLimitOptions,
   type VerifyChallenge,
 } from "./abuse.js";
-import type { RespondentRecord, SurveyRepository } from "./repository.js";
+import { QuotaFullError, type QuotaLimit, type RespondentRecord, type SurveyRepository } from "./repository.js";
 import * as routes from "./routes.js";
-import { guardOutboundUrl } from "./outbound.js";
+import { guardOutboundUrl, OutboundUrlError } from "./outbound.js";
+import { APP_CSP, APP_CSS, APP_JS, appBundles, appPage } from "./selfhosted.js";
 import { EMBED_JS, HOSTED_CSP, hostedAssets, hostedPage, PAGE_CSS, RUN_JS } from "./hosted.js";
 import { checkUploadType, fileUrlValid, safeFileName, signFileUrl } from "./uploads.js";
-import { newToken, type TokenStore } from "./tokens.js";
+import { ROLE_ACTIONS, newToken, type TokenStore } from "./tokens.js";
+import { roleCovers, roleOf, slugOf, userOf, workspaceOf, type User, type WorkspaceStore } from "./workspaces.js";
+import type { LibraryStore, ReportStore, ResponseReview, ReviewStore, SurveyScope } from "./repository.js";
+import { applicableSteps, emptyReview, pendingStep, reviewStatuses, type WorkflowStep } from "./reviews.js";
+import { newReportToken, parseReportToken } from "./reports.js";
 import { actorOf, createAuditLog, type AuditEntry, type AuditStore } from "./audit.js";
 import { createWebhookDispatcher, newWebhookSecret, type WebhookEvent, type WebhookOptions } from "./webhooks.js";
 import { SEALED_PREFIX } from "./encryption.js";
@@ -121,6 +142,11 @@ export interface CreateAppOptions {
   purgeEverySeconds?: number;
   /** Serve /openapi.json and the /docs UI. Default true. */
   docs?: boolean;
+  /**
+   * Serve the self-hosted app at `/app`: the survey list, the editor and the results in one page, on this origin
+   * (needs `@kvesto/editor` and `@kvesto/dashboard` installed next to the server). Default false.
+   */
+  app?: boolean | { title?: string };
   /** Largest accepted upload in bytes, whatever a question allows. Default 10 MB. */
   maxFileSize?: number;
   /**
@@ -138,6 +164,13 @@ export interface CreateAppOptions {
    * surveys using them can be saved and their answers are validated with the type's `validate`.
    */
   questionTypes?: QuestionTypeDefinition[];
+  /**
+   * Remote choice sources (M45), by the name a survey uses in `choicesFrom: { source }`. The server fetches the
+   * URL through the same checks as webhooks (`webhooks.outbound`), so a survey can only ask for what the host listed.
+   */
+  choiceSources?: Record<string, ChoiceSourceConfig>;
+  /** How the server fetches choice sources (default `fetch`). */
+  choiceFetch?: typeof fetch;
   /** How webhooks are sent (fetch, retry delays, allowed URLs). */
   webhooks?: WebhookOptions;
   /**
@@ -145,6 +178,14 @@ export interface CreateAppOptions {
    * partial one is saved. For in-process integrations; errors are logged, never shown to the respondent.
    */
   onResponse?: (event: WebhookEvent, response: SurveyResponse, survey: Survey) => void | Promise<void>;
+  /**
+   * Sends an email, for `settings.notify` (owners are told about each completed response) and
+   * `settings.autoresponder` (the respondent gets a message). Without it those settings do nothing. A failure is
+   * logged and never reaches the respondent.
+   */
+  sendMail?: SendMail;
+  /** The address people open this server at, for the links in emails. Default: the address of the request. */
+  publicUrl?: string;
   /**
    * Who is answering: a stable id from the host's session or token, or null for nobody. Kept with each response
    * (as `respondentId`, unless the survey is anonymous), and needed for `settings.requireRespondent` and
@@ -156,6 +197,19 @@ export interface CreateAppOptions {
    * nobody with the database can test guessed ids against the hashes. Default: a fixed key.
    */
   respondentSecret?: string;
+}
+
+/** A remote list of choices the server may fetch for surveys. */
+export interface ChoiceSourceConfig {
+  /** `{name}` is replaced by the parameter of that name, URL-encoded: `https://api.example.com/cities?region={region}`. */
+  url: string;
+  /** Where the array is in the JSON answer, as dotted keys (`data.items`). Default: the answer itself. */
+  items?: string;
+  /** The keys of an item holding its value and label. Items may also be plain strings. Defaults `value` and `label`. */
+  valueField?: string;
+  labelField?: string;
+  /** How long an answer is kept (seconds). Default 300. */
+  cacheSeconds?: number;
 }
 
 const CLOSED: Record<ClosedReason, [401 | 403 | 409, string]> = {
@@ -175,8 +229,13 @@ const PUBLIC_ROUTES: [string, RegExp][] = [
   ["PATCH", /\/surveys\/[^/]+\/responses\/[^/]+$/],
   ["POST", /\/surveys\/[^/]+\/responses\/[^/]+\/(?:resume|mine|forget)$/],
   ["POST", /\/surveys\/[^/]+\/files$/],
+  ["POST", /\/surveys\/[^/]+\/choice-sources\/[^/]+$/],
+  ["POST", /\/surveys\/[^/]+\/quota-check$/],
   ["GET", /\/surveys\/[^/]+\/files\/[^/]+$/],
   ["GET", /\/s\/[^/]+(?:\/[^/]+)?$/],
+  ["GET", /\/l\/[^/]+$/],
+  // A shared report (M61) is opened with its own token, checked in the handler.
+  ["GET", /\/reports\/shared$/],
 ];
 export function isRespondentRoute(method: string, path: string): boolean {
   const m = method === "HEAD" ? "GET" : method;
@@ -188,11 +247,22 @@ const originIn = (list: string | string[] | false, origin: string): string | nul
   return all.includes("*") ? "*" : all.includes(origin) ? origin : null;
 };
 
-const CLIENT_META = ["browserId", "honeypot", "start", "challenge"];
+const CLIENT_META = ["browserId", "honeypot", "start", "challenge", "test", "quality"];
 /** The response's meta without what the client sends only for checks (browser id, honeypot, start token, CAPTCHA). */
 function withoutBrowserId<T extends { meta?: Record<string, unknown> }>(input: T): T {
-  if (!input.meta || !CLIENT_META.some((k) => k in input.meta!)) return input;
-  const meta = Object.fromEntries(Object.entries(input.meta).filter(([k]) => !CLIENT_META.includes(k)));
+  if (!input.meta) return input;
+  const meta: Record<string, unknown> = Object.fromEntries(Object.entries(input.meta).filter(([k]) => !CLIENT_META.includes(k)));
+  // Times per page and question (M59): keep only what is a plausible number of seconds, and not too many of them.
+  if ("timings" in meta) {
+    const raw = meta.timings;
+    const kept =
+      raw && typeof raw === "object" && !Array.isArray(raw)
+        ? Object.entries(raw).filter(([, v]) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 86_400).slice(0, 200)
+        : [];
+    if (kept.length) meta.timings = Object.fromEntries(kept);
+    else delete meta.timings;
+  }
+  if (Object.keys(meta).length === Object.keys(input.meta).length && meta.timings === input.meta.timings) return input;
   return { ...input, meta: Object.keys(meta).length ? meta : undefined };
 }
 
@@ -218,7 +288,7 @@ function budgetFor(method: string, path: string): BudgetName | null {
   if (method === "OPTIONS") return null;
   if (method === "POST" && /\/surveys\/[^/]+\/responses$/.test(path)) return "response:create";
   if ((method === "PATCH" && /\/responses\/[^/]+$/.test(path)) || (method === "POST" && /\/responses\/[^/]+\/(?:resume|mine|forget)$/.test(path))) return "response:update";
-  if (method === "POST" && /\/surveys\/[^/]+\/files$/.test(path)) return "file:upload";
+  if (method === "POST" && /\/surveys\/[^/]+\/(?:files|quota-check|choice-sources\/[^/]+)$/.test(path)) return "file:upload";
   return isRespondentRoute(method, path) ? null : "admin";
 }
 
@@ -352,6 +422,22 @@ export function createApp(options: CreateAppOptions) {
         await dispatcher.emit(survey, event, maskResponse(survey, response));
       } catch (e) {
         console.error("[kvesto] queuing webhooks failed", e);
+      }
+    })();
+  };
+  /** Email about a response that has just been completed (see `sendMail`). */
+  const mail = (c: Context, survey: Survey, response: SurveyResponse) => {
+    const send = options.sendMail;
+    if (!send || (!survey.settings?.notify && !survey.settings?.autoresponder)) return;
+    const origin = (options.publicUrl ?? new URL(c.req.url).origin).replace(/\/$/, "");
+    const link = `${origin}/surveys/${encodeURIComponent(survey.id)}/responses/${encodeURIComponent(response.id)}`;
+    void (async () => {
+      for (const m of responseMails(survey, response, link)) {
+        try {
+          await send(m);
+        } catch (e) {
+          console.error("[kvesto] sending an email failed", e);
+        }
       }
     })();
   };
@@ -720,7 +806,7 @@ export function createApp(options: CreateAppOptions) {
     );
   }
   const authorize = options.authorize ?? openAccess;
-  const guard = (method: "GET" | "POST" | "PUT" | "DELETE", path: string, action: KvestoAction) =>
+  const guard = (method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, action: KvestoAction) =>
     app.on(method, path, async (c, next) => {
       (c as unknown as { set(k: string, v: unknown): void }).set("kvestoAction", action);
       const verdict = await authorize(c, { action, ...(c.req.param("id") ? { surveyId: c.req.param("id") } : {}) });
@@ -751,16 +837,45 @@ export function createApp(options: CreateAppOptions) {
   guard("GET", "/surveys/:id/responses", "response:read");
   guard("GET", "/surveys/:id/responses.csv", "response:read");
   guard("GET", "/s/:id", "survey:read");
+  guard("GET", "/l/:id", "survey:read");
   guard("GET", "/audit", "audit:read");
   guard("GET", "/audit.csv", "audit:read");
   guard("POST", "/tokens", "token:manage");
   guard("GET", "/tokens", "token:manage");
   guard("DELETE", "/tokens/:tokenId", "token:manage");
+  guard("GET", "/me", "workspace:list");
+  guard("GET", "/users", "user:manage");
+  guard("PUT", "/users/:userId/disabled", "user:manage");
+  guard("POST", "/workspaces", "workspace:create");
+  guard("GET", "/workspaces", "workspace:list");
+  guard("POST", "/invitations/accept", "workspace:list");
+  guard("GET", "/workspaces/:workspaceId/members", "workspace:manage");
+  guard("PUT", "/workspaces/:workspaceId/members/:userId", "workspace:manage");
+  guard("DELETE", "/workspaces/:workspaceId/members/:userId", "workspace:manage");
+  guard("GET", "/workspaces/:workspaceId/invitations", "workspace:manage");
+  guard("POST", "/workspaces/:workspaceId/invitations", "workspace:manage");
+  guard("DELETE", "/workspaces/:workspaceId/invitations/:invitationId", "workspace:manage");
+  guard("PUT", "/surveys/:id/shares/:userId", "workspace:manage");
+  guard("GET", "/surveys/:id/responses/:responseId/review", "response:read");
+  guard("PATCH", "/surveys/:id/responses/:responseId/review", "response:review");
+  guard("POST", "/surveys/:id/responses/:responseId/decisions", "response:review");
+  guard("PUT", "/surveys/:id/responses/:responseId/answers", "response:edit");
+  guard("GET", "/surveys/:id/responses/:responseId/revisions", "response:read");
+  guard("POST", "/surveys/:id/quality/recompute", "survey:write");
+  guard("GET", "/surveys/:id/reports", "report:manage");
+  guard("POST", "/surveys/:id/reports", "report:manage");
+  guard("DELETE", "/surveys/:id/reports/:reportId", "report:manage");
+  guard("GET", "/library", "survey:list");
+  guard("POST", "/library", "survey:write");
+  guard("DELETE", "/library/:itemId", "survey:write");
   guard("POST", "/surveys/:id/webhooks", "webhook:manage");
   guard("GET", "/surveys/:id/webhooks", "webhook:manage");
   guard("DELETE", "/surveys/:id/webhooks/:webhookId", "webhook:manage");
   guard("GET", "/surveys/:id/webhooks/:webhookId/deliveries", "webhook:manage");
   guard("POST", "/surveys/:id/files", "file:upload");
+  guard("POST", "/surveys/:id/choice-sources/:name", "survey:read");
+  guard("POST", "/surveys/:id/quota-check", "survey:read");
+  guard("GET", "/surveys/:id/quotas", "response:read");
   guard("GET", "/surveys/:id/files/:fileId", "file:read");
 
   app.openapi(routes.health, (c) => c.json({ status: "ok" as const }, 200));
@@ -800,23 +915,165 @@ export function createApp(options: CreateAppOptions) {
     if (!tokenStore) return c.json(NO_TOKENS, 501);
     const { name, role, actions, surveyIds, expiresInDays = 90 } = c.req.valid("json");
     const expiresAt = expiresInDays ? new Date(Date.now() + expiresInDays * 86_400_000).toISOString() : null;
-    const { token, record } = newToken({ name, role, actions, surveyIds, expiresAt });
+    // A token never does more than the person who makes it (their role in the workspace), and belongs to them.
+    const mine = roleOf(c);
+    const wanted = actions ?? ROLE_ACTIONS[role ?? "viewer"];
+    if (mine && wanted.some((a) => !ROLE_ACTIONS[mine].includes(a))) return c.json({ error: "A token can't do more than your own role" }, 403);
+    const owner = userOf(c);
+    const inWorkspace = workspaceOf(c);
+    const { token, record } = newToken({ name, role, actions, surveyIds, expiresAt, ...(owner && inWorkspace ? { userId: owner.id, workspaceId: inWorkspace } : {}) });
     await tokenStore.createToken(record);
     const { hash: _h, ...shown } = record;
     return c.json({ ...shown, token }, 201);
   });
   app.openapi(routes.listTokens, async (c) => {
     if (!tokenStore) return c.json(NO_TOKENS, 501);
-    return c.json({ items: await tokenStore.listTokens() }, 200);
+    return c.json({ items: await tokenStore.listTokens(workspaceOf(c)) }, 200);
   });
   app.openapi(routes.revokeToken, async (c) => {
     if (!tokenStore) return c.json(NO_TOKENS, 501);
-    return (await tokenStore.revokeToken(c.req.valid("param").tokenId, new Date().toISOString()))
+    return (await tokenStore.revokeToken(c.req.valid("param").tokenId, new Date().toISOString(), workspaceOf(c)))
       ? c.body(null, 204)
       : c.json({ error: "No such token" }, 404);
   });
 
-  app.openapi(routes.listSurveys, async (c) => c.json({ items: await repo.listSurveys() }, 200));
+  // ── Users and workspaces (M85), when the repository stores them (the Drizzle one does) ──
+  const people = "createWorkspace" in repo ? (repo as unknown as WorkspaceStore) : null;
+  const scoped = "listSurveysScoped" in repo ? (repo as unknown as { listSurveysScoped(scope: SurveyScope): ReturnType<typeof repo.listSurveys> }) : null;
+  const NO_USERS = { error: "This repository doesn't store users" };
+  const userBody = (u: User) => ({ id: u.id, email: u.email, name: u.name, createdAt: u.createdAt, lastSeenAt: u.lastSeenAt, disabled: u.disabled });
+  const nowIso = () => new Date().toISOString();
+
+  app.openapi(routes.getMe, async (c) => {
+    if (!people) return c.json(NO_USERS, 501);
+    const user = userOf(c);
+    if (!user) return c.json({ error: "Not signed in as a user" }, 404);
+    const mine = await people.listWorkspaces(user.id);
+    return c.json({ user: userBody(user), workspaces: mine.map((m) => ({ ...m.workspace, role: m.role })) }, 200);
+  });
+  app.openapi(routes.listUsers, async (c) => {
+    if (!people) return c.json(NO_USERS, 501);
+    return c.json({ items: (await people.listUsers()).map(userBody) }, 200);
+  });
+  app.openapi(routes.setUserDisabled, async (c) => {
+    if (!people) return c.json(NO_USERS, 501);
+    const ok = await people.setDisabled(c.req.valid("param").userId, c.req.valid("json").disabled, nowIso());
+    return ok ? c.body(null, 204) : c.json({ error: "No such user" }, 404);
+  });
+  app.openapi(routes.createWorkspace, async (c) => {
+    if (!people) return c.json(NO_USERS, 501);
+    const user = userOf(c);
+    if (!user) return c.json({ error: "Not signed in as a user" }, 404);
+    const { name, slug } = c.req.valid("json");
+    const made = await people.createWorkspace({ name, slug: slug ?? slugOf(name) }, user.id, nowIso());
+    return made ? c.json(made, 201) : c.json({ error: "That slug is taken" }, 409);
+  });
+  app.openapi(routes.listWorkspaces, async (c) => {
+    if (!people) return c.json(NO_USERS, 501);
+    const user = userOf(c);
+    const mine = user ? await people.listWorkspaces(user.id) : [];
+    return c.json({ items: mine.map((m) => ({ ...m.workspace, role: m.role })) }, 200);
+  });
+  app.openapi(routes.listMembers, async (c) => {
+    if (!people) return c.json(NO_USERS, 501);
+    const { workspaceId } = c.req.valid("param");
+    if (!(await people.getWorkspace(workspaceId))) return c.json({ error: "No such workspace" }, 404);
+    return c.json({ items: (await people.listMembers(workspaceId)).map((m) => ({ user: userBody(m.user), role: m.role })) }, 200);
+  });
+  app.openapi(routes.setMember, async (c) => {
+    if (!people) return c.json(NO_USERS, 501);
+    const { workspaceId, userId } = c.req.valid("param");
+    if (!(await people.getWorkspace(workspaceId)) || !(await people.getUser(userId))) return c.json({ error: "No such workspace or user" }, 404);
+    return (await people.setMember(workspaceId, userId, c.req.valid("json").role, nowIso())) ? c.body(null, 204) : c.json({ error: "A workspace needs at least one owner" }, 409);
+  });
+  app.openapi(routes.removeMember, async (c) => {
+    if (!people) return c.json(NO_USERS, 501);
+    const { workspaceId, userId } = c.req.valid("param");
+    if ((await people.roleIn(userId, workspaceId)) === null) return c.json({ error: "No such member" }, 404);
+    return (await people.removeMember(workspaceId, userId, nowIso())) ? c.body(null, 204) : c.json({ error: "The last owner can't be removed" }, 409);
+  });
+  app.openapi(routes.createInvitation, async (c) => {
+    if (!people) return c.json(NO_USERS, 501);
+    const { workspaceId } = c.req.valid("param");
+    const body = c.req.valid("json");
+    const workspace = await people.getWorkspace(workspaceId);
+    if (!workspace) return c.json({ error: "No such workspace" }, 404);
+    const mine = roleOf(c);
+    if (mine && !roleCovers(mine, body.role)) return c.json({ error: "You can't invite someone with a higher role than your own" }, 403);
+    const { invitation, token } = await people.createInvitation({ workspaceId, email: body.email, role: body.role, createdBy: userOf(c)?.id ?? null, ...(body.expiresInDays ? { expiresInDays: body.expiresInDays } : {}) }, nowIso());
+    // The token travels in the fragment, so it isn't sent to servers or written to their logs.
+    const link = `${(options.publicUrl ?? new URL(c.req.url).origin).replace(/\/$/, "")}/accept-invitation#token=${encodeURIComponent(token)}`;
+    if (options.sendMail) {
+      const send = options.sendMail;
+      void Promise.resolve(send({ to: invitation.email, subject: `You are invited to ${workspace.name}`, text: `You were invited to the workspace "${workspace.name}" as ${invitation.role}.\n\nAccept the invitation (sign in with this email address): ${link}\n\nThe link works once and expires on ${invitation.expiresAt.slice(0, 10)}.` })).catch((e) =>
+        console.error("[kvesto] sending an invitation failed", e),
+      );
+    }
+    return c.json({ invitation, token, link }, 201);
+  });
+  app.openapi(routes.listInvitations, async (c) => {
+    if (!people) return c.json(NO_USERS, 501);
+    const { workspaceId } = c.req.valid("param");
+    if (!(await people.getWorkspace(workspaceId))) return c.json({ error: "No such workspace" }, 404);
+    return c.json({ items: await people.listInvitations(workspaceId) }, 200);
+  });
+  app.openapi(routes.revokeInvitation, async (c) => {
+    if (!people) return c.json(NO_USERS, 501);
+    const { workspaceId, invitationId } = c.req.valid("param");
+    return (await people.revokeInvitation(workspaceId, invitationId, nowIso())) ? c.body(null, 204) : c.json({ error: "No such open invitation" }, 404);
+  });
+  app.openapi(routes.acceptInvitation, async (c) => {
+    if (!people) return c.json(NO_USERS, 501);
+    const user = userOf(c);
+    if (!user) return c.json({ error: "Not signed in as a user" }, 404);
+    const result = await people.acceptInvitation(c.req.valid("json").token, user, nowIso());
+    if (result.ok) return c.json({ workspace: result.workspace, role: result.role }, 200);
+    if (result.reason === "invalid") return c.json({ error: "No such invitation" }, 404);
+    if (result.reason === "email") return c.json({ error: "This invitation is for another email address" }, 403);
+    return c.json({ error: `The invitation was ${result.reason === "expired" ? "expired" : result.reason === "used" ? "already used" : "revoked"}` }, 410);
+  });
+  app.openapi(routes.shareSurvey, async (c) => {
+    if (!people) return c.json(NO_USERS, 501);
+    const { id, userId } = c.req.valid("param");
+    const { role } = c.req.valid("json");
+    if (!(await repo.surveyExists(id)) || !(await people.getUser(userId))) return c.json({ error: "No such survey or user" }, 404);
+    const mine = roleOf(c);
+    if (role && mine && !roleCovers(mine, role)) return c.json({ error: "You can't share with a higher role than your own" }, 403);
+    await people.shareSurvey(id, userId, role);
+    return c.body(null, 204);
+  });
+
+  // ── The question library (M64) ──
+  const library = "addLibraryItem" in repo ? (repo as unknown as LibraryStore) : null;
+  const NO_LIBRARY = { error: "This repository doesn't store a library" };
+  app.openapi(routes.listLibrary, async (c) => (library ? c.json({ items: await library.listLibraryItems(workspaceOf(c) ?? null) }, 200) : c.json(NO_LIBRARY, 501)));
+  app.openapi(routes.saveLibraryItem, async (c) => {
+    if (!library) return c.json(NO_LIBRARY, 501);
+    const { name, element } = c.req.valid("json");
+    if (JSON.stringify(element).length > 65_536) return c.json({ error: "The element is too large" }, 400);
+    // Valid as part of a survey (its own id and the ids inside it checked together).
+    const probe = SurveySchema.safeParse({ schemaVersion: 1, id: "library", title: "Library", pages: [{ id: "page", elements: [element] }] });
+    if (!probe.success) {
+      return c.json({ error: "Not a valid question or panel", issues: probe.error.issues.map((i) => ({ path: i.path.slice(4).map(String), message: i.message })) }, 400);
+    }
+    return c.json(await library.addLibraryItem({ name, element }, workspaceOf(c) ?? null, userOf(c)?.id ?? null), 201);
+  });
+  app.openapi(routes.deleteLibraryItem, async (c) => {
+    if (!library) return c.json(NO_LIBRARY, 501);
+    return (await library.removeLibraryItem(c.req.valid("param").itemId, workspaceOf(c) ?? null)) ? c.body(null, 204) : c.json({ error: "No such item" }, 404);
+  });
+
+  app.openapi(routes.listSurveys, async (c) => {
+    // A signed-in user sees the surveys of their workspaces and those with no workspace; a request inside a workspace, only its.
+    const inWorkspace = workspaceOf(c);
+    const user = userOf(c);
+    if (scoped && people && inWorkspace) return c.json({ items: await scoped.listSurveysScoped({ workspaceIds: [inWorkspace], includeUnassigned: false }) }, 200);
+    if (scoped && people && user) {
+      const mine = await people.listWorkspaces(user.id);
+      return c.json({ items: await scoped.listSurveysScoped({ workspaceIds: mine.map((m) => m.workspace.id), includeUnassigned: true }) }, 200);
+    }
+    return c.json({ items: await repo.listSurveys() }, 200);
+  });
 
   /** A 400 body when the survey calls expression functions this server doesn't have, so they can't silently fail later. */
   const missingFunctions = (survey: Survey) => {
@@ -836,7 +1093,18 @@ export function createApp(options: CreateAppOptions) {
     partial: boolean,
     acceptLanguage: string | undefined,
     hidden: Record<string, string> = {},
+    meta?: Record<string, unknown>,
   ) => {
+    // What this respondent was shown: A/B groups reduced to the member the seed picks (the order doesn't matter here).
+    const seed = meta?.seed;
+    if (hasRandomGroups(survey)) {
+      if (typeof seed !== "string" || !SEED_PATTERN.test(seed)) {
+        return { bad: { error: "This survey shows each respondent one of several groups: send meta.seed (the runner does)" } };
+      }
+      survey = randomizeSurvey(survey, seed);
+    } else if (seed !== undefined && (typeof seed !== "string" || !SEED_PATTERN.test(seed))) {
+      return { bad: { error: "meta.seed must be 1 to 64 letters, digits, _ or -" } };
+    }
     const result = validateAnswers(survey, answers, {
       hidden,
       validators: options.validators,
@@ -853,6 +1121,21 @@ export function createApp(options: CreateAppOptions) {
     };
   };
 
+  /** Quality flags (M79): with `settings.quality`, a completed response gets `meta.quality` (the flags it triggers and how long it took). */
+  const withQuality = async <T extends { answers: Answers; meta?: Record<string, unknown> }>(survey: Survey, record: T, partial: boolean): Promise<T> => {
+    if (partial || !survey.settings?.quality) return record;
+    const recent = await repo.listResponsesPage(survey.id, { limit: 500, offset: 0, status: "complete" });
+    const candidate = { id: "", surveyId: survey.id, createdAt: new Date().toISOString(), answers: record.answers, meta: record.meta } as SurveyResponse;
+    return { ...record, meta: { ...record.meta, quality: qualityFlags(survey, candidate, { median: medianSeconds(survey, recent), others: recent }) } };
+  };
+
+  /** A new survey belongs to the workspace the request works in, and to the user who made it. */
+  const assignToCreator = async (c: Context, surveyId: string) => {
+    const store = "assignSurvey" in repo ? (repo as unknown as WorkspaceStore) : null;
+    const user = userOf(c);
+    if (store && user) await store.assignSurvey(surveyId, workspaceOf(c) ?? null, user.id);
+  };
+
   app.openapi(routes.createSurvey, async (c) => {
     const survey = c.req.valid("json");
     const bad = missingFunctions(survey);
@@ -860,10 +1143,51 @@ export function createApp(options: CreateAppOptions) {
     if (await repo.surveyExists(survey.id)) {
       return c.json({ error: `Survey "${survey.id}" already exists` }, 409);
     }
-    return c.json(await repo.createSurvey(survey), 201);
+    const created = await repo.createSurvey(survey);
+    await assignToCreator(c, survey.id);
+    return c.json(created, 201);
+  });
+
+  // ── Survey versions (M63) ──
+  guard("POST", "/surveys/:id/publish", "survey:write");
+  guard("GET", "/surveys/:id/versions", "survey:write");
+  guard("GET", "/surveys/:id/versions/:version", "survey:write");
+  guard("POST", "/surveys/:id/versions/:version/rollback", "survey:write");
+  const NO_VERSIONS = { error: "This repository does not keep survey versions" };
+  app.openapi(routes.publishSurvey, async (c) => {
+    if (!repo.publishSurvey) return c.json(NO_VERSIONS, 501);
+    const note = (await c.req.json().catch(() => ({})) as { note?: unknown }).note;
+    const info = await repo.publishSurvey(c.req.valid("param").id, typeof note === "string" && note ? note.slice(0, 300) : undefined);
+    return info ? c.json(info, 201) : c.json({ error: "Survey not found" }, 404);
+  });
+  app.openapi(routes.listVersions, async (c) => {
+    if (!repo.listVersions) return c.json(NO_VERSIONS, 501);
+    const { id } = c.req.valid("param");
+    if (!(await repo.surveyExists(id))) return c.json({ error: "Survey not found" }, 404);
+    return c.json(await repo.listVersions(id), 200);
+  });
+  app.openapi(routes.getVersion, async (c) => {
+    if (!repo.loadVersion) return c.json(NO_VERSIONS, 501);
+    const { id, version } = c.req.valid("param");
+    const survey = await repo.loadVersion(id, version);
+    return survey ? c.json(survey, 200) : c.json({ error: "Version not found" }, 404);
+  });
+  app.openapi(routes.rollbackSurvey, async (c) => {
+    if (!repo.loadVersion || !repo.publishSurvey) return c.json(NO_VERSIONS, 501);
+    const { id, version } = c.req.valid("param");
+    const old = await repo.loadVersion(id, version);
+    if (!old) return c.json({ error: "Version not found" }, 404);
+    await repo.saveSurvey(old);
+    const info = await repo.publishSurvey(id, `Rolled back to version ${version}`);
+    return c.json(info!, 201);
   });
 
   app.openapi(routes.getSurvey, async (c) => {
+    if (c.req.valid("query").draft) {
+      if ((await authorize(c, { action: "survey:write", surveyId: c.req.valid("param").id })) !== true) return c.json({ error: "Drafts are for editors" }, 403);
+      const draft = await (repo.loadDraft ?? repo.loadSurvey)(c.req.valid("param").id);
+      return draft ? c.json(draft, 200) : c.json({ error: "Survey not found" }, 404);
+    }
     const survey = await repo.loadSurvey(c.req.valid("param").id);
     // A signed "loaded at" time, sent back with the response, for the minimum time to complete.
     if (survey?.settings?.antiSpam?.minSeconds) c.header("X-Kvesto-Start", startToken(signingSecret, survey.id));
@@ -882,7 +1206,10 @@ export function createApp(options: CreateAppOptions) {
     }
     const bad = missingFunctions(survey);
     if (bad) return c.json(bad, 400);
-    return c.json(await repo.saveSurvey(survey), 200);
+    const existed = await repo.surveyExists(id);
+    const saved = await repo.saveSurvey(survey);
+    if (!existed) await assignToCreator(c, id);
+    return c.json(saved, 200);
   });
 
   app.openapi(routes.deleteSurvey, async (c) => {
@@ -890,6 +1217,35 @@ export function createApp(options: CreateAppOptions) {
     if (!(await repo.surveyExists(id))) return c.json({ error: "Survey not found" }, 404);
     await repo.deleteSurvey(id);
     return c.body(null, 204);
+  });
+
+  /** The quotas a completed response counts towards, with their limits. Test responses count towards none. */
+  const quotasOf = (survey: Survey, answers: Answers, meta: Record<string, unknown> | undefined): QuotaLimit[] | undefined => {
+    if (!survey.quotas?.length) return undefined;
+    return meta?.test === true ? [] : matchingQuotas(survey, answers).map((q) => ({ id: q.id, limit: q.limit }));
+  };
+  /** The refusal for a response that would go over quota `id`. */
+  const quotaFull = (survey: Survey, id: string) => {
+    const quota = survey.quotas?.find((q) => q.id === id);
+    return { error: CLOSED.full[1], reason: "full" as const, ...(quota ? { quota: refusalOf(quota) } : {}) };
+  };
+
+  app.openapi(routes.quotaCheck, async (c) => {
+    const { id } = c.req.valid("param");
+    const survey = await repo.loadSurvey(id);
+    if (!survey) return c.json({ error: "Survey not found" }, 404);
+    const mine = matchingQuotas(survey, c.req.valid("json").answers as Answers);
+    if (!mine.length) return c.json({ full: [] }, 200);
+    const counts = await repo.quotaCounts(id);
+    return c.json({ full: mine.filter((q) => (counts[q.id] ?? 0) >= q.limit).map(refusalOf) }, 200);
+  });
+
+  app.openapi(routes.quotaProgress, async (c) => {
+    const { id } = c.req.valid("param");
+    const survey = await repo.loadSurvey(id);
+    if (!survey) return c.json({ error: "Survey not found" }, 404);
+    const counts = await repo.quotaCounts(id);
+    return c.json({ items: (survey.quotas ?? []).map((q) => ({ id: q.id, name: q.name, limit: q.limit, count: counts[q.id] ?? 0, full: (counts[q.id] ?? 0) >= q.limit, action: q.action })) }, 200);
   });
 
   app.openapi(routes.submitResponse, async (c) => {
@@ -904,7 +1260,7 @@ export function createApp(options: CreateAppOptions) {
     const hidden = hiddenOf(survey, input.meta);
     const spam = await spamCheck(c, survey, input.meta, { completing: !partial });
     if (spam) return c.json(spam.body, spam.status);
-    const checked = check(survey, input.answers, partial || timedOut(survey, input.meta), c.req.header("accept-language"), hidden);
+    const checked = check(survey, input.answers, partial || timedOut(survey, input.meta), c.req.header("accept-language"), hidden, input.meta);
     if ("bad" in checked) return c.json(checked.bad, 400);
     if (!partial && (await isDuplicate(c, survey, checked.answers))) return c.json(DUPLICATE, 409);
     const overQuota = await overResponseQuota(id, checked.answers);
@@ -912,19 +1268,22 @@ export function createApp(options: CreateAppOptions) {
     // Answers to questions hidden by conditional logic are dropped, as the core runtime does.
     const { status: _status, ...given } = withoutBrowserId(input);
     const rest = withQuiz(survey, withHidden(given, hidden), checked.answers, hidden, partial);
-    const record = finalize(survey, { ...rest, answers: checked.answers }, partial);
+    const record = await withQuality(survey, finalize(survey, { ...rest, answers: checked.answers }, partial), partial);
     // Every response gets a token: it resumes a partial one, and lets the respondent download or delete theirs.
     const secret = randomBytes(32).toString("base64url");
     try {
       if (!partial) {
-        const saved = await repo.saveResponse(id, record, { respondent, tokenHash: hashSecret(secret) });
+        const quotas = quotasOf(survey, checked.answers, record.meta);
+        const saved = await repo.saveResponse(id, record, { respondent, tokenHash: hashSecret(secret), ...(quotas ? { quotas } : {}) });
         notify(survey, saved);
+        mail(c, survey, saved);
         return c.json({ ...forRespondent(saved), resumeToken: `${saved.id}.${secret}` }, 201);
       }
       const saved = await repo.savePartialResponse(id, record, hashSecret(secret), respondent);
       notify(survey, saved);
       return c.json({ ...forRespondent(saved), resumeToken: `${saved.id}.${secret}` }, 201);
     } catch (e) {
+      if (e instanceof QuotaFullError) return c.json(quotaFull(survey, e.quotaId), 409);
       if (!duplicate(e)) throw e;
       const [status, error] = CLOSED.answered;
       return c.json({ error, reason: "answered" as const }, status);
@@ -969,7 +1328,7 @@ export function createApp(options: CreateAppOptions) {
   });
 
   /** A partial response, if `token` is its resume token. */
-  const partialFor = async (surveyId: string, responseId: string, token: string) => {
+  const partialFor = async (surveyId: string, responseId: string, token: string, allowEdit = false) => {
     const found = await repo.loadResponse(surveyId, responseId);
     if (!found) return { status: 404 as const, error: "Response not found" };
     const [rid, secret = ""] = token.split(".");
@@ -978,7 +1337,8 @@ export function createApp(options: CreateAppOptions) {
     if (rid !== responseId || !found.tokenHash || expected.length !== given.length || !timingSafeEqual(expected, given)) {
       return { status: 403 as const, error: "Wrong resume token" };
     }
-    if (found.response.status !== "partial") return { status: 409 as const, error: "The response is already complete" };
+    // A survey with `allowEdit` lets the token holder change a submitted response too.
+    if (found.response.status !== "partial" && !allowEdit) return { status: 409 as const, error: "The response is already complete" };
     return { response: found.response };
   };
 
@@ -987,36 +1347,46 @@ export function createApp(options: CreateAppOptions) {
     const { token, ...input } = c.req.valid("json");
     const survey = await repo.loadSurvey(id);
     if (!survey) return c.json({ error: "Survey not found" }, 404);
-    const found = await partialFor(id, responseId, token);
+    const found = await partialFor(id, responseId, token, survey.settings?.allowEdit);
     if (!("response" in found)) return c.json({ error: found.error }, found.status);
     const partial = input.status === "partial";
+    if (partial && found.response!.status !== "partial") return c.json({ error: "A submitted response can't go back to a draft" }, 409);
     const admitted = await admit(c, survey, input.meta, { creating: false, completing: !partial });
     if (!("respondent" in admitted)) return c.json(admitted.body, admitted.status);
     const spam = await spamCheck(c, survey, input.meta, { completing: !partial, createdAt: found.response!.createdAt });
     if (spam) return c.json(spam.body, spam.status);
     const meta = withoutBrowserId({ meta: input.meta ?? found.response!.meta }).meta;
     const hidden = hiddenOf(survey, meta);
-    const checked = check(survey, input.answers, partial || timedOut(survey, meta), c.req.header("accept-language"), hidden);
+    const checked = check(survey, input.answers, partial || timedOut(survey, meta), c.req.header("accept-language"), hidden, meta);
     if ("bad" in checked) return c.json(checked.bad, 400);
     if (!partial && (await isDuplicate(c, survey, checked.answers))) return c.json(DUPLICATE, 409);
     const overQuota = await overResponseQuota(id, checked.answers);
     if (overQuota) return c.json(overQuota, 413);
-    const updated = await repo.updateResponse(
-      id,
-      responseId,
+    const record = await withQuality(
+      survey,
       finalize(
         survey,
         withQuiz(
           survey,
-          withHidden({ ...input, meta, answers: checked.answers, status: partial ? "partial" : "complete" }, hidden),
+          withHidden({ ...input, meta, answers: checked.answers, status: partial ? ("partial" as const) : ("complete" as const) }, hidden),
           checked.answers,
           hidden,
           partial,
         ),
         partial,
       ),
+      partial,
     );
+    let updated: SurveyResponse;
+    try {
+      const quotas = partial ? undefined : quotasOf(survey, checked.answers, record.meta);
+      updated = await repo.updateResponse(id, responseId, record, quotas ? { quotas } : undefined);
+    } catch (e) {
+      if (e instanceof QuotaFullError) return c.json(quotaFull(survey, e.quotaId), 409);
+      throw e;
+    }
     notify(survey, updated);
+    if (!partial && found.response!.status === "partial") mail(c, survey, updated);
     return c.json(forRespondent(updated), 200);
   });
 
@@ -1032,7 +1402,8 @@ export function createApp(options: CreateAppOptions) {
 
   app.openapi(routes.resumeResponse, async (c) => {
     const { id, responseId } = c.req.valid("param");
-    const found = await partialFor(id, responseId, c.req.valid("json").token);
+    const survey = await repo.loadSurvey(id);
+    const found = await partialFor(id, responseId, c.req.valid("json").token, survey?.settings?.allowEdit);
     if (!("response" in found)) return c.json({ error: found.error }, found.status);
     return c.json(found.response, 200);
   });
@@ -1045,6 +1416,56 @@ export function createApp(options: CreateAppOptions) {
       onError: (c) => c.json({ error: `Files are limited to ${formatBytes(maxFileSize)}` }, 413),
     }),
   );
+
+  // ── Remote choices (M45) ──
+  const choiceCache = new Map<string, { until: number; choices: { value: string; label: string }[] }>();
+  app.openapi(routes.choiceSource, async (c) => {
+    const { id, name } = c.req.valid("param");
+    const { params } = c.req.valid("json");
+    const survey = await repo.loadSurvey(id);
+    if (!survey) return c.json({ error: "Survey not found" }, 404);
+    const config = Object.hasOwn(options.choiceSources ?? {}, name) ? options.choiceSources![name] : undefined;
+    const user = allQuestions(survey).find((q) => (q as { choicesFrom?: { source?: string } }).choicesFrom?.source === name);
+    if (!config || !user) return c.json({ error: "No such choice source" }, 404);
+    const allowed = new Set((user as { choicesFrom: { dependsOn?: string[] } }).choicesFrom.dependsOn ?? []);
+    let url = config.url;
+    for (const key of new Set([...config.url.matchAll(/\{([\w.-]+)\}/g)].map((m) => m[1]!))) {
+      const given = allowed.has(key) ? params[key] : undefined;
+      const text = Array.isArray(given) ? given.join(",") : typeof given === "string" || typeof given === "number" || typeof given === "boolean" ? String(given) : "";
+      if (!text || text.length > 200) return c.json({ error: `The source needs "${key}"` }, 400);
+      url = url.replaceAll(`{${key}}`, encodeURIComponent(text));
+    }
+    const hit = choiceCache.get(url);
+    if (hit && hit.until > Date.now()) return c.json(hit.choices, 200);
+    try {
+      const guarded = await guardOutboundUrl(url, options.webhooks?.outbound);
+      const res = await (options.choiceFetch ?? fetch)(guarded, {
+        headers: { accept: "application/json", "user-agent": "Kvesto-Choices/1" },
+        // A redirect could point anywhere, so none are followed.
+        redirect: "manual",
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) throw new Error(`The source answered ${res.status}`);
+      const text = await res.text();
+      if (text.length > 2_000_000) throw new Error("The source's answer is too large");
+      let list: unknown = JSON.parse(text);
+      for (const key of config.items?.split(".").filter(Boolean) ?? []) list = (list as Record<string, unknown> | null)?.[key];
+      if (!Array.isArray(list)) throw new Error("The source's answer is not a list");
+      const valueField = config.valueField ?? "value";
+      const labelField = config.labelField ?? "label";
+      const text1 = (v: unknown) => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
+      const choices = list.slice(0, 5000).flatMap((item) => {
+        const value = typeof item === "object" && item ? text1((item as Record<string, unknown>)[valueField]) : text1(item);
+        const label = typeof item === "object" && item ? text1((item as Record<string, unknown>)[labelField]) || value : value;
+        return value ? [{ value: value.slice(0, 500), label: label.slice(0, 500) }] : [];
+      });
+      if (choiceCache.size >= 500) choiceCache.delete(choiceCache.keys().next().value!);
+      choiceCache.set(url, { until: Date.now() + (config.cacheSeconds ?? 300) * 1000, choices });
+      return c.json(choices, 200);
+    } catch (e) {
+      return c.json({ error: e instanceof OutboundUrlError ? `Refused: ${e.message}` : "The choice source could not be read" }, 502);
+    }
+  });
 
   app.openapi(routes.uploadFile, async (c) => {
     const { id } = c.req.valid("param");
@@ -1108,13 +1529,20 @@ export function createApp(options: CreateAppOptions) {
   });
 
   /** The list and export filters from a request's query. */
-  const filterOf = (c: { req: { queries: (k: string) => string[] | undefined } }, q: { status: "complete" | "partial" | "all"; from?: string; to?: string }) => {
+  const filterOf = (c: { req: { queries: (k: string) => string[] | undefined } }, q: { status: "complete" | "partial" | "all"; from?: string; to?: string; test?: "exclude" | "include" | "only"; version?: number; review?: string; assignee?: string; tag?: string; flag?: string; unflagged?: string }) => {
     const hidden = pairs(c.req.queries("hidden"));
     const answers = pairs(c.req.queries("answer"));
     // A bare date for `to` means the whole of that day.
     const until = q.to && /^\d{4}-\d{2}-\d{2}$/.test(q.to) ? `${q.to}T23:59:59.999Z` : q.to;
     return {
       status: q.status,
+      ...(q.test && q.test !== "exclude" ? { test: q.test } : {}),
+      ...(q.version ? { surveyVersion: q.version } : {}),
+      ...(q.review ? { reviewStatus: q.review } : {}),
+      ...(q.assignee ? { assignee: q.assignee } : {}),
+      ...(q.tag ? { tag: q.tag } : {}),
+      ...(q.flag ? { flag: q.flag } : {}),
+      ...(q.unflagged === "true" ? { unflagged: true } : {}),
       ...(Object.keys(hidden).length ? { hidden } : {}),
       ...(Object.keys(answers).length ? { answers } : {}),
       ...(q.from ? { from: q.from } : {}),
@@ -1137,12 +1565,236 @@ export function createApp(options: CreateAppOptions) {
       if (page.length < 500) break;
       after = page.at(-1)!;
     }
+    if (query.answers_as === "original" && "originalAnswers" in repo) {
+      const originals = await (repo as unknown as ReviewStore).originalAnswers(id);
+      all.forEach((r, i) => {
+        const original = originals.get(r.id);
+        if (original) all[i] = { ...r, answers: pii.size ? maskResponse(survey, { ...r, answers: original }, pii).answers : original };
+      });
+    }
     const csv = responsesToCsv(survey, all, { values: query.values === "true", locale: preferredLocale(c.req.header("accept-language"), survey) });
     return c.body(csv, 200, {
       "content-type": "text/csv; charset=utf-8",
       "content-disposition": `attachment; filename="${survey.id}-responses.csv"`,
       "x-content-type-options": "nosniff",
     });
+  });
+
+  // ── Response management and approvals (M78) ──
+  const reviewStore = "getReview" in repo ? (repo as unknown as ReviewStore) : null;
+  const NO_REVIEWS = { error: "This repository doesn't store reviews" };
+  const whoIs = (c: Context) => userOf(c)?.email ?? userOf(c)?.id ?? actorOf(c) ?? "unknown";
+  const reviewView = (survey: Survey, response: SurveyResponse, review: ResponseReview | null) => {
+    const base = review ?? emptyReview(response.id);
+    const step = pendingStep(survey, response, base);
+    return { ...base, pendingStep: step ? { name: step.name, approvers: step.approvers } : null, updatedAt: review?.updatedAt ?? null };
+  };
+  /** Tell everything that listens that a response's review changed. */
+  const reviewed = (survey: Survey, response: SurveyResponse, review: ResponseReview) => {
+    void (async () => {
+      try {
+        const { notes: _notes, ...shown } = review;
+        await dispatcher.emit(survey, "response.reviewed", maskResponse(survey, response), { review: shown });
+        await options.onResponse?.("response.reviewed", response, survey);
+      } catch (e) {
+        console.error("[kvesto] announcing a review failed", e);
+      }
+    })();
+  };
+  /** Mail the people who now have to decide (those of the step's approvers that are email addresses). */
+  const askApprovers = (c: Context, survey: Survey, response: SurveyResponse, step: WorkflowStep | null) => {
+    const send = options.sendMail;
+    if (!send || !step) return;
+    const origin = (options.publicUrl ?? new URL(c.req.url).origin).replace(/\/$/, "");
+    const link = `${origin}/surveys/${encodeURIComponent(survey.id)}/responses/${encodeURIComponent(response.id)}`;
+    void (async () => {
+      for (const to of step.approvers.filter((a) => /^[^\s@,;<>"()]+@[^\s@,;<>"()]+\.[^\s@,;<>"()]+$/.test(a))) {
+        try {
+          await send({ to, subject: `Waiting for your decision: ${textOf(survey.title)}`.replace(/[\r\n]+/g, " ").slice(0, 200), text: `A response is waiting for your decision (${step.name}).\n\n${link}\n` });
+        } catch (e) {
+          console.error("[kvesto] sending an email failed", e);
+        }
+      }
+    })();
+  };
+  const found = async (id: string, responseId: string) => {
+    const survey = await repo.loadSurvey(id);
+    const loaded = survey ? await repo.loadResponse(id, responseId) : null;
+    return survey && loaded ? { survey, response: loaded.response } : null;
+  };
+  const withoutPii = async (c: Context, survey: Survey, response: SurveyResponse) => ((await canReadPii(c, survey.id)) ? response : maskResponse(survey, response, piiQuestions(survey)));
+
+  app.openapi(routes.getReview, async (c) => {
+    if (!reviewStore) return c.json(NO_REVIEWS, 501);
+    const { id, responseId } = c.req.valid("param");
+    const hit = await found(id, responseId);
+    if (!hit) return c.json({ error: "No such response" }, 404);
+    return c.json(reviewView(hit.survey, hit.response, await reviewStore.getReview(id, responseId)), 200);
+  });
+  app.openapi(routes.updateReview, async (c) => {
+    if (!reviewStore) return c.json(NO_REVIEWS, 501);
+    const { id, responseId } = c.req.valid("param");
+    const hit = await found(id, responseId);
+    if (!hit) return c.json({ error: "No such response" }, 404);
+    const { status, assignee, tags, note } = c.req.valid("json");
+    const bad = (message: string) => c.json({ error: "Invalid review", issues: [{ path: [] as (string | number)[], message }] }, 400);
+    const before = (await reviewStore.getReview(id, responseId)) ?? emptyReview(responseId);
+    const next: ResponseReview = { ...before, tags: [...before.tags], notes: [...before.notes], decisions: [...before.decisions] };
+    if (status !== undefined) {
+      if (!reviewStatuses(hit.survey).includes(status)) return bad(`Unknown status "${status}"`);
+      if ((status === "approved" || status === "rejected") && applicableSteps(hit.survey, hit.response).length) return bad("This survey has an approval workflow: use the decisions route");
+      // Going back to new or in review starts the approvals again.
+      if (status === "new" || status === "in-review") next.decisions = [];
+      next.status = status;
+    }
+    if (assignee !== undefined) next.assignee = assignee;
+    if (tags) next.tags = [...new Set(tags)];
+    if (note) next.notes.push({ id: crypto.randomUUID(), at: new Date().toISOString(), by: whoIs(c), text: note });
+    next.updatedAt = new Date().toISOString();
+    await reviewStore.saveReview(id, next);
+    // A response entering review with a workflow waits for the first step's approvers.
+    if (status === "in-review" && before.status !== "in-review") askApprovers(c, hit.survey, hit.response, pendingStep(hit.survey, hit.response, next));
+    if (status !== undefined || assignee !== undefined || tags) reviewed(hit.survey, hit.response, next);
+    return c.json(reviewView(hit.survey, hit.response, next), 200);
+  });
+  app.openapi(routes.decideResponse, async (c) => {
+    if (!reviewStore) return c.json(NO_REVIEWS, 501);
+    const { id, responseId } = c.req.valid("param");
+    const hit = await found(id, responseId);
+    if (!hit) return c.json({ error: "No such response" }, 404);
+    const before = (await reviewStore.getReview(id, responseId)) ?? emptyReview(responseId);
+    const step = pendingStep(hit.survey, hit.response, before);
+    if (!step) return c.json({ error: "No approval step is waiting for this response" }, 400);
+    // A signed-in user must be one of the step's approvers (or an owner); keys and tokens are administrators.
+    const user = userOf(c);
+    if (user && roleOf(c) !== "owner" && !step.approvers.some((a) => a.toLowerCase() === user.id.toLowerCase() || a.toLowerCase() === (user.email ?? "").toLowerCase())) {
+      return c.json({ error: "You are not an approver of this step" }, 403);
+    }
+    const { decision, comment, reply } = c.req.valid("json");
+    const now = new Date().toISOString();
+    const next: ResponseReview = {
+      ...before,
+      decisions: [...before.decisions, { step: step.name, by: whoIs(c), decision, ...(comment ? { comment } : {}), at: now }],
+      updatedAt: now,
+    };
+    const after = pendingStep(hit.survey, hit.response, next);
+    next.status = decision === "reject" ? "rejected" : after ? "in-review" : "approved";
+    await reviewStore.saveReview(id, next);
+    if (decision === "approve") askApprovers(c, hit.survey, hit.response, after);
+    if (reply && options.sendMail) {
+      const send = options.sendMail;
+      void Promise.resolve(send({ to: reply.to, subject: `About your response to ${textOf(hit.survey.title)}`.replace(/[\r\n]+/g, " ").slice(0, 200), text: reply.message })).catch((e) => console.error("[kvesto] sending an email failed", e));
+    }
+    reviewed(hit.survey, hit.response, next);
+    return c.json(reviewView(hit.survey, hit.response, next), 200);
+  });
+  app.openapi(routes.editResponse, async (c) => {
+    if (!reviewStore) return c.json(NO_REVIEWS, 501);
+    const { id, responseId } = c.req.valid("param");
+    const hit = await found(id, responseId);
+    if (!hit) return c.json({ error: "No such response" }, 404);
+    if (!hit.survey.settings?.responseEdits) return c.json({ error: "This survey does not allow editing responses (settings.responseEdits)" }, 400);
+    const { answers: given, reason } = c.req.valid("json");
+    // Only what is given is checked (answers stored earlier were checked when they were submitted), in the same
+    // form a respondent would send it; what is not given stays exactly as stored.
+    const seed = hit.response.meta?.seed;
+    const asShown = hasRandomGroups(hit.survey) && typeof seed === "string" ? randomizeSurvey(hit.survey, seed) : hit.survey;
+    const result = validateAnswers(asShown, { ...hit.response.answers, ...(given as Answers) }, {
+      hidden: (hit.response.meta?.hidden ?? {}) as Record<string, string>,
+      validators: options.validators,
+      functions: options.functions,
+      locale: preferredLocale(c.req.header("accept-language"), asShown),
+      partial: hit.response.status === "partial",
+    });
+    const mine = result.issues.filter((i) => i.path[0] !== undefined && String(i.path[0]) in given);
+    if (mine.length) return c.json({ error: "Answers do not match the survey", issues: mine.map((i) => ({ path: ["answers", ...i.path], message: i.message })) }, 400);
+    const edited = { ...hit.response.answers, ...Object.fromEntries(Object.keys(given).map((k) => [k, result.answers[k]]).filter(([, v]) => v !== undefined)) } as Answers;
+    const revision = await reviewStore.editAnswers(id, responseId, edited, whoIs(c), reason ?? null);
+    if (!revision) return c.json({ error: "No such response" }, 404);
+    const shown = await withoutPii(c, hit.survey, { ...hit.response, answers: revision.before });
+    const shownAfter = await withoutPii(c, hit.survey, { ...hit.response, answers: revision.after });
+    return c.json({ ...revision, before: shown.answers, after: shownAfter.answers }, 200);
+  });
+  app.openapi(routes.listRevisions, async (c) => {
+    if (!reviewStore) return c.json(NO_REVIEWS, 501);
+    const { id, responseId } = c.req.valid("param");
+    const hit = await found(id, responseId);
+    if (!hit) return c.json({ error: "No such response" }, 404);
+    const items = [];
+    for (const r of await reviewStore.listRevisions(id, responseId)) {
+      items.push({ ...r, before: (await withoutPii(c, hit.survey, { ...hit.response, answers: r.before })).answers, after: (await withoutPii(c, hit.survey, { ...hit.response, answers: r.after })).answers });
+    }
+    return c.json({ items }, 200);
+  });
+
+  app.openapi(routes.recomputeQuality, async (c) => {
+    const { id } = c.req.valid("param");
+    const survey = await repo.loadSurvey(id);
+    if (!survey) return c.json({ error: "Survey not found" }, 404);
+    if (!survey.settings?.quality) return c.json({ error: "This survey has no settings.quality" }, 400);
+    const all: SurveyResponse[] = [];
+    for (let after: { createdAt: string; id: string } | undefined; ; ) {
+      const page = await repo.listResponsesPage(id, { limit: 500, offset: 0, status: "complete", ...(after ? { after } : {}) });
+      all.push(...page);
+      if (page.length < 500) break;
+      after = page.at(-1)!;
+    }
+    const report = qualityReport(survey, all);
+    let flagged = 0;
+    for (const r of all) {
+      const result = report.get(r.id)!;
+      if (result.flags.length) flagged++;
+      await repo.setResponseMeta(id, r.id, { ...r.meta, quality: result });
+    }
+    return c.json({ checked: all.length, flagged }, 200);
+  });
+
+  // ── Shared reports (M61): numbers only, behind a token that opens one report ──
+  const reportStore = "createReport" in repo ? (repo as unknown as ReportStore) : null;
+  const NO_REPORTS = { error: "This repository doesn't store reports" };
+  app.openapi(routes.createReport, async (c) => {
+    if (!reportStore) return c.json(NO_REPORTS, 501);
+    const { id } = c.req.valid("param");
+    const survey = await repo.loadSurvey(id);
+    if (!survey) return c.json({ error: "Survey not found" }, 404);
+    const { name, config, minimum, expiresAt } = c.req.valid("json");
+    const known = new Set(allQuestions(survey).map((q) => q.id));
+    const unknown = (config.crossTabs ?? []).flatMap((t) => [t.row, t.column]).find((q) => !known.has(q));
+    if (unknown) return c.json({ error: "Invalid report", issues: [{ path: ["config", "crossTabs"], message: `No question "${unknown}"` }] }, 400);
+    const { id: reportId, token, hash } = newReportToken();
+    const record = { id: reportId, surveyId: id, name, config: config as Record<string, unknown>, minimum: minimum ?? null, expiresAt: expiresAt ?? null, createdBy: userOf(c)?.id ?? null, createdAt: new Date().toISOString(), revokedAt: null };
+    await reportStore.createReport({ ...record, hash });
+    return c.json({ ...record, token }, 201);
+  });
+  app.openapi(routes.listReports, async (c) => {
+    if (!reportStore) return c.json(NO_REPORTS, 501);
+    const { id } = c.req.valid("param");
+    if (!(await repo.surveyExists(id))) return c.json({ error: "Survey not found" }, 404);
+    return c.json({ items: (await reportStore.listReports(id)) as never[] }, 200);
+  });
+  app.openapi(routes.revokeReport, async (c) => {
+    if (!reportStore) return c.json(NO_REPORTS, 501);
+    const { id, reportId } = c.req.valid("param");
+    return (await reportStore.revokeReport(id, reportId, new Date().toISOString())) ? c.body(null, 204) : c.json({ error: "No such report" }, 404);
+  });
+  app.openapi(routes.sharedReport, async (c) => {
+    if (!reportStore) return c.json(NO_REPORTS, 501);
+    const refuse = () => c.json({ error: "Invalid, revoked or expired report token" }, 401, { "www-authenticate": 'Bearer realm="kvesto-report"' });
+    const given = /^Bearer\s+(\S+)$/i.exec((c.req.header("authorization") ?? "").trim())?.[1];
+    const parsed = given ? parseReportToken(given) : null;
+    const found = parsed ? await reportStore.findReport(parsed.id) : null;
+    if (!parsed || !found || !parsed.matches(found.hash) || found.revokedAt || (found.expiresAt && Date.parse(found.expiresAt) <= Date.now())) return refuse();
+    const survey = await repo.loadSurvey(found.surveyId);
+    if (!survey) return refuse();
+    const all: SurveyResponse[] = [];
+    for (let after: { createdAt: string; id: string } | undefined; ; ) {
+      const page = await repo.listResponsesPage(found.surveyId, { limit: 500, offset: 0, status: "all", ...(after ? { after } : {}) });
+      all.push(...page);
+      if (page.length < 500) break;
+      after = page.at(-1)!;
+    }
+    const minimum = Math.max(survey.settings?.reportMinimum ?? DEFAULT_REPORT_MINIMUM, found.minimum ?? 1);
+    return c.json(buildReport(survey, all, found.config as ReportConfig, minimum) as never, 200, { "cache-control": "no-store", "x-content-type-options": "nosniff" });
   });
 
   app.openapi(routes.createWebhook, async (c) => {
@@ -1194,16 +1846,74 @@ export function createApp(options: CreateAppOptions) {
       file === "kvesto.js" ? [js, "text/javascript"] : file === "run.js" ? [RUN_JS, "text/javascript"] : file === "kvesto.css" ? [css, "text/css"] : [PAGE_CSS, "text/css"];
     return c.body(body, 200, { ...hostedHeaders, "content-type": `${type}; charset=utf-8`, "cache-control": "public, max-age=300" });
   });
+  app.openapi(routes.shortLink, async (c) => {
+    const { id } = c.req.valid("param");
+    if (!(await repo.loadSurvey(id))) return c.body("<!doctype html><title>Not found</title><p>This survey doesn't exist.</p>", 404, { "content-type": "text/html; charset=utf-8" });
+    // Relative, so it works behind any prefix.
+    return c.body(null, 302, { location: `../s/${encodeURIComponent(id)}`, "cache-control": "no-store" });
+  });
   app.openapi(routes.hostedSurvey, async (c) => {
     const { id } = c.req.valid("param");
     const survey = await repo.loadSurvey(id);
-    const page = survey ? hostedPage(id, textOf(survey.title, survey.defaultLocale, survey.defaultLocale)) : "<!doctype html><title>Not found</title><p>This survey doesn't exist.</p>";
+    const page = survey
+      ? hostedPage(id, textOf(survey.title, survey.defaultLocale, survey.defaultLocale), {
+          description: textOf(survey.description, survey.defaultLocale, survey.defaultLocale),
+          url: options.publicUrl ? `${options.publicUrl.replace(/\/$/, "")}/s/${encodeURIComponent(id)}` : undefined,
+        })
+      : "<!doctype html><title>Not found</title><p>This survey doesn't exist.</p>";
     return c.body(page, survey ? 200 : 404, {
       ...hostedHeaders,
       "content-type": "text/html; charset=utf-8",
       "content-security-policy": HOSTED_CSP,
       "cache-control": "no-store",
     });
+  });
+
+  // ── The self-hosted app (M86) ──
+  if (options.app) {
+    const title = typeof options.app === "object" && options.app.title ? options.app.title : "Kvesto";
+    const NO_APP = "The app needs @kvesto/editor and @kvesto/dashboard installed next to the server.";
+    app.openapi(routes.appPage, (c) => {
+      if (!appBundles()) return c.body(NO_APP, 501, { "content-type": "text/plain; charset=utf-8" });
+      return c.body(appPage(title), 200, {
+        ...hostedHeaders,
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": APP_CSP,
+        "cache-control": "no-store",
+      });
+    });
+    app.openapi(routes.appAsset, (c) => {
+      const bundles = appBundles();
+      if (!bundles) return c.body(NO_APP, 501, { "content-type": "text/plain; charset=utf-8" });
+      const { file } = c.req.valid("param");
+      const [body, type] =
+        file === "app.js" ? [APP_JS, "text/javascript"] : file === "app.css" ? [APP_CSS, "text/css"] : file === "editor.js" ? [bundles.editor, "text/javascript"] : [bundles.dashboard, "text/javascript"];
+      return c.body(body, 200, { ...hostedHeaders, "content-type": `${type}; charset=utf-8`, "cache-control": "no-cache" });
+    });
+  }
+
+  // ── Test responses (M77) ──
+  guard("POST", "/surveys/:id/test-responses", "survey:write");
+  guard("DELETE", "/surveys/:id/responses", "response:delete");
+  app.openapi(routes.createTestResponses, async (c) => {
+    const { id } = c.req.valid("param");
+    const { count, seed } = c.req.valid("json");
+    const survey = await repo.loadSurvey(id);
+    if (!survey) return c.json({ error: "Survey not found" }, 404);
+    const hidden = Object.fromEntries((survey.hiddenFields ?? []).map((f) => [f, "test"]));
+    const made = generateResponses(survey, { count, seed: seed ?? newSeed(), hidden, functions: options.functions });
+    const ids: string[] = [];
+    for (const answers of made) {
+      const saved = await repo.saveResponse(id, { answers, status: "complete", meta: { test: true, ...(Object.keys(hidden).length ? { hidden } : {}) } } as never, {});
+      ids.push(saved.id);
+    }
+    return c.json({ created: ids.length, ids }, 201);
+  });
+
+  app.openapi(routes.deleteTestResponses, async (c) => {
+    const { id } = c.req.valid("param");
+    if (!(await repo.loadSurvey(id))) return c.json({ error: "Survey not found" }, 404);
+    return c.json({ deleted: await repo.deleteTestResponses(id) }, 200);
   });
 
   app.openapi(routes.listResponses, async (c) => {

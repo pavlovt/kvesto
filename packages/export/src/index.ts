@@ -151,3 +151,5 @@ export function zip(files: [string, string | Uint8Array][]): Uint8Array {
   }
   return out;
 }
+
+export { statTable, responsesToSav, responsesToDta, responsesToR, SAV_SYSMIS, type StatsOptions, type StatVariable } from "./stats.js";

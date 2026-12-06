@@ -1,4 +1,8 @@
 import {
+  type RepeatItem,
+  panelQuestions,
+  OTHER_CHOICE,
+  otherKey,
   textOf,
   type LocalizedText,
   type DisplayElement,
@@ -14,12 +18,16 @@ import {
   type MatrixQuestion,
   type Question,
   type RankingQuestion,
+  COUNTRY_DIAL,
+  normalizePhone,
 } from "@kvesto/schema";
 import { createSurvey, type CreateSurveyOptions, type SurveyModel, type SurveyState } from "./model.js";
-import { repeatItems } from "./logic.js";
-import { formatBytes, itemKey } from "./validate.js";
+import { repeatItems, type ItemLogic, type QuestionChoiceStates } from "./logic.js";
+import { reviewPages, type ReviewEntry } from "./review.js";
+import { applyPattern, currencySymbol, formatNumber, maskPattern, typedNumber } from "./mask.js";
+import { formatBytes, itemKey, type ItemPath } from "./validate.js";
 import { formatAnswer, formatComputed, pipeText } from "./piping.js";
-import { labelsFor, type Labels } from "./i18n.js";
+import { isRtlLocale, labelsFor, type Labels } from "./i18n.js";
 import { applyTheme, type Theme } from "./theme.js";
 import { questionType } from "./question-types.js";
 import { parseMarkdown, type MarkdownInline } from "./markdown.js";
@@ -27,6 +35,16 @@ import { parseMarkdown, type MarkdownInline } from "./markdown.js";
 export interface RenderOptions {
   /** Text overrides for the built-in buttons and messages. */
   labels?: Partial<Labels>;
+  /**
+   * `"display"` shows the answers as read-only text (for a stored response in a back office, or to print), with no
+   * buttons. Pass them as `initialAnswers`. Default `"fill"`.
+   */
+  mode?: "fill" | "display";
+  /**
+   * Called when an end screen sends the respondent on (only to a host in `settings.redirectHosts`). Without it the
+   * page navigates to the address itself.
+   */
+  onRedirect?: (url: string) => void;
   /**
    * Turns a content block's raw `html` into safe HTML (use a sanitizer such as
    * DOMPurify). Without it `html` is never shown: only the block's Markdown is.
@@ -96,6 +114,13 @@ interface Binding {
   shown(state: SurveyState): AnswerValue | undefined;
   /** Inside a repeating panel: the item's answers, for `{$item.q}` placeholders. */
   item?: (state: SurveyState) => Answers | undefined;
+  /** For a question inside a repeating panel: the item it is in, with the items around it. */
+  at?: ItemPath;
+  /** Which choices (or matrix rows and columns) can't be picked right now. */
+  states(state: SurveyState): QuestionChoiceStates | undefined;
+  /** The text typed into the question's "Other" choice, and the way to change it. */
+  getOther(state: SurveyState): string;
+  setOther(text: string): void;
 }
 
 /** A rendered question: its element, plus a hook to refresh it from new state. */
@@ -117,11 +142,12 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
   // The built-in texts in the model's locale, with any overrides on top.
   const labels: Labels = { ...labelsFor(model.locale), ...options.labels };
   // `lang` so screen readers pronounce the survey's language right, even inside a page in another (WCAG 3.1.2).
-  const root = h(doc, "form", { class: "kv-survey", novalidate: "", lang: model.locale });
+  const root = h(doc, "form", { class: "kv-survey", novalidate: "", lang: model.locale, dir: isRtlLocale(model.locale) ? "rtl" : "ltr" });
   applyTheme(root, options.theme ?? (model.survey.settings?.theme as Theme | undefined));
   target.replaceChildren(root);
 
   let renderedPage = -1;
+  let renderedChoices = 0;
   let renderedStatus: SurveyState["status"] | null = null;
   let views: QuestionView[] = [];
   const settings = model.survey.settings ?? {};
@@ -160,6 +186,15 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     e.preventDefault();
     const s = model.snapshot;
     attempted = true;
+    // With a review page, the last step checks everything and shows the answers; the review page submits.
+    if (reviewPage && !reviewing && (byQuestion ? isLastStep(s) : s.isLastPage)) {
+      if (model.review()) {
+        reviewing = true;
+        reviewShown = false;
+        onState(model.snapshot);
+      } else showSummary(true);
+      return;
+    }
     let moved: boolean | Promise<unknown>;
     if (byQuestion) moved = isLastStep(s) ? model.complete() : model.nextStep();
     else moved = s.isLastPage ? model.complete() : model.next();
@@ -242,11 +277,135 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
   };
   const clockTimer = model.deadline !== null || model.survey.pages.some((p) => p.timeLimit) ? setInterval(tickClock, 1000) : undefined;
 
-  const unsubscribe = model.subscribe((state) => {
+  // A start screen comes first, unless the respondent is resuming further on.
+  const startScreen = model.survey.startScreen;
+  let started = !startScreen || model.snapshot.pageIndex > 0;
+  let startShown = false;
+  let redirectTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function renderStart(state: SurveyState): El {
+    const screen = startScreen!;
+    const values = { ...model.hidden, ...state.logic.variables };
+    const text = (t: string | Record<string, string>) => pipeText(textOf(t), state.survey, state.logic.answers, { ...pipeOptions, values });
+    const box = h(doc, "div", { class: "kv-start" });
+    if (screen.imageUrl) box.append(h(doc, "img", { class: "kv-start-image", src: screen.imageUrl, alt: screen.imageAlt ? text(screen.imageAlt) : "" }));
+    box.append(h(doc, "h2", { class: "kv-start-title" }, text(screen.title ?? state.survey.title)));
+    if (screen.description) box.append(h(doc, "p", { class: "kv-start-description" }, text(screen.description)));
+    if (screen.showEstimate !== false) {
+      const n = model.estimateMinutes();
+      box.append(h(doc, "p", { class: "kv-start-estimate" }, n === 1 ? labels.estimateOne : labels.estimateMany.replaceAll("{n}", String(n))));
+    }
+    const go = h(doc, "button", { type: "button", class: "kv-start-button" }, screen.buttonLabel ? text(screen.buttonLabel) : labels.start);
+    go.addEventListener("click", () => {
+      started = true;
+      startShown = false;
+      renderedPage = -1;
+      onState(model.snapshot);
+      root.querySelector<HTMLElement>("input, select, textarea, button")?.focus();
+    });
+    box.append(go);
+    return box;
+  }
+
+  /** What follows a submission: the end screen the answers choose (or the survey's completion text) and its redirect. */
+  function renderEnd(state: SurveyState): Node[] {
+    const values = { ...model.hidden, ...state.logic.variables };
+    const text = (t: string | Record<string, string>) => pipeText(textOf(t), state.survey, state.logic.answers, { ...pipeOptions, values });
+    const { screen, redirect, delay } = model.endScreen();
+    const parts: Node[] = [];
+    if (!screen) {
+      parts.push(h(doc, "p", { class: "kv-completed", role: "status" }, text(state.survey.completedText ?? labels.completed)));
+    } else {
+      const box = h(doc, "div", { class: "kv-end kv-completed", role: "status", "data-end-screen": screen.id });
+      if (screen.imageUrl) box.append(h(doc, "img", { class: "kv-end-image", src: screen.imageUrl, alt: screen.imageAlt ? text(screen.imageAlt) : "" }));
+      if (screen.title) box.append(h(doc, "h2", { class: "kv-end-title" }, text(screen.title)));
+      box.append(h(doc, "p", { class: "kv-end-text" }, text(screen.text ?? state.survey.completedText ?? labels.completed)));
+      parts.push(box);
+    }
+    parts.push(...quizResult(state));
+    if (redirect) {
+      parts.push(h(doc, "a", { class: "kv-end-redirect", href: redirect }, labels.redirecting));
+      const go = () => (options.onRedirect ? options.onRedirect(redirect) : doc.defaultView?.location.assign(redirect));
+      redirectTimer = setTimeout(go, delay * 1000);
+    }
+    return parts;
+  }
+
+  // The review page (`settings.reviewPage`) and the read-only display mode.
+  const display = options.mode === "display";
+  const reviewPage = Boolean(model.survey.settings?.reviewPage) && !display;
+  let reviewing = false;
+  let reviewShown = false;
+  let reviewError: El | undefined;
+
+  /** The answers as text, page by page. With `editable`, each page has a link back to it, and the form can be submitted. */
+  function renderReview(state: SurveyState, editable: boolean): El {
+    const values = { ...model.hidden, ...state.logic.variables };
+    const piped = { ...pipeOptions, values };
+    const box = h(doc, "div", { class: editable ? "kv-review" : "kv-review kv-display" });
+    if (editable) box.append(h(doc, "h2", { class: "kv-review-title" }, labels.reviewTitle));
+    else box.append(h(doc, "h2", { class: "kv-review-title" }, pipeText(state.survey.title, state.survey, state.logic.answers, piped)));
+    const list = (entries: ReviewEntry[]): El => {
+      const dl = h(doc, "dl", { class: "kv-review-list" });
+      for (const e of entries) {
+        dl.append(h(doc, "dt", { class: "kv-review-question" }, e.title));
+        if (e.items) {
+          const dd = h(doc, "dd", { class: "kv-review-answer" });
+          for (const item of e.items) dd.append(h(doc, "div", { class: "kv-review-item" }, h(doc, "strong", {}, item.title), list(item.entries)));
+          dl.append(dd);
+        } else {
+          dl.append(
+            h(doc, "dd", { class: e.lines.length ? "kv-review-answer" : "kv-review-answer kv-review-empty" }, ...(e.lines.length ? e.lines.flatMap((line, i) => (i ? [h(doc, "br", {}), line] : [line])) : [labels.reviewNoAnswer])),
+          );
+        }
+      }
+      return dl;
+    };
+    for (const page of reviewPages(state.survey, state.logic, { yes: labels.yes, no: labels.no, itemTitle: labels.itemTitle, gridRow: labels.gridRow }, piped)) {
+      const section = h(doc, "section", { class: "kv-review-page", "data-page": String(page.pageIndex) });
+      if (page.title) section.append(h(doc, "h3", { class: "kv-review-page-title" }, page.title));
+      section.append(list(page.entries));
+      if (editable) {
+        const change = h(doc, "button", { type: "button", class: "kv-review-change" }, labels.reviewChange);
+        change.addEventListener("click", () => {
+          reviewing = false;
+          reviewShown = false;
+          renderedPage = -1;
+          model.goToPage(page.pageIndex);
+        });
+        section.append(change);
+      }
+      box.append(section);
+    }
+    if (editable) {
+      reviewError = h(doc, "p", { class: "kv-submit-error", role: "alert", hidden: "" });
+      const back = h(doc, "button", { type: "button", class: "kv-prev" }, labels.prev);
+      back.addEventListener("click", () => {
+        reviewing = false;
+        reviewShown = false;
+        renderedPage = -1;
+        onState(model.snapshot);
+      });
+      const submit = h(doc, "button", { type: "submit", class: "kv-next" }, labels.complete);
+      box.append(reviewError, h(doc, "div", { class: "kv-nav" }, back, submit));
+    }
+    return box;
+  }
+
+  const onState = (state: SurveyState) => {
+    if (display) {
+      if (!reviewShown) {
+        root.replaceChildren(renderReview(state, false));
+        reviewShown = true;
+      }
+      renderedStatus = state.status;
+      return;
+    }
     if (state.status === "closed") {
       if (renderedStatus !== "closed") {
         const key = ({ "not-open": "closedNotOpen", closed: "closedClosed", full: "closedFull", answered: "closedAnswered", "sign-in": "closedSignIn" } as const)[state.closedReason ?? "closed"];
-        const text = typeof settings.closedMessage === "string" ? settings.closedMessage : labels[key];
+        const quotaMessage = state.closedQuota ? state.survey.quotas?.find((q) => q.id === state.closedQuota)?.message : undefined;
+        const text = quotaMessage !== undefined ? textOf(quotaMessage, state.survey.defaultLocale, state.survey.defaultLocale) : typeof settings.closedMessage === "string" ? settings.closedMessage : labels[key];
         root.replaceChildren(h(doc, "p", { class: "kv-closed", role: "status" }, pipeText(text, state.survey, state.logic.answers, pipeOptions)));
       }
       renderedStatus = state.status;
@@ -254,18 +413,46 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     }
     if (state.status === "completed") {
       if (renderedStatus !== "completed") {
-        const done = pipeText(state.survey.completedText ?? labels.completed, state.survey, state.logic.answers, {
-          ...pipeOptions,
-          values: { ...model.hidden, ...state.logic.variables },
-        });
-        root.replaceChildren(h(doc, "p", { class: "kv-completed", role: "status" }, done), ...quizResult(state));
+        root.replaceChildren(...renderEnd(state));
       }
       renderedStatus = state.status;
       return;
     }
-    if (state.pageIndex !== renderedPage) {
+    if (reviewing) {
+      if (!reviewShown) {
+        root.replaceChildren(renderReview(state, true));
+        reviewShown = true;
+      }
+      const busy = root.querySelector<HTMLButtonElement>(".kv-review .kv-next");
+      if (busy) busy.disabled = state.status === "submitting" || state.uploading.length > 0 || state.waiting;
+      if (reviewError) {
+        reviewError.textContent = state.submitError ?? "";
+        reviewError.hidden = !state.submitError;
+      }
+      renderedStatus = state.status;
+      return;
+    }
+    if (!started) {
+      if (!startShown) {
+        root.replaceChildren(renderStart(state));
+        startShown = true;
+      }
+      renderedStatus = state.status;
+      return;
+    }
+    if (state.pageIndex !== renderedPage || state.choicesVersion !== renderedChoices) {
+      // Remote choices (M45) arrived: build the page again, and put the focus back where it was.
+      const active = doc.activeElement;
+      const focused = renderedPage === state.pageIndex && active && root.contains(active) ? active.closest<HTMLElement>("[data-question]")?.dataset.question : undefined;
       renderPage(state);
       renderedPage = state.pageIndex;
+      renderedChoices = state.choicesVersion;
+      if (focused) root.querySelector<HTMLElement>(`[data-question="${focused}"]`)?.querySelector<HTMLElement>("input, select, textarea")?.focus();
+    }
+    for (const node of root.querySelectorAll<HTMLElement>("[data-question]")) {
+      const id = node.dataset.question!;
+      node.classList.toggle("kv-loading", state.loadingChoices.includes(id));
+      node.classList.toggle("kv-choices-failed", state.failedChoices.includes(id));
     }
     for (const v of views) v.update(state);
     for (const t of texts) t(state);
@@ -294,8 +481,9 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     }
     const submit = root.querySelector<HTMLButtonElement>(".kv-next");
     if (submit) {
-      submit.disabled = state.status === "submitting" || state.uploading.length > 0;
-      submit.textContent = (byQuestion ? isLastStep(state) : state.isLastPage) ? labels.complete : labels.next;
+      submit.disabled = state.status === "submitting" || state.uploading.length > 0 || state.waiting;
+      root.setAttribute("aria-busy", String(state.waiting));
+      submit.textContent = (byQuestion ? isLastStep(state) : state.isLastPage) ? (reviewPage ? labels.review : labels.complete) : labels.next;
     }
     const back = root.querySelector<HTMLButtonElement>(".kv-prev");
     if (back) back.hidden = byQuestion ? state.stepIndex === 0 : state.isFirstPage;
@@ -305,7 +493,8 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
       err.hidden = !state.submitError;
     }
     renderedStatus = state.status;
-  });
+  };
+  const unsubscribe = model.subscribe(onState);
 
   /** After a quiz: the score, pass or fail, and (when shown) each answer with the right one and its feedback. */
   function quizResult(state: SurveyState): Node[] {
@@ -395,6 +584,9 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
       required: (s) => s.logic.requiredQuestions.has(q.id),
       enabled: (s) => !s.logic.disabledQuestions.has(q.id),
       shown: (s) => s.logic.answers[q.id],
+      states: (s) => s.logic.choiceStates[q.id],
+      getOther: (s) => String(s.answers[otherKey(q.id)] ?? ""),
+      setOther: (text) => model.setValue(otherKey(q.id), text === "" ? undefined : text),
     };
   }
 
@@ -442,7 +634,11 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
       views.push(view);
       return view.el;
     }
-    if (el.repeat) return renderRepeat(el, state);
+    if (el.repeat) {
+      const view = renderRepeat(el, state);
+      views.push(view);
+      return view.el;
+    }
     const wrap = h(doc, "fieldset", { class: "kv-panel", "data-panel": el.id });
     if (el.title) wrap.append(h(doc, "legend", { class: "kv-panel-title" }, txt(el.title)));
     if (el.description) wrap.append(h(doc, "p", { class: "kv-panel-description" }, txt(el.description)));
@@ -456,16 +652,19 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
   /**
    * A repeating panel: its items, each with its own copy of the panel's
    * contents, plus add and remove buttons. Items are rebuilt only when their
-   * number changes, so typing never loses focus.
+   * number changes, so typing never loses focus. A repeating panel inside an
+   * item is drawn the same way, with a scope that reaches its items through
+   * the item around it.
    */
-  function renderRepeat(panel: Panel, state: SurveyState): El {
+  function renderRepeat(panel: Panel, state: SurveyState, scope: RepeatScope = topScope(panel)): QuestionView {
     const repeat = panel.repeat ?? {};
-    const wrap = h(doc, "fieldset", { class: "kv-panel kv-repeat", "data-panel": panel.id });
+    const table = repeat.layout === "table";
+    const wrap = h(doc, "fieldset", { class: `kv-panel kv-repeat${table ? " kv-repeat--table" : ""}`, "data-panel": panel.id });
     if (panel.title) wrap.append(h(doc, "legend", { class: "kv-panel-title" }, txt(panel.title)));
     if (panel.description) wrap.append(h(doc, "p", { class: "kv-panel-description" }, txt(panel.description)));
     const list = h(doc, "div", { class: "kv-repeat-items" });
     const add = h(doc, "button", { type: "button", class: "kv-repeat-add" }, repeat.addLabel ?? labels.addItem);
-    add.addEventListener("click", () => model.addItem(panel.id));
+    add.addEventListener("click", () => model.addItem(panel.id, scope.parent));
     const err = h(doc, "p", { class: "kv-error", role: "alert", hidden: "" });
     wrap.append(list, add, err);
 
@@ -473,15 +672,22 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     let itemTexts: ((state: SurveyState) => void)[] = [];
     let renderedCount = -1;
     const build = (s: SurveyState) => {
-      const items = repeatItems(s.answers[panel.id]);
+      const items = scope.items(s);
       itemViews = [];
       // Texts inside items are refreshed by this panel, and dropped with the items when they are rebuilt.
       const pageTexts = texts;
       texts = itemTexts = [];
+      // A table has a heading for each question; every item below it is one row.
+      const columns = panelQuestions<Element>(panel);
+      if (table) list.style.setProperty("--kv-repeat-cols", String(columns.length));
+      const heading = table && items.length ? [h(doc, "div", { class: "kv-repeat-columns", "aria-hidden": "true" }, ...columns.map((q) => h(doc, "span", {}, txt(q.title))))] : [];
       list.replaceChildren(
+        ...heading,
         ...items.map((_, index) => {
           const item = h(doc, "div", { class: "kv-repeat-item", "data-item": String(index) });
-          const itemAnswers = (st: SurveyState) => st.logic.items[panel.id]?.[index]?.answers;
+          const logicOf = (st: SurveyState) => scope.logic(st)?.[index];
+          const itemAnswers = (st: SurveyState) => logicOf(st)?.answers;
+          const here: ItemPath = [...scope.parent, { panel: panel.id, index }];
           const rawTitle = textOf(repeat.itemTitle ?? labels.itemTitle).replaceAll("{n}", String(index + 1));
           const title = pipeText(rawTitle, s.survey, s.logic.answers, { ...pipeOptions, item: itemAnswers(s) });
           const remove = h(
@@ -490,14 +696,25 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
             { type: "button", class: "kv-repeat-remove", "aria-label": `${repeat.removeLabel ?? labels.removeItem}: ${title}` },
             repeat.removeLabel ?? labels.removeItem,
           );
-          remove.addEventListener("click", () => model.removeItem(panel.id, index));
+          remove.addEventListener("click", () => model.removeItem(panel.id, index, scope.parent));
           item.append(h(doc, "div", { class: "kv-repeat-item-head" }, h(doc, "span", { class: "kv-repeat-item-title" }, txt(rawTitle, itemAnswers)), remove));
-          const logicOf = (st: SurveyState) => st.logic.items[panel.id]?.[index];
           const renderChild = (el: Element): El => {
             if (el.type === "content" || el.type === "image") {
               const block = renderBlock(el, itemAnswers);
               itemViews.push({ el: block, update: (st) => void (block.hidden = !logicOf(st)?.visibleBlocks.has(el.id)) });
               return block;
+            }
+            if (el.type === "panel" && el.repeat) {
+              // Another repeating panel: its items live inside this item.
+              const inner = renderRepeat(el, s, {
+                key: itemKey(scope.key, index, el.id),
+                parent: here,
+                items: (st) => repeatItems(scope.items(st)[index]?.[el.id]),
+                logic: (st) => logicOf(st)?.items[el.id],
+                visible: (st) => Boolean(logicOf(st)?.visiblePanels.has(el.id)),
+              });
+              itemViews.push(inner);
+              return inner.el;
             }
             if (el.type === "panel") {
               const box = h(doc, "fieldset", { class: "kv-panel", "data-panel": el.id });
@@ -510,14 +727,18 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
               return box;
             }
             const view = renderQuestion(el, s, {
-              key: itemKey(panel.id, index, el.id),
-              get: (st) => repeatItems(st.answers[panel.id])[index]?.[el.id],
-              set: (v) => model.setItemValue(panel.id, index, el.id, v),
+              key: itemKey(scope.key, index, el.id),
+              get: (st) => scope.items(st)[index]?.[el.id] as AnswerValue | undefined,
+              set: (v) => model.setItemValue(panel.id, index, el.id, v, scope.parent),
               visible: (st) => Boolean(logicOf(st)?.visibleQuestions.has(el.id)),
               required: (st) => Boolean(logicOf(st)?.requiredQuestions.has(el.id)),
               enabled: (st) => !logicOf(st)?.disabledQuestions.has(el.id),
               shown: (st) => logicOf(st)?.answers[el.id],
               item: itemAnswers,
+              at: here,
+              states: (st) => logicOf(st)?.choiceStates[el.id],
+              getOther: (st) => String(scope.items(st)[index]?.[otherKey(el.id)] ?? ""),
+              setOther: (text) => model.setItemValue(panel.id, index, otherKey(el.id), text === "" ? undefined : text, scope.parent),
             });
             itemViews.push(view);
             return view.el;
@@ -531,25 +752,47 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
       texts = pageTexts;
     };
 
-    views.push({
+    return {
       el: wrap,
       update(s) {
-        wrap.hidden = !s.logic.visiblePanels.has(panel.id);
-        const count = repeatItems(s.answers[panel.id]).length;
+        wrap.hidden = !scope.visible(s);
+        const count = scope.items(s).length;
         if (count !== renderedCount) {
           renderedCount = count;
           build(s);
         }
         const { min = 0, max } = repeat;
-        add.hidden = max !== undefined && count >= max;
-        for (const btn of list.querySelectorAll<HTMLButtonElement>(".kv-repeat-remove")) btn.hidden = count <= min;
-        err.textContent = s.errors[panel.id] ?? "";
-        err.hidden = !s.errors[panel.id];
+        // With `count`, the number of items follows an answer, so there is nothing to add or remove.
+        add.hidden = repeat.count !== undefined || repeat.from !== undefined || (max !== undefined && count >= max);
+        for (const btn of list.querySelectorAll<HTMLButtonElement>(":scope > .kv-repeat-item > .kv-repeat-item-head > .kv-repeat-remove")) {
+          btn.hidden = repeat.count !== undefined || repeat.from !== undefined || count <= min;
+        }
+        err.textContent = s.errors[scope.key] ?? "";
+        err.hidden = !s.errors[scope.key];
         for (const v of itemViews) v.update(s);
         for (const t of itemTexts) t(s);
       },
-    });
-    return wrap;
+    };
+  }
+
+  /** How a repeating panel reaches its items, for panels at the top and for panels inside items. */
+  interface RepeatScope {
+    /** The error key of the panel itself (`kids`, or `kids.0.toys`). */
+    key: string;
+    /** The items around the panel, outermost first. */
+    parent: ItemPath;
+    items(state: SurveyState): RepeatItem[];
+    logic(state: SurveyState): ItemLogic[] | undefined;
+    visible(state: SurveyState): boolean;
+  }
+  function topScope(panel: Panel): RepeatScope {
+    return {
+      key: panel.id,
+      parent: [],
+      items: (st) => repeatItems(st.answers[panel.id]),
+      logic: (st) => st.logic.items[panel.id],
+      visible: (st) => st.logic.visiblePanels.has(panel.id),
+    };
   }
 
   function renderQuestion(q: Question, state: SurveyState, b: Binding): QuestionView {
@@ -568,14 +811,65 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
 
     switch (q.type) {
       case "text": {
-        const input = h(doc, "input", { id: qid, type: q.inputType ?? "text", "aria-labelledby": `${qid}-title` });
+        if (q.inputType === "phone") {
+          refresh = renderPhone(q, qid, wrap, b, value);
+          break;
+        }
+        const mask = q.mask;
+        const input = h(doc, "input", { id: qid, type: mask ? "text" : (q.inputType ?? "text"), "aria-labelledby": `${qid}-title` });
         const auto = q.autocomplete ?? DEFAULT_AUTOCOMPLETE[q.inputType ?? ""];
         if (auto) input.setAttribute("autocomplete", auto);
         if (q.placeholder) input.placeholder = textOf(q.placeholder);
-        input.value = typeof value === "string" ? value : "";
-        input.addEventListener("input", () => set(input.value));
-        wrap.append(input);
-        refresh = syncText(input, b);
+        if (!mask) {
+          input.value = typeof value === "string" ? value : "";
+          input.addEventListener("input", () => set(input.value));
+          wrap.append(input);
+          refresh = syncText(input, b);
+          break;
+        }
+        // A mask shapes what is typed; the answer is the unmasked value.
+        const shown = (v: unknown) =>
+          mask.type === "pattern" ? (typeof v === "string" ? maskPattern(mask.pattern, v) : "") : typeof v === "number" ? formatNumber(mask, v, model.locale, true) : "";
+        if (mask.type === "pattern") {
+          if (!/[a*]/.test(mask.pattern)) input.setAttribute("inputmode", "numeric");
+          if (!q.placeholder) input.placeholder = mask.pattern;
+        } else {
+          input.setAttribute("inputmode", (mask.decimals ?? (mask.type === "currency" ? 2 : 0)) > 0 ? "decimal" : "numeric");
+        }
+        input.value = shown(value);
+        input.addEventListener("input", () => {
+          if (mask.type === "pattern") {
+            const r = applyPattern(mask.pattern, input.value);
+            input.value = r.display;
+            set(r.value === "" ? undefined : r.value);
+          } else {
+            const r = typedNumber(mask, input.value, model.locale);
+            input.value = r.display;
+            set(r.value);
+          }
+        });
+        // Leaving a number or amount pads it to its decimals (12.5 becomes 12.50).
+        if (mask.type !== "pattern") {
+          input.addEventListener("blur", () => {
+            const v = b.get(model.snapshot);
+            if (typeof v === "number") input.value = shown(v);
+          });
+        }
+        if (mask.type === "currency") {
+          const unit = h(doc, "span", { class: "kv-mask-unit", "aria-hidden": "true" }, currencySymbol(mask.currency, model.locale));
+          input.setAttribute("aria-label", `${textOf(q.title)} (${mask.currency})`);
+          input.removeAttribute("aria-labelledby");
+          wrap.append(h(doc, "div", { class: "kv-mask-field" }, input, unit));
+        } else {
+          wrap.append(input);
+        }
+        refresh = (st) => {
+          const v = b.get(st);
+          // What was typed already means this number: leave it alone (padding comes when the input is left).
+          if (mask.type !== "pattern" && typeof v === "number" && typedNumber(mask, input.value, model.locale).value === v) return;
+          const want = shown(v);
+          if (doc.activeElement !== input && input.value !== want) input.value = want;
+        };
         break;
       }
       case "comment": {
@@ -601,42 +895,12 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
           refresh = renderSearchable(q, qid, wrap, b);
           break;
         }
-        const select = h(doc, "select", { id: qid, "aria-labelledby": `${qid}-title` }, h(doc, "option", { value: "" }, ""));
-        for (const c of q.choices) select.append(h(doc, "option", { value: c.value }, txt(c.label, b.item)));
-        select.value = typeof value === "string" ? value : "";
-        select.addEventListener("change", () => set(select.value || null));
-        wrap.append(select);
-        refresh = (s) => {
-          const v = b.get(s);
-          const want = typeof v === "string" ? v : "";
-          if (select.value !== want) select.value = want;
-        };
+        refresh = renderChoices(q, qid, wrap, b, value);
         break;
       }
       case "single-choice":
       case "multiple-choice": {
-        const multi = q.type === "multiple-choice";
-        const inputs: [HTMLInputElement, string][] = [];
-        refresh = (s) => {
-          const v = b.get(s);
-          for (const [input, choice] of inputs) {
-            input.checked = multi ? Array.isArray(v) && (v as string[]).includes(choice) : v === choice;
-          }
-        };
-        for (const c of q.choices) {
-          const input = h(doc, "input", { type: multi ? "checkbox" : "radio", name: qid, value: c.value });
-          input.checked = multi ? Array.isArray(value) && (value as string[]).includes(c.value) : value === c.value;
-          inputs.push([input, c.value]);
-          input.addEventListener("change", () => {
-            if (!multi) return set(c.value);
-            const v = current();
-            const picked = new Set(Array.isArray(v) ? (v as string[]) : []);
-            if (input.checked) picked.add(c.value);
-            else picked.delete(c.value);
-            set(q.choices.map((x) => x.value).filter((x) => picked.has(x)));
-          });
-          wrap.append(h(doc, "label", { class: "kv-choice" }, input, " ", txt(c.label, b.item)));
-        }
+        refresh = renderChoices(q, qid, wrap, b, value);
         break;
       }
       case "rating": {
@@ -648,6 +912,10 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
           row.append(h(doc, "label", { class: "kv-rating-item" }, input, ` ${n}`));
         }
         wrap.append(row);
+        // What the two ends mean, under the scale.
+        if (q.lowLabel || q.highLabel) {
+          wrap.append(h(doc, "div", { class: "kv-rating-ends", "aria-hidden": "true" }, h(doc, "span", {}, q.lowLabel ?? ""), h(doc, "span", {}, q.highLabel ?? "")));
+        }
         break;
       }
       case "boolean": {
@@ -680,17 +948,23 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
         }
         break;
       }
-      case "matrix":
-        wrap.append(renderMatrix(q, qid, value, b));
+      case "matrix": {
+        const matrix = renderMatrix(q, qid, value, b);
+        wrap.append(matrix.el);
+        refresh = matrix.refresh;
         break;
-      case "grid":
-        wrap.append(renderGrid(q, qid, value, b));
+      }
+      case "grid": {
+        const grid = renderGrid(q, qid, value, b);
+        wrap.append(grid.el);
+        refresh = grid.refresh;
         break;
+      }
       case "ranking":
         refresh = renderRanking(q, wrap, b);
         break;
       case "file":
-        refresh = renderFile(q, qid, wrap);
+        refresh = renderFile(q, qid, wrap, b);
         break;
       case "multi-text": {
         const inputs: [HTMLInputElement, string][] = [];
@@ -879,7 +1153,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
       canvas.toBlob((blob) => {
         if (!blob) return;
         const file = new File([blob], "signature.png", { type: "image/png" });
-        void model.addFiles(q.id, [file]);
+        void model.addFiles(q.id, [file], b.at);
       }, "image/png");
     };
     canvas.addEventListener("pointerup", finish);
@@ -900,7 +1174,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
       ctx.fillText(name, 16, canvas.height * 0.62, canvas.width - 32);
       strokes = 1;
       canvas.toBlob((blob) => {
-        if (blob) void model.addFiles(q.id, [new File([blob], "signature.png", { type: "image/png" })]);
+        if (blob) void model.addFiles(q.id, [new File([blob], "signature.png", { type: "image/png" })], b.at);
       }, "image/png");
     });
     wrap.append(canvas, h(doc, "label", { class: "kv-signature-typed" }, typed), h(doc, "div", { class: "kv-signature-actions" }, clear, status));
@@ -908,9 +1182,9 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
       const v = b.get(s);
       const signed = Array.isArray(v) && v.length > 0;
       clear.hidden = !signed && strokes === 0;
-      status.textContent = s.uploading.includes(q.id) ? labels.uploading : signed ? labels.signed : "";
+      status.textContent = s.uploading.includes(b.key) ? labels.uploading : signed ? labels.signed : "";
       // Cleared from outside (a reset): wipe the pad too.
-      if (!signed && strokes > 0 && !s.uploading.includes(q.id) && !drawing && ctx) {
+      if (!signed && strokes > 0 && !s.uploading.includes(b.key) && !drawing && ctx) {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         strokes = 0;
       }
@@ -985,12 +1259,174 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     };
   }
 
+  /**
+   * A phone number: with `countries`, a dial code to pick and the national number; without, the whole number
+   * typed with its `+`. The answer is the international form (`+359888123456`).
+   */
+  function renderPhone(q: Extract<Question, { type: "text" }>, qid: string, wrap: El, b: Binding, value: unknown) {
+    const countries = q.phone?.countries;
+    const input = h(doc, "input", { id: qid, type: "tel", autocomplete: q.autocomplete ?? "tel", "aria-labelledby": `${qid}-title` });
+    if (q.placeholder) input.placeholder = textOf(q.placeholder);
+    let select: HTMLSelectElement | undefined;
+    if (countries) {
+      let names: Intl.DisplayNames | undefined;
+      try {
+        names = new Intl.DisplayNames(model.locale, { type: "region" });
+      } catch {
+        names = undefined;
+      }
+      select = h(doc, "select", { class: "kv-phone-country", "aria-label": labels.phoneCountry }) as HTMLSelectElement;
+      for (const code of countries) select.append(h(doc, "option", { value: code }, `${names?.of(code) ?? code} (+${COUNTRY_DIAL[code]})`));
+      select.value = q.phone?.defaultCountry ?? countries[0]!;
+    }
+    const dial = () => (select ? COUNTRY_DIAL[select.value] : undefined);
+    // The stored number back into a country and a national number.
+    const show = (v: unknown) => {
+      if (typeof v !== "string") return "";
+      if (!select) return v;
+      const match = countries!.filter((c) => v.startsWith(`+${COUNTRY_DIAL[c]}`)).sort((x, y) => COUNTRY_DIAL[y]!.length - COUNTRY_DIAL[x]!.length)[0];
+      if (!match) return v;
+      select.value = match;
+      return v.slice(COUNTRY_DIAL[match]!.length + 1);
+    };
+    input.value = show(value);
+    const commit = () => {
+      const n = normalizePhone(input.value, dial());
+      b.set(n === "" ? undefined : n);
+    };
+    input.addEventListener("input", commit);
+    select?.addEventListener("change", commit);
+    wrap.append(h(doc, "div", { class: "kv-phone" }, ...(select ? [select] : []), input));
+    return (st: SurveyState) => {
+      const v = b.get(st);
+      if (doc.activeElement === input || doc.activeElement === select) return;
+      const want = show(v);
+      if (input.value !== want) input.value = want;
+    };
+  }
+
   /** Keep a text input showing the answer when the model changes it (a default or a reset), without fighting typing. */
   function syncText(input: HTMLInputElement | HTMLTextAreaElement, b: Binding) {
     return (s: SurveyState) => {
       const v = b.get(s);
       const want = typeof v === "string" ? v : typeof v === "number" ? String(v) : "";
       if (input.value !== want && doc.activeElement !== input) input.value = want;
+    };
+  }
+
+  /**
+   * Single choice, multiple choice and dropdown: the choices (those a condition hides are not shown, those it
+   * disables can't be picked), an optional "Other" with a text box, and "Select all" on multiple choice.
+   */
+  function renderChoices(
+    q: Extract<Question, { type: "single-choice" | "multiple-choice" | "dropdown" }>,
+    qid: string,
+    wrap: El,
+    b: Binding,
+    value: AnswerValue | undefined,
+  ): (s: SurveyState) => void {
+    const set = b.set;
+    const multi = q.type === "multiple-choice";
+    const other = q.other;
+    const otherLabel = other ? (other.label !== undefined ? textOf(other.label) : labels.other) : "";
+    const isPicked = (v: AnswerValue | undefined, choice: string) => (Array.isArray(v) ? (v as string[]).includes(choice) : v === choice);
+    const entries: { value: string; label: El; input?: HTMLInputElement; option?: HTMLOptionElement }[] = [];
+    const picks = (): string[] => {
+      const v = b.get(model.snapshot);
+      return Array.isArray(v) ? (v as string[]) : [];
+    };
+    /** The picks in the order of the choices, with "Other" last. */
+    const ordered = (picked: Set<string>) => [...q.choices.map((x) => x.value), OTHER_CHOICE].filter((x) => picked.has(x));
+
+    let select: HTMLSelectElement | undefined;
+    let host: El = wrap;
+    if (q.type === "dropdown") {
+      select = h(doc, "select", { id: qid, "aria-labelledby": `${qid}-title` }, h(doc, "option", { value: "" }, ""));
+      select.addEventListener("change", () => set(select!.value || null));
+      wrap.append(select);
+    } else if (q.columns && q.columns > 1) {
+      host = h(doc, "div", { class: "kv-choices", style: `column-count: ${q.columns}` });
+      wrap.append(host);
+    }
+    const items = [...q.choices.map((c) => ({ value: c.value, text: txt(c.label, b.item), exclusive: c.exclusive === true })), ...(other ? [{ value: OTHER_CHOICE, text: otherLabel, exclusive: false }] : [])];
+    for (const c of items) {
+      if (select) {
+        const option = h(doc, "option", { value: c.value }, c.text);
+        select.append(option);
+        entries.push({ value: c.value, label: option, option });
+        continue;
+      }
+      const input = h(doc, "input", { type: multi ? "checkbox" : "radio", name: qid, value: c.value });
+      input.checked = isPicked(value, c.value);
+      input.addEventListener("change", () => {
+        if (!multi) return set(c.value);
+        const picked = new Set(picks());
+        if (input.checked) picked.add(c.value);
+        else picked.delete(c.value);
+        set(ordered(picked));
+      });
+      const label = h(doc, "label", { class: "kv-choice" }, input, " ", c.text);
+      host.append(label);
+      entries.push({ value: c.value, label, input });
+    }
+
+    let all: HTMLInputElement | undefined;
+    if (multi && q.selectAll) {
+      all = h(doc, "input", { type: "checkbox", "data-select-all": "" });
+      const label = h(doc, "label", { class: "kv-choice kv-select-all" }, all, " ", labels.selectAll);
+      host.insertBefore(label, host.firstChild);
+      all.addEventListener("change", () => {
+        const available = availableValues();
+        const picked = new Set(picks());
+        for (const v of available) {
+          if (all!.checked) picked.add(v);
+          else picked.delete(v);
+        }
+        if (all!.checked) for (const c of q.choices) if (c.exclusive) picked.delete(c.value);
+        set(ordered(picked));
+      });
+    }
+    /** The choices "Select all" ticks: not hidden, not disabled, not exclusive, and not "Other". */
+    const availableValues = (): string[] => {
+      const st = b.states(model.snapshot)?.choices;
+      return q.choices.filter((c) => !c.exclusive && !st?.hidden.has(c.value) && !st?.disabled.has(c.value)).map((c) => c.value);
+    };
+
+    let text: HTMLInputElement | undefined;
+    if (other) {
+      text = h(doc, "input", { type: "text", class: "kv-other-text", id: `${qid}-other`, "aria-label": `${otherLabel}: ${labels.otherText}`, placeholder: labels.otherText, hidden: "" });
+      text.value = b.getOther(model.snapshot);
+      text.addEventListener("input", () => b.setOther(text!.value));
+      host.append(text);
+    }
+
+    return (s) => {
+      const v = b.get(s);
+      const st = b.states(s)?.choices;
+      for (const e of entries) {
+        const hidden = st?.hidden.has(e.value) ?? false;
+        const disabled = st?.disabled.has(e.value) ?? false;
+        e.label.hidden = hidden;
+        if (e.input) {
+          e.input.checked = isPicked(v, e.value);
+          e.input.disabled = disabled;
+        }
+        if (e.option) e.option.disabled = disabled || hidden;
+      }
+      if (select) {
+        const want = typeof v === "string" ? v : "";
+        if (select.value !== want) select.value = want;
+      }
+      if (all) {
+        const available = availableValues();
+        const picked = new Set(Array.isArray(v) ? (v as string[]) : []);
+        all.checked = available.length > 0 && available.every((x) => picked.has(x));
+      }
+      if (text) {
+        text.hidden = !isPicked(v, OTHER_CHOICE);
+        const want = b.getOther(s);
+        if (text.value !== want && doc.activeElement !== text) text.value = want;
+      }
     };
   }
 
@@ -1003,12 +1439,21 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     const initial = value && typeof value === "object" && !Array.isArray(value) ? (value as MatrixAnswer) : {};
     const table = h(doc, "table", { class: "kv-matrix", "aria-labelledby": `${qid}-title` });
     const headRow = h(doc, "tr", {}, h(doc, "td", {}));
-    for (const col of q.columns) headRow.append(h(doc, "th", { scope: "col" }, col.label));
+    const headCells = new Map<string, El>();
+    for (const col of q.columns) {
+      const th = h(doc, "th", { scope: "col" }, col.label);
+      headCells.set(col.value, th);
+      headRow.append(th);
+    }
+    const rowEls = new Map<string, El>();
+    /** Per row and column: the cell and its input, so conditions on rows and columns can hide and disable them. */
+    const cells: { row: string; column: string; td: El; input: HTMLInputElement }[] = [];
     table.append(h(doc, "thead", {}, headRow));
     const body = h(doc, "tbody");
     for (const row of q.rows) {
       const rowId = `${qid}-row-${row.value}`;
       const tr = h(doc, "tr", {}, h(doc, "th", { scope: "row", id: rowId }, row.label));
+      rowEls.set(row.value, tr);
       for (const col of q.columns) {
         const input = h(doc, "input", {
           type: q.multiple ? "checkbox" : "radio",
@@ -1033,12 +1478,23 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
           }
           set(Object.keys(next).length ? next : undefined);
         });
-        tr.append(h(doc, "td", {}, h(doc, "label", { class: "kv-matrix-cell" }, input)));
+        const td = h(doc, "td", {}, h(doc, "label", { class: "kv-matrix-cell" }, input));
+        cells.push({ row: row.value, column: col.value, td, input });
+        tr.append(td);
       }
       body.append(tr);
     }
     table.append(body);
-    return h(doc, "div", { class: "kv-matrix-scroll" }, table);
+    const refresh = (s: SurveyState) => {
+      const st = b.states(s);
+      for (const [value, el] of rowEls) el.hidden = st?.rows?.hidden.has(value) ?? false;
+      for (const [value, el] of headCells) el.hidden = st?.columns?.hidden.has(value) ?? false;
+      for (const c of cells) {
+        c.td.hidden = st?.columns?.hidden.has(c.column) ?? false;
+        c.input.disabled = (st?.rows?.disabled.has(c.row) ?? false) || (st?.columns?.disabled.has(c.column) ?? false);
+      }
+    };
+    return { el: h(doc, "div", { class: "kv-matrix-scroll" }, table), refresh };
   }
 
   /** A table with one input per cell; each column has its own input type. */
@@ -1053,7 +1509,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
       const cells = { ...(next[row] ?? {}) };
       if (cell === undefined || cell === "") delete cells[col];
       else cells[col] = cell;
-      if (Object.keys(cells).length) next[row] = cells;
+      if (Object.keys(cells).length || q.addRows) next[row] = cells;
       else delete next[row];
       b.set(Object.keys(next).length ? next : undefined);
     };
@@ -1062,7 +1518,8 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     for (const col of q.columns) headRow.append(h(doc, "th", { scope: "col" }, col.label));
     table.append(h(doc, "thead", {}, headRow));
     const body = h(doc, "tbody");
-    for (const row of q.rows) {
+    const addedKeys = (v: AnswerValue | undefined) => (q.addRows && v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v).filter((k) => !q.rows.some((r) => r.value === k)) : []);
+    const renderRow = (row: { value: string; label: string | LocalizedText }, added: boolean) => {
       const tr = h(doc, "tr", {}, h(doc, "th", { scope: "row" }, row.label));
       for (const col of q.columns) {
         const label = `${row.label}: ${col.label}`;
@@ -1097,11 +1554,51 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
         input.dataset.cell = `${row.value}.${col.value}`;
         tr.append(h(doc, "td", {}, input));
       }
+      if (added) {
+        const remove = h(doc, "button", { type: "button", class: "kv-grid-remove", "aria-label": `${labels.removeRow}: ${row.label}` }, labels.removeRow);
+        remove.addEventListener("click", () => {
+          const next: GridAnswer = { ...current() };
+          delete next[row.value];
+          b.set(Object.keys(next).length ? next : undefined);
+        });
+        tr.append(h(doc, "td", {}, remove));
+      }
       body.append(tr);
-    }
+    };
+    let rendered = "";
+    /** (Re)build the rows: the fixed ones, then those the respondent added. */
+    const build = (v: AnswerValue | undefined) => {
+      const keys = addedKeys(v);
+      rendered = keys.join("\n");
+      body.replaceChildren();
+      for (const row of q.rows) renderRow(row, false);
+      keys.forEach((key, i) => renderRow({ value: key, label: labels.gridRow.replace("{n}", String(i + 1)) }, true));
+    };
+    build(value);
     table.append(body);
-    return h(doc, "div", { class: "kv-matrix-scroll" }, table);
+    const wrap = h(doc, "div", { class: "kv-matrix-scroll" }, table);
+    if (!q.addRows) return { el: wrap, refresh: () => {} };
+    const add = h(doc, "button", { type: "button", class: "kv-grid-add" }, q.addRowLabel === undefined ? labels.addRow : textOf(q.addRowLabel));
+    add.addEventListener("click", () => {
+      const next: GridAnswer = { ...current() };
+      if (q.maxRows !== undefined && addedKeys(next).length >= q.maxRows) return;
+      let n = 1;
+      while (next[`r${n}`] || q.rows.some((r) => r.value === `r${n}`)) n++;
+      next[`r${n}`] = {};
+      b.set(next);
+    });
+    wrap.append(add);
+    return {
+      el: wrap,
+      refresh: (s: SurveyState) => {
+        const v = b.get(s);
+        if (addedKeys(v).join("\n") !== rendered) build(v);
+        add.hidden = q.maxRows !== undefined && addedKeys(v).length >= q.maxRows;
+      },
+    };
   }
+
+
 
   function renderRanking(q: RankingQuestion, wrap: El, b: Binding) {
     const set = b.set;
@@ -1194,14 +1691,14 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     };
   }
 
-  function renderFile(q: FileQuestion, qid: string, wrap: El) {
+  function renderFile(q: FileQuestion, qid: string, wrap: El, b: Binding) {
     const input = h(doc, "input", { id: qid, type: "file", "aria-labelledby": `${qid}-title` });
     if (q.accept?.length) input.accept = q.accept.join(",");
     input.multiple = q.maxFiles > 1;
     input.addEventListener("change", () => {
       const files = [...(input.files ?? [])];
       input.value = "";
-      if (files.length) void model.addFiles(q.id, files);
+      if (files.length) void model.addFiles(q.id, files, b.at);
     });
     const status = h(doc, "p", { class: "kv-file-status", role: "status" });
     const list = h(doc, "ul", { class: "kv-files" });
@@ -1209,10 +1706,10 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     let rendered: unknown = undefined;
 
     return (state: SurveyState) => {
-      const busy = state.uploading.includes(q.id);
+      const busy = state.uploading.includes(b.key);
       status.textContent = busy ? labels.uploading : "";
       status.hidden = !busy;
-      const value = state.answers[q.id];
+      const value = b.get(state);
       const files = Array.isArray(value) ? (value as FileAnswer[]) : [];
       input.disabled = busy || files.length >= q.maxFiles;
       if (value === rendered) return;
@@ -1220,7 +1717,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
       list.replaceChildren(
         ...files.map((f, i) => {
           const remove = h(doc, "button", { type: "button", class: "kv-file-remove", "aria-label": `${labels.removeFile}: ${f.name}` }, labels.removeFile);
-          remove.addEventListener("click", () => model.removeFile(q.id, i));
+          remove.addEventListener("click", () => model.removeFile(q.id, i, b.at));
           return h(
             doc,
             "li",
@@ -1241,6 +1738,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
       root.removeEventListener("submit", onSubmit);
       root.removeEventListener("keydown", onKeydown);
       clearInterval(clockTimer);
+      clearTimeout(redirectTimer);
       root.removeEventListener("change", onChange);
       root.remove();
     },
@@ -1249,8 +1747,8 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
 
 /** One-call embed: create the model and render it into `target`. */
 export function mountSurvey(target: El, options: CreateSurveyOptions & RenderOptions): RenderedSurvey {
-  const { labels, sanitizeHtml, layout, progressBar, autoAdvance, theme, ...modelOptions } = options;
-  const render: RenderOptions = { labels, sanitizeHtml, layout, progressBar, autoAdvance, theme };
+  const { labels, sanitizeHtml, layout, progressBar, autoAdvance, theme, onRedirect, mode, ...modelOptions } = options;
+  const render: RenderOptions = { labels, sanitizeHtml, layout, progressBar, autoAdvance, theme, onRedirect, mode };
   // Leave unset options out, so the survey's own settings apply.
   for (const k of Object.keys(render) as (keyof RenderOptions)[]) if (render[k] === undefined) delete render[k];
   const view = renderSurvey(target, createSurvey(modelOptions), render);

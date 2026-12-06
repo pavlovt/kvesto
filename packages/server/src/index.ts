@@ -1,6 +1,9 @@
 export { createApp, isRespondentRoute, type CreateAppOptions, type KvestoApp, type UploadOptions } from "./app.js";
+export type { ChoiceSourceConfig } from "./app.js";
+export { responseMails, type Mail, type SendMail } from "./mail.js";
 export { checkUploadType, safeFileName, sniffType } from "./uploads.js";
-export { drizzleRepository, type DrizzleRepository, type DrizzleRepositoryOptions, type StoredFile, type SurveyRepository } from "./repository.js";
+export { drizzleRepository, type DrizzleRepository, type DrizzleRepositoryOptions, type StoredFile, type SurveyRepository, type SurveyScope } from "./repository.js";
+export { memoryFileStore, s3FileStore, signV4, type FileStore, type S3Options } from "./file-store.js";
 export { createEncryption, encryptionFromEnv, type Encryption, type EncryptionOptions } from "./encryption.js";
 export { createSqliteDb, type KvestoDb } from "./db/sqlite.js";
 export { guardOutboundUrl, isPrivateAddress, OutboundUrlError, type OutboundOptions } from "./outbound.js";
@@ -41,3 +44,20 @@ export {
 export { newToken, ROLE_ACTIONS, ROLES, tokenAuth, type Role, type StoredToken, type TokenAuthOptions, type TokenStore } from "./tokens.js";
 export { anyAuthorize, oidcLogin, sameOriginWrite, sessionOf, verifyIdToken, type OidcOptions, type Session } from "./oidc.js";
 export { actorOf, chainHash, setActor, verifyAuditChain, type AuditEntry, type AuditFilter, type AuditStore } from "./audit.js";
+export {
+  roleCovers,
+  roleOf,
+  slugOf,
+  userAuth,
+  userOf,
+  workspaceOf,
+  workspaceStore,
+  type AcceptResult,
+  type Invitation,
+  type Member,
+  type User,
+  type UserAuthOptions,
+  type Workspace,
+  type WorkspaceStore,
+} from "./workspaces.js";
+export { APP_CSP, appBundles } from "./selfhosted.js";

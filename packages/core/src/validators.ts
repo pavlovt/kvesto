@@ -61,6 +61,15 @@ function checkRange(question: Question, value: AnswerValue, v: RangeValidator, L
     if (min !== undefined && max !== undefined) return message(L, "dateBetween", { min, max });
     return min !== undefined ? message(L, "dateMin", { min }) : message(L, "dateMax", { max: max! });
   }
+  if (question.type === "text" && question.inputType === "time") {
+    if (typeof value !== "string") return message(L, "time");
+    const min = v.min as string | undefined;
+    const max = v.max as string | undefined;
+    // HH:mm strings compare correctly as text.
+    if ((min === undefined || value >= min) && (max === undefined || value <= max)) return null;
+    if (min !== undefined && max !== undefined) return message(L, "timeBetween", { min, max });
+    return min !== undefined ? message(L, "timeMin", { min }) : message(L, "timeMax", { max: max! });
+  }
   const n = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
   if (Number.isNaN(n)) return message(L, "number");
   const min = v.min as number | undefined;

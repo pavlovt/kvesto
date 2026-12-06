@@ -8,7 +8,8 @@ import type { Survey, SurveyResponse } from "@kvesto/core";
 import { guardOutboundUrl, OutboundUrlError, type OutboundOptions } from "./outbound.js";
 import type { SurveyRepository } from "./repository.js";
 
-export const WEBHOOK_EVENTS = ["response.completed", "response.updated"] as const;
+/** `response.reviewed` (M78): a review status, assignee, tag or approval decision changed. */
+export const WEBHOOK_EVENTS = ["response.completed", "response.updated", "response.reviewed"] as const;
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
 
 export interface WebhookOptions {
@@ -48,7 +49,7 @@ export function verifyWebhook(secret: string, header: string | null | undefined,
 
 export interface WebhookDispatcher {
   /** Queue an event for the survey's webhooks and start sending. */
-  emit(survey: Survey, event: WebhookEvent, response: SurveyResponse): Promise<void>;
+  emit(survey: Survey, event: WebhookEvent, response: SurveyResponse, extra?: Record<string, unknown>): Promise<void>;
   /** Send everything that is due now, until nothing is (for tests and shutdown). */
   flush(): Promise<void>;
   /**
@@ -159,10 +160,10 @@ export function createWebhookDispatcher(repo: SurveyRepository, options: Webhook
   }
 
   return {
-    async emit(survey, event, response) {
+    async emit(survey, event, response, extra) {
       const hooks = (await repo.listWebhooks(survey.id)).filter((h) => h.events.includes(event));
       if (!hooks.length) return;
-      const payload = JSON.stringify({ event, surveyId: survey.id, sentAt: new Date().toISOString(), response });
+      const payload = JSON.stringify({ event, surveyId: survey.id, sentAt: new Date().toISOString(), response, ...extra });
       for (const h of hooks) await repo.createDelivery({ webhookId: h.id, event, payload });
       background();
     },

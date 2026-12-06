@@ -6,3 +6,7 @@ export { mountDashboard, type MountedDashboard } from "./mount.js";
 export { default as ResponseTable } from "./ResponseTable.svelte";
 export { default as ApiTokens, type ApiTokensProps, type ApiTokenInfo } from "./ApiTokens.svelte";
 export { default as AuditLog, type AuditLogProps, type AuditEntry } from "./AuditLog.svelte";
+export { default as SharedReport, type SharedReportProps } from "./SharedReport.svelte";
+export { default as SharedReports } from "./SharedReports.svelte";
+export { mountSharedReport } from "./mount.js";
+export { default as ReviewPanel } from "./ReviewPanel.svelte";

@@ -1,0 +1,83 @@
+import { describe, expect, it } from "vitest";
+import { lintSurvey, SurveySchema } from "@kvesto/core";
+import { run, type CliIo } from "../src/cli.js";
+
+const survey = {
+  schemaVersion: 1,
+  id: "s",
+  title: "S",
+  pages: [
+    {
+      id: "p",
+      elements: [
+        { type: "image", id: "pic", src: "https://example.com/a.png", alt: "" },
+        { type: "single-choice", id: "q", title: "Q", choices: [{ value: "a", label: "A" }, { value: "b", label: "B" }] },
+        { type: "text", id: "t", title: "T", visibleIf: { question: "q", op: "eq", value: "zzz" } },
+      ],
+    },
+  ],
+};
+
+function setup(files: Record<string, string>) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const written: Record<string, string> = {};
+  const io: CliIo = {
+    readFile: (p) => {
+      if (!(p in files)) throw new Error(`ENOENT: ${p}`);
+      return files[p]!;
+    },
+    writeFile: (p, d) => void (written[p] = d),
+    out: (l) => void out.push(l),
+    err: (l) => void err.push(l),
+    serve: async () => {
+      throw new Error("`kvesto serve` needs the server: npm install @kvesto/server");
+    },
+  };
+  return { io, out, err, written };
+}
+
+describe("kvesto CLI", () => {
+  it("validate accepts a valid survey and reports schema issues", async () => {
+    const ok = setup({ "s.json": JSON.stringify(survey), "bad.json": JSON.stringify({ id: "x" }), "junk.json": "{" });
+    expect(await run(["validate", "s.json"], ok.io)).toBe(0);
+    expect(ok.out).toEqual(["s.json: valid"]);
+    expect(await run(["validate", "bad.json"], ok.io)).toBe(1);
+    expect(ok.err.length).toBeGreaterThan(0);
+    expect(await run(["validate", "junk.json"], ok.io)).toBe(1);
+    expect(await run(["validate", "missing.json"], ok.io)).toBe(1);
+  });
+
+  it("lint reports the same issues as lintSurvey and fails on warnings", async () => {
+    const { io, out } = setup({ "s.json": JSON.stringify(survey) });
+    expect(await run(["lint", "s.json", "--json"], io)).toBe(1);
+    const expected = lintSurvey(SurveySchema.parse(survey));
+    expect(expected.length).toBeGreaterThan(0);
+    expect(JSON.parse(out[0]!)).toEqual(JSON.parse(JSON.stringify(expected)));
+  });
+
+  it("lint: hints fail only with --strict", async () => {
+    const hintOnly = { ...survey, pages: [{ id: "p", elements: [{ type: "rating", id: "r", title: "R", min: 1, max: 4 }] }] };
+    const { io, out } = setup({ "h.json": JSON.stringify(hintOnly) });
+    expect(await run(["lint", "h.json"], io)).toBe(0);
+    expect(out[0]).toContain("unbalanced-rating");
+    expect(await run(["lint", "h.json", "--strict"], io)).toBe(1);
+  });
+
+  it("export writes CSV to a file or stdout", async () => {
+    const responses = [{ id: "r1", surveyId: "s", createdAt: "2026-01-01T00:00:00.000Z", answers: { q: "a" } }];
+    const { io, out, written } = setup({ "s.json": JSON.stringify(survey), "r.json": JSON.stringify({ items: responses }) });
+    expect(await run(["export", "s.json", "r.json", "--out", "o.csv"], io)).toBe(0);
+    expect(written["o.csv"]).toContain("r1,2026-01-01T00:00:00.000Z,complete,A");
+    expect(await run(["export", "s.json", "r.json"], io)).toBe(0);
+    expect(out[0]).toContain("A");
+  });
+
+  it("serve explains when the server isn't installed; unknown commands print usage", async () => {
+    const { io, err } = setup({});
+    expect(await run(["serve"], io)).toBe(1);
+    expect(err[0]).toContain("@kvesto/server");
+    expect(await run([], io)).toBe(2);
+    expect(await run(["lint"], io)).toBe(2);
+  });
+});

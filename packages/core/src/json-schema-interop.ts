@@ -10,6 +10,9 @@
  *   enums, required, ranges, lengths, patterns) into a draft survey.
  */
 import {
+  OTHER_CHOICE,
+  otherKey,
+  resolveChoiceLists,
   isCustomQuestion,
   textOf,
   type Element,
@@ -48,7 +51,7 @@ function fromValidators(validators: Validator[] | undefined, kind: "string" | "n
   return out;
 }
 
-const values = (choices: { value: string }[]) => choices.map((c) => c.value);
+const values = (choices: { value: string }[], other?: unknown) => [...choices.map((c) => c.value), ...(other ? [OTHER_CHOICE] : [])];
 
 /** The JSON Schema of one question's answer. */
 export function answerSchema(q: Question): Schema {
@@ -57,6 +60,14 @@ export function answerSchema(q: Question): Schema {
   if (isCustomQuestion(q)) return base;
   switch (q.type) {
     case "text": {
+      if (q.mask && q.mask.type !== "pattern") return { ...base, type: "number", ...fromValidators(q.validators, "number") };
+      if (q.mask?.type === "pattern") {
+        // The stored value has the typed characters only; letters are approximated by ASCII ones.
+        const slots = [...q.mask.pattern].filter((ch) => "9a*".includes(ch)).map((ch) => (ch === "9" ? "[0-9]" : ch === "a" ? "[A-Za-z]" : "[A-Za-z0-9]"));
+        return { ...base, type: "string", pattern: `^${slots.join("")}$`, ...fromValidators(q.validators, "string") };
+      }
+      if (q.inputType === "time") return { ...base, type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$", ...fromValidators(q.validators, "string") };
+      if (q.inputType === "phone") return { ...base, type: "string", pattern: "^\\+[1-9]\\d{6,14}$", ...fromValidators(q.validators, "string") };
       const format = q.inputType === "email" ? { format: "email" } : q.inputType === "url" ? { format: "uri" } : q.inputType === "date" ? { format: "date" } : {};
       // Number questions answer with text, such as "42".
       const numeric = q.inputType === "number" ? { pattern: "^-?\\d+(\\.\\d+)?$" } : {};
@@ -66,13 +77,13 @@ export function answerSchema(q: Question): Schema {
       return { ...base, type: "string", ...fromValidators(q.validators, "string") };
     case "single-choice":
     case "dropdown":
-      return { ...base, enum: values(q.choices) };
+      return { ...base, enum: values(q.choices, q.other) };
     case "image-choice":
       return q.multiple
         ? { ...base, type: "array", items: { enum: values(q.choices) }, uniqueItems: true, ...fromValidators(q.validators, "array") }
         : { ...base, enum: values(q.choices) };
     case "multiple-choice":
-      return { ...base, type: "array", items: { enum: values(q.choices) }, uniqueItems: true, ...fromValidators(q.validators, "array") };
+      return { ...base, type: "array", items: { enum: values(q.choices, q.other) }, uniqueItems: true, ...fromValidators(q.validators, "array") };
     case "tags":
       return {
         ...base,
@@ -108,7 +119,15 @@ export function answerSchema(q: Question): Schema {
         properties: Object.fromEntries(q.columns.map((c) => [c.value, { title: textOf(c.label), ...cellOf(c) }])),
         additionalProperties: false,
       };
-      return { ...base, type: "object", properties: Object.fromEntries(q.rows.map((r) => [r.value, { title: textOf(r.label), ...row }])), additionalProperties: false };
+      return {
+        ...base,
+        type: "object",
+        properties: Object.fromEntries(q.rows.map((r) => [r.value, { title: textOf(r.label), ...row }])),
+        // Rows the respondent adds have generated ids.
+        ...(q.addRows
+          ? { patternProperties: { "^[A-Za-z0-9_-]{1,64}$": row }, additionalProperties: false, ...(q.maxRows !== undefined ? { maxProperties: q.rows.length + q.maxRows } : {}) }
+          : { additionalProperties: false }),
+      };
     }
     case "multi-text":
       return {
@@ -132,6 +151,7 @@ export function answerSchema(q: Question): Schema {
  * anything that depends on logic is optional.
  */
 export function answersJsonSchema(survey: Survey): Schema {
+  survey = resolveChoiceLists(survey);
   const required: string[] = [];
   const conditional = (el: { visibleIf?: unknown }) => el.visibleIf !== undefined;
   const collect = (elements: readonly Element[], into: Record<string, Schema>, req: string[], shownAlways: boolean) => {
@@ -157,6 +177,7 @@ export function answersJsonSchema(survey: Survey): Schema {
         continue;
       }
       into[el.id] = answerSchema(el);
+      if ("other" in el && el.other) into[otherKey(el.id)] = { type: "string", maxLength: 1000, title: `${textOf(el.title)}: ${textOf((el.other as { label?: string }).label) || "Other"}` };
       if (always && el.required && !el.requiredIf && el.type !== "computed") req.push(el.id);
     }
   };

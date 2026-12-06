@@ -220,6 +220,55 @@ describe("response detail", () => {
     unmount(view);
   });
 
+  it("has a Review panel that changes the status, tags and notes and decides an approval step", async () => {
+    let review = { status: "new", assignee: null as string | null, tags: [] as string[], notes: [] as unknown[], decisions: [] as unknown[], pendingStep: null as unknown };
+    const server = fakeServer({
+      "GET /surveys/pii/responses/r2/review": () => review,
+      "PATCH /surveys/pii/responses/r2/review": (_u, body) => {
+        const b = body as { status?: string; tags?: string[]; note?: string };
+        review = { ...review, ...(b.status ? { status: b.status, pendingStep: b.status === "in-review" ? { name: "Lead", approvers: ["lead@x.io"] } : null } : {}), ...(b.tags ? { tags: b.tags } : {}) };
+        if (b.note) review.notes = [{ id: "n1", at: "2026-01-06T10:00:00Z", by: "me", text: b.note }];
+        return review;
+      },
+      "POST /surveys/pii/responses/r2/decisions": (_u, body) => {
+        review = { ...review, status: "approved", pendingStep: null, decisions: [{ step: "Lead", by: "me", decision: (body as { decision: "approve" }).decision, at: "2026-01-07T10:00:00Z" }] };
+        return review;
+      },
+    });
+    const target = document.createElement("div");
+    const view = mount(SurveyResults, { target, props: { survey: survey as never, responses: responses as never, api: server.api } });
+    flushSync();
+    openTable(target);
+    target.querySelector<HTMLButtonElement>('[aria-label="Open response r2"]')!.click();
+    flushSync();
+    expect(server.calls).toHaveLength(0); // nothing is fetched until the panel is opened
+    target.querySelector<HTMLButtonElement>(".kv-dash-review-toggle")!.click();
+    await settle();
+    const status = target.querySelector<HTMLSelectElement>(".kv-dash-review-status")!;
+    expect(status.value).toBe("new");
+    status.value = "in-review";
+    status.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(target.querySelector(".kv-dash-review-step")!.textContent).toContain("Waiting for: Lead");
+    const tags = target.querySelector<HTMLInputElement>(".kv-dash-review-tags")!;
+    tags.value = "vip, late";
+    tags.dispatchEvent(new Event("input", { bubbles: true }));
+    tags.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(server.calls.at(-1)!.body).toEqual({ tags: ["vip", "late"] });
+    const note = target.querySelector<HTMLInputElement>(".kv-dash-review-note")!;
+    note.value = "call back";
+    note.dispatchEvent(new Event("input", { bubbles: true }));
+    target.querySelector<HTMLButtonElement>(".kv-dash-review-addnote-button")!.click();
+    await settle();
+    expect(target.querySelector(".kv-dash-review-notes")!.textContent).toContain("call back");
+    target.querySelector<HTMLButtonElement>(".kv-dash-review-approve")!.click();
+    await settle();
+    expect(target.querySelector(".kv-dash-review-decisions")!.textContent).toContain("Lead: approved by me");
+    expect(target.querySelector(".kv-dash-review-step")).toBeNull();
+    unmount(view);
+  });
+
   it("keeps the response and shows why when the server refuses", async () => {
     const server = fakeServer({ "DELETE /surveys/pii/responses/r2": () => new Response(JSON.stringify({ error: "Needs response:delete" }), { status: 403 }) });
     const target = document.createElement("div");
@@ -247,5 +296,33 @@ describe("response detail", () => {
     expect(target.querySelector(".kv-dash-detail")).not.toBeNull();
     expect(target.querySelector(".kv-dash-delete")).toBeNull();
     unmount(view);
+  });
+});
+
+describe("quota progress (M46)", () => {
+  const quotaSurvey = {
+    schemaVersion: 1,
+    id: "panel",
+    title: "Panel",
+    pages: [{ id: "p", elements: [{ id: "age", type: "single-choice", title: "Age", choices: [{ value: "y", label: "Young" }] }] }],
+    quotas: [{ id: "young", name: "Young", when: { question: "age", op: "eq", value: "y" }, limit: 2, action: "end" }],
+  };
+
+  it("shows how full each quota is, and only for a survey that has quotas", async () => {
+    const server = fakeServer({ "GET /surveys/panel/quotas": () => ({ items: [{ id: "young", name: "Young", limit: 2, count: 2, full: true, action: "end" }] }) });
+    const target = document.createElement("div");
+    const view = mount(SurveyResults, { target, props: { survey: quotaSurvey as never, responses: [] as never, api: server.api } });
+    await settle();
+    expect(target.querySelector(".kv-dash-quota-name")!.textContent).toBe("Young: 2 of 2 (full)");
+    expect(target.querySelector<HTMLProgressElement>(".kv-dash-quota-bar")!.value).toBe(2);
+    unmount(view);
+
+    const plain = fakeServer({});
+    const other = document.createElement("div");
+    const v2 = mount(SurveyResults, { target: other, props: { survey: { ...quotaSurvey, quotas: undefined } as never, responses: [] as never, api: plain.api } });
+    await settle();
+    expect(other.querySelector(".kv-dash-quotas")).toBeNull();
+    expect(plain.calls).toHaveLength(0);
+    unmount(v2);
   });
 });

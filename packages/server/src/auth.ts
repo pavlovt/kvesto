@@ -17,7 +17,21 @@ export type KvestoAction =
   /** Create, list and revoke API tokens. */
   | "token:manage"
   /** Read the audit log. */
-  | "audit:read";
+  | "audit:read"
+  /** Create, list and revoke shared reports (M61). */
+  | "report:manage"
+  /** Set a response's review status, assignee, tags and notes, and approve or reject it (M78). */
+  | "response:review"
+  /** Correct a response's answers, when the survey allows it (M78). */
+  | "response:edit"
+  /** Members, invitations and settings of a workspace (M85). */
+  | "workspace:manage"
+  /** See and use your own workspaces and invitations: every signed-in user may (see `userAuth`). */
+  | "workspace:list"
+  /** Create a workspace: every signed-in user may. */
+  | "workspace:create"
+  /** List all users and disable or enable them: a site administrator's. */
+  | "user:manage";
 
 export const KVESTO_ACTIONS: readonly KvestoAction[] = [
   "survey:list",
@@ -32,6 +46,13 @@ export const KVESTO_ACTIONS: readonly KvestoAction[] = [
   "webhook:manage",
   "token:manage",
   "audit:read",
+  "report:manage",
+  "response:review",
+  "response:edit",
+  "workspace:manage",
+  "workspace:list",
+  "workspace:create",
+  "user:manage",
 ];
 
 export interface AuthorizeRequest {

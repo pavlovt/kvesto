@@ -1,0 +1,377 @@
+/**
+ * Users and workspaces (M85): people who signed in, the workspaces they belong to with a role in each, per-survey
+ * sharing, and invitations. `userAuth` is an `authorize` that takes the role for a request from the membership in
+ * the survey's workspace, not from a claim; `workspaceStore` keeps it all in the Drizzle database.
+ */
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import type { Context } from "hono";
+import { setActor } from "./audit.js";
+import { RESPONDENT_ACTIONS, type Authorize } from "./auth.js";
+import { sameOriginWrite, sessionOf } from "./oidc.js";
+import type { KvestoDb } from "./db/sqlite.js";
+import { apiTokens, invitations, memberships, surveyShares, surveys, users, workspaces } from "./db/schema.js";
+import { ROLE_ACTIONS, ROLES, type Role } from "./tokens.js";
+
+export interface User {
+  id: string;
+  subject: string | null;
+  email: string | null;
+  name: string | null;
+  createdAt: string;
+  lastSeenAt: string;
+  disabled: boolean;
+}
+
+export interface Workspace {
+  id: string;
+  name: string;
+  slug: string;
+  createdAt: string;
+}
+
+export interface Member {
+  user: User;
+  role: Role;
+}
+
+export interface Invitation {
+  id: string;
+  workspaceId: string;
+  email: string;
+  role: Role;
+  expiresAt: string;
+  createdBy: string | null;
+  createdAt: string;
+  usedAt: string | null;
+  revokedAt: string | null;
+}
+
+export type AcceptResult = { ok: true; workspace: Workspace; role: Role } | { ok: false; reason: "invalid" | "expired" | "used" | "revoked" | "email" };
+
+export interface WorkspaceStore {
+  /** The user for a sign-in: created the first time, and its name, email and last seen time updated. */
+  signIn(input: { subject: string; email?: string; name?: string }, at: string): Promise<User>;
+  getUser(id: string): Promise<User | null>;
+  listUsers(): Promise<User[]>;
+  /** Disabling a user also revokes the tokens they created. */
+  setDisabled(id: string, disabled: boolean, at: string): Promise<boolean>;
+  /** The creator becomes the workspace's owner. Null when the slug is taken. */
+  createWorkspace(input: { name: string; slug: string }, ownerId: string, at: string): Promise<Workspace | null>;
+  getWorkspace(id: string): Promise<Workspace | null>;
+  /** The workspaces a user is a member of, with their role. */
+  listWorkspaces(userId: string): Promise<{ workspace: Workspace; role: Role }[]>;
+  roleIn(userId: string, workspaceId: string): Promise<Role | null>;
+  listMembers(workspaceId: string): Promise<Member[]>;
+  /** Add a member or change their role. Refused (false) when it would leave the workspace with no owner. */
+  setMember(workspaceId: string, userId: string, role: Role, at: string): Promise<boolean>;
+  /** Remove a member and revoke the tokens they created in the workspace. False for the last owner or a non-member. */
+  removeMember(workspaceId: string, userId: string, at: string): Promise<boolean>;
+  /** Give a user a role on one survey (or take it away with null). */
+  shareSurvey(surveyId: string, userId: string, role: Role | null): Promise<void>;
+  shareRole(surveyId: string, userId: string): Promise<Role | null>;
+  /** Where a survey belongs. Null when there is no such survey. */
+  surveyOwner(surveyId: string): Promise<{ workspaceId: string | null; createdBy: string | null } | null>;
+  assignSurvey(surveyId: string, workspaceId: string | null, createdBy: string | null): Promise<void>;
+  createInvitation(
+    input: { workspaceId: string; email: string; role: Role; createdBy: string | null; expiresInDays?: number },
+    at: string,
+  ): Promise<{ invitation: Invitation; token: string }>;
+  listInvitations(workspaceId: string): Promise<Invitation[]>;
+  revokeInvitation(workspaceId: string, id: string, at: string): Promise<boolean>;
+  /** Use an invitation (`<id>.<secret>`) for a user: they join the workspace with the invited role. */
+  acceptInvitation(token: string, user: User, at: string): Promise<AcceptResult>;
+}
+
+const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+const isRole = (r: string): r is Role => (ROLES as readonly string[]).includes(r);
+
+/** A URL-safe slug from a name. */
+export function slugOf(name: string): string {
+  return (
+    name
+      .toLowerCase()
+      .normalize("NFKD")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 60) || "workspace"
+  );
+}
+
+const rowUser = (r: typeof users.$inferSelect): User => ({ ...r });
+const rowInvitation = (r: typeof invitations.$inferSelect): Invitation => {
+  const { hash: _h, ...rest } = r;
+  return { ...rest, role: r.role as Role };
+};
+
+/** The store for the Drizzle database. */
+export function workspaceStore(db: KvestoDb): WorkspaceStore {
+  const revokeTokensOf = (userId: string, workspaceId: string | null, at: string) =>
+    db
+      .update(apiTokens)
+      .set({ revokedAt: at })
+      .where(and(eq(apiTokens.userId, userId), isNull(apiTokens.revokedAt), workspaceId ? eq(apiTokens.workspaceId, workspaceId) : undefined))
+      .run();
+
+  const ownersOf = (tx: Pick<KvestoDb, "select">, workspaceId: string) =>
+    tx
+      .select({ n: sql<number>`count(*)` })
+      .from(memberships)
+      .where(and(eq(memberships.workspaceId, workspaceId), eq(memberships.role, "owner")))
+      .get();
+
+  const store: WorkspaceStore = {
+    async signIn({ subject, email, name }, at) {
+      const found = await db.select().from(users).where(eq(users.subject, subject)).get();
+      if (found) {
+        // Last seen is updated once a minute, not on every request.
+        const patch = {
+          ...(email && email !== found.email ? { email } : {}),
+          ...(name && name !== found.name ? { name } : {}),
+          ...(Date.parse(at) - Date.parse(found.lastSeenAt) > 60_000 ? { lastSeenAt: at } : {}),
+        };
+        if (Object.keys(patch).length) await db.update(users).set(patch).where(eq(users.id, found.id)).run();
+        return rowUser({ ...found, ...patch });
+      }
+      const row = { id: `usr_${randomUUID()}`, subject, email: email ?? null, name: name ?? null, createdAt: at, lastSeenAt: at, disabled: false };
+      await db.insert(users).values(row).run();
+      return rowUser(row);
+    },
+    async getUser(id) {
+      const row = await db.select().from(users).where(eq(users.id, id)).get();
+      return row ? rowUser(row) : null;
+    },
+    async listUsers() {
+      return (await db.select().from(users).orderBy(asc(users.createdAt)).all()).map(rowUser);
+    },
+    async setDisabled(id, disabled, at) {
+      const changed = (await db.update(users).set({ disabled }).where(eq(users.id, id)).run()).changes > 0;
+      if (changed && disabled) await revokeTokensOf(id, null, at);
+      return changed;
+    },
+    async createWorkspace({ name, slug }, ownerId, at) {
+      if (await db.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.slug, slug)).get()) return null;
+      const workspace = { id: `ws_${randomUUID()}`, name, slug, createdAt: at };
+      await db.insert(workspaces).values(workspace).run();
+      await db.insert(memberships).values({ userId: ownerId, workspaceId: workspace.id, role: "owner", createdAt: at }).run();
+      return workspace;
+    },
+    async getWorkspace(id) {
+      return (await db.select().from(workspaces).where(eq(workspaces.id, id)).get()) ?? null;
+    },
+    async listWorkspaces(userId) {
+      const rows = await db
+        .select({ workspace: workspaces, role: memberships.role })
+        .from(memberships)
+        .innerJoin(workspaces, eq(workspaces.id, memberships.workspaceId))
+        .where(eq(memberships.userId, userId))
+        .orderBy(asc(workspaces.name))
+        .all();
+      return rows.map((r) => ({ workspace: r.workspace, role: r.role as Role }));
+    },
+    async roleIn(userId, workspaceId) {
+      const row = await db
+        .select({ role: memberships.role })
+        .from(memberships)
+        .where(and(eq(memberships.userId, userId), eq(memberships.workspaceId, workspaceId)))
+        .get();
+      return row && isRole(row.role) ? row.role : null;
+    },
+    async listMembers(workspaceId) {
+      const rows = await db
+        .select({ user: users, role: memberships.role })
+        .from(memberships)
+        .innerJoin(users, eq(users.id, memberships.userId))
+        .where(eq(memberships.workspaceId, workspaceId))
+        .orderBy(asc(memberships.createdAt))
+        .all();
+      return rows.map((r) => ({ user: rowUser(r.user), role: r.role as Role }));
+    },
+    async setMember(workspaceId, userId, role, at) {
+      return db.transaction((tx) => {
+        const current = tx
+          .select({ role: memberships.role })
+          .from(memberships)
+          .where(and(eq(memberships.userId, userId), eq(memberships.workspaceId, workspaceId)))
+          .get();
+        if (current?.role === "owner" && role !== "owner" && (ownersOf(tx, workspaceId)?.n ?? 0) <= 1) return false;
+        if (current) tx.update(memberships).set({ role }).where(and(eq(memberships.userId, userId), eq(memberships.workspaceId, workspaceId))).run();
+        else tx.insert(memberships).values({ userId, workspaceId, role, createdAt: at }).run();
+        return true;
+      });
+    },
+    async removeMember(workspaceId, userId, at) {
+      const removed = db.transaction((tx) => {
+        const current = tx
+          .select({ role: memberships.role })
+          .from(memberships)
+          .where(and(eq(memberships.userId, userId), eq(memberships.workspaceId, workspaceId)))
+          .get();
+        if (!current) return false;
+        if (current.role === "owner" && (ownersOf(tx, workspaceId)?.n ?? 0) <= 1) return false;
+        tx.delete(memberships).where(and(eq(memberships.userId, userId), eq(memberships.workspaceId, workspaceId))).run();
+        return true;
+      });
+      if (removed) await revokeTokensOf(userId, workspaceId, at);
+      return removed;
+    },
+    async shareSurvey(surveyId, userId, role) {
+      if (role === null) await db.delete(surveyShares).where(and(eq(surveyShares.surveyId, surveyId), eq(surveyShares.userId, userId))).run();
+      else
+        await db
+          .insert(surveyShares)
+          .values({ surveyId, userId, role })
+          .onConflictDoUpdate({ target: [surveyShares.surveyId, surveyShares.userId], set: { role } })
+          .run();
+    },
+    async shareRole(surveyId, userId) {
+      const row = await db
+        .select({ role: surveyShares.role })
+        .from(surveyShares)
+        .where(and(eq(surveyShares.surveyId, surveyId), eq(surveyShares.userId, userId)))
+        .get();
+      return row && isRole(row.role) ? row.role : null;
+    },
+    async surveyOwner(surveyId) {
+      const row = await db.select({ workspaceId: surveys.workspaceId, createdBy: surveys.createdBy }).from(surveys).where(eq(surveys.id, surveyId)).get();
+      return row ?? null;
+    },
+    async assignSurvey(surveyId, workspaceId, createdBy) {
+      await db.update(surveys).set({ workspaceId, createdBy }).where(eq(surveys.id, surveyId)).run();
+    },
+    async createInvitation({ workspaceId, email, role, createdBy, expiresInDays = 7 }, at) {
+      const id = randomBytes(12).toString("base64url").replace(/[-_]/g, "x").slice(0, 16);
+      const secret = randomBytes(32).toString("base64url");
+      const row = {
+        id,
+        workspaceId,
+        email: email.trim().toLowerCase(),
+        role,
+        hash: sha(secret),
+        expiresAt: new Date(Date.parse(at) + expiresInDays * 86_400_000).toISOString(),
+        createdBy,
+        createdAt: at,
+        usedAt: null,
+        revokedAt: null,
+      };
+      await db.insert(invitations).values(row).run();
+      return { invitation: rowInvitation(row), token: `${id}.${secret}` };
+    },
+    async listInvitations(workspaceId) {
+      return (await db.select().from(invitations).where(eq(invitations.workspaceId, workspaceId)).orderBy(asc(invitations.createdAt)).all()).map(rowInvitation);
+    },
+    async revokeInvitation(workspaceId, id, at) {
+      const result = await db
+        .update(invitations)
+        .set({ revokedAt: at })
+        .where(and(eq(invitations.id, id), eq(invitations.workspaceId, workspaceId), isNull(invitations.usedAt), isNull(invitations.revokedAt)))
+        .run();
+      return result.changes > 0;
+    },
+    async acceptInvitation(token, user, at) {
+      const [id = "", secret = ""] = token.split(".");
+      const row = await db.select().from(invitations).where(eq(invitations.id, id)).get();
+      if (!row) return { ok: false, reason: "invalid" };
+      const given = Buffer.from(sha(secret));
+      const expected = Buffer.from(row.hash);
+      if (given.length !== expected.length || !timingSafeEqual(given, expected)) return { ok: false, reason: "invalid" };
+      if (row.revokedAt) return { ok: false, reason: "revoked" };
+      if (row.usedAt) return { ok: false, reason: "used" };
+      if (Date.parse(row.expiresAt) <= Date.parse(at)) return { ok: false, reason: "expired" };
+      if (!user.email || user.email.toLowerCase() !== row.email) return { ok: false, reason: "email" };
+      // Mark it used first, only if nobody else did: a link works once.
+      const claimed = (await db.update(invitations).set({ usedAt: at }).where(and(eq(invitations.id, id), isNull(invitations.usedAt))).run()).changes > 0;
+      if (!claimed) return { ok: false, reason: "used" };
+      const workspace = await store.getWorkspace(row.workspaceId);
+      if (!workspace) return { ok: false, reason: "invalid" };
+      // Someone who is already a member keeps the higher of the two roles.
+      const current = await store.roleIn(user.id, row.workspaceId);
+      const invited = row.role as Role;
+      const role = current && ROLES.indexOf(current) < ROLES.indexOf(invited) ? current : invited;
+      await store.setMember(row.workspaceId, user.id, role, at);
+      return { ok: true, workspace, role };
+    },
+  };
+  return store;
+}
+
+// ── What `userAuth` tells the routes ──
+
+const get = (c: Context, key: string) => (c as unknown as { get(key: string): unknown }).get(key);
+const set = (c: Context, key: string, value: unknown) => (c as unknown as { set(key: string, value: unknown): void }).set(key, value);
+/** The signed-in user of this request, when `userAuth` (or a user's token) allowed it. */
+export const userOf = (c: Context) => get(c, "kvestoUser") as User | undefined;
+/** The workspace the request works in: the survey's, the one the client named, or the token's. */
+export const workspaceOf = (c: Context) => get(c, "kvestoWorkspace") as string | undefined;
+/** The requester's role for this request (in the workspace), used to cap what a new token may do. */
+export const roleOf = (c: Context) => get(c, "kvestoRole") as Role | undefined;
+/** Used by `tokenAuth` for the tokens of users. */
+export function setRequestScope(c: Context, scope: { user: User; workspaceId: string | null; role: Role }): void {
+  set(c, "kvestoUser", scope.user);
+  if (scope.workspaceId) set(c, "kvestoWorkspace", scope.workspaceId);
+  set(c, "kvestoRole", scope.role);
+}
+
+/** Every signed-in user may do these; the routes only show them what is theirs. */
+const SIGNED_IN_ACTIONS = new Set(["workspace:list", "workspace:create"]);
+
+export interface UserAuthOptions {
+  store: WorkspaceStore;
+  /** The `sessionSecret` of `oidcLogin`: its session cookie says who signed in. */
+  sessionSecret: string;
+  /** Origins (besides the server's own) whose pages may write with the session. */
+  trustedOrigins?: string[];
+  /** A workspace new users join, with the role their sign-in gave (`oidcLogin`'s `role` hook is the initial role). */
+  joinWorkspace?: string;
+}
+
+/**
+ * An `authorize` for people signed in with `oidcLogin`. The user is created on first sign-in. For a survey in a
+ * workspace the role is the user's membership there (or their share of the survey); anything else, including
+ * surveys with no workspace, keeps the role the sign-in gave. A disabled user, or one removed from a workspace,
+ * is refused on the next request, so their sessions end at once.
+ */
+export function userAuth(options: UserAuthOptions): Authorize {
+  const { store } = options;
+  const joined = new Set<string>();
+  return async (c, { action, surveyId }) => {
+    if (RESPONDENT_ACTIONS.includes(action)) return true;
+    const session = sessionOf(c, options.sessionSecret);
+    if (!session) return c.json({ error: "Please sign in" }, 401);
+    if (!sameOriginWrite(c, options.trustedOrigins)) return c.json({ error: "Cross-site request refused" }, 403);
+    const at = new Date().toISOString();
+    const user = await store.signIn({ subject: session.sub, ...(session.email ? { email: session.email } : {}), ...(session.name ? { name: session.name } : {}) }, at);
+    setActor(c, `user:${user.id}`);
+    if (user.disabled) return c.json({ error: "This account is disabled" }, 403);
+    set(c, "kvestoUser", user);
+    if (options.joinWorkspace && !joined.has(user.id)) {
+      if (!(await store.roleIn(user.id, options.joinWorkspace)) && (await store.getWorkspace(options.joinWorkspace))) {
+        await store.setMember(options.joinWorkspace, user.id, session.role, at);
+      }
+      joined.add(user.id);
+    }
+    if (SIGNED_IN_ACTIONS.has(action)) return true;
+    // Listing and disabling users is for site administrators: the global role, never a workspace role.
+    if (action === "user:manage") return ROLE_ACTIONS[session.role].includes(action);
+
+    const hint = c.req.param("workspaceId") ?? c.req.header("x-kvesto-workspace") ?? c.req.query("workspace");
+    let role: Role | null;
+    const owner = surveyId ? await store.surveyOwner(surveyId) : null;
+    if (owner?.workspaceId) {
+      role = (await store.roleIn(user.id, owner.workspaceId)) ?? (await store.shareRole(surveyId!, user.id));
+      set(c, "kvestoWorkspace", owner.workspaceId);
+    } else if (hint && (!surveyId || owner === null)) {
+      // A request inside a workspace, or one that would create a survey in it.
+      role = await store.roleIn(user.id, hint);
+      set(c, "kvestoWorkspace", hint);
+    } else {
+      role = session.role; // no workspace: today's behaviour
+    }
+    if (!role) return c.json({ error: "You are not a member of this workspace" }, 403);
+    set(c, "kvestoRole", role);
+    return ROLE_ACTIONS[role].includes(action);
+  };
+}
+
+/** Whether a role may do everything another role may: its actions contain the other's. */
+export const roleCovers = (role: Role, other: Role) => ROLE_ACTIONS[other].every((a) => ROLE_ACTIONS[role].includes(a));

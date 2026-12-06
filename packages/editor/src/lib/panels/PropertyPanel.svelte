@@ -16,9 +16,8 @@
 
   const found = $derived(view.selected ? doc.find(view.selected) : undefined);
   const el = $derived(found?.element as Loose | undefined);
-  const inRepeat = $derived(
-    Boolean(found?.panels.some((id) => (doc.find(id)?.element as Loose | undefined)?.repeat)),
-  );
+  /** How many repeating panels the selected element is inside (repeats may be nested two levels). */
+  const repeatDepth = $derived(found?.panels.filter((id) => (doc.find(id)?.element as Loose | undefined)?.repeat).length ?? 0);
   let idDraft = $state("");
   let idError = $state("");
   $effect(() => {
@@ -40,6 +39,52 @@
     doc.updateElement(el.id, { [key]: next === "" ? undefined : next }, { mergeKey: `${el.id}.${key}` });
   };
   const setTitle = (value: string) => el && doc.updateElement(el.id, { title: textValue(el.title, value) }, { mergeKey: `${el.id}.title` });
+  const choiceTypes = ["single-choice", "multiple-choice", "dropdown"];
+  /** Earlier questions whose choices (or rows) another question can carry forward. */
+  const carrySources = $derived(
+    el && choiceTypes.includes(el.type)
+      ? conditionSources(view.survey, { element: el.id }).filter(
+          (s) => !s.scope && ["single-choice", "multiple-choice", "dropdown", "ranking", "matrix"].includes(s.type),
+        )
+      : [],
+  );
+  const setCarry = (patch: Loose | undefined) => el && doc.updateElement(el.id, patch ? { choicesFrom: { ...el.choicesFrom, ...patch } } : { choicesFrom: undefined, choices: sharedChoices(undefined) });
+  /** Email questions outside repeating panels: where the autoresponder can write to. */
+  const emailQuestions = $derived.by(() => {
+    const out: { id: string; title: string }[] = [];
+    const walk = (els: Loose[]) => {
+      for (const e of els) {
+        if (e.type === "panel") {
+          if (!e.repeat) walk(e.elements);
+        } else if (e.type === "text" && e.inputType === "email") out.push({ id: e.id, title: tx(e.title) || e.id });
+      }
+    };
+    for (const page of (view.survey as Loose).pages) walk(page.elements);
+    return out;
+  });
+  const notifyTo = () => ((surveySettings.notify?.to ?? []) as string[]).join(", ");
+  const setNotify = (patch: Loose) => {
+    const next = { ...$state.snapshot(surveySettings.notify ?? {}), ...patch };
+    setSetting("notify", next.to?.length ? next : undefined);
+  };
+  const setAuto = (patch: Loose | undefined) => {
+    if (!patch) return setSetting("autoresponder", undefined);
+    const next = { ...$state.snapshot(surveySettings.autoresponder ?? { message: "Thank you for your response." }), ...patch };
+    for (const k of Object.keys(next)) if (next[k] === "" || next[k] === undefined) delete next[k];
+    setSetting("autoresponder", next);
+  };
+  const listNames = $derived(Object.keys(((view.survey as Loose).choiceLists ?? {}) as Loose));
+  /** A copy of a shared list's choices, to edit them on the question alone. */
+  const sharedChoices = (name: string | undefined): Choice[] =>
+    JSON.parse(JSON.stringify(((view.survey as Loose).choiceLists ?? {})[name ?? ""] ?? [{ value: "option1", label: "Option 1" }]));
+  const setOther = (key: string, value: unknown) => {
+    if (!el) return;
+    const next: Loose = { ...(el.other ?? {}) };
+    const v = textValue(next[key], value);
+    if (v === undefined || v === "") delete next[key];
+    else next[key] = v;
+    set("other", next);
+  };
   const num = (s: string) => (s.trim() === "" ? undefined : Number(s));
   function rename() {
     if (!el || idDraft === el.id) return;
@@ -62,6 +107,19 @@
     const next = textValue(page?.[key], value);
     doc.updatePage(id, { [key]: next === "" ? undefined : next }, { mergeKey: `page.${id}.${key}` });
   };
+  /** Choose a mask type (keeping what fits), or change one of its settings. */
+  function setMask(type: string, patch: Loose = {}) {
+    if (!el) return;
+    if (!type) return void set("mask", undefined);
+    const base: Loose = el.mask?.type === type ? { ...el.mask } : type === "pattern" ? { pattern: "99-999" } : type === "currency" ? { currency: "EUR" } : {};
+    const next: Loose = { ...base, ...patch, type };
+    for (const k of Object.keys(next)) if (next[k] === undefined || next[k] === "") delete next[k];
+    set("mask", next);
+  }
+  function setPhone(text: string) {
+    const countries = text.split(",").map((c) => c.trim().toUpperCase()).filter(Boolean);
+    set("phone", countries.length ? { ...(el?.phone ?? {}), countries } : undefined);
+  }
   const setRepeat = (key: string, value: unknown) => {
     if (!el) return;
     const next: Loose = { ...(el.repeat ?? {}) };
@@ -96,7 +154,7 @@
     const source = pipeSources.find((s) => s.id === select.value);
     select.value = "";
     if (!el || !source) return;
-    const title = `${el.title ?? ""}${el.title ? " " : ""}{${source.scope ? "$item." : ""}${source.id}}`;
+    const title = `${el.title ?? ""}${el.title ? " " : ""}{${source.scope ? `$${source.scope}.` : ""}${source.id}}`;
     doc.updateElement(el.id, { title });
   }
   const quiz = $derived(((view.survey as Loose).settings?.quiz ?? null) as Loose | null);
@@ -107,6 +165,35 @@
     doc.updateSurvey({ settings: Object.keys(settings).length ? settings : undefined } as Loose, { mergeKey: "survey.quiz" });
   }
   /** Set (or with undefined, remove) one of the survey's settings. */
+  const startScreen = $derived(((view.survey as Loose).startScreen ?? null) as Loose | null);
+  const endScreens = $derived((((view.survey as Loose).endScreens ?? []) as Loose[]));
+  function setStart(patch: Loose | undefined) {
+    const next: Loose | undefined = patch ? { ...(startScreen ?? {}), ...patch } : undefined;
+    if (next) for (const k of Object.keys(next)) if (next[k] === undefined || next[k] === "") delete next[k];
+    doc.updateSurvey({ startScreen: next } as Loose, { mergeKey: "survey.startScreen" });
+  }
+  function setEnds(next: Loose[]) {
+    doc.updateSurvey({ endScreens: next.length ? next : undefined } as Loose, { mergeKey: "survey.endScreens" });
+  }
+  function editEnd(i: number, patch: Loose) {
+    setEnds(
+      endScreens.map((e, j) => {
+        if (j !== i) return e;
+        const out: Loose = { ...e, ...patch };
+        for (const k of Object.keys(out)) if (out[k] === undefined || out[k] === "") delete out[k];
+        return out;
+      }),
+    );
+  }
+  function addEnd() {
+    let n = endScreens.length + 1;
+    while (endScreens.some((e) => e.id === `end${n}`)) n++;
+    setEnds([...endScreens, { id: `end${n}`, title: "Thank you" }]);
+  }
+  function setRedirectHosts(text: string) {
+    const hosts = text.split(",").map((h) => h.trim().toLowerCase()).filter(Boolean);
+    setSetting("redirectHosts", hosts.length ? hosts : undefined);
+  }
   function setSetting(key: string, value: unknown) {
     // A snapshot: nested settings (antiSpam, quiz) are state proxies, which the document can't clone.
     const settings: Loose = { ...$state.snapshot((view.survey as Loose).settings ?? {}) };
@@ -166,7 +253,7 @@
     while (variables.some((v) => v.name === `var${n}`)) n++;
     setVariables([...variables, { name: `var${n}`, expr: "0" }]);
   }
-  const inputTypes = ["text", "email", "number", "date", "url", "tel"];
+  const inputTypes = ["text", "email", "number", "date", "time", "url", "tel", "phone"];
   const cellTypes = ["text", "number", "dropdown", "boolean"];
 
   // Tailwind classes for the panel's own elements (prefixed `kv:`; see editor.css).
@@ -198,8 +285,16 @@
           span '{page.id}'
           input class={fieldClass} value={tx(page.title)} placeholder="Page title" oninput={(e) => setPage(page.id, "title", e.currentTarget.value)}
         }
+        label.kv-props-check class={checkClass} {
+          input type=checkbox checked={Boolean((page as Loose).randomize)} aria-label="Shuffle the questions of page {page.id}" onchange={(e) => doc.updatePage(page.id, { randomize: e.currentTarget.checked || undefined })}
+          span 'Shuffle its questions'
+        }
+        label class={labelClass} {
+          span 'A/B group'
+          input class={fieldClass} value={(page as Loose).randomGroup ?? ""} placeholder="Pages with this name: one is shown" oninput={(e) => doc.updatePage(page.id, { randomGroup: e.currentTarget.value.trim() || undefined }, { mergeKey: `page.${page.id}.randomGroup` })}
+        }
         if pi > 0 {
-          .kv-props-logic class="kv:pl-[6.9rem]" {
+          .kv-props-logic class="kv:ps-[6.9rem]" {
             ConditionBuilder(
               survey={view.survey}
               owner={{ page: page.id }}
@@ -256,6 +351,45 @@
         }
       }
       label.kv-props-check class={checkClass} {
+        input type=checkbox checked={Boolean(surveySettings.reviewPage)} onchange={(e) => setSetting("reviewPage", e.currentTarget.checked || undefined)}
+        span 'Show a review page before submitting'
+      }
+      label.kv-props-check class={checkClass} {
+        input type=checkbox checked={Boolean(surveySettings.allowEdit)} onchange={(e) => setSetting("allowEdit", e.currentTarget.checked || undefined)}
+        span 'Respondents can edit a submitted response (with their link)'
+      }
+      label class={labelClass} {
+        span 'Email new responses to (comma separated)'
+        input class={fieldClass} type=text value={notifyTo()} onchange={(e) => setNotify({ to: e.currentTarget.value.split(",").map((a) => a.trim()).filter(Boolean) })}
+      }
+      label class={labelClass} {
+        span 'Thank-you email to the address in'
+        select class={fieldClass} value={surveySettings.autoresponder?.question ?? ""} onchange={(e) => setAuto(e.currentTarget.value ? { question: e.currentTarget.value } : undefined)} {
+          option value="" 'Nobody'
+          each emailQuestions as q (q.id) {
+            option value={q.id} '{q.title}'
+          }
+        }
+      }
+      if surveySettings.autoresponder {
+        label class={labelClass} {
+          span 'Email subject'
+          input class={fieldClass} type=text value={surveySettings.autoresponder.subject ?? ""} onchange={(e) => setAuto({ subject: e.currentTarget.value })}
+        }
+        label class={labelClass} {
+          span 'Email message'
+          textarea class={fieldClass} rows=3 value={surveySettings.autoresponder.message ?? ""} onchange={(e) => setAuto({ message: e.currentTarget.value })}
+        }
+        label.kv-props-check class={checkClass} {
+          input type=checkbox checked={Boolean(surveySettings.autoresponder.includeAnswers)} onchange={(e) => setAuto({ includeAnswers: e.currentTarget.checked || undefined })}
+          span 'Include their answers'
+        }
+      }
+      label.kv-props-check class={checkClass} {
+        input type=checkbox checked={Boolean(surveySettings.randomizePages)} onchange={(e) => setSetting("randomizePages", e.currentTarget.checked || undefined)}
+        span 'Shuffle the pages (the first and last stay)'
+      }
+      label.kv-props-check class={checkClass} {
         input type=checkbox checked={Boolean(surveySettings.requireRespondent)} onchange={(e) => setSetting("requireRespondent", e.currentTarget.checked || undefined)}
         span 'Only signed-in respondents'
       }
@@ -298,6 +432,75 @@
       label class={labelClass} {
         span 'Refuse duplicate answers within (seconds)'
         input class={fieldClass} type=number min=1 max=86400 value={antiSpam.duplicateWindow ?? ""} oninput={(e) => setAntiSpam("duplicateWindow", num(e.currentTarget.value))}
+      }
+      h3 class={h3Class} 'Start screen'
+      label.kv-props-check class={checkClass} {
+        input type=checkbox checked={Boolean(startScreen)} onchange={(e) => setStart(e.currentTarget.checked ? {} : undefined)}
+        span 'Show a screen before the first page'
+      }
+      if startScreen {
+        label class={labelClass} {
+          span 'Title'
+          input class={fieldClass} value={tx(startScreen.title)} placeholder={tx((view.survey as Loose).title)} oninput={(e) => setStart({ title: textValue(startScreen.title, e.currentTarget.value) })}
+        }
+        label class={labelClass} {
+          span 'Text'
+          textarea class={fieldClass} rows=2 value={tx(startScreen.description)} oninput={(e) => setStart({ description: textValue(startScreen.description, e.currentTarget.value) })}
+        }
+        label class={labelClass} {
+          span 'Button'
+          input class={fieldClass} value={tx(startScreen.buttonLabel)} placeholder="Start" oninput={(e) => setStart({ buttonLabel: textValue(startScreen.buttonLabel, e.currentTarget.value) })}
+        }
+        label class={labelClass} {
+          span 'Image URL'
+          input class={fieldClass} value={startScreen.imageUrl ?? ""} oninput={(e) => setStart({ imageUrl: e.currentTarget.value })}
+        }
+        label.kv-props-check class={checkClass} {
+          input type=checkbox checked={startScreen.showEstimate !== false} onchange={(e) => setStart({ showEstimate: e.currentTarget.checked ? undefined : false })}
+          span 'Show the time it takes'
+        }
+      }
+      h3 class={h3Class} 'End screens'
+      p.kv-props-hint class={hintClass} 'After submitting, the first screen whose condition holds is shown. Without any, the completion text is.'
+      each endScreens as end, ei (ei) {
+        .kv-props-end class="kv:border kv:border-ui-border kv:rounded-md kv:p-[0.4rem] kv:grid kv:gap-[0.3rem]" {
+          label class={labelClass} {
+            span 'Id'
+            input class={fieldClass} value={end.id} onchange={(e) => editEnd(ei, { id: e.currentTarget.value })}
+          }
+          label class={labelClass} {
+            span 'Title'
+            input class={fieldClass} value={tx(end.title)} oninput={(e) => editEnd(ei, { title: textValue(end.title, e.currentTarget.value) })}
+          }
+          label class={labelClass} {
+            span 'Text'
+            textarea class={fieldClass} rows=2 value={tx(end.text)} oninput={(e) => editEnd(ei, { text: textValue(end.text, e.currentTarget.value) })}
+          }
+          label class={labelClass} {
+            span 'Redirect to'
+            input class={fieldClass} value={end.redirect?.url ?? ""} placeholder={"https://example.com/thanks?name={name}"} oninput={(e) => editEnd(ei, { redirect: e.currentTarget.value ? { ...end.redirect, url: e.currentTarget.value } : undefined })}
+          }
+          if end.redirect {
+            label class={labelClass} {
+              span 'After (s)'
+              input class={fieldClass} type=number min=0 max=60 value={end.redirect.delay ?? ""} oninput={(e) => editEnd(ei, { redirect: { ...end.redirect, delay: num(e.currentTarget.value) } })}
+            }
+          }
+          ConditionBuilder(
+            survey={view.survey}
+            owner={{ survey: true }}
+            condition={end.when as Condition | undefined}
+            prefix="Shown when"
+            addLabel="Show only when…"
+            onchange={(c) => editEnd(ei, { when: c })}
+          )
+          button class={buttonClass} type=button aria-label="Remove end screen {end.id}" onclick={() => setEnds(endScreens.filter((_, j) => j !== ei))} 'Remove this end screen'
+        }
+      }
+      button class={buttonClass} type=button onclick={addEnd} 'Add an end screen'
+      label class={labelClass} {
+        span 'Redirect hosts'
+        input class={fieldClass} placeholder="example.com, *.partner.org" value={(surveySettings.redirectHosts ?? []).join(", ")} onchange={(e) => setRedirectHosts(e.currentTarget.value)}
       }
       h3 class={h3Class} 'Hidden fields'
       p.kv-props-hint class={hintClass} 'Values your site passes in (a campaign, a user id), usable in conditions and text. Separate them with commas.'
@@ -377,7 +580,7 @@
         select.kv-props-pipe class={fieldClass} aria-label="Insert an earlier answer into the title" onchange={(e) => insertAnswer(e.currentTarget)} {
           option value="" 'Insert an answer…'
           each pipeSources as s (s.id) {
-            option value={s.id} '{s.label}{s.scope ? " (same item)" : ""}'
+            option value={s.id} '{s.label}{s.scope === "parent" ? " (item around)" : s.scope ? " (same item)" : ""}'
           }
         }
       }
@@ -475,6 +678,42 @@
           }
         }
       }
+      if el.type === "text" && (el.inputType === undefined || el.inputType === "text") {
+        label class={labelClass} {
+          span 'Mask'
+          select class={fieldClass} value={el.mask?.type ?? ""} onchange={(e) => setMask(e.currentTarget.value)} {
+            option value="" 'None'
+            option value=pattern 'Pattern (99-999)'
+            option value=number 'Number'
+            option value=currency 'Amount'
+          }
+        }
+        if el.mask?.type === "pattern" {
+          label class={labelClass} {
+            span 'Pattern'
+            input class={fieldClass} value={el.mask.pattern} placeholder="99-999" oninput={(e) => setMask("pattern", { pattern: e.currentTarget.value })}
+          }
+          p.kv-props-hint class={hintClass} '9 is a digit, a a letter, * a letter or digit. The answer is stored without the other characters.'
+        }
+        if el.mask?.type === "currency" {
+          label class={labelClass} {
+            span 'Currency'
+            input class={fieldClass} value={el.mask.currency} placeholder="EUR" oninput={(e) => setMask("currency", { currency: e.currentTarget.value.toUpperCase() })}
+          }
+        }
+        if el.mask?.type === "number" || el.mask?.type === "currency" {
+          label class={labelClass} {
+            span 'Decimals'
+            input class={fieldClass} type=number min=0 max=6 value={el.mask.decimals ?? ""} placeholder={el.mask.type === "currency" ? "2" : "0"} oninput={(e) => setMask(el.mask.type, { decimals: num(e.currentTarget.value) })}
+          }
+        }
+      }
+      if el.type === "text" && el.inputType === "phone" {
+        label class={labelClass} {
+          span 'Countries'
+          input class={fieldClass} value={(el.phone?.countries ?? []).join(", ")} placeholder="BG, DE, GB (empty: type the +)" onchange={(e) => setPhone(e.currentTarget.value)}
+        }
+      }
       if el.type === "text" || el.type === "comment" {
         label class={labelClass} {
           span 'Placeholder'
@@ -496,6 +735,24 @@
           span 'Max'
           input class={fieldClass} type=number value={el.max ?? 5} oninput={(e) => set("max", num(e.currentTarget.value))}
         }
+        label class={labelClass} {
+          span 'Score'
+          select class={fieldClass} value={el.metric ?? ""} onchange={(e) => set("metric", e.currentTarget.value || undefined)} {
+            option value="" 'None'
+            option value=nps 'NPS (0 to 10)'
+            option value=csat 'CSAT (1 to 5)'
+            option value=ces 'CES (1 to 7)'
+            option value=likert 'Likert (agreement)'
+          }
+        }
+        label class={labelClass} {
+          span 'Low end'
+          input class={fieldClass} value={tx(el.lowLabel)} oninput={(e) => set("lowLabel", e.currentTarget.value || undefined)}
+        }
+        label class={labelClass} {
+          span 'High end'
+          input class={fieldClass} value={tx(el.highLabel)} oninput={(e) => set("highLabel", e.currentTarget.value || undefined)}
+        }
       }
       if el.type === "boolean" {
         label class={labelClass} {
@@ -509,7 +766,101 @@
       }
       if "choices" in el && el.type !== "grid" {
         h4 class={h4Class} 'Choices'
-        ChoiceList defaultLocale={dl} items={el.choices as Choice[]} min={el.type === "ranking" ? 2 : 1} images={el.type === "image-choice"} onchange={(items) => set("choices", items)}
+        if choiceTypes.includes(el.type) && el.choicesFrom && el.choicesFrom.source !== undefined {
+          label class={labelClass} {
+            span 'Source name'
+            input class={fieldClass} value={el.choicesFrom.source} onchange={(e) => setCarry({ source: e.currentTarget.value })}
+          }
+          label class={labelClass} {
+            span 'Depends on (ids)'
+            input class={fieldClass} value={(el.choicesFrom.dependsOn ?? []).join(', ')} placeholder="country" onchange={(e) => setCarry({ dependsOn: e.currentTarget.value.split(',').map((x) => x.trim()).filter(Boolean) })}
+          }
+          button type=button class={fieldClass} onclick={() => setCarry(undefined)} 'Write the choices here instead'
+        } else if choiceTypes.includes(el.type) && el.choicesFrom {
+          label class={labelClass} {
+            span 'Carry from'
+            select class={fieldClass} value={el.choicesFrom.question} onchange={(e) => setCarry({ question: e.currentTarget.value })} {
+              each carrySources as s (s.id) {
+                option value={s.id} '{s.label}'
+              }
+            }
+          }
+          label class={labelClass} {
+            span 'Offer'
+            select class={fieldClass} value={el.choicesFrom.filter ?? "selected"} onchange={(e) => setCarry({ filter: e.currentTarget.value })} {
+              option value=selected 'What was selected'
+              option value=unselected 'What was not selected'
+              option value=all 'Everything'
+            }
+          }
+          button type=button class={fieldClass} onclick={() => setCarry(undefined)} 'Write the choices here instead'
+        } else if !Array.isArray(el.choices) {
+          label class={labelClass} {
+            span 'Shared list'
+            select class={fieldClass} value={el.choices?.list ?? ""} onchange={(e) => set("choices", { list: e.currentTarget.value })} {
+              each listNames as name (name) {
+                option value={name} '{name}'
+              }
+            }
+          }
+          button type=button class={fieldClass} onclick={() => set("choices", sharedChoices(el.choices?.list))} 'Write the choices here instead'
+        } else {
+          ChoiceList(
+            defaultLocale={dl}
+            items={el.choices as Choice[]}
+            min={el.type === "ranking" ? 2 : 1}
+            images={el.type === "image-choice"}
+            exclusive={el.type === "multiple-choice"}
+            pinned={Boolean(el.choicesOrder)}
+            onchange={(items) => set("choices", items)}
+          )
+          if carrySources.length {
+            button type=button class={fieldClass} onclick={() => doc.updateElement(el.id, { choicesFrom: { question: carrySources.at(-1)!.id, filter: "selected" }, choices: [] })} 'Take the choices from an earlier question'
+          }
+          if choiceTypes.includes(el.type) {
+            button type=button class={fieldClass} onclick={() => doc.updateElement(el.id, { choicesFrom: { source: 'choices' }, choices: [] })} 'Ask the host for the choices'
+          }
+          if listNames.length && choiceTypes.includes(el.type) {
+            button type=button class={fieldClass} onclick={() => set("choices", { list: listNames[0] })} 'Use a shared list'
+          }
+        }
+      }
+      if choiceTypes.includes(el.type) {
+        label class={labelClass} {
+          span 'Order'
+          select class={fieldClass} value={el.choicesOrder ?? ""} onchange={(e) => set("choicesOrder", e.currentTarget.value || undefined)} {
+            option value="" 'As written'
+            option value=random 'Random for each respondent'
+            option value=asc 'A to Z'
+            option value=desc 'Z to A'
+          }
+        }
+        label.kv-props-check class={checkClass} {
+          input type=checkbox checked={Boolean(el.other)} onchange={(e) => set("other", e.currentTarget.checked ? {} : undefined)}
+          span 'Offer "Other" with a text box'
+        }
+        if el.other {
+          label class={labelClass} {
+            span 'Other label'
+            input class={fieldClass} value={tx(el.other.label)} placeholder="Other" oninput={(e) => setOther("label", e.currentTarget.value)}
+          }
+          label.kv-props-check class={checkClass} {
+            input type=checkbox checked={Boolean(el.other.required)} onchange={(e) => setOther("required", e.currentTarget.checked || undefined)}
+            span 'The text is required'
+          }
+        }
+      }
+      if el.type === "multiple-choice" {
+        label.kv-props-check class={checkClass} {
+          input type=checkbox checked={Boolean(el.selectAll)} onchange={(e) => set("selectAll", e.currentTarget.checked || undefined)}
+          span 'Offer "Select all"'
+        }
+      }
+      if el.type === "single-choice" || el.type === "multiple-choice" {
+        label class={labelClass} {
+          span 'Columns'
+          input class={fieldClass} type=number min=1 max=6 value={el.columns ?? ""} oninput={(e) => set("columns", num(e.currentTarget.value))}
+        }
       }
       if el.type === "dropdown" {
         label.kv-props-check class={checkClass} {
@@ -557,7 +908,23 @@
       }
       if el.type === "matrix" || el.type === "grid" {
         h4 class={h4Class} 'Rows'
-        ChoiceList defaultLocale={dl} items={el.rows as Choice[]} noun="row" onchange={(items) => set("rows", items)}
+        ChoiceList defaultLocale={dl} items={(el.rows ?? []) as Choice[]} noun="row" onchange={(items) => set("rows", items.length ? items : undefined)}
+      }
+      if el.type === "grid" {
+        label.kv-props-check class={checkClass} {
+          input type=checkbox checked={Boolean(el.addRows)} onchange={(e) => set("addRows", e.currentTarget.checked || undefined)}
+          span 'Respondents add rows'
+        }
+        if el.addRows {
+          label class={labelClass} {
+            span 'Min rows'
+            input class={fieldClass} type=number min=0 value={el.minRows ?? ""} oninput={(e) => set("minRows", num(e.currentTarget.value))}
+          }
+          label class={labelClass} {
+            span 'Max rows'
+            input class={fieldClass} type=number min=1 value={el.maxRows ?? ""} oninput={(e) => set("maxRows", num(e.currentTarget.value))}
+          }
+        }
       }
       if el.type === "matrix" {
         h4 class={h4Class} 'Columns'
@@ -635,10 +1002,18 @@
           input(
             type=checkbox
             checked={Boolean(el.repeat)}
-            disabled={inRepeat && !el.repeat}
+            disabled={repeatDepth >= 2 && !el.repeat}
             onchange={(e) => set("repeat", e.currentTarget.checked ? { min: 1 } : undefined)}
           )
           span 'Repeat (respondents add items)'
+        }
+        label.kv-props-check class={checkClass} {
+          input type=checkbox checked={Boolean(el.randomize)} onchange={(e) => set("randomize", e.currentTarget.checked || undefined)}
+          span 'Shuffle its questions'
+        }
+        label class={labelClass} {
+          span 'A/B group'
+          input class={fieldClass} value={el.randomGroup ?? ""} placeholder="Panels with this name: one is shown" oninput={(e) => set("randomGroup", e.currentTarget.value.trim() || undefined)}
         }
         if el.repeat {
           label class={labelClass} {
@@ -648,6 +1023,21 @@
           label class={labelClass} {
             span 'Max items'
             input class={fieldClass} type=number min=1 value={el.repeat.max ?? ""} oninput={(e) => setRepeat("max", num(e.currentTarget.value))}
+          }
+          label class={labelClass} {
+            span 'Count'
+            input class={fieldClass} value={el.repeat.count ?? ""} placeholder={"{n}: follows an answer"} oninput={(e) => setRepeat("count", e.currentTarget.value)}
+          }
+          label class={labelClass} {
+            span 'Repeat from'
+            input class={fieldClass} value={el.repeat.from ?? ""} placeholder={"question id: one item per picked choice"} oninput={(e) => setRepeat("from", e.currentTarget.value)}
+          }
+          label class={labelClass} {
+            span 'Layout'
+            select class={fieldClass} value={el.repeat.layout ?? "list"} onchange={(e) => setRepeat("layout", e.currentTarget.value === "table" ? "table" : undefined)} {
+              option value="list" 'List'
+              option value="table" 'Table (one row per item)'
+            }
           }
           label class={labelClass} {
             span 'Item title'

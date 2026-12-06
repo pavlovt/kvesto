@@ -26,6 +26,7 @@
     { type: "copyValue", label: "Copy an answer" },
     { type: "skipToPage", label: "Go to a page" },
     { type: "complete", label: "Submit the survey" },
+    { type: "call", label: "Call a host function" },
   ];
 
   // Plain copies: the survey comes in as reactive state, which the document can't clone.
@@ -44,6 +45,8 @@
         return { type, page: pages.at(-1) ?? "" };
       case "complete":
         return { type };
+      case "call":
+        return { type, name: "action" };
     }
   }
 
@@ -121,6 +124,13 @@
               each settable as s (s.id) {
                 option value={s.id} '{s.label}'
               }
+            }
+          } else if t.action.type === "call" {
+            @const a = t.action
+            input class={controlClass} aria-label="Function name" value={a.name} onchange={(e) => edit(i, { action: { ...a, name: e.currentTarget.value } })}
+            label class="kv:inline-flex kv:items-center kv:gap-1" {
+              input type=checkbox checked={a.wait === true} onchange={(e) => edit(i, { action: { ...a, wait: e.currentTarget.checked || undefined } })}
+              span 'wait for it'
             }
           } else if t.action.type === "skipToPage" {
             @const a = t.action

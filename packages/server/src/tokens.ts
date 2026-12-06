@@ -6,6 +6,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { KVESTO_ACTIONS, RESPONDENT_ACTIONS, type Authorize, type KvestoAction } from "./auth.js";
 import { setActor } from "./audit.js";
+import { setRequestScope, type WorkspaceStore } from "./workspaces.js";
 
 export type Role = "owner" | "editor" | "analyst" | "viewer";
 export const ROLES: readonly Role[] = ["owner", "editor", "analyst", "viewer"];
@@ -13,8 +14,8 @@ export const ROLES: readonly Role[] = ["owner", "editor", "analyst", "viewer"];
 /** What each role may do. Respondent actions are public unless `tokenAuth` is told otherwise. */
 export const ROLE_ACTIONS: Record<Role, readonly KvestoAction[]> = {
   owner: KVESTO_ACTIONS,
-  editor: ["survey:list", "survey:read", "survey:write", "response:read", "file:read", "file:upload", "webhook:manage"],
-  analyst: ["survey:list", "survey:read", "response:read", "response:read-pii", "file:read"],
+  editor: ["survey:list", "survey:read", "survey:write", "response:read", "file:read", "file:upload", "webhook:manage", "report:manage", "response:review", "response:edit"],
+  analyst: ["survey:list", "survey:read", "response:read", "response:read-pii", "file:read", "report:manage", "response:review"],
   viewer: ["survey:list", "survey:read", "response:read", "file:read"],
 };
 
@@ -29,14 +30,18 @@ export interface StoredToken {
   createdAt: string;
   lastUsedAt: string | null;
   revokedAt: string | null;
+  /** The user who created the token and the workspace it works in (M85). Neither: made with an admin key. */
+  userId?: string | null;
+  workspaceId?: string | null;
 }
 
 export interface TokenStore {
   createToken(token: StoredToken & { hash: string }): Promise<void>;
   /** A token with its hash, by id. */
   findToken(id: string): Promise<(StoredToken & { hash: string }) | null>;
-  listTokens(): Promise<StoredToken[]>;
-  revokeToken(id: string, at: string): Promise<boolean>;
+  /** Only the tokens of one workspace, when given (M85). */
+  listTokens(workspaceId?: string): Promise<StoredToken[]>;
+  revokeToken(id: string, at: string, workspaceId?: string): Promise<boolean>;
   touchToken(id: string, at: string): Promise<void>;
 }
 
@@ -44,7 +49,15 @@ const hash = (secret: string) => createHash("sha256").update(secret).digest("hex
 const TOKEN = /^kvt_([A-Za-z0-9]{16})_([A-Za-z0-9_-]{43})$/;
 
 /** Make a token: returns the stored record and the token to show once (`kvt_<id>_<secret>`). */
-export function newToken(input: { name: string; role?: Role; actions?: KvestoAction[]; surveyIds?: string[] | null; expiresAt?: string | null }): {
+export function newToken(input: {
+  name: string;
+  role?: Role;
+  actions?: KvestoAction[];
+  surveyIds?: string[] | null;
+  expiresAt?: string | null;
+  userId?: string | null;
+  workspaceId?: string | null;
+}): {
   token: string;
   record: StoredToken & { hash: string };
 } {
@@ -62,6 +75,8 @@ export function newToken(input: { name: string; role?: Role; actions?: KvestoAct
       createdAt: new Date().toISOString(),
       lastUsedAt: null,
       revokedAt: null,
+      userId: input.userId ?? null,
+      workspaceId: input.workspaceId ?? null,
       hash: hash(secret),
     },
   };
@@ -73,6 +88,11 @@ export interface TokenAuthOptions {
   adminKeys?: readonly string[];
   /** Actions allowed without a token. Default `RESPONDENT_ACTIONS`. */
   publicActions?: readonly KvestoAction[];
+  /**
+   * With users and workspaces (M85): a token made by a user works only while that user is enabled and a member of
+   * the token's workspace, never does more than the user's role there allows, and only reaches that workspace's surveys.
+   */
+  workspaces?: WorkspaceStore;
 }
 
 /** An `authorize` that accepts scoped tokens (and optional admin keys) as `Authorization: Bearer …`. */
@@ -98,6 +118,19 @@ export function tokenAuth(options: TokenAuthOptions): Authorize {
     if (found.revokedAt) return deny(c, "This API token was revoked");
     if (found.expiresAt && Date.parse(found.expiresAt) <= now.getTime()) return deny(c, "This API token has expired");
     if (!found.actions.includes(action)) return deny(c, `This token may not ${action}`, 403);
+    if (found.userId && options.workspaces) {
+      const store = options.workspaces;
+      const user = await store.getUser(found.userId);
+      if (!user || user.disabled) return deny(c, "The user who made this token is disabled", 403);
+      const role = found.workspaceId ? await store.roleIn(user.id, found.workspaceId) : null;
+      if (!role) return deny(c, "The user who made this token is no longer in its workspace", 403);
+      if (!ROLE_ACTIONS[role].includes(action)) return deny(c, `The role of the user who made this token may not ${action}`, 403);
+      if (surveyId) {
+        const owner = await store.surveyOwner(surveyId);
+        if (owner && owner.workspaceId !== found.workspaceId) return deny(c, "This token is not for this survey", 403);
+      }
+      setRequestScope(c, { user, workspaceId: found.workspaceId ?? null, role });
+    }
     // A token for some surveys works only on those (so it can't list all surveys either).
     if (found.surveyIds && (!surveyId || !found.surveyIds.includes(surveyId))) return deny(c, "This token is not for this survey", 403);
     await options.store.touchToken(found.id, now.toISOString());

@@ -7,6 +7,9 @@
  * survey, the translation keys and translation import/export all use it.
  */
 
+import { resolveChoiceLists } from "./choices.js";
+import type { Choice } from "./schemas.js";
+
 /** Text per locale, such as `{ "en": "Hello", "de": "Hallo" }`. */
 export type LocalizedText = Record<string, string>;
 
@@ -61,7 +64,7 @@ type TextValue = string | LocalizedText;
 const isText = (v: unknown): v is TextValue =>
   typeof v === "string" || (typeof v === "object" && v !== null && !Array.isArray(v) && Object.values(v).every((x) => typeof x === "string"));
 
-const ELEMENT_FIELDS = ["title", "description", "placeholder", "labelTrue", "labelFalse", "markdown", "alt", "prefix", "suffix", "unit"];
+const ELEMENT_FIELDS = ["title", "description", "placeholder", "labelTrue", "labelFalse", "lowLabel", "highLabel", "addRowLabel", "markdown", "alt", "prefix", "suffix", "unit"];
 const LIST_FIELDS = ["choices", "rows", "columns", "items"];
 
 /**
@@ -93,6 +96,8 @@ export function mapTexts<S>(survey: S, fn: (text: TextValue, key: string) => Tex
   const element = (el: Json) => {
     const id = String(el.id);
     for (const name of ELEMENT_FIELDS) field(el, name, `${id}.${name}`);
+    const other = el.other as Json | undefined;
+    if (other && typeof other === "object") field(other, "label", `${id}.other.label`);
     for (const name of LIST_FIELDS) list(el[name], `${id}.${name}`);
     const repeat = el.repeat as Json | undefined;
     if (repeat && typeof repeat === "object") for (const name of ["addLabel", "removeLabel", "itemTitle"]) field(repeat, name, `${id}.repeat.${name}`);
@@ -100,8 +105,17 @@ export function mapTexts<S>(survey: S, fn: (text: TextValue, key: string) => Tex
     if (Array.isArray(el.elements)) for (const child of el.elements as Json[]) element(child);
   };
   for (const name of ["title", "description", "completedText"]) field(doc, name, `survey.${name}`);
+  const start = doc.startScreen as Json | undefined;
+  if (start && typeof start === "object") for (const name of ["title", "description", "imageAlt", "buttonLabel"]) field(start, name, `start.${name}`);
+  if (Array.isArray(doc.endScreens)) {
+    for (const screen of doc.endScreens as Json[]) for (const name of ["title", "text", "imageAlt"]) field(screen, name, `end.${String(screen.id)}.${name}`);
+  }
+  const lists = doc.choiceLists as Json | undefined;
+  if (lists && typeof lists === "object") for (const [name, items] of Object.entries(lists)) list(items, `list.${name}`);
   const settings = doc.settings as Json | undefined;
   if (settings && typeof settings === "object") field(settings, "closedMessage", "survey.closedMessage");
+  const auto = (settings as Json | undefined)?.autoresponder as Json | undefined;
+  if (auto && typeof auto === "object") for (const name of ["subject", "message"]) field(auto, name, `survey.autoresponder.${name}`);
   for (const page of (doc.pages as Json[] | undefined) ?? []) {
     field(page, "title", `page.${String(page.id)}.title`);
     for (const el of (page.elements as Json[] | undefined) ?? []) element(el);
@@ -124,7 +138,7 @@ export function surveyTexts(survey: unknown): { key: string; text: TextValue }[]
  * `locale` (falling back to the language, then the default locale). This is
  * what a runner shows; the original keeps every translation.
  */
-export function localizeSurvey<S extends { defaultLocale?: string }>(survey: S, locale?: string): S {
+export function localizeSurvey<S extends { defaultLocale?: string; choiceLists?: Record<string, Choice[]> }>(survey: S, locale?: string): S {
   const defaultLocale = survey.defaultLocale ?? "en";
-  return mapTexts(survey, (text) => textOf(text, locale ?? defaultLocale, defaultLocale));
+  return resolveChoiceLists(mapTexts(survey, (text) => textOf(text, locale ?? defaultLocale, defaultLocale)));
 }

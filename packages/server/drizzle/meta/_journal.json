@@ -50,6 +50,48 @@
       "when": 1795813255095,
       "tag": "0006_audit_log",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796560993643,
+      "tag": "0007_survey_versions",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796561570163,
+      "tag": "0008_users_workspaces",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796562590248,
+      "tag": "0009_library_items",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1796567614619,
+      "tag": "0010_reports",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796567887204,
+      "tag": "0011_response_reviews",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1796569226950,
+      "tag": "0012_quotas",
+      "breakpoints": true
     }
   ]
 }
