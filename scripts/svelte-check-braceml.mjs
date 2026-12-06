@@ -18,7 +18,7 @@ for (const entry of readdirSync(app)) {
   if ([".svelte-kit", "node_modules", "build", "dist"].includes(entry)) continue;
   cpSync(join(app, entry), join(out, entry), { recursive: true });
 }
-symlinkSync(join(app, "node_modules"), join(out, "node_modules"), "dir");
+symlinkSync(join(app, "node_modules"), join(out, "node_modules"), "junction");
 
 async function walk(dir) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {

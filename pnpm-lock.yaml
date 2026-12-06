@@ -9,8 +9,8 @@ importers:
   .:
     devDependencies:
       '@braceml/svelte':
-        specifier: ^0.5.0
-        version: 0.5.0(svelte@5.59.2)
+        specifier: ^0.7.0
+        version: 0.7.0(svelte@5.59.2)
       svelte:
         specifier: ^5.59.2
         version: 5.59.2
@@ -28,8 +28,8 @@ importers:
         version: link:../../packages/dashboard
     devDependencies:
       '@braceml/svelte':
-        specifier: ^0.5.0
-        version: 0.5.0(svelte@5.59.2)
+        specifier: ^0.7.0
+        version: 0.7.0(svelte@5.59.2)
       '@sveltejs/adapter-static':
         specifier: ^3.0.11
         version: 3.0.11(@sveltejs/kit@2.70.4(@sveltejs/vite-plugin-svelte@6.2.4(svelte@5.59.2)(vite@7.3.8(@types/node@26.6.11)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1)))(svelte@5.59.2)(typescript@5.9.3)(vite@7.3.8(@types/node@26.6.11)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1)))
@@ -64,8 +64,8 @@ importers:
   apps/docs:
     devDependencies:
       '@braceml/svelte':
-        specifier: ^0.5.0
-        version: 0.5.0(svelte@5.59.2)
+        specifier: ^0.7.0
+        version: 0.7.0(svelte@5.59.2)
       '@sveltejs/adapter-static':
         specifier: ^3.0.11
         version: 3.0.11(@sveltejs/kit@2.70.4(@sveltejs/vite-plugin-svelte@6.2.4(svelte@5.59.2)(vite@7.3.8(@types/node@26.6.11)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1)))(svelte@5.59.2)(typescript@5.9.3)(vite@7.3.8(@types/node@26.6.11)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1)))
@@ -110,8 +110,8 @@ importers:
         version: link:../../packages/editor
     devDependencies:
       '@braceml/svelte':
-        specifier: ^0.5.0
-        version: 0.5.0(svelte@5.59.2)
+        specifier: ^0.7.0
+        version: 0.7.0(svelte@5.59.2)
       '@sveltejs/adapter-static':
         specifier: ^3.0.11
         version: 3.0.11(@sveltejs/kit@2.70.4(@sveltejs/vite-plugin-svelte@6.2.4(svelte@5.59.2)(vite@7.3.8(@types/node@26.6.11)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1)))(svelte@5.59.2)(typescript@5.9.3)(vite@7.3.8(@types/node@26.6.11)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1)))
@@ -187,8 +187,8 @@ importers:
         version: link:../export
     devDependencies:
       '@braceml/svelte':
-        specifier: ^0.5.0
-        version: 0.5.0(svelte@5.59.2)
+        specifier: ^0.7.0
+        version: 0.7.0(svelte@5.59.2)
       '@sveltejs/package':
         specifier: ^2.5.8
         version: 2.5.8(svelte@5.59.2)(typescript@5.9.3)
@@ -233,8 +233,8 @@ importers:
         version: link:../core
     devDependencies:
       '@braceml/svelte':
-        specifier: ^0.5.0
-        version: 0.5.0(svelte@5.59.2)
+        specifier: ^0.7.0
+        version: 0.7.0(svelte@5.59.2)
       '@sveltejs/package':
         specifier: ^2.5.8
         version: 2.5.8(svelte@5.59.2)(typescript@5.9.3)
@@ -446,12 +446,12 @@ packages:
     resolution: {integrity: sha512-/XKpKDakL//LZ66bq1XsZOswuqeI5MZqPLDu18o3XdkU1fNJ7bdPtzgnc4ZNS+bBGHV0FJG8jjb8SwcC3nNVQQ==}
     engines: {node: '>=6.9.0'}
 
-  '@braceml/core@0.5.0':
-    resolution: {integrity: sha512-G22hmB9buUwnBONMIzx50qSEG/oithFOFUniIopCzMN2kL1jhVMgSImm2jF186gBht0XV9Gn4FjY4opzqv2IeQ==}
+  '@braceml/core@0.7.0':
+    resolution: {integrity: sha512-UJYFUIxfCyqM/JXSndkiQrT61VD2XPYkNMdssKEfj3YulJkMxknxnEmFeXio7v2zCuqnwvKeOyT4yGYmbuGrCg==}
     engines: {node: '>=18'}
 
-  '@braceml/svelte@0.5.0':
-    resolution: {integrity: sha512-RScPlmt4bZ0QukPF+X/pl2HkmIxXDrC3kBSr+ElRbVA83/A54pGmHklCB8a3pF9c+McTyS9WNSG3nY/0IiFQNg==}
+  '@braceml/svelte@0.7.0':
+    resolution: {integrity: sha512-AN+/YCFn+WGhta/QeoQlD91UydHoP9AhwmmupBA9q1BGi93/mx9dAtwFtowiQNL19gypOo1l49Yn6YtwknFHkQ==}
     engines: {node: '>=18'}
     peerDependencies:
       svelte: ^5.0.0
@@ -2321,11 +2321,11 @@ snapshots:
       '@babel/helper-string-parser': 7.29.15
       '@babel/helper-validator-identifier': 7.29.7
 
-  '@braceml/core@0.5.0': {}
+  '@braceml/core@0.7.0': {}
 
-  '@braceml/svelte@0.5.0(svelte@5.59.2)':
+  '@braceml/svelte@0.7.0(svelte@5.59.2)':
     dependencies:
-      '@braceml/core': 0.5.0
+      '@braceml/core': 0.7.0
     optionalDependencies:
       svelte: 5.59.2
 

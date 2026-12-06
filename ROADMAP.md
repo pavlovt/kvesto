@@ -5,7 +5,7 @@ Each milestone is meant to be one focused change on `main`: it builds, type-chec
 can ship in a patch or minor release without waiting for the next one.
 
 > **Where we are now:** M41 (security test suite) is the latest finished milestone, and M80–M82 (Tailwind) are
-> done but not released. Next up: finish M84 (BraceML 0.5), then M83 (quiz integrity), then the
+> done but not released. Next up: M83 (quiz integrity), then the
 > [build order](#build-order-from-here) below. The [Status](#status) table at the bottom lists every milestone.
 
 ## Build order from here
@@ -1465,7 +1465,7 @@ Decided:
 | M81 · Dashboard package on Tailwind | Done (not released yet). Computed styles match 0.3.0 in 21 dashboard states (list, summary, table, response detail, print, tokens, audit, dark) at two widths. Same limit as M80: the utilities hold under a host's reset, elements left to browser defaults still follow it, so the dashboard app keeps loading Tailwind without Preflight |
 | M82 · Core form styles on Tailwind | Done (not released yet). `@kvesto/core/styles.css` is compiled from `src/styles.css` into `dist/styles.css`; the rules keep their `kv-` selectors and `@apply` exact utilities, so computed styles match 0.3.0 for every fixture and an all-types survey in each preset, a custom theme, the error state, focus and print. The `background` shorthands stay plain CSS so a host's `background-image` is still reset. The M70 renderer theme with utility classes in the markup is not part of this |
 | M83 · Quiz integrity | Planned |
-| M84 · BraceML 0.5 | In progress. The bump to `^0.5.0` is in (not released yet), and build, typecheck and tests pass. Left: the visual check of the editor and dashboard, the AGENTS.md quote rule, and trying `braceml check` |
+| M84 · BraceML 0.7 | Done (not released yet). Bumped to `^0.7.0`: the 24 templates compile the same as with 0.5.0, and build, typecheck and tests pass. The AGENTS.md quote rule is now a style rule. `scripts/svelte-check-braceml.mjs` uses a junction, so typecheck works on Windows without Developer Mode. Not done: trying `braceml check` (not run), and the visual check of the editor and dashboard in a browser |
 | M85 · Users and workspaces | Planned |
 | M86 · Self-hosted app | Planned |
 | M87 · Host actions in triggers | Planned |

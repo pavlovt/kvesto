@@ -21,7 +21,8 @@
   preview's questions or the `<html>` class used while printing); the build compiles them, so users don't need
   Tailwind. Don't put two utilities for the same property on one element (all utilities have the same
   specificity): pick one in the class expression instead (`class={on ? 'kv:bg-ui-accent-soft' : 'kv:bg-ui-surface'}`).
-  Inside a `class={…}` expression use single quotes, because BraceML HTML-escapes double quotes there.
+  Inside a `class={…}` expression use single quotes, as a style rule (since BraceML 0.5 double quotes are no longer
+  escaped there). A repeated attribute name is an error.
 - `@kvesto/core/styles.css` (the survey form) is built from `packages/core/src/styles.css` into `dist/styles.css`.
   The renderer's markup is plain DOM with `kv-` class names that users theme and override, so that file keeps one
   rule per `kv-` selector and fills it with `@apply` (no utility classes in the markup). Keep the `--kv-*`

@@ -22,7 +22,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   beyond `--kv-*`. ([7f58412])
 - The editor and dashboard demo apps load Tailwind v4 (no Preflight) for their own chrome, with unchanged computed
   styles. ([de5311d])
-- The editor, dashboard and apps compile their templates with BraceML 0.5.0 instead of 0.4.0 (M84). A selector
+- The editor, dashboard and apps compile their templates with BraceML 0.7.0 instead of 0.4.0 (M84). A selector
   class combined with `class={…}` now compiles to a Svelte class array, so falsy values are dropped instead of being
   printed. The classes the components use render the same.
 
@@ -90,6 +90,11 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - The API token test no longer fails at random: it split the token on `_` to find the secret, which is base64url
   and may contain `_` itself.
 
+
+### Infrastructure
+
+- `scripts/svelte-check-braceml.mjs` links `node_modules` with a junction instead of a directory symlink, so
+  `pnpm typecheck` runs on Windows without Developer Mode (M84).
 ## [0.3.0] - 2026-11-27
 
 ### Added
