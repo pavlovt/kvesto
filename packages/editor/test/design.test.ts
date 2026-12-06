@@ -511,6 +511,25 @@ describe("availability settings in the editor", () => {
     expect(ui.last().settings?.maxResponses).toBeUndefined();
     ui.editor.destroy();
   });
+
+  it("sets in-app targeting from one trigger per line", () => {
+    const ui = setup(false);
+    const triggers = ui.$$<HTMLLabelElement>(".kv-props label").find((l) => l.textContent?.trim().startsWith("Show in the app when"))!.querySelector("textarea")!;
+    triggers.value = "event:checkout\nurl:/pricing*\nsegment:pro\nnonsense";
+    triggers.dispatchEvent(new Event("change", { bubbles: true }));
+    flushSync();
+    expect(ui.last().settings?.targeting).toEqual({
+      triggers: [{ type: "event", name: "checkout" }, { type: "url", match: "/pricing*" }, { type: "segment", name: "pro" }],
+    });
+    ui.type(field(ui, "Days between shows"), "14");
+    ui.type(field(ui, "Share of users (0 to 1)"), "0.5");
+    expect(ui.last().settings?.targeting).toMatchObject({ everyDays: 14, sample: 0.5 });
+    triggers.value = "";
+    triggers.dispatchEvent(new Event("change", { bubbles: true }));
+    flushSync();
+    expect(ui.last().settings?.targeting).toBeUndefined();
+    ui.editor.destroy();
+  });
 });
 
 describe("privacy and spam settings in the editor", () => {
@@ -616,5 +635,68 @@ describe("templates and the question library", () => {
     press("Delete");
     await tick();
     expect(target.querySelector(".kv-library-empty")).not.toBeNull();
+  });
+});
+
+describe("field capture questions", () => {
+  const field: SurveyInput = {
+    schemaVersion: 1,
+    id: "f",
+    title: "F",
+    pages: [
+      {
+        id: "p",
+        elements: [
+          { id: "spot", type: "location", title: "Spot", mode: "point" },
+          { id: "tag", type: "barcode", title: "Tag" },
+          { id: "photo", type: "file", title: "Photo" },
+        ],
+      },
+    ],
+  };
+  const open = () => {
+    const target = document.createElement("div");
+    document.body.append(target);
+    const changes: Survey[] = [];
+    mountEditor(target, { survey: field, preview: false, onchange: (s) => changes.push(s) });
+    flushSync();
+    const pick = (id: string) => {
+      target.querySelector<HTMLElement>(`[data-outline="${id}"] .kv-outline-select`)!.click();
+      flushSync();
+    };
+    const set = (el: HTMLSelectElement | HTMLInputElement, value: string, event = "change") => {
+      el.value = value;
+      el.dispatchEvent(new Event(event, { bubbles: true }));
+      flushSync();
+    };
+    const labelled = <T extends Element>(text: string) => [...target.querySelectorAll<HTMLLabelElement>(".kv-props label")].find((l) => l.textContent?.trim().startsWith(text))!.querySelector<T>("input, select")!;
+    return { changes, pick, set, labelled };
+  };
+
+  it("sets a location's kind of place and least accuracy", () => {
+    const ui = open();
+    ui.pick("spot");
+    ui.set(ui.labelled<HTMLInputElement>("Least accurate"), "25", "input");
+    expect(ui.changes.at(-1)!.pages[0]!.elements[0]).toMatchObject({ type: "location", minAccuracy: 25 });
+    ui.set(ui.labelled<HTMLSelectElement>("Kind of place"), "path");
+    expect(ui.changes.at(-1)!.pages[0]!.elements[0]).toMatchObject({ mode: "path" });
+  });
+
+  it("sets a barcode's formats and whether typing is allowed", () => {
+    const ui = open();
+    ui.pick("tag");
+    ui.set(ui.labelled<HTMLInputElement>("Accepted formats"), "qr_code, ean_13", "input");
+    expect(ui.changes.at(-1)!.pages[0]!.elements[1]).toMatchObject({ formats: ["qr_code", "ean_13"] });
+    ui.labelled<HTMLInputElement>("Allow typing").click();
+    flushSync();
+    expect(ui.changes.at(-1)!.pages[0]!.elements[1]).toMatchObject({ allowTyped: false });
+  });
+
+  it("sets a file question's camera and photo width", () => {
+    const ui = open();
+    ui.pick("photo");
+    ui.set(ui.labelled<HTMLSelectElement>("Camera"), "environment");
+    ui.set(ui.labelled<HTMLInputElement>("Shrink photos"), "1280", "input");
+    expect(ui.changes.at(-1)!.pages[0]!.elements[2]).toMatchObject({ capture: "environment", maxImageWidth: 1280 });
   });
 });

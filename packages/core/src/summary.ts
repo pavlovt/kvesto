@@ -1,3 +1,4 @@
+import { formatLocation } from "./location.js";
 import { repeatItems } from "./logic.js";
 import { questionType } from "./question-types.js";
 import { OTHER_CHOICE, otherKey, allQuestions, localizeSurvey, textOf, walkElements, type LocalizedText, type AnswerValue, type GridAnswer, type MatrixAnswer, type FileAnswer, type Question, type Survey, type SurveyResponse } from "@kvesto/schema";
@@ -245,6 +246,15 @@ export function summarizeResponses(survey: Survey, responses: SurveyResponse[], 
           summary.files = all.slice(-sampleSize).reverse();
           break;
         }
+        case "location":
+          summary.samples = values.slice(-sampleSize).reverse().map(formatLocation);
+          break;
+        case "barcode":
+          summary.samples = values
+            .slice(-sampleSize)
+            .reverse()
+            .map((v) => (typeof v === "object" && v !== null && "text" in v ? String(v.text) : ""));
+          break;
         case "multi-text":
           summary.samples = values
             .slice(-sampleSize)

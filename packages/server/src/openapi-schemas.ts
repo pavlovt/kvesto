@@ -35,6 +35,18 @@ export const QuotaCheckRequest = z
   .object({ answers: z.record(z.string(), z.unknown()).default({}).openapi({ description: "The answers so far" }) })
   .openapi("QuotaCheckRequest");
 export const QuotaCheckResult = z.object({ full: z.array(QuotaRefusalBody) }).openapi("QuotaCheckResult", { description: "The quotas that are full for those answers" });
+export const TargetingRequest = z
+  .object({
+    surveyIds: z.array(z.string().min(1).max(200)).min(1).max(50).openapi({ description: "The surveys to check (at most 50)" }),
+    event: z.string().max(100).optional().openapi({ description: "The event the host app fired" }),
+    url: z.string().max(2000).optional().openapi({ description: "The page's URL" }),
+    segments: z.array(z.string().max(100)).max(50).optional().openapi({ description: "The user's segments" }),
+    user: z.string().max(200).optional().openapi({ description: "The user's id, for sampling. Without one, a survey with a `sample` is left out" }),
+  })
+  .openapi("TargetingRequest");
+export const TargetingResult = z
+  .object({ show: z.array(z.string()).openapi({ description: "The ids of the surveys whose triggers match, that are open, and whose sample includes this user" }) })
+  .openapi("TargetingResult");
 export const QuotaProgress = z
   .object({
     items: z.array(z.object({ id: z.string(), name: z.string(), limit: z.number().int(), count: z.number().int(), full: z.boolean(), action: z.enum(["end", "skipToPage"]) })),

@@ -26,6 +26,15 @@ renderSurvey(el, await loadSurvey("customer-feedback", { storage }));
 Storage is configuration: pass any object that implements `SurveyStorage`, or one of the bundled adapters
 `memoryStorage()`, `localStorageStorage()` and `httpStorage({ baseUrl })`.
 
+For devices that go offline, wrap a storage in `offlineQueue(httpStorage({ baseUrl }))`: responses that can't be sent
+wait in IndexedDB and are sent once when the connection returns (the server stores a response once per
+`meta.idempotencyKey`). `mountSurvey(el, { survey, storage, mode: "kiosk" })` is the mode for a shared device: it
+starts over after each response and after `kiosk.idleSeconds` without use.
+
+Location questions use a map you provide (`mapAdapter`, see `MapAdapter`); without one they still take the device's
+position for a point. `scanBarcode` replaces the browser's BarcodeDetector for barcode questions, and
+`maxImageWidth` on a file question shrinks photos before upload.
+
 `SurveyModel` (from `createSurvey`) is DOM-free and its `subscribe` follows the Svelte store contract, so you can
 drive your own UI in React, Vue or Svelte instead of using the bundled renderer.
 

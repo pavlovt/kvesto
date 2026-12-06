@@ -140,6 +140,20 @@ export function answerSchema(q: Question): Schema {
       return { ...base, type: "array", items: FILE, maxItems: q.maxFiles, ...fromValidators(q.validators, "array") };
     case "signature":
       return { ...base, type: "array", items: FILE, maxItems: 1 };
+    case "location": {
+      const position = { type: "array", items: { type: "number" }, minItems: 2, maxItems: 3 };
+      const coordinates =
+        q.mode === "point" ? position : q.mode === "path" ? { type: "array", items: position, minItems: 2, maxItems: 1000 } : { type: "array", items: { type: "array", items: position, minItems: 4, maxItems: 1000 }, minItems: 1, maxItems: 1 };
+      return {
+        ...base,
+        type: "object",
+        properties: { type: { const: ({ point: "Point", path: "LineString", area: "Polygon" } as const)[q.mode] }, coordinates, accuracy: { type: "number", minimum: 0 } },
+        required: ["type", "coordinates"],
+        additionalProperties: false,
+      };
+    }
+    case "barcode":
+      return { ...base, type: "object", properties: { text: { type: "string", minLength: 1, maxLength: 500 }, format: { type: "string" } }, required: ["text"], additionalProperties: false };
     case "computed":
       return { ...base, type: ["string", "number", "boolean", "array", "null"], readOnly: true };
   }

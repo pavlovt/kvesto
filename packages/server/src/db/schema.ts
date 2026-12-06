@@ -53,9 +53,12 @@ export const responses = sqliteTable(
     respondentKey: text("respondent_key"),
     /** The published version of the survey this response answered. Null before the survey was published. */
     surveyVersion: integer("survey_version"),
+    /** A key the client chose for one submission, so a retry (an offline queue sending twice) stores nothing new. */
+    idempotencyKey: text("idempotency_key"),
   },
   (t) => [
     index("responses_survey_id_idx").on(t.surveyId, t.createdAt),
+    uniqueIndex("responses_idempotency_idx").on(t.surveyId, t.idempotencyKey),
     uniqueIndex("responses_respondent_key_idx").on(t.surveyId, t.respondentKey),
   ],
 );
@@ -293,4 +296,59 @@ export const responseRevisions = sqliteTable(
     after: text("after", { mode: "json" }).$type<Answers>().notNull(),
   },
   (t) => [index("response_revisions_response_idx").on(t.responseId, t.at)],
+);
+
+/** Lists of people to invite to a survey (M56), with the reminder rule used when they are invited. */
+export const contactLists = sqliteTable(
+  "contact_lists",
+  {
+    id: text("id").primaryKey(),
+    surveyId: text("survey_id").notNull(),
+    name: text("name").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("contact_lists_survey_idx").on(t.surveyId)],
+);
+
+/** One person in a list: an email address, a phone number, or both. Unsubscribing covers the whole survey. */
+export const contacts = sqliteTable(
+  "contacts",
+  {
+    id: text("id").primaryKey(),
+    listId: text("list_id").notNull(),
+    surveyId: text("survey_id").notNull(),
+    email: text("email"),
+    phone: text("phone"),
+    name: text("name"),
+    unsubscribedAt: text("unsubscribed_at"),
+  },
+  (t) => [index("contacts_list_idx").on(t.listId), index("contacts_survey_idx").on(t.surveyId)],
+);
+
+/**
+ * A personal link to a survey for one contact (M56). Only hashes of its tokens are kept (a reminder issues a new
+ * token and the old links keep working), and the link works until the response it started is completed.
+ */
+export const surveyInvites = sqliteTable(
+  "survey_invites",
+  {
+    id: text("id").primaryKey(),
+    surveyId: text("survey_id").notNull(),
+    listId: text("list_id").notNull(),
+    contactId: text("contact_id").notNull(),
+    tokenHashes: text("token_hashes", { mode: "json" }).$type<string[]>().notNull(),
+    channel: text("channel", { enum: ["email", "sms"] }).notNull(),
+    /** The reminder rule of the send that created it: wait this many days between reminders, at most this many. */
+    remindAfterDays: integer("remind_after_days"),
+    maxReminders: integer("max_reminders"),
+    reminderSubject: text("reminder_subject"),
+    reminderMessage: text("reminder_message"),
+    sentAt: text("sent_at").notNull(),
+    remindedAt: text("reminded_at"),
+    reminders: integer("reminders").notNull().default(0),
+    startedAt: text("started_at"),
+    completedAt: text("completed_at"),
+    responseId: text("response_id"),
+  },
+  (t) => [uniqueIndex("survey_invites_contact_idx").on(t.surveyId, t.contactId), index("survey_invites_list_idx").on(t.listId)],
 );

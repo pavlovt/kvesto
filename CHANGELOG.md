@@ -164,6 +164,47 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   the chart. The format stays at version 1. New reserved answer key `<questionId>.other`; the new core helpers are
   `resolveChoiceLists`, `otherKey` and `OTHER_CHOICE`. Not yet in the editor: conditions on single choices and
   editing the shared lists (use the Source tab).
+- Offline-first collection and kiosk mode (M52): `offlineQueue(storage)` in core keeps a response that can't be sent
+  (no connection, or a server error) in IndexedDB and sends it when the browser is back online, oldest first and
+  once. Each response carries `meta.idempotencyKey`; `POST /surveys/{id}/responses` with a key it has seen returns
+  the stored response with status 200 and stores nothing, also when two sends arrive at once. A survey that was
+  loaded once opens from its copy on the device. The hosted page (`/s/{id}`) registers a service worker
+  (`/s/sw.js`) so it opens offline after the first visit, and uses the queue. `mode: "kiosk"` (or `?mode=kiosk` on
+  the hosted page) starts a new, empty form a few seconds after each response, clears a form nobody uses after
+  `kiosk.idleSeconds` (a warning shows `warningSeconds` before), and never resumes saved progress. Needs a database
+  migration (`0013_idempotency`, applied on start). Not yet: files while offline (uploads need a connection),
+  sending when the page is closed (no Background Sync), a note that the response is waiting on the device, kiosk in
+  the React and Vue wrappers, and kiosk with `oneResponsePer: "browser"` (the server refuses the second person).
+- Location, scanning and photo capture (M76): a `location` question (`mode: "point" | "path" | "area"`, optional
+  `minAccuracy` in metres) whose answer is a GeoJSON geometry plus the accuracy. A point comes from the device's
+  position (asked for only when the respondent presses the button) or a pin on the host's map; a path or an area is
+  drawn on the host's `mapAdapter` (core bundles no map and calls no tile server). Location answers are `pii` by
+  default. A `barcode` question (`formats`, `allowTyped`) scans with the host's `scanBarcode` hook or the browser's
+  BarcodeDetector on a photo, and falls back to typing; the answer is `{ text, format? }`. File questions take
+  `capture: "environment" | "user"` (opens the camera on phones) and `maxImageWidth`, which shrinks a wider photo in
+  the browser before upload (`downsizeImage` in core; the server can't check it). The server checks GeoJSON (valid
+  positions, the right geometry for the mode, a closed ring, at most 1000 positions). `responsesToGeoJson` in
+  `@kvesto/export`, a GeoJSON button and, with `mapAdapter` on the dashboard, a map per location question. The editor
+  has both types in the palette and their settings in the property panel. Not yet: a bundled map, scanning from live
+  video (it reads a photo), a map in the editor's preview, and translations of the new labels other than bg and de.
+  Format stays at version 1; `LocationAnswer` is a new member of the answer union, which TypeScript users who
+  switch over answer shapes will notice.
+- Invitations and reminders (M56): contact lists per survey (`/surveys/{id}/contact-lists`), personal links
+  (`#invite=kvi_…`, sent in the `X-Kvesto-Invite` header) that count for one person and stop working after they
+  finish, `{link}`, `{name}` and `{unsubscribe}` in the message, email or SMS through the `sendMessage` (or
+  `sendMail`) hook, reminders after N days at most M times (`POST /surveys/{id}/reminders` or
+  `app.invitations.remind()`, no built-in timer), a per-survey unsubscribe page that also covers later lists, and a
+  response rate per list. Only hashes of the links are stored. The dashboard has an Invitations card. Needs a
+  database migration (`0014_invitations`, applied on start). Not yet: lists shared across a workspace, CSV upload,
+  a template per language, bounce handling, and translated unsubscribe pages.
+- In-app targeting (M57): `settings.targeting` (triggers on an event, a URL with `*` or a segment; `sample`,
+  `maxShows`, `everyDays`, `waitDays`, `delaySeconds`, `allowNeverAgain`, `overrideGlobalWait`) and a new package,
+  `@kvesto/intercept`, whose `createIntercept` has `track`, `page`, `identify`, `dismiss` and `destroy`, keeps the show
+  history per user in `localStorage`, applies a global waiting period across surveys and shows a `<dialog>` (or your
+  own view). The rules can also live on the server: `POST /targeting` says which of the surveys asked about match and
+  are open. Core has the pure helpers `matchesTrigger`, `inSample` (seeded hash) and `canShow`. The editor sets the
+  rules in the property panel. Not yet: shows stored on the server (so caps don't follow a user across devices), a
+  dashboard view, and React and Vue wrappers. Format stays at version 1.
 
 ### Changed
 

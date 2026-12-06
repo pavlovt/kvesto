@@ -628,6 +628,34 @@ export const FileQuestionSchema = z.object({
   maxSize: z.number().int().positive().optional(),
   /** How many files a respondent may attach. Default 1. */
   maxFiles: z.number().int().positive().default(1),
+  /** Open the camera on a phone: `"environment"` (the back camera) or `"user"` (the front one). */
+  capture: z.enum(["environment", "user"]).optional(),
+  /** Photos wider than this (CSS pixels) are shrunk in the browser before upload. The server can't check it. */
+  maxImageWidth: z.number().int().min(100).max(8000).optional(),
+});
+
+/**
+ * A place: a point (from the device's position or a pin on a map), a path or an area drawn on a map. The map comes
+ * from the host's `mapAdapter`. Location answers are personal data, so `pii` is on unless the survey turns it off.
+ */
+export const LocationQuestionSchema = z.object({
+  ...questionBase,
+  type: z.literal("location"),
+  /** Personal data by default: masked unless the caller may read PII. */
+  pii: z.boolean().default(true),
+  mode: z.enum(["point", "path", "area"]).default("point"),
+  /** For a point from the device's position: the largest accuracy radius accepted, in metres. */
+  minAccuracy: z.number().positive().optional(),
+});
+
+/** A barcode or QR code, scanned with the camera where the browser can, or typed. */
+export const BarcodeQuestionSchema = z.object({
+  ...questionBase,
+  type: z.literal("barcode"),
+  /** BarcodeDetector format names to look for (`"qr_code"`, `"ean_13"`, …). Default: all the browser knows. */
+  formats: z.array(z.string().min(1).max(40)).max(30).optional(),
+  /** Whether the respondent may type the code when scanning isn't possible. Default true. */
+  allowTyped: z.boolean().default(true),
 });
 
 /**
@@ -723,6 +751,8 @@ export const BuiltinQuestionSchema = z.discriminatedUnion("type", [
   TagsQuestionSchema,
   ImageChoiceQuestionSchema,
   SignatureQuestionSchema,
+  LocationQuestionSchema,
+  BarcodeQuestionSchema,
 ]);
 
 export const QuestionSchema = z.union([BuiltinQuestionSchema, CustomQuestionSchema]);
@@ -889,6 +919,41 @@ export const SurveySettingsSchema = z
     closesAt: z.iso.datetime({ offset: true }).optional(),
     /** Stop taking responses after this many complete ones. */
     maxResponses: z.number().int().positive().max(100_000_000).optional(),
+    /**
+     * In-app targeting (M57): when `@kvesto/intercept` shows this survey inside the host app. The survey is shown
+     * when any trigger matches, then the sample, frequency and waiting rules apply.
+     */
+    targeting: z
+      .object({
+        triggers: z
+          .array(
+            z.discriminatedUnion("type", [
+              /** The host app calls `track(name)`. */
+              z.object({ type: z.literal("event"), name: z.string().min(1).max(100) }),
+              /** The page's URL matches; `*` stands for any text (`/pricing*`, `https://example.com/app/*`). */
+              z.object({ type: z.literal("url"), match: z.string().min(1).max(500) }),
+              /** The user is in the segment the host app gave to `identify`. */
+              z.object({ type: z.literal("segment"), name: z.string().min(1).max(100) }),
+            ]),
+          )
+          .min(1)
+          .max(20),
+        /** The share of users who may see it, 0 to 1. The same user always gets the same answer. */
+        sample: z.number().min(0).max(1).optional(),
+        /** Show it to a user at most this many times. */
+        maxShows: z.number().int().min(1).max(1000).optional(),
+        /** Wait this many days after it was shown before showing it again. */
+        everyDays: z.number().min(0).max(3650).optional(),
+        /** Wait this many days after the user was first seen before the first show. */
+        waitDays: z.number().min(0).max(3650).optional(),
+        /** Show it this many seconds after the trigger. */
+        delaySeconds: z.number().min(0).max(600).optional(),
+        /** Let the user choose "don't show again". */
+        allowNeverAgain: z.boolean().optional(),
+        /** Ignore the global waiting period the host sets across all surveys. */
+        overrideGlobalWait: z.boolean().optional(),
+      })
+      .optional(),
     /**
      * One response per browser (kept in the browser, so easy to get around) or per respondent (the id the server's
      * `identifyRespondent` gives, enforced by the server).
@@ -1993,6 +2058,20 @@ export const MatrixAnswerSchema = z.record(z.string(), z.union([z.string(), z.ar
 /** A grid answer: row value → column value → cell value. */
 export const GridAnswerSchema = z.record(z.string(), z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])));
 
+/**
+ * A location answer: a GeoJSON geometry (`[longitude, latitude]` positions) and, for a point taken from the
+ * device, the accuracy radius in metres. At most 1000 positions. The object is loose only so answers can be indexed
+ * by a key; `validateAnswer` refuses other keys.
+ */
+export const LocationAnswerSchema = z.looseObject({
+  type: z.enum(["Point", "LineString", "Polygon"]),
+  coordinates: z.union([z.array(z.number()), z.array(z.array(z.number())), z.array(z.array(z.array(z.number())))]),
+  accuracy: z.number().nonnegative().optional(),
+});
+
+/** A scanned or typed code: its text and, when scanned, the format the browser reported. */
+export const BarcodeAnswerSchema = z.object({ text: z.string(), format: z.string().optional() });
+
 export const ItemAnswerValueSchema = z.union([
   z.string(),
   z.number(),
@@ -2001,6 +2080,7 @@ export const ItemAnswerValueSchema = z.union([
   z.array(FileAnswerSchema),
   MatrixAnswerSchema,
   GridAnswerSchema,
+  LocationAnswerSchema,
   z.null(),
 ]);
 
@@ -2038,6 +2118,7 @@ export const AnswerValueSchema = z.union([
   z.array(FileAnswerSchema),
   MatrixAnswerSchema,
   GridAnswerSchema,
+  LocationAnswerSchema,
   RepeatAnswerSchema,
   z.null(),
 ]);
@@ -2092,6 +2173,10 @@ export type MatrixQuestion = z.infer<typeof MatrixQuestionSchema>;
 export type RankingQuestion = z.infer<typeof RankingQuestionSchema>;
 export type FileQuestion = z.infer<typeof FileQuestionSchema>;
 export type SignatureQuestion = z.infer<typeof SignatureQuestionSchema>;
+export type LocationQuestion = z.infer<typeof LocationQuestionSchema>;
+export type BarcodeQuestion = z.infer<typeof BarcodeQuestionSchema>;
+export type LocationAnswer = z.infer<typeof LocationAnswerSchema>;
+export type BarcodeAnswer = z.infer<typeof BarcodeAnswerSchema>;
 export type FileAnswer = z.infer<typeof FileAnswerSchema>;
 export type MatrixAnswer = z.infer<typeof MatrixAnswerSchema>;
 export type GridAnswer = z.infer<typeof GridAnswerSchema>;

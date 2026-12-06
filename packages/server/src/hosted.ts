@@ -68,7 +68,35 @@ export const RUN_JS = `(function () {
   var id = document.body.dataset.survey;
   var base = new URL("..", location.href).href.replace(/\\/$/, "");
   var params = new URLSearchParams(location.search);
-  var storage = K.httpStorage({ baseUrl: base });
+  // Responses that can't be sent wait on the device and are sent, once, when the connection returns.
+  // A personal link (#invite=…) sends its token with every request, so the response counts for that person.
+  var fragment = new URLSearchParams(location.hash.slice(1));
+  var invite = fragment.get("invite");
+  var storage = K.offlineQueue(K.httpStorage({ baseUrl: base, headers: invite ? { "x-kvesto-invite": invite } : undefined }));
+  var unsubscribe = fragment.get("unsubscribe");
+  if (unsubscribe) {
+    var box = document.getElementById("kvesto");
+    var ask = document.createElement("button");
+    var note = document.createElement("p");
+    note.setAttribute("role", "status");
+    ask.type = "button";
+    ask.textContent = "Stop invitations and reminders for this survey";
+    ask.addEventListener("click", function () {
+      ask.disabled = true;
+      fetch(base + "/surveys/" + encodeURIComponent(id) + "/unsubscribe", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: unsubscribe })
+      }).then(function (res) {
+        note.textContent = res.ok ? "You won't get these messages any more." : "This link doesn't work any more.";
+        if (res.ok) ask.remove();
+        else ask.disabled = false;
+      }, function () { note.textContent = "Something went wrong. Please try again."; ask.disabled = false; });
+    });
+    box.append(ask, note);
+    return;
+  }
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(function () {});
   var post = function (message) { if (window.parent !== window) window.parent.postMessage(message, "*"); };
   storage.loadSurvey(id).then(function (survey) {
     if (!survey) return;
@@ -82,6 +110,7 @@ export const RUN_JS = `(function () {
       hiddenFromUrl: location.href,
       layout: layout === "question" || layout === "page" ? layout : undefined,
       theme: theme || undefined,
+      mode: params.get("mode") === "kiosk" ? "kiosk" : undefined,
       onComplete: function () { post({ type: "kvesto:complete", surveyId: id }); }
     });
     document.documentElement.lang = K.detectLocale(survey, { url: location.href, languages: navigator.languages });
@@ -94,6 +123,33 @@ export const RUN_JS = `(function () {
     }).observe(document.body);
   });
 })();
+`;
+
+/**
+ * The service worker of the hosted page (`/s/sw.js`, scope `/s/`): after the first visit a survey opens
+ * without a connection. Same-origin GET requests only, network first, with the last good copy as the fallback.
+ * Requests that carry credentials (an Authorization header) and every non-GET request pass through untouched.
+ */
+export const SW_JS = `var CACHE = "kvesto-hosted-1";
+var FILES = ["assets/kvesto.js", "assets/kvesto.css", "assets/page.css", "assets/run.js"];
+self.addEventListener("install", function (e) {
+  e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES); }).then(function () { return self.skipWaiting(); }));
+});
+self.addEventListener("activate", function (e) {
+  e.waitUntil(caches.keys().then(function (keys) {
+    return Promise.all(keys.filter(function (k) { return k !== CACHE; }).map(function (k) { return caches.delete(k); }));
+  }).then(function () { return self.clients.claim(); }));
+});
+self.addEventListener("fetch", function (e) {
+  var r = e.request;
+  if (r.method !== "GET" || r.headers.has("authorization") || new URL(r.url).origin !== location.origin) return;
+  e.respondWith(fetch(r).then(function (res) {
+    if (res.ok) { var copy = res.clone(); caches.open(CACHE).then(function (c) { return c.put(r, copy); }); }
+    return res;
+  }).catch(function () {
+    return caches.match(r).then(function (hit) { return hit || Response.error(); });
+  }));
+});
 `;
 
 /**

@@ -17,6 +17,8 @@
      * API tokens (needs `token:manage`), shows the audit log (needs `audit:read`) and can delete responses.
      */
     api?: HttpStorageOptions;
+    /** The map for location questions (M76). Without one they are listed as text. */
+    mapAdapter?: import("@kvesto/core").MapAdapter;
   }
 </script>
 
@@ -26,7 +28,7 @@
   import ApiTokens from "./ApiTokens.svelte";
   import AuditLog from "./AuditLog.svelte";
 
-  let { storage, surveyId, locale, theme = "light", api, analyzeText }: DashboardProps = $props();
+  let { storage, surveyId, locale, theme = "light", api, analyzeText, mapAdapter }: DashboardProps = $props();
   let section = $state<"surveys" | "tokens" | "audit">("surveys");
   // The menu's choice is remembered in this browser; `theme` is the default until one is made.
   const themeKey = "kvesto-dashboard-theme";
@@ -90,7 +92,7 @@
         class="kv:font-inherit kv:[font-size:inherit] kv:text-ui-accent kv:bg-transparent kv:[border:0] kv:p-0 kv:cursor-pointer"
         onclick={() => (selected = null)}
       ) '← All surveys'
-      SurveyResults storage={storage} surveyId={selected} locale={locale} api={api} analyzeText={analyzeText}
+      SurveyResults storage={storage} surveyId={selected} locale={locale} api={api} analyzeText={analyzeText} mapAdapter={mapAdapter}
     } else {
       h1 class="kv:text-[1.5rem] kv:[margin:0_0_0.75rem]" 'Surveys'
       SurveyList storage={storage} onselect={(id) => (selected = id)}

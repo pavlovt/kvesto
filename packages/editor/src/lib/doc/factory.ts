@@ -22,6 +22,8 @@ export const QUESTION_TYPES: readonly QuestionType[] = [
   "tags",
   "image-choice",
   "signature",
+  "location",
+  "barcode",
 ];
 
 export const PALETTE: readonly { kind: PaletteKind; label: string }[] = [
@@ -150,6 +152,8 @@ export function newElement(kind: PaletteKind, survey: SurveyInput): ElementInput
           { value: "last", label: "Last name" },
         ],
       };
+    case "location":
+      return { ...base, type: kind, mode: "point" };
     case "slider":
       return { ...base, type: kind, min: 0, max: 100, step: 1 };
     case "tags":

@@ -43,6 +43,8 @@ A survey is a JSON document in a versioned format (`schemaVersion: 1`). The form
 | `tags` | values (and typed entries) | searchable `choices`, `allowCustom`, `maxTags` |
 | `image-choice` | choice value(s) | `choices` with `imageUrl`; `multiple` for several |
 | `signature` | `[{ name, type, size, url }]` | drawn with a mouse, pen or finger and uploaded as one PNG like a file; `width`, `height`, `penColor`, `maxSize` (default 512 KB) |
+| `location` | `{ type, coordinates, accuracy? }` (a GeoJSON `Point`, `LineString` or `Polygon`) | `mode`: `point` (default), `path` or `area`; `minAccuracy` in metres for a point from the device. A point comes from the device's position or a pin on the host's map (`mapAdapter`); paths and areas need the map. `pii` is on by default |
+| `barcode` | `{ text, format? }` | scanned with the host's `scanBarcode` or the browser's BarcodeDetector, or typed; `formats` limits the types, `allowTyped: false` requires a scan |
 
 `dropdown` also takes `searchable: true`, which lets respondents type to find a choice in a long list.
 
@@ -487,7 +489,7 @@ webhooks, and answers are cached for `cacheSeconds` (300 by default). The server
 
 `generateResponses(survey, { count: 50, seed: "demo" })` returns random answers that follow the survey's logic (hidden
 questions stay empty, repeating panels get items) and its rules (lengths, ranges, masks, exclusive choices). The same
-seed gives the same answers. Files, signatures and custom question types are not generated.
+seed gives the same answers. Files, signatures and custom question types are not generated (locations and barcodes are).
 
 On the server, `POST /surveys/{id}/test-responses` with `{ count, seed? }` stores them marked `meta.test: true`.
 Lists, exports, summaries and `maxResponses` leave them out; add `test=include` (or `test=only`) to a list or export to

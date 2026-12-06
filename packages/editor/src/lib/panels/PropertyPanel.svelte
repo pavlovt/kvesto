@@ -202,6 +202,31 @@
     doc.updateSurvey({ settings: Object.keys(settings).length ? settings : undefined } as Loose, { mergeKey: `survey.settings.${key}` });
   }
   const surveySettings = $derived(((view.survey as Loose).settings ?? {}) as Loose);
+  /** The in-app targeting rules (M57): one trigger per line as `event:name`, `url:/pricing*` or `segment:name`. */
+  const targeting = $derived((surveySettings.targeting ?? {}) as Loose);
+  const triggerLines = $derived(
+    ((targeting.triggers ?? []) as Loose[]).map((t) => (t.type === "url" ? `url:${t.match}` : `${t.type}:${t.name}`)).join("\n"),
+  );
+  function setTargeting(patch: Loose) {
+    const next: Loose = { ...$state.snapshot(targeting), ...patch };
+    for (const k of Object.keys(next)) if (next[k] === undefined || next[k] === false) delete next[k];
+    // Without a trigger there is nothing to target, so the rules go.
+    setSetting("targeting", (next.triggers as unknown[] | undefined)?.length ? next : undefined);
+  }
+  function setTriggers(text: string) {
+    const triggers: Loose[] = text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .flatMap((l): Loose[] => {
+        const at = l.indexOf(":");
+        const type = l.slice(0, at);
+        const value = l.slice(at + 1).trim();
+        if (at < 0 || !value) return [];
+        return type === "event" || type === "segment" ? [{ type, name: value }] : type === "url" ? [{ type, match: value }] : [];
+      });
+    setTargeting({ triggers });
+  }
   /** Set (or with undefined, remove) one anti-spam setting; no settings left removes `antiSpam`. */
   function setAntiSpam(key: string, value: unknown) {
     const next: Loose = { ...(surveySettings.antiSpam ?? {}) };
@@ -327,6 +352,41 @@
         label.kv-props-check class={checkClass} {
           input type=checkbox checked={quiz.releaseScores === "manual"} onchange={(e) => setQuiz({ ...quiz, releaseScores: e.currentTarget.checked ? "manual" : undefined })}
           span 'Release scores by hand, after review'
+        }
+      }
+      h3 class={h3Class} 'Targeting'
+      label class={labelClass} {
+        span 'Show in the app when (one per line: event:name, url:/pricing*, segment:name)'
+        textarea class={fieldClass} rows=3 value={triggerLines} onchange={(e) => setTriggers(e.currentTarget.value)}
+      }
+      if targeting.triggers {
+        label class={labelClass} {
+          span 'Share of users (0 to 1)'
+          input class={fieldClass} type=number min=0 max=1 step=0.05 value={targeting.sample ?? ""} oninput={(e) => setTargeting({ sample: num(e.currentTarget.value) })}
+        }
+        label class={labelClass} {
+          span 'Show at most this many times'
+          input class={fieldClass} type=number min=1 value={targeting.maxShows ?? ""} oninput={(e) => setTargeting({ maxShows: num(e.currentTarget.value) })}
+        }
+        label class={labelClass} {
+          span 'Days between shows'
+          input class={fieldClass} type=number min=0 value={targeting.everyDays ?? ""} oninput={(e) => setTargeting({ everyDays: num(e.currentTarget.value) })}
+        }
+        label class={labelClass} {
+          span 'Days to wait after a user is first seen'
+          input class={fieldClass} type=number min=0 value={targeting.waitDays ?? ""} oninput={(e) => setTargeting({ waitDays: num(e.currentTarget.value) })}
+        }
+        label class={labelClass} {
+          span 'Seconds of delay'
+          input class={fieldClass} type=number min=0 value={targeting.delaySeconds ?? ""} oninput={(e) => setTargeting({ delaySeconds: num(e.currentTarget.value) })}
+        }
+        label.kv-props-check class={checkClass} {
+          input type=checkbox checked={Boolean(targeting.allowNeverAgain)} onchange={(e) => setTargeting({ allowNeverAgain: e.currentTarget.checked })}
+          span 'Offer a "Do not show again" button'
+        }
+        label.kv-props-check class={checkClass} {
+          input type=checkbox checked={Boolean(targeting.overrideGlobalWait)} onchange={(e) => setTargeting({ overrideGlobalWait: e.currentTarget.checked })}
+          span 'Ignore the waiting period across surveys'
         }
       }
       h3 class={h3Class} 'Availability'
@@ -995,6 +1055,49 @@
         label class={labelClass} {
           span 'Max files'
           input class={fieldClass} type=number min=1 value={el.maxFiles ?? 1} oninput={(e) => set("maxFiles", num(e.currentTarget.value))}
+        }
+        label class={labelClass} {
+          span 'Camera (on phones)'
+          select.kv-props-capture class={fieldClass} value={el.capture ?? ""} onchange={(e) => set("capture", e.currentTarget.value || undefined)} {
+            option value="" 'Choose a file'
+            option value=environment 'Back camera'
+            option value=user 'Front camera'
+          }
+        }
+        label class={labelClass} {
+          span 'Shrink photos wider than (pixels)'
+          input class={fieldClass} type=number min=100 max=8000 value={el.maxImageWidth ?? ""} oninput={(e) => set("maxImageWidth", num(e.currentTarget.value))}
+        }
+      }
+      if el.type === "location" {
+        label class={labelClass} {
+          span 'Kind of place'
+          select.kv-props-mode class={fieldClass} value={el.mode ?? "point"} onchange={(e) => set("mode", e.currentTarget.value)} {
+            option value=point 'A point'
+            option value=path 'A path'
+            option value=area 'An area'
+          }
+        }
+        if (el.mode ?? "point") === "point" {
+          label class={labelClass} {
+            span 'Least accurate position accepted (metres)'
+            input class={fieldClass} type=number min=1 value={el.minAccuracy ?? ""} oninput={(e) => set("minAccuracy", num(e.currentTarget.value))}
+          }
+        }
+      }
+      if el.type === "barcode" {
+        label class={labelClass} {
+          span 'Accepted formats (comma separated, empty for all)'
+          input(
+            class={fieldClass}
+            value={(el.formats ?? []).join(", ")}
+            placeholder="qr_code, ean_13"
+            oninput={(e) => set("formats", e.currentTarget.value.split(",").map((s) => s.trim()).filter(Boolean))}
+          )
+        }
+        label.kv-props-check class={checkClass} {
+          input type=checkbox checked={el.allowTyped !== false} onchange={(e) => set("allowTyped", e.currentTarget.checked ? undefined : false)}
+          span 'Allow typing the code'
         }
       }
       if el.type === "panel" {

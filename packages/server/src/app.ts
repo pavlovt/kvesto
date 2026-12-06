@@ -15,6 +15,8 @@ import {
   piiQuestions,
   walkElements,
   surveyAvailability,
+  matchesAnyTrigger,
+  inSample,
   surveyLimitIssues,
   type AnswerLimits,
   type SurveyLimits,
@@ -70,13 +72,14 @@ import { QuotaFullError, type QuotaLimit, type RespondentRecord, type SurveyRepo
 import * as routes from "./routes.js";
 import { guardOutboundUrl, OutboundUrlError } from "./outbound.js";
 import { APP_CSP, APP_CSS, APP_JS, appBundles, appPage } from "./selfhosted.js";
-import { EMBED_JS, HOSTED_CSP, hostedAssets, hostedPage, PAGE_CSS, RUN_JS } from "./hosted.js";
+import { EMBED_JS, HOSTED_CSP, hostedAssets, hostedPage, PAGE_CSS, RUN_JS, SW_JS } from "./hosted.js";
 import { checkUploadType, fileUrlValid, safeFileName, signFileUrl } from "./uploads.js";
 import { ROLE_ACTIONS, newToken, type TokenStore } from "./tokens.js";
 import { roleCovers, roleOf, slugOf, userOf, workspaceOf, type User, type WorkspaceStore } from "./workspaces.js";
 import type { LibraryStore, ReportStore, ResponseReview, ReviewStore, SurveyScope } from "./repository.js";
 import { applicableSteps, emptyReview, pendingStep, reviewStatuses, type WorkflowStep } from "./reviews.js";
 import { newReportToken, parseReportToken } from "./reports.js";
+import { fillMessage, newInviteToken, parseInviteToken, EMAIL, PHONE, type Channel, type Contact, type Invite, type InvitationStore, type SendMessage } from "./invitations.js";
 import { actorOf, createAuditLog, type AuditEntry, type AuditStore } from "./audit.js";
 import { createWebhookDispatcher, newWebhookSecret, type WebhookEvent, type WebhookOptions } from "./webhooks.js";
 import { SEALED_PREFIX } from "./encryption.js";
@@ -184,6 +187,11 @@ export interface CreateAppOptions {
    * logged and never reaches the respondent.
    */
   sendMail?: SendMail;
+  /**
+   * Sends an invitation or reminder (M56) by email or SMS: plug in an SMTP client, an SMS service, anything. Without
+   * it email goes through `sendMail` and SMS is not available. A failure counts that message as failed.
+   */
+  sendMessage?: SendMessage;
   /** The address people open this server at, for the links in emails. Default: the address of the request. */
   publicUrl?: string;
   /**
@@ -231,11 +239,14 @@ const PUBLIC_ROUTES: [string, RegExp][] = [
   ["POST", /\/surveys\/[^/]+\/files$/],
   ["POST", /\/surveys\/[^/]+\/choice-sources\/[^/]+$/],
   ["POST", /\/surveys\/[^/]+\/quota-check$/],
+  ["POST", /\/targeting$/],
   ["GET", /\/surveys\/[^/]+\/files\/[^/]+$/],
   ["GET", /\/s\/[^/]+(?:\/[^/]+)?$/],
   ["GET", /\/l\/[^/]+$/],
   // A shared report (M61) is opened with its own token, checked in the handler.
   ["GET", /\/reports\/shared$/],
+  // An invitation's unsubscribe token (M56) allows it.
+  ["POST", /\/surveys\/[^/]+\/unsubscribe$/],
 ];
 export function isRespondentRoute(method: string, path: string): boolean {
   const m = method === "HEAD" ? "GET" : method;
@@ -247,7 +258,8 @@ const originIn = (list: string | string[] | false, origin: string): string | nul
   return all.includes("*") ? "*" : all.includes(origin) ? origin : null;
 };
 
-const CLIENT_META = ["browserId", "honeypot", "start", "challenge", "test", "quality"];
+const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{8,100}$/;
+const CLIENT_META = ["browserId", "honeypot", "start", "challenge", "test", "quality", "idempotencyKey"];
 /** The response's meta without what the client sends only for checks (browser id, honeypot, start token, CAPTCHA). */
 function withoutBrowserId<T extends { meta?: Record<string, unknown> }>(input: T): T {
   if (!input.meta) return input;
@@ -289,6 +301,7 @@ function budgetFor(method: string, path: string): BudgetName | null {
   if (method === "POST" && /\/surveys\/[^/]+\/responses$/.test(path)) return "response:create";
   if ((method === "PATCH" && /\/responses\/[^/]+$/.test(path)) || (method === "POST" && /\/responses\/[^/]+\/(?:resume|mine|forget)$/.test(path))) return "response:update";
   if (method === "POST" && /\/surveys\/[^/]+\/(?:files|quota-check|choice-sources\/[^/]+)$/.test(path)) return "file:upload";
+  if (method === "POST" && /\/targeting$/.test(path)) return "file:upload";
   return isRespondentRoute(method, path) ? null : "admin";
 }
 
@@ -451,7 +464,7 @@ export function createApp(options: CreateAppOptions) {
     c: Context,
     survey: Survey,
     meta: Record<string, unknown> | undefined,
-    { creating, completing }: { creating: boolean; completing: boolean },
+    { creating, completing, invite }: { creating: boolean; completing: boolean; invite?: { id: string; contactId: string } },
   ): Promise<{ respondent: RespondentRecord } | { status: 400 | 401 | 403 | 409; body: { error: string; reason?: ClosedReason } }> => {
     const s = survey.settings ?? {};
     const given = options.identifyRespondent ? await options.identifyRespondent(c) : null;
@@ -467,6 +480,8 @@ export function createApp(options: CreateAppOptions) {
       }
       key = hash("browser", browser);
     }
+    // A personal link works once: a second completed response from it is refused by the unique key.
+    if (creating && completing && invite && !key) key = hash("invite", invite.id);
     const counted = s.maxResponses !== undefined && (creating || completing);
     const available = surveyAvailability(survey, {
       ...(counted ? { completeResponses: await repo.countResponses(survey.id) } : {}),
@@ -477,7 +492,7 @@ export function createApp(options: CreateAppOptions) {
       const [status, error] = CLOSED[available.reason];
       return { status, body: { error, reason: available.reason } };
     }
-    return { respondent: { id: s.anonymous ? null : id, key } };
+    return { respondent: { id: s.anonymous ? null : (id ?? (invite ? `contact:${invite.contactId}` : null)), key } };
   };
   /** A second response with the same respondent key, stored at the same moment, fails the unique index. */
   const duplicate = (e: unknown) => /UNIQUE constraint failed/i.test(String((e as { message?: unknown })?.message ?? e));
@@ -794,10 +809,15 @@ export function createApp(options: CreateAppOptions) {
       "/surveys/:id/responses/:responseId/mine",
       "/surveys/:id/responses/:responseId/forget",
       "/surveys/:id/webhooks",
+      "/surveys/:id/unsubscribe",
+      "/targeting",
+      "/surveys/:id/contact-lists/:listId/send",
       "/tokens",
     ],
     tooLarge(jsonBytes),
   );
+  // A list of up to 10,000 people is larger than an ordinary body.
+  app.on("POST", "/surveys/:id/contact-lists", tooLarge(Math.max(jsonBytes, 4 * 1024 * 1024)));
 
   if (!options.authorize) {
     console.warn(
@@ -865,6 +885,13 @@ export function createApp(options: CreateAppOptions) {
   guard("GET", "/surveys/:id/reports", "report:manage");
   guard("POST", "/surveys/:id/reports", "report:manage");
   guard("DELETE", "/surveys/:id/reports/:reportId", "report:manage");
+  guard("POST", "/surveys/:id/contact-lists", "survey:write");
+  guard("GET", "/surveys/:id/contact-lists", "response:read");
+  guard("DELETE", "/surveys/:id/contact-lists/:listId", "survey:write");
+  guard("POST", "/surveys/:id/contact-lists/:listId/send", "survey:write");
+  guard("POST", "/surveys/:id/reminders", "survey:write");
+  // Respondent action: the token in the body is what allows it.
+  guard("POST", "/surveys/:id/unsubscribe", "response:create");
   guard("GET", "/library", "survey:list");
   guard("POST", "/library", "survey:write");
   guard("DELETE", "/library/:itemId", "survey:write");
@@ -875,6 +902,7 @@ export function createApp(options: CreateAppOptions) {
   guard("POST", "/surveys/:id/files", "file:upload");
   guard("POST", "/surveys/:id/choice-sources/:name", "survey:read");
   guard("POST", "/surveys/:id/quota-check", "survey:read");
+  guard("POST", "/targeting", "survey:read");
   guard("GET", "/surveys/:id/quotas", "response:read");
   guard("GET", "/surveys/:id/files/:fileId", "file:read");
 
@@ -1240,6 +1268,21 @@ export function createApp(options: CreateAppOptions) {
     return c.json({ full: mine.filter((q) => (counts[q.id] ?? 0) >= q.limit).map(refusalOf) }, 200);
   });
 
+  app.openapi(routes.targeting, async (c) => {
+    const body = c.req.valid("json");
+    const ctx = { ...(body.event ? { event: body.event } : {}), ...(body.url ? { url: body.url } : {}), segments: body.segments ?? [] };
+    const show: string[] = [];
+    for (const id of new Set(body.surveyIds)) {
+      const survey = await repo.loadSurvey(id);
+      const rules = survey?.settings?.targeting;
+      if (!survey || !rules || !matchesAnyTrigger(rules, ctx)) continue;
+      if (rules.sample !== undefined && (!body.user || !inSample(rules.sample, body.user, id))) continue;
+      const counted = survey.settings?.maxResponses !== undefined ? { completeResponses: await repo.countResponses(id) } : {};
+      if (surveyAvailability(survey, counted).open) show.push(id);
+    }
+    return c.json({ show }, 200);
+  });
+
   app.openapi(routes.quotaProgress, async (c) => {
     const { id } = c.req.valid("param");
     const survey = await repo.loadSurvey(id);
@@ -1248,13 +1291,41 @@ export function createApp(options: CreateAppOptions) {
     return c.json({ items: (survey.quotas ?? []).map((q) => ({ id: q.id, name: q.name, limit: q.limit, count: counts[q.id] ?? 0, full: (counts[q.id] ?? 0) >= q.limit, action: q.action })) }, 200);
   });
 
+  // ── Invitations (M56): a personal link carries its token in the X-Kvesto-Invite header ──
+  const inviteStore = "invitable" in repo ? (repo as unknown as InvitationStore) : null;
+  const NO_INVITATIONS = { error: "This repository doesn't store invitations" };
+  /** The invitation the request's `X-Kvesto-Invite` header names. Null without the header, a refusal for a wrong or used token. */
+  const inviteOf = async (c: Context, surveyId: string) => {
+    const given = c.req.header("x-kvesto-invite");
+    if (!given) return null;
+    const parsed = parseInviteToken(given);
+    const found = parsed && inviteStore ? await inviteStore.findInvite(surveyId, parsed.id) : null;
+    if (!parsed || !found || !parsed.matches(found.invite.tokenHashes)) return { status: 403 as const, body: { error: "Wrong invitation link" } };
+    if (found.invite.completedAt) {
+      const [status, error] = CLOSED.answered;
+      return { status, body: { error, reason: "answered" as const } };
+    }
+    return found;
+  };
+  const invitedAs = (invited: { invite: Invite; contact: Contact } | null) => (invited ? { invite: { id: invited.invite.id, contactId: invited.contact.id } } : {});
+
   app.openapi(routes.submitResponse, async (c) => {
     const { id } = c.req.valid("param");
     const input = c.req.valid("json");
     const survey = await repo.loadSurvey(id);
     if (!survey) return c.json({ error: "Survey not found" }, 404);
     const partial = input.status === "partial";
-    const admitted = await admit(c, survey, input.meta, { creating: true, completing: !partial });
+    // A retry of a submission that was stored already (an offline queue sending twice) gets the stored response back.
+    const rawKey = input.meta?.idempotencyKey;
+    if (rawKey !== undefined && !(typeof rawKey === "string" && IDEMPOTENCY_KEY.test(rawKey))) return c.json({ error: "Invalid idempotency key" }, 400);
+    const idempotencyKey = rawKey as string | undefined;
+    if (idempotencyKey) {
+      const stored = await repo.findResponseByKey(id, idempotencyKey);
+      if (stored) return c.json(forRespondent(stored), 200);
+    }
+    const invited = await inviteOf(c, id);
+    if (invited && "body" in invited) return c.json(invited.body, invited.status);
+    const admitted = await admit(c, survey, input.meta, { creating: true, completing: !partial, ...invitedAs(invited) });
     if (!("respondent" in admitted)) return c.json(admitted.body, admitted.status);
     const { respondent } = admitted;
     const hidden = hiddenOf(survey, input.meta);
@@ -1274,17 +1345,22 @@ export function createApp(options: CreateAppOptions) {
     try {
       if (!partial) {
         const quotas = quotasOf(survey, checked.answers, record.meta);
-        const saved = await repo.saveResponse(id, record, { respondent, tokenHash: hashSecret(secret), ...(quotas ? { quotas } : {}) });
+        const saved = await repo.saveResponse(id, record, { respondent, tokenHash: hashSecret(secret), ...(quotas ? { quotas } : {}), ...(idempotencyKey ? { idempotencyKey } : {}) });
+        if (invited) await inviteStore!.markCompleted(invited.invite.id, saved.id, new Date().toISOString());
         notify(survey, saved);
         mail(c, survey, saved);
         return c.json({ ...forRespondent(saved), resumeToken: `${saved.id}.${secret}` }, 201);
       }
-      const saved = await repo.savePartialResponse(id, record, hashSecret(secret), respondent);
+      const saved = await repo.savePartialResponse(id, record, hashSecret(secret), respondent, idempotencyKey);
+      if (invited) await inviteStore!.markStarted(invited.invite.id, new Date().toISOString());
       notify(survey, saved);
       return c.json({ ...forRespondent(saved), resumeToken: `${saved.id}.${secret}` }, 201);
     } catch (e) {
       if (e instanceof QuotaFullError) return c.json(quotaFull(survey, e.quotaId), 409);
       if (!duplicate(e)) throw e;
+      // Two sends of the same submission at once: the second finds the first.
+      const stored = idempotencyKey ? await repo.findResponseByKey(id, idempotencyKey) : null;
+      if (stored) return c.json(forRespondent(stored), 200);
       const [status, error] = CLOSED.answered;
       return c.json({ error, reason: "answered" as const }, status);
     }
@@ -1351,6 +1427,8 @@ export function createApp(options: CreateAppOptions) {
     if (!("response" in found)) return c.json({ error: found.error }, found.status);
     const partial = input.status === "partial";
     if (partial && found.response!.status !== "partial") return c.json({ error: "A submitted response can't go back to a draft" }, 409);
+    const invited = await inviteOf(c, id);
+    if (invited && "body" in invited) return c.json(invited.body, invited.status);
     const admitted = await admit(c, survey, input.meta, { creating: false, completing: !partial });
     if (!("respondent" in admitted)) return c.json(admitted.body, admitted.status);
     const spam = await spamCheck(c, survey, input.meta, { completing: !partial, createdAt: found.response!.createdAt });
@@ -1384,6 +1462,10 @@ export function createApp(options: CreateAppOptions) {
     } catch (e) {
       if (e instanceof QuotaFullError) return c.json(quotaFull(survey, e.quotaId), 409);
       throw e;
+    }
+    if (invited) {
+      const at = new Date().toISOString();
+      await (partial ? inviteStore!.markStarted(invited.invite.id, at) : inviteStore!.markCompleted(invited.invite.id, updated.id, at));
     }
     notify(survey, updated);
     if (!partial && found.response!.status === "partial") mail(c, survey, updated);
@@ -1749,6 +1831,154 @@ export function createApp(options: CreateAppOptions) {
     return c.json({ checked: all.length, flagged }, 200);
   });
 
+  // ── Contact lists, invitations and reminders (M56) ──
+  const senderFor = (channel: Channel): SendMessage | null =>
+    options.sendMessage ?? (channel === "email" && options.sendMail ? (m) => options.sendMail!({ to: m.to, subject: m.subject ?? "", text: m.text }) : null);
+  const oneLineText = (s: string) => s.replace(/[\r\n]+/g, " ").slice(0, 200);
+  const cleanPhone = (s: string) => s.replace(/[\s()-]/g, "");
+  /** Sends one personal message with a fresh token. Returns the token's id and hash, or null when sending failed. */
+  const deliver = async (
+    surveyId: string,
+    baseUrl: string,
+    channel: Channel,
+    contact: Contact,
+    subject: string,
+    message: string,
+    inviteId?: string,
+  ): Promise<{ id: string; hash: string } | null> => {
+    const to = channel === "email" ? contact.email : contact.phone;
+    const send = senderFor(channel);
+    if (!to || !send) return null;
+    const t = newInviteToken(inviteId);
+    const page = `${baseUrl.replace(/\/$/, "")}/s/${encodeURIComponent(surveyId)}`;
+    const link = `${page}#invite=${t.token}`;
+    const unsubscribeUrl = `${page}#unsubscribe=${t.token}`;
+    try {
+      await send({ channel, to, ...(channel === "email" ? { subject: oneLineText(subject) } : {}), text: fillMessage(message, { link, name: contact.name, unsubscribe: unsubscribeUrl }), link, unsubscribeUrl });
+      return { id: t.id, hash: t.hash };
+    } catch (e) {
+      console.error("[kvesto] sending an invitation failed", e);
+      return null;
+    }
+  };
+  app.openapi(routes.createContactList, async (c) => {
+    if (!inviteStore) return c.json(NO_INVITATIONS, 501);
+    const { id } = c.req.valid("param");
+    if (!(await repo.surveyExists(id))) return c.json({ error: "Survey not found" }, 404);
+    const { name, contacts } = c.req.valid("json");
+    // Each person needs at least one address, and every address they give has to be valid.
+    const valid = (p: (typeof contacts)[number]) =>
+      (p.email || p.phone) && (!p.email || EMAIL.test(p.email.trim())) && (!p.phone || PHONE.test(cleanPhone(p.phone)));
+    const bad = contacts.findIndex((p) => !valid(p));
+    if (bad >= 0) return c.json({ error: "Invalid list", issues: [{ path: ["contacts", bad], message: "Each person needs a valid email address or an international phone number (+359…)" }] }, 400);
+    const list = { id: `lst_${randomBytes(9).toString("base64url")}`, name, createdAt: new Date().toISOString() };
+    await inviteStore.createList(id, list, contacts);
+    return c.json((await inviteStore.listLists(id)).find((l) => l.id === list.id)!, 201);
+  });
+  app.openapi(routes.listContactLists, async (c) => {
+    if (!inviteStore) return c.json(NO_INVITATIONS, 501);
+    const { id } = c.req.valid("param");
+    if (!(await repo.surveyExists(id))) return c.json({ error: "Survey not found" }, 404);
+    return c.json({ items: await inviteStore.listLists(id) }, 200);
+  });
+  app.openapi(routes.deleteContactList, async (c) => {
+    if (!inviteStore) return c.json(NO_INVITATIONS, 501);
+    const { id, listId } = c.req.valid("param");
+    return (await inviteStore.deleteList(id, listId)) ? c.body(null, 204) : c.json({ error: "No such list" }, 404);
+  });
+  app.openapi(routes.sendInvitations, async (c) => {
+    if (!inviteStore) return c.json(NO_INVITATIONS, 501);
+    const { id, listId } = c.req.valid("param");
+    const body = c.req.valid("json");
+    const survey = await repo.loadSurvey(id);
+    const list = survey ? await inviteStore.getList(id, listId) : null;
+    if (!survey || !list) return c.json({ error: "No such list" }, 404);
+    if (!senderFor(body.channel)) return c.json({ error: "This server can't send messages: pass sendMessage (or sendMail, for email) to createApp" }, 501);
+    const baseUrl = options.publicUrl ?? new URL(c.req.url).origin;
+    const size = (await inviteStore.listLists(id)).find((l) => l.id === listId)!.contacts;
+    const people = await inviteStore.invitable(id, listId, body.channel);
+    const subject = body.subject ?? `Please answer: ${textOf(survey.title, survey.defaultLocale, survey.defaultLocale)}`;
+    let sent = 0;
+    let failed = 0;
+    for (const person of people) {
+      const delivered = await deliver(id, baseUrl, body.channel, person, subject, body.message);
+      if (!delivered) {
+        failed++;
+        continue;
+      }
+      await inviteStore.addInvite({
+        id: delivered.id,
+        surveyId: id,
+        listId,
+        contactId: person.id,
+        tokenHashes: [delivered.hash],
+        channel: body.channel,
+        remindAfterDays: body.remind?.afterDays ?? null,
+        maxReminders: body.remind?.max ?? null,
+        reminderSubject: body.remind?.subject ?? null,
+        reminderMessage: body.remind?.message ?? null,
+        sentAt: new Date().toISOString(),
+        remindedAt: null,
+        reminders: 0,
+        startedAt: null,
+        completedAt: null,
+        responseId: null,
+      });
+      sent++;
+    }
+    return c.json({ sent, skipped: size - people.length, failed }, 200);
+  });
+  /** Send the reminders that are due, for one survey or all of them. */
+  const remind = async ({ surveyId, now, baseUrl }: { surveyId?: string; now?: Date; baseUrl?: string } = {}) => {
+    const out = { sent: 0, failed: 0 };
+    if (!inviteStore) return out;
+    const origin = baseUrl ?? options.publicUrl;
+    if (!origin) throw new Error("Reminders need publicUrl in createApp (the links in them are absolute)");
+    const at = (now ?? new Date()).toISOString();
+    const surveys = new Map<string, Survey | null>();
+    for (const { invite, contact } of await inviteStore.dueReminders(at, surveyId)) {
+      if (!surveys.has(invite.surveyId)) surveys.set(invite.surveyId, await repo.loadSurvey(invite.surveyId));
+      const survey = surveys.get(invite.surveyId);
+      // A survey that is closed, deleted or full no longer wants answers.
+      if (!survey) continue;
+      const open = surveyAvailability(survey, { now: new Date(at), ...(survey.settings?.maxResponses !== undefined ? { completeResponses: await repo.countResponses(survey.id) } : {}) }).open;
+      if (!open) continue;
+      const title = textOf(survey.title, survey.defaultLocale, survey.defaultLocale);
+      const delivered = await deliver(
+        invite.surveyId,
+        origin,
+        invite.channel,
+        contact,
+        invite.reminderSubject ?? `Reminder: ${title}`,
+        invite.reminderMessage ?? `You haven't answered "${title}" yet. It only takes a moment.`,
+        invite.id,
+      );
+      if (!delivered) {
+        out.failed++;
+        continue;
+      }
+      await inviteStore.recordReminder(invite.id, delivered.hash, at);
+      out.sent++;
+    }
+    return out;
+  };
+  app.openapi(routes.sendReminders, async (c) => {
+    if (!inviteStore) return c.json(NO_INVITATIONS, 501);
+    const { id } = c.req.valid("param");
+    if (!(await repo.surveyExists(id))) return c.json({ error: "Survey not found" }, 404);
+    if (!senderFor("email") && !senderFor("sms")) return c.json({ error: "This server can't send messages: pass sendMessage (or sendMail, for email) to createApp" }, 501);
+    return c.json(await remind({ surveyId: id, baseUrl: options.publicUrl ?? new URL(c.req.url).origin }), 200);
+  });
+  app.openapi(routes.unsubscribe, async (c) => {
+    if (!inviteStore) return c.json(NO_INVITATIONS, 501);
+    const { id } = c.req.valid("param");
+    const parsed = parseInviteToken(c.req.valid("json").token);
+    const found = parsed ? await inviteStore.findInvite(id, parsed.id) : null;
+    if (!parsed || !found || !parsed.matches(found.invite.tokenHashes)) return c.json({ error: "Wrong token" }, 403);
+    await inviteStore.unsubscribe(id, found.invite.id, new Date().toISOString());
+    return c.body(null, 204);
+  });
+
   // ── Shared reports (M61): numbers only, behind a token that opens one report ──
   const reportStore = "createReport" in repo ? (repo as unknown as ReportStore) : null;
   const NO_REPORTS = { error: "This repository doesn't store reports" };
@@ -1838,6 +2068,10 @@ export function createApp(options: CreateAppOptions) {
   // Registered before /s/{id}, so "embed.js" is never read as a survey id.
   app.openapi(routes.embedScript, (c) =>
     c.body(EMBED_JS, 200, { ...hostedHeaders, "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=300" }),
+  );
+  app.openapi(routes.swScript, (c) =>
+    // The worker fetches this server's own pages, so the default `default-src 'none'` would block it.
+    c.body(SW_JS, 200, { ...hostedHeaders, "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", "content-security-policy": "default-src 'none'; connect-src 'self'" }),
   );
   app.openapi(routes.hostedAsset, (c) => {
     const { file } = c.req.valid("param");
@@ -1959,7 +2193,7 @@ export function createApp(options: CreateAppOptions) {
     /** Check the hash chain over the whole log. */
     verify: () => auditLog?.verify() ?? Promise.resolve({ ok: true as const }),
   };
-  return Object.assign(app, { webhooks: dispatcher, uploads, privacy, audit });
+  return Object.assign(app, { webhooks: dispatcher, uploads, privacy, audit, invitations: { remind } });
 }
 
 export type KvestoApp = ReturnType<typeof createApp>;

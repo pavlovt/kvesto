@@ -18,7 +18,7 @@ describe("audit log", () => {
     await send("POST", "/surveys", survey);
     const doc = await (await app.request("/openapi.json")).json();
     const fill = (path: string) =>
-      path.replace("{id}", "aud").replace("{responseId}", "r1").replace("{fileId}", "f1").replace("{webhookId}", "w1").replace("{tokenId}", "t1").replace("{file}", "page.css");
+      path.replace("{id}", "aud").replace("{responseId}", "r1").replace("{fileId}", "f1").replace("{webhookId}", "w1").replace("{tokenId}", "t1").replace("{listId}", "l1").replace("{file}", "page.css");
     const admin: [string, string][] = [];
     for (const [path, ops] of Object.entries(doc.paths as Record<string, Record<string, unknown>>)) {
       for (const method of Object.keys(ops)) {

@@ -1,3 +1,4 @@
+import { validateBarcode, validateLocation } from "./location.js";
 import {
   OTHER_CHOICE,
   otherKey,
@@ -311,6 +312,10 @@ function checkShape(question: Question, value: AnswerValue, required: boolean, o
     }
     case "signature":
       return checkShape(signatureFileRules(question), value, required, options);
+    case "location":
+      return validateLocation(question, value);
+    case "barcode":
+      return validateBarcode(question, value);
     case "file": {
       if (!Array.isArray(value) || !value.every(isFileAnswer)) return "Expected uploaded files.";
       if (value.length > question.maxFiles) {

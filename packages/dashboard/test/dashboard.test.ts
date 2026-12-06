@@ -47,6 +47,36 @@ describe("mountDashboard", () => {
     dash.destroy();
   });
 
+  it("shows location answers on the host's map and offers them as GeoJSON", async () => {
+    const storage = memoryStorage();
+    const field: SurveyInput = {
+      schemaVersion: 1,
+      id: "field",
+      title: "Field",
+      pages: [{ id: "p", elements: [{ id: "spot", type: "location", title: "Spot", mode: "point" }] }],
+    };
+    const saved = await storage.saveSurvey(field as never);
+    await storage.saveResponse(saved.id, { answers: { spot: { type: "Point", coordinates: [23.3, 42.7], accuracy: 8 } } });
+    await storage.saveResponse(saved.id, { answers: { spot: { type: "Point", coordinates: [24, 43] } } });
+    const mounts: { mode: string; features: unknown[] }[] = [];
+    const mapAdapter = { mount: (_el: HTMLElement, o: { mode: string; features?: unknown[] }) => (mounts.push({ mode: o.mode, features: o.features ?? [] }), { destroy() {} }) };
+
+    const target = document.createElement("div");
+    document.body.append(target);
+    mountDashboard(target, { storage, surveyId: "field", mapAdapter });
+    await settle();
+    expect(mounts).toHaveLength(1);
+    expect(mounts[0]!.mode).toBe("view");
+    expect(mounts[0]!.features).toHaveLength(2);
+    expect(target.querySelector(".kv-dash-export-geojson")).not.toBeNull();
+    // Without a map the answers are listed as text.
+    const plain = document.createElement("div");
+    mountDashboard(plain, { storage, surveyId: "field" });
+    await settle();
+    expect(plain.textContent).toContain("42.70000, 23.30000");
+    target.remove();
+  });
+
   it("shows a missing survey as an error", async () => {
     const target = document.createElement("div");
     mountDashboard(target, { storage: memoryStorage(), surveyId: "nope" });

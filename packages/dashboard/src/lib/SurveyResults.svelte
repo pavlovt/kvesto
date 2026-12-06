@@ -8,6 +8,8 @@
     api?: HttpStorageOptions;
     /** Your own analysis of open text answers (M60): sentiment, topics. It never gets answers to `pii` questions. */
     analyzeText?: import("@kvesto/core").AnalyzeText;
+    /** The map for location questions (M76). Without one they are listed as text. */
+    mapAdapter?: import("@kvesto/core").MapAdapter;
   } & (
     | {
         /** Load the survey and its responses from storage. Needs `loadSurvey` and `listResponses`. */
@@ -31,9 +33,10 @@
   import Analysis from "./Analysis.svelte";
   import QuotaProgress from "./QuotaProgress.svelte";
   import SharedReports from "./SharedReports.svelte";
+  import Invitations from "./Invitations.svelte";
   import { apiError, apiRequest } from "./api.js";
-  import { responsesToDta, responsesToR, responsesToSav, responsesToXlsx } from "@kvesto/export";
-  import { completionStats, filterResponses, isFileUrl, storedFlags, localizeSurvey, responsesToCsv, summarizeResponses, type Condition, type GridCellSummary, type QuestionSummary } from "@kvesto/core";
+  import { responsesToDta, responsesToGeoJson, responsesToR, responsesToSav, responsesToXlsx } from "@kvesto/export";
+  import { allQuestions, completionStats, filterResponses, isFileUrl, storedFlags, localizeSurvey, responsesToCsv, summarizeResponses, type Condition, type GridCellSummary, type QuestionSummary } from "@kvesto/core";
 
   let props: SurveyResultsProps = $props();
 
@@ -138,8 +141,24 @@
   const summary = $derived<QuestionSummary[]>(survey ? summarizeResponses(survey, responses) : []);
   const shownSummary = $derived(view === "summary" ? summary : []);
   /** Download the filtered responses (labels in the shown locale). */
-  function download(kind: "csv" | "xlsx" | "sav" | "dta" | "r") {
+  const hasLocations = $derived(!!source && allQuestions(source).some((q) => q.type === "location"));
+  /** Shows one location question's answers on the host's map (an action: it mounts the adapter, and again when the answers change). */
+  function showMap(node: HTMLElement, param: { features: ReturnType<typeof responsesToGeoJson>["features"] }) {
+    let view = props.mapAdapter?.mount(node, { mode: "view", features: param.features });
+    return {
+      update(next: { features: ReturnType<typeof responsesToGeoJson>["features"] }) {
+        view?.destroy();
+        view = props.mapAdapter?.mount(node, { mode: "view", features: next.features });
+      },
+      destroy: () => view?.destroy(),
+    };
+  }
+  function download(kind: "csv" | "xlsx" | "sav" | "dta" | "r" | "geojson") {
     if (!source) return;
+    if (kind === "geojson") {
+      save(new Blob([JSON.stringify(responsesToGeoJson(source, responses, { locale: props.locale }))], { type: "application/geo+json" }), `${source.id}.geojson`);
+      return;
+    }
     if (kind === "r") {
       // R needs two files side by side: the data and the script that labels it.
       const { csv, script } = responsesToR(source, responses, { locale: props.locale });
@@ -236,6 +255,9 @@
           button.kv-dash-export-sav type=button class="{fieldClass} kv:cursor-pointer" onclick={() => download("sav")} 'SPSS'
           button.kv-dash-export-dta type=button class="{fieldClass} kv:cursor-pointer" onclick={() => download("dta")} 'Stata'
           button.kv-dash-export-r type=button class="{fieldClass} kv:cursor-pointer" onclick={() => download("r")} 'R'
+          if hasLocations {
+            button.kv-dash-export-geojson type=button class="{fieldClass} kv:cursor-pointer" onclick={() => download("geojson")} 'GeoJSON'
+          }
           button type=button class="{fieldClass} kv:cursor-pointer" onclick={() => window.print()} 'Print'
         }
         label class="kv:flex kv:gap-[0.35rem] kv:items-center" {
@@ -414,6 +436,9 @@
               }
             }
           }
+          if props.mapAdapter && item.question.type === "location" {
+            .kv-dash-map class="kv:h-72 kv:w-full kv:border kv:border-ui-border kv:rounded-[0.25rem] kv:mb-2" use:showMap={{ features: responsesToGeoJson(source!, responses, { questionId: item.question.id, locale: props.locale }).features }}
+          }
           if item.otherTexts {
             p class="kv:m-0 kv:mt-2 kv:text-[0.85rem] kv:opacity-70" 'Typed into "Other"'
             ul.kv-other-texts {
@@ -436,6 +461,9 @@
       }
       if props.api && source {
         SharedReports api={props.api} surveyId={source.id} config={reportConfig}
+      }
+      if props.api && source {
+        Invitations api={props.api} surveyId={source.id}
       }
     }
   }

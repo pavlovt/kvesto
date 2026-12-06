@@ -232,6 +232,37 @@ plugged in without touching the routes. Migrations run automatically when `creat
 | GET | `/surveys/{id}/files/{fileId}` | Download an uploaded file |
 | GET | `/openapi.json`, `/docs` | OpenAPI document and API reference |
 
+## Hosted page offline
+
+`/s/{id}` registers a service worker (`/s/sw.js`, scope `/s/`) that keeps the page, its files and the survey for
+offline use after the first visit, and queues responses until the connection returns (see `offlineQueue` in
+`@kvesto/core`). Add `?mode=kiosk` for a shared device. A response sent twice with the same `meta.idempotencyKey`
+is stored once.
+
+## Invitations and reminders
+
+`POST /surveys/{id}/contact-lists` stores people (an email address or an international phone number, and a name);
+`POST /surveys/{id}/contact-lists/{listId}/send` sends each one a personal link
+(`/s/{id}#invite=kvi_…`) with `{link}`, `{name}` and `{unsubscribe}` available in the message. The link counts for
+that person and works until they have finished once; only a hash of it is stored. Pass `sendMessage` (or `sendMail`,
+for email) to `createApp`, and `publicUrl` so the links in reminders are absolute:
+
+```ts
+createApp({
+  repository,
+  publicUrl: "https://surveys.example.com",
+  sendMessage: async ({ channel, to, subject, text }) => {
+    if (channel === "email") await smtp.sendMail({ from: "surveys@example.com", to, subject, text }); // nodemailer
+    else await twilio.messages.create({ from: "+15550001111", to, body: text }); // Twilio
+  },
+});
+```
+
+A send can ask for reminders (`remind: { afterDays, max }`). Kvesto has no timer: call
+`POST /surveys/{id}/reminders` or `await app.invitations.remind()` from your cron job. Someone who opens the
+unsubscribe link gets nothing more for that survey, also from later lists. Not done: lists shared across a workspace,
+CSV upload, a template per language, bounce handling, and translated unsubscribe pages.
+
 ## Exposing the server
 
 Without an `authorize` option the API is open: anyone who can reach it can edit or delete surveys and read every

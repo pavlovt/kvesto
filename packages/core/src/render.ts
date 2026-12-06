@@ -29,6 +29,9 @@ import { formatBytes, itemKey, type ItemPath } from "./validate.js";
 import { formatAnswer, formatComputed, pipeText } from "./piping.js";
 import { isRtlLocale, labelsFor, type Labels } from "./i18n.js";
 import { applyTheme, type Theme } from "./theme.js";
+import { renderBarcode, renderLocation } from "./render-location.js";
+import type { MapAdapter, ScanResult } from "./location.js";
+import { downsizeImage } from "./files.js";
 import { questionType } from "./question-types.js";
 import { parseMarkdown, type MarkdownInline } from "./markdown.js";
 
@@ -39,7 +42,18 @@ export interface RenderOptions {
    * `"display"` shows the answers as read-only text (for a stored response in a back office, or to print), with no
    * buttons. Pass them as `initialAnswers`. Default `"fill"`.
    */
-  mode?: "fill" | "display";
+  mode?: "fill" | "display" | "kiosk";
+  /** The map for location questions. Kvesto bundles none: a point can still be taken from the device's position. */
+  mapAdapter?: MapAdapter;
+  /** Scans a barcode for barcode questions (a native app's scanner, say). Without it the browser's BarcodeDetector is used, then typing. */
+  scanBarcode?: () => Promise<ScanResult>;
+  /** The Geolocation API to use for a location question. Default `navigator.geolocation`. */
+  geolocation?: Pick<Geolocation, "getCurrentPosition">;
+  /**
+   * Kiosk mode, for a shared device: a finished survey starts over after `restartSeconds`, and one nobody uses
+   * is cleared after `idleSeconds`, with a warning `warningSeconds` before. It never resumes saved progress.
+   */
+  kiosk?: { idleSeconds?: number; warningSeconds?: number; restartSeconds?: number };
   /**
    * Called when an end screen sends the respondent on (only to a host in `settings.redirectHosts`). Without it the
    * page navigates to the address itself.
@@ -333,6 +347,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
 
   // The review page (`settings.reviewPage`) and the read-only display mode.
   const display = options.mode === "display";
+  const captureHooks = { mapAdapter: options.mapAdapter, scanBarcode: options.scanBarcode, geolocation: options.geolocation };
   const reviewPage = Boolean(model.survey.settings?.reviewPage) && !display;
   let reviewing = false;
   let reviewShown = false;
@@ -1024,6 +1039,12 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
       case "signature":
         refresh = renderSignature(q, qid, wrap, b);
         break;
+      case "location":
+        refresh = renderLocation({ doc, labels, ...captureHooks }, q, qid, wrap, b);
+        break;
+      case "barcode":
+        refresh = renderBarcode({ doc, labels, ...captureHooks }, q, qid, wrap, b);
+        break;
       case "image-choice": {
         const multi = Boolean(q.multiple);
         const inputs: [HTMLInputElement, string][] = [];
@@ -1695,9 +1716,12 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     const input = h(doc, "input", { id: qid, type: "file", "aria-labelledby": `${qid}-title` });
     if (q.accept?.length) input.accept = q.accept.join(",");
     input.multiple = q.maxFiles > 1;
-    input.addEventListener("change", () => {
-      const files = [...(input.files ?? [])];
+    // `capture` opens the camera on a phone.
+    if (q.capture) input.setAttribute("capture", q.capture);
+    input.addEventListener("change", async () => {
+      let files = [...(input.files ?? [])];
       input.value = "";
+      if (q.maxImageWidth) files = await Promise.all(files.map((f) => downsizeImage(f, q.maxImageWidth!)));
       if (files.length) void model.addFiles(q.id, files, b.at);
     });
     const status = h(doc, "p", { class: "kv-file-status", role: "status" });
@@ -1747,8 +1771,9 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
 
 /** One-call embed: create the model and render it into `target`. */
 export function mountSurvey(target: El, options: CreateSurveyOptions & RenderOptions): RenderedSurvey {
-  const { labels, sanitizeHtml, layout, progressBar, autoAdvance, theme, onRedirect, mode, ...modelOptions } = options;
-  const render: RenderOptions = { labels, sanitizeHtml, layout, progressBar, autoAdvance, theme, onRedirect, mode };
+  const { labels, sanitizeHtml, layout, progressBar, autoAdvance, theme, onRedirect, mode, kiosk, mapAdapter, scanBarcode, geolocation, ...modelOptions } = options;
+  if (mode === "kiosk") return mountKiosk(target, options);
+  const render: RenderOptions = { labels, sanitizeHtml, layout, progressBar, autoAdvance, theme, onRedirect, mode, mapAdapter, scanBarcode, geolocation };
   // Leave unset options out, so the survey's own settings apply.
   for (const k of Object.keys(render) as (keyof RenderOptions)[]) if (render[k] === undefined) delete render[k];
   const view = renderSurvey(target, createSurvey(modelOptions), render);
@@ -1760,4 +1785,100 @@ export function mountSurvey(target: El, options: CreateSurveyOptions & RenderOpt
       view.model.dispose();
     },
   };
+}
+
+/**
+ * Kiosk mode (M52): the survey for a device that many people use in turn. Each respondent gets a new model and a
+ * new form, so nothing of the one before is left; saved progress is never offered.
+ */
+function mountKiosk(target: El, options: CreateSurveyOptions & RenderOptions): RenderedSurvey {
+  const { kiosk, mode: _mode, resume: _resume, autoSaveProgress: _auto, mapAdapter: _m, scanBarcode: _s, geolocation: _g, labels: _l, sanitizeHtml: _h, layout: _y, progressBar: _p, autoAdvance: _a, theme: _t, onRedirect: _o, ...rest } = options;
+  const idle = (kiosk?.idleSeconds ?? 90) * 1000;
+  const warn = Math.min(kiosk?.warningSeconds ?? 15, kiosk?.idleSeconds ?? 90) * 1000;
+  const restartAfter = (kiosk?.restartSeconds ?? 5) * 1000;
+  const doc = target.ownerDocument;
+  const labels = { ...labelsFor(options.locale), ...options.labels };
+  let view: RenderedSurvey | null = null;
+  let touched = false;
+  let warning: HTMLElement | null = null;
+  let warnTimer: ReturnType<typeof setTimeout> | undefined;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let restartTimer: ReturnType<typeof setTimeout> | undefined;
+  let unsubscribe: (() => void) | undefined;
+  const wrapper: RenderedSurvey = {
+    get model() {
+      return view!.model;
+    },
+    destroy() {
+      clearTimers();
+      target.removeEventListener("pointerdown", activity);
+      target.removeEventListener("keydown", activity);
+      target.removeEventListener("input", activity);
+      unsubscribe?.();
+      warning?.remove();
+      view?.destroy();
+    },
+  };
+
+  function clearTimers() {
+    clearTimeout(warnTimer);
+    clearTimeout(idleTimer);
+    clearTimeout(restartTimer);
+  }
+  function hideWarning() {
+    warning?.remove();
+    warning = null;
+  }
+  function start() {
+    clearTimers();
+    hideWarning();
+    unsubscribe?.();
+    view?.destroy();
+    view?.model.dispose();
+    touched = false;
+    const { locale, labels: given, sanitizeHtml, layout, progressBar, autoAdvance, theme, onRedirect, mapAdapter, scanBarcode, geolocation } = options;
+    const render: RenderOptions = { labels: given, sanitizeHtml, layout, progressBar, autoAdvance, theme, onRedirect, mapAdapter, scanBarcode, geolocation };
+    for (const k of Object.keys(render) as (keyof RenderOptions)[]) if (render[k] === undefined) delete render[k];
+    view = renderSurvey(target, createSurvey({ ...rest, locale, answered: false }), render);
+    unsubscribe = view.model.subscribe((state) => {
+      if (state.status === "completed" || state.status === "closed") {
+        clearTimeout(warnTimer);
+        clearTimeout(idleTimer);
+        hideWarning();
+        clearTimeout(restartTimer);
+        restartTimer = setTimeout(start, restartAfter);
+      }
+    });
+  }
+  function activity() {
+    touched = true;
+    clearTimeout(warnTimer);
+    clearTimeout(idleTimer);
+    hideWarning();
+    const status = view?.model.snapshot.status;
+    if (status === "completed" || status === "closed") return;
+    warnTimer = setTimeout(showWarning, Math.max(idle - warn, 0));
+    idleTimer = setTimeout(() => {
+      if (touched) start();
+    }, idle);
+  }
+  function showWarning() {
+    warning = doc.createElement("div");
+    warning.className = "kv-kiosk-warning";
+    warning.setAttribute("role", "alert");
+    const text = doc.createElement("p");
+    text.textContent = labels.kioskWarning;
+    const keep = doc.createElement("button");
+    keep.type = "button";
+    keep.textContent = labels.kioskContinue;
+    keep.addEventListener("click", activity);
+    warning.append(text, keep);
+    target.append(warning);
+  }
+
+  target.addEventListener("pointerdown", activity);
+  target.addEventListener("keydown", activity);
+  target.addEventListener("input", activity);
+  start();
+  return wrapper;
 }

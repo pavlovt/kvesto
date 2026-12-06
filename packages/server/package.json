@@ -50,7 +50,7 @@
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "openapi": "tsx scripts/export-openapi.ts",
-    "test:e2e": "node --test test/e2e/embed.e2e.mjs"
+    "test:e2e": "node --test test/e2e/*.e2e.mjs"
   },
   "dependencies": {
     "@hono/node-server": "^1.19.0",

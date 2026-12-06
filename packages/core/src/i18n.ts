@@ -63,6 +63,19 @@ export const ENGLISH_LABELS = {
   closedFull: "This survey has all the responses it needs. Thank you!",
   closedAnswered: "You have already answered this survey. Thank you!",
   closedSignIn: "Please sign in to answer this survey.",
+  /** Kiosk mode: shown shortly before an idle form starts over, and the button that keeps it. */
+  kioskWarning: "This form will start over soon because it hasn't been used.",
+  kioskContinue: "Keep going",
+  /** Location and barcode questions. */
+  locateMe: "Use my location",
+  locating: "Finding your position…",
+  locationDenied: "Access to your location was refused.",
+  locationInaccurate: "The position isn't accurate enough. Move to an open area and try again.",
+  locationUnavailable: "Your position isn't available.",
+  locationNeedsMap: "This question needs a map, and none is set up.",
+  scanCode: "Scan a code",
+  codeNotFound: "No code was found. Type it instead.",
+  typeCode: "Or type the code",
   /** The consent checkbox's label. */
   agree: "I agree",
   /** The label of the "Other" choice, and the hint on its text box. */
@@ -173,6 +186,10 @@ const packs: Record<string, LocalePack> = {
       rankPosition: "{item}: позиция {n} от {total}",
       closedNotOpen: "Анкетата още не е отворена.", closedClosed: "Анкетата е затворена.", closedFull: "Анкетата събра нужните отговори. Благодарим!",
       closedAnswered: "Вече сте отговорили на тази анкета. Благодарим!", closedSignIn: "Влезте в профила си, за да отговорите.",
+      kioskWarning: "Формулярът скоро ще започне отначало, защото не се използва.", kioskContinue: "Продължавам",
+      locateMe: "Използвай местоположението ми", locating: "Определяне на позицията…", locationDenied: "Достъпът до местоположението е отказан.",
+      locationInaccurate: "Позицията не е достатъчно точна. Преместете се на открито и опитайте пак.", locationUnavailable: "Позицията не е налична.",
+      locationNeedsMap: "Този въпрос изисква карта, а такава не е настроена.", scanCode: "Сканирай код", codeNotFound: "Не е намерен код. Въведете го ръчно.", typeCode: "Или въведете кода",
     },
     messages: {
       required: "Този въпрос е задължителен.", chooseOne: "Изберете една от възможностите.", chooseMany: "Изберете от възможностите.",
@@ -205,6 +222,10 @@ const packs: Record<string, LocalePack> = {
       rankPosition: "{item}: Platz {n} von {total}",
       closedNotOpen: "Diese Umfrage ist noch nicht geöffnet.", closedClosed: "Diese Umfrage ist geschlossen.", closedFull: "Diese Umfrage hat alle nötigen Antworten. Danke!",
       closedAnswered: "Sie haben diese Umfrage bereits beantwortet. Danke!", closedSignIn: "Bitte melden Sie sich an, um die Umfrage zu beantworten.",
+      kioskWarning: "Das Formular beginnt gleich von vorn, weil es nicht benutzt wird.", kioskContinue: "Weitermachen",
+      locateMe: "Meinen Standort verwenden", locating: "Position wird ermittelt …", locationDenied: "Der Zugriff auf den Standort wurde verweigert.",
+      locationInaccurate: "Die Position ist nicht genau genug. Gehen Sie ins Freie und versuchen Sie es erneut.", locationUnavailable: "Ihre Position ist nicht verfügbar.",
+      locationNeedsMap: "Diese Frage braucht eine Karte, und es ist keine eingerichtet.", scanCode: "Code scannen", codeNotFound: "Kein Code gefunden. Geben Sie ihn von Hand ein.", typeCode: "Oder den Code eintippen",
     },
     messages: {
       required: "Diese Frage ist erforderlich.", chooseOne: "Wählen Sie eine der Optionen.", chooseMany: "Wählen Sie aus den Optionen.",

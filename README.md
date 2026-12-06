@@ -51,6 +51,7 @@ and the [Server](docs/guide/server.md).
 | [`packages/dashboard`](packages/dashboard) | `@kvesto/dashboard`: the embeddable results dashboard as Svelte 5 components and a standalone bundle. |
 | [`packages/export`](packages/export) | `@kvesto/export`: Excel export of responses, with no dependencies. |
 | [`packages/react`](packages/react) | `@kvesto/react`: a `useSurvey` hook and a `<Survey>` component. |
+| [`packages/intercept`](packages/intercept) | `@kvesto/intercept`: show a survey in your app on an event, a URL or a segment, with sampling and frequency caps. |
 | [`packages/vue`](packages/vue) | `@kvesto/vue`: a `useSurvey` composable and a `<Survey>` component. |
 | [`apps/editor`](apps/editor) | SvelteKit demo app around `@kvesto/editor`. |
 | [`apps/dashboard`](apps/dashboard) | SvelteKit demo app around `@kvesto/dashboard`. |

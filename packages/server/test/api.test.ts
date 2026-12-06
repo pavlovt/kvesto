@@ -126,6 +126,26 @@ describe("responses", () => {
     expect((await send("GET", "/surveys/nope/responses")).status).toBe(404);
   });
 
+  it("stores a submission once for the same idempotency key, even when sent at once", async () => {
+    const body = { answers: { email: "a@b.co" }, meta: { idempotencyKey: "retry-key-0001" } };
+    const first = await send("POST", "/surveys/feedback/responses", body);
+    expect(first.status).toBe(201);
+    const again = await send("POST", "/surveys/feedback/responses", body);
+    expect(again.status).toBe(200);
+    expect((await again.json()).id).toBe((await first.json()).id);
+    const both = await Promise.all([1, 2].map(() => send("POST", "/surveys/feedback/responses", { ...body, meta: { idempotencyKey: "retry-key-0002" } })));
+    expect(both.map((r) => r.status).sort()).toEqual([200, 201]);
+    const list = await (await send("GET", "/surveys/feedback/responses")).json();
+    expect(list.total).toBe(2);
+    // The key is a client detail: it is not kept in the response's meta.
+    expect(JSON.stringify(list.items)).not.toContain("retry-key");
+  });
+
+  it("refuses a malformed idempotency key", async () => {
+    const res = await send("POST", "/surveys/feedback/responses", { answers: { email: "a@b.co" }, meta: { idempotencyKey: "short" } });
+    expect(res.status).toBe(400);
+  });
+
   it("deletes responses with their survey", async () => {
     await send("POST", "/surveys/feedback/responses", { answers: { email: "a@b.co" } });
     await send("DELETE", "/surveys/feedback");
@@ -569,6 +589,7 @@ describe("documentation", () => {
         "/s/{id}",
         "/l/{id}",
         "/s/embed.js",
+        "/s/sw.js",
         "/s/assets/{file}",
         "/surveys",
         "/surveys/{id}",
@@ -581,7 +602,13 @@ describe("documentation", () => {
         "/surveys/{id}/responses/{responseId}/release",
         "/surveys/{id}/choice-sources/{name}",
         "/surveys/{id}/quota-check",
+        "/targeting",
         "/surveys/{id}/quotas",
+        "/surveys/{id}/contact-lists",
+        "/surveys/{id}/contact-lists/{listId}",
+        "/surveys/{id}/contact-lists/{listId}/send",
+        "/surveys/{id}/reminders",
+        "/surveys/{id}/unsubscribe",
         "/surveys/{id}/publish",
         "/surveys/{id}/versions",
         "/surveys/{id}/versions/{version}",

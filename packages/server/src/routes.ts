@@ -7,6 +7,8 @@ import {
   TestResponsesResult,
   ChoiceSourceChoices,
   QuotaCheckRequest,
+  TargetingRequest,
+  TargetingResult,
   QuotaCheckResult,
   QuotaProgress,
   DraftQuery,
@@ -177,9 +179,12 @@ export const submitResponse = createRoute({
     'With `status: "partial"` the answers are saved as progress (nothing is required yet) and the reply carries a ' +
     "`resumeToken` to update, complete or resume them. The survey's availability settings are enforced: " +
     "`opensAt`/`closesAt` (403), `maxResponses` and `oneResponsePer` (409), `requireRespondent` (401); the error's " +
-    "`reason` says which. For `oneResponsePer: \"browser\"` send `meta.browserId` (the runner does).",
+    "`reason` says which. For `oneResponsePer: \"browser\"` send `meta.browserId` (the runner does). " +
+    "`meta.idempotencyKey` (8 to 100 letters, digits, `-` or `_`) makes a retry safe: a second submission with the same " +
+    "key stores nothing and returns the stored response with status 200.",
   request: { params: SurveyIdParam, body: { ...json(ResponseInput, "Answers"), required: true } },
   responses: {
+    200: json(SurveyResponse, "The response stored earlier for this idempotency key"),
     201: json(SurveyResponse, "Stored response"),
     400: error("Answers do not match the survey"),
     401: error("The survey needs an identified respondent"),
@@ -269,6 +274,20 @@ export const quotaCheck = createRoute({
     "atomically, whatever this said.",
   request: { params: SurveyIdParam, body: { ...json(QuotaCheckRequest, "The answers so far"), required: true } },
   responses: { 200: json(QuotaCheckResult, "The full quotas that these answers fall in"), 404: error("Survey not found"), 429: error("Too many requests (see Retry-After)") },
+});
+
+export const targeting = createRoute({
+  method: "post",
+  path: "/targeting",
+  tags: ["Surveys"],
+  summary: "Which surveys to show now (in-app targeting)",
+  description:
+    "For `@kvesto/intercept` when it keeps its rules on the server. Of the surveys asked about, returns those with " +
+    "`settings.targeting` whose triggers match the event, URL and segments, that are open, and whose `sample` " +
+    "includes the user. How often a user has seen a survey is kept on their device and checked there. Surveys that " +
+    "don't exist or have no targeting are left out without saying which.",
+  request: { body: { ...json(TargetingRequest, "What happened in the host app"), required: true } },
+  responses: { 200: json(TargetingResult, "The surveys to show"), 429: error("Too many requests (see Retry-After)") },
 });
 
 export const quotaProgress = createRoute({
@@ -534,6 +553,15 @@ export const embedScript = createRoute({
   tags: ["Hosted"],
   summary: "The embed script",
   description: "Turns `<div data-kvesto-survey=\"id\" data-mode=\"inline|popup|slide-in\">` into an embedded survey.",
+  responses: { 200: text("text/javascript", "JavaScript") },
+});
+
+export const swScript = createRoute({
+  method: "get",
+  path: "/s/sw.js",
+  tags: ["Hosted"],
+  summary: "The hosted page's service worker",
+  description: "Lets a survey that was opened once open again without a connection.",
   responses: { 200: text("text/javascript", "JavaScript") },
 });
 
@@ -1105,4 +1133,112 @@ export const recomputeQuality = createRoute({
   ...admin,
   request: { params: SurveyIdParam },
   responses: { 200: json(z.object({ checked: z.number().int(), flagged: z.number().int() }), "How many responses were checked and how many have a flag"), 400: error("The survey has no quality settings"), 404: error("Survey not found"), ...refused },
+});
+
+// ── Invitations and reminders (M56) ──
+
+const noInvitations = error("This repository does not store invitations");
+const ContactInput = z
+  .object({ email: z.string().max(200).optional(), phone: z.string().max(40).optional(), name: z.string().max(200).optional() })
+  .openapi("ContactInput");
+const ContactListInfo = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    createdAt: z.string(),
+    contacts: z.number().int(),
+    invited: z.number().int(),
+    started: z.number().int(),
+    completed: z.number().int(),
+    unsubscribed: z.number().int(),
+    rate: z.number().nullable().openapi({ description: "Completed invitations out of invitations sent, or null before any is sent" }),
+  })
+  .openapi("ContactList");
+const listParams = z.object({
+  id: z.string().openapi({ param: { name: "id", in: "path" } }),
+  listId: z.string().openapi({ param: { name: "listId", in: "path" } }),
+});
+const SendResult = z.object({ sent: z.number().int(), skipped: z.number().int(), failed: z.number().int() }).openapi("SendResult");
+
+export const createContactList = createRoute({
+  method: "post",
+  path: "/surveys/{id}/contact-lists",
+  tags: ["Invitations"],
+  summary: "Add a list of people to invite",
+  description: "Up to 10,000 people, each with an email address (`a@b.co`) or a phone number in international form (`+359…`), or both. Unsubscribed addresses are remembered per survey.",
+  ...admin,
+  request: {
+    params: SurveyIdParam,
+    body: { ...json(z.object({ name: z.string().min(1).max(100), contacts: z.array(ContactInput).min(1).max(10_000) }), "The list's name and its people"), required: true },
+  },
+  responses: { 201: json(ContactListInfo, "The list"), 400: json(ErrorBody, "Not a valid list"), 404: error("Survey not found"), 501: noInvitations, ...refused },
+});
+
+export const listContactLists = createRoute({
+  method: "get",
+  path: "/surveys/{id}/contact-lists",
+  tags: ["Invitations"],
+  summary: "The contact lists of a survey, with response rates",
+  ...admin,
+  request: { params: SurveyIdParam },
+  responses: { 200: json(z.object({ items: z.array(ContactListInfo) }), "Lists, oldest first"), 404: error("Survey not found"), 501: noInvitations, ...refused },
+});
+
+export const deleteContactList = createRoute({
+  method: "delete",
+  path: "/surveys/{id}/contact-lists/{listId}",
+  tags: ["Invitations"],
+  summary: "Delete a contact list and its invitations",
+  ...admin,
+  request: { params: listParams },
+  responses: { 204: { description: "Deleted" }, 404: error("No such list"), 501: noInvitations, ...refused },
+});
+
+export const sendInvitations = createRoute({
+  method: "post",
+  path: "/surveys/{id}/contact-lists/{listId}/send",
+  tags: ["Invitations"],
+  summary: "Invite the people of a list who have not been invited yet",
+  description:
+    "Each person gets a personal link that works until they have completed the survey once. `{link}`, `{name}` and `{unsubscribe}` in the message are filled in; the link and the unsubscribe link are added if missing. " +
+    "With `remind`, `POST /surveys/{id}/reminders` (or `app.invitations.remind()`) sends up to `max` reminders, `afterDays` apart, to those who have not completed. " +
+    "Replies 501 when the server has no way to send (`sendMessage`, or `sendMail` for email).",
+  ...admin,
+  request: {
+    params: listParams,
+    body: {
+      ...json(
+        z.object({
+          channel: z.enum(["email", "sms"]),
+          subject: z.string().max(200).optional(),
+          message: z.string().min(1).max(2000),
+          remind: z.object({ afterDays: z.number().int().min(1).max(60), max: z.number().int().min(1).max(5), subject: z.string().max(200).optional(), message: z.string().max(2000).optional() }).optional(),
+        }),
+        "The channel, the message and an optional reminder rule",
+      ),
+      required: true,
+    },
+  },
+  responses: { 200: json(SendResult, "How many were sent, skipped (no address for the channel, or unsubscribed) and failed"), 404: error("No such list"), 501: error("The server cannot send messages"), ...refused },
+});
+
+export const sendReminders = createRoute({
+  method: "post",
+  path: "/surveys/{id}/reminders",
+  tags: ["Invitations"],
+  summary: "Send the reminders that are due",
+  description: "To people who have not completed the survey, are not unsubscribed, whose wait is over and who are under the reminder limit. Call it from a scheduler.",
+  ...admin,
+  request: { params: SurveyIdParam },
+  responses: { 200: json(SendResult.omit({ skipped: true }), "How many were sent and failed"), 404: error("Survey not found"), 501: error("The server cannot send messages"), ...refused },
+});
+
+export const unsubscribe = createRoute({
+  method: "post",
+  path: "/surveys/{id}/unsubscribe",
+  tags: ["Invitations"],
+  summary: "Stop invitations and reminders for a survey",
+  description: "The token from the unsubscribe link (`#unsubscribe=…`) allows it. The person is left out of every list of the survey from then on.",
+  request: { params: SurveyIdParam, body: { ...json(z.object({ token: z.string().min(1).max(200) }), "The unsubscribe token"), required: true } },
+  responses: { 204: { description: "Unsubscribed" }, 403: error("Wrong token"), 501: noInvitations },
 });

@@ -36,7 +36,8 @@ export {
   type ExpressionFunction,
   type ExpressionFunctions,
 } from "./expression.js";
-export { fileToDataUrl, isFileUrl } from "./files.js";
+export { MAX_POSITIONS, formatLocation, locationFeature, validateBarcode, validateLocation, type MapAdapter, type ScanResult } from "./location.js";
+export { downsizeImage, fileToDataUrl, type ImageTools, isFileUrl } from "./files.js";
 export { pipeText, formatAnswer, formatComputed, type PipeOptions } from "./piping.js";
 export { scoreQuestion, scoreSurvey, type QuestionScore, type SurveyScore } from "./scoring.js";
 export { THEME_PRESETS, THEME_VARIABLES, applyTheme, themePreset, themeToCss, themeVariables, type Theme, type ThemePreset } from "./theme.js";
@@ -85,6 +86,7 @@ export { completionStats, type CompletionStats, summarizeResponses, type Questio
 export type { ProgressDraft, SurveyStorage, SurveySummary } from "./storage.js";
 export { memoryStorage } from "./adapters/memory.js";
 export { localStorageStorage, type LocalStorageOptions } from "./adapters/local-storage.js";
+export { offlineQueue, type OfflineQueue, type OfflineQueueOptions, type QueuedResponse } from "./adapters/offline.js";
 export { httpChoiceSource, httpStorage, HttpStorageError, type HttpStorageOptions } from "./adapters/http.js";
 export { renderSurvey, mountSurvey, type RenderOptions, type RenderedSurvey } from "./render.js";
 export { defineSurveyElement, type SurveyElementOptions } from "./element.js";
@@ -92,6 +94,17 @@ export { filterResponses, responseColumns, responseRow, type ResponseColumn, typ
 export { exportTable, responsesToCsv, safeCell, type ExportOptions } from "./export.js";
 export { answerSchema, answersJsonSchema, surveyFromJsonSchema } from "./json-schema-interop.js";
 export { fullQuotas, matchingQuotas, quotaRefusalOf, refusalOf, type QuotaRefusal } from "./quotas.js";
+export {
+  wildcardMatch,
+  matchesTrigger,
+  matchesAnyTrigger,
+  inSample,
+  canShow,
+  type Targeting,
+  type TargetingTrigger,
+  type TargetingContext,
+  type ShowHistory,
+} from "./targeting.js";
 export { surveyAvailability, closedReasonOf, type AvailabilityContext, type ClosedReason } from "./availability.js";
 export { maskAnswers, maskResponse, MASKED, piiQuestions } from "./privacy.js";
 

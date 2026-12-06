@@ -2,6 +2,7 @@
  * Answer piping: `{questionId}` placeholders in display text, filled with the
  * current answer. The result is plain text, never HTML.
  */
+import { formatLocation } from "./location.js";
 import { ITEM_CHOICE, OTHER_CHOICE, allQuestions, isCustomQuestion, replacePlaceholders, textOf, type Answers, type LocalizedText, type Question, type Survey } from "@kvesto/schema";
 
 export interface PipeOptions {
@@ -47,6 +48,8 @@ export function formatAnswer(question: Question | undefined, value: unknown, pat
     return typeof v === "object" ? "" : String(v);
   }
   if (question?.type === "computed") return formatComputed(question, value);
+  if (question?.type === "location") return formatLocation(value);
+  if (question?.type === "barcode") return isRecord(value) && typeof value.text === "string" ? value.text : "";
   if (question && !isCustomQuestion(question) && "choices" in question) {
     const other = "other" in question ? question.other : undefined;
     const label = (c: unknown) =>

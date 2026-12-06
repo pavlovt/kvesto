@@ -174,6 +174,18 @@ function answerFor(q: Question, r: Rng): AnswerValue | undefined {
       }
       return out as AnswerValue;
     }
+    case "location": {
+      // A point near Sofia, or a short path or triangle around it.
+      const at = (): number[] => [23 + r() * 0.5, 42.5 + r() * 0.4];
+      if (q.mode === "path") return { type: "LineString", coordinates: [at(), at(), at()] } as AnswerValue;
+      if (q.mode === "area") {
+        const [a, b, c] = [at(), at(), at()];
+        return { type: "Polygon", coordinates: [[a, b, c, a]] } as AnswerValue;
+      }
+      return { type: "Point", coordinates: at(), accuracy: 5 + int(r, 0, 20) } as AnswerValue;
+    }
+    case "barcode":
+      return { text: String(int(r, 100000000, 999999999)) } as AnswerValue;
     default:
       // Files, signatures, computed values and custom types.
       return undefined;

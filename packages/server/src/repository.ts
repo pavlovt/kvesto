@@ -11,6 +11,7 @@ import type { StoredToken, TokenStore } from "./tokens.js";
 import type { AuditStore } from "./audit.js";
 import type { FileStore } from "./file-store.js";
 import { workspaceStore, type WorkspaceStore } from "./workspaces.js";
+import { invitationStore, type InvitationStore } from "./invitations.js";
 import type { KvestoAction } from "./auth.js";
 import type { KvestoDb } from "./db/sqlite.js";
 
@@ -116,8 +117,10 @@ export interface SurveyRepository extends Required<Omit<SurveyStorage, "uploadFi
   saveResponse(
     surveyId: string,
     input: ResponseInput,
-    opts?: { resumeToken?: string; respondent?: RespondentRecord; tokenHash?: string; quotas?: QuotaLimit[] },
+    opts?: { resumeToken?: string; respondent?: RespondentRecord; tokenHash?: string; quotas?: QuotaLimit[]; idempotencyKey?: string },
   ): Promise<SurveyResponse>;
+  /** The response stored for this idempotency key, if any. */
+  findResponseByKey(surveyId: string, key: string): Promise<SurveyResponse | null>;
   /** Completed responses counted towards each quota of a survey. */
   quotaCounts(surveyId: string): Promise<Record<string, number>>;
   /** Delete one response. Returns it, or null when there was none. */
@@ -144,7 +147,7 @@ export interface SurveyRepository extends Required<Omit<SurveyStorage, "uploadFi
     opts: { limit: number; offset: number; after?: ResponseCursor } & ResponseFilter,
   ): Promise<SurveyResponse[]>;
   /** Store a partial response with the hash of its resume token's secret. */
-  savePartialResponse(surveyId: string, input: ResponseInput, tokenHash: string, respondent?: RespondentRecord): Promise<SurveyResponse>;
+  savePartialResponse(surveyId: string, input: ResponseInput, tokenHash: string, respondent?: RespondentRecord, idempotencyKey?: string): Promise<SurveyResponse>;
   /** A response with its token hash, for checking a resume token. */
   loadResponse(surveyId: string, responseId: string): Promise<{ response: SurveyResponse; tokenHash: string | null } | null>;
   /** Replace a response's answers and meta, and set its status. */
@@ -293,7 +296,7 @@ export interface ReviewStore {
   originalAnswers(surveyId: string): Promise<Map<string, Answers>>;
 }
 
-export type DrizzleRepository = SurveyRepository & TokenStore & AuditStore & WorkspaceStore & LibraryStore & ReportStore & ReviewStore & {
+export type DrizzleRepository = SurveyRepository & TokenStore & AuditStore & WorkspaceStore & LibraryStore & ReportStore & ReviewStore & InvitationStore & {
   listSurveysScoped(scope: SurveyScope): Promise<SurveySummary[]>;
   /**
    * Encrypt everything again with the current key (and encrypt what was stored before encryption was on, or
@@ -380,6 +383,7 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
 
   const repo: DrizzleRepository = {
     ...workspaceStore(db),
+    ...invitationStore(db),
     async listLibraryItems(workspaceId) {
       const rows = await db
         .select()
@@ -600,7 +604,7 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
       const rows = await db.select({ id: quotaHits.quotaId, n: count() }).from(quotaHits).where(eq(quotaHits.surveyId, surveyId)).groupBy(quotaHits.quotaId).all();
       return Object.fromEntries(rows.map((r) => [r.id, r.n]));
     },
-    async saveResponse(surveyId: string, input: ResponseInput, opts?: { respondent?: RespondentRecord; tokenHash?: string; quotas?: QuotaLimit[] }) {
+    async saveResponse(surveyId: string, input: ResponseInput, opts?: { respondent?: RespondentRecord; tokenHash?: string; quotas?: QuotaLimit[]; idempotencyKey?: string }) {
       const ts = now();
       const row = {
         id: randomUUID(),
@@ -614,13 +618,18 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
         respondentId: opts?.respondent?.id ?? null,
         respondentKey: opts?.respondent?.key ?? null,
         surveyVersion: await publishedVersionOf(surveyId),
+        idempotencyKey: opts?.idempotencyKey ?? null,
       };
       // The count and the insert are one synchronous transaction, so two responses can't both take the last place.
       if (opts?.quotas?.length) db.transaction((tx) => takeQuotas(tx, surveyId, row.id, opts.quotas!, () => void tx.insert(responses).values(row).run()), { behavior: "immediate" });
       else await db.insert(responses).values(row).run();
       return toResponse({ ...row, answers: input.answers });
     },
-    async savePartialResponse(surveyId, input, tokenHash, respondent) {
+    async findResponseByKey(surveyId, key) {
+      const row = await db.select().from(responses).where(and(eq(responses.surveyId, surveyId), eq(responses.idempotencyKey, key))).get();
+      return row ? read(row) : null;
+    },
+    async savePartialResponse(surveyId, input, tokenHash, respondent, idempotencyKey) {
       const ts = now();
       const row = {
         id: randomUUID(),
@@ -634,6 +643,7 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
         respondentId: respondent?.id ?? null,
         respondentKey: respondent?.key ?? null,
         surveyVersion: await publishedVersionOf(surveyId),
+        idempotencyKey: idempotencyKey ?? null,
       };
       await db.insert(responses).values(row).run();
       return toResponse({ ...row, answers: input.answers });

@@ -1,6 +1,7 @@
 export { createApp, isRespondentRoute, type CreateAppOptions, type KvestoApp, type UploadOptions } from "./app.js";
 export type { ChoiceSourceConfig } from "./app.js";
 export { responseMails, type Mail, type SendMail } from "./mail.js";
+export { type Message, type SendMessage, type Channel as MessageChannel, type ListSummary as ContactListSummary } from "./invitations.js";
 export { checkUploadType, safeFileName, sniffType } from "./uploads.js";
 export { drizzleRepository, type DrizzleRepository, type DrizzleRepositoryOptions, type StoredFile, type SurveyRepository, type SurveyScope } from "./repository.js";
 export { memoryFileStore, s3FileStore, signV4, type FileStore, type S3Options } from "./file-store.js";

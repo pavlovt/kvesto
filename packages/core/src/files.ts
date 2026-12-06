@@ -26,3 +26,44 @@ export function isFileUrl(url: string): boolean {
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(url.replace(/[\t\n\r]/g, "").replace(/^[\u0000-\u0020]+/, ""));
   return !scheme || ["http", "https", "data"].includes(scheme[1]!.toLowerCase());
 }
+
+/** What `downsizeImage` needs from the browser; tests pass their own. */
+export interface ImageTools {
+  measure(file: Blob): Promise<{ width: number; height: number }>;
+  resize(file: Blob, width: number, height: number, type: string): Promise<Blob>;
+}
+
+const browserImageTools: ImageTools = {
+  async measure(file) {
+    const bitmap = await createImageBitmap(file);
+    const size = { width: bitmap.width, height: bitmap.height };
+    bitmap.close();
+    return size;
+  },
+  async resize(file, width, height, type) {
+    const bitmap = await createImageBitmap(file);
+    const canvas = new OffscreenCanvas(width, height);
+    canvas.getContext("2d")!.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close();
+    return canvas.convertToBlob({ type, quality: 0.85 });
+  },
+};
+
+/**
+ * A photo no wider than `maxWidth`: a wider image is shrunk in the browser (PNG stays PNG, anything else becomes
+ * JPEG), so a phone's 12-megapixel picture isn't uploaded in full. Anything that isn't an image, is narrow enough,
+ * or can't be decoded comes back unchanged.
+ */
+export async function downsizeImage(file: File, maxWidth: number, tools: ImageTools = browserImageTools): Promise<File> {
+  if (!file.type.startsWith("image/") || file.type === "image/svg+xml") return file;
+  try {
+    const { width, height } = await tools.measure(file);
+    if (width <= maxWidth) return file;
+    const type = file.type === "image/png" ? "image/png" : "image/jpeg";
+    const blob = await tools.resize(file, maxWidth, Math.max(1, Math.round((height * maxWidth) / width)), type);
+    const name = type === file.type ? file.name : file.name.replace(/\.[^.]+$/, "") + ".jpg";
+    return new File([blob], name, { type, lastModified: file.lastModified });
+  } catch {
+    return file;
+  }
+}

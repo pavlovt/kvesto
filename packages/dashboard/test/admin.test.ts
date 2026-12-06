@@ -326,3 +326,74 @@ describe("quota progress (M46)", () => {
     unmount(v2);
   });
 });
+
+describe("invitations", () => {
+  const poll = { schemaVersion: 1, id: "poll", title: "Poll", pages: [{ id: "p", elements: [{ id: "q", type: "text", title: "Q" }] }] };
+
+  it("creates a list from pasted lines, sends invitations and reminders, and shows the response rate", async () => {
+    let lists = [] as { id: string; name: string; contacts: number; invited: number; started: number; completed: number; unsubscribed: number; rate: number | null }[];
+    const server = fakeServer({
+      "GET /surveys/poll/contact-lists": () => ({ items: lists }),
+      "POST /surveys/poll/contact-lists": (_u, body) => {
+        const b = body as { name: string; contacts: unknown[] };
+        lists = [{ id: "l1", name: b.name, contacts: b.contacts.length, invited: 0, started: 0, completed: 0, unsubscribed: 0, rate: null }];
+        return lists[0];
+      },
+      "POST /surveys/poll/contact-lists/l1/send": () => {
+        lists = [{ ...lists[0]!, invited: 2, completed: 1, rate: 0.5 }];
+        return { sent: 2, skipped: 0, failed: 0 };
+      },
+      "POST /surveys/poll/reminders": () => ({ sent: 1, failed: 0 }),
+    });
+    const target = document.createElement("div");
+    const view = mount(SurveyResults, { target, props: { survey: poll as never, responses: [], api: server.api } });
+    flushSync();
+    expect(server.calls).toHaveLength(0); // nothing is fetched until the card is opened
+    target.querySelector<HTMLButtonElement>(".kv-dash-invitations-open")!.click();
+    await settle();
+
+    const text = (sel: string, value: string) => {
+      const el = target.querySelector<HTMLInputElement | HTMLTextAreaElement>(sel)!;
+      el.value = value;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      flushSync();
+    };
+    text('[aria-label="List name"]', "Staff");
+    text('[aria-label="People"]', "ana@example.com, Ana\n+359881234567\n");
+    target.querySelector<HTMLButtonElement>(".kv-dash-list-create")!.click();
+    await settle();
+    expect(server.calls.find((c) => c.method === "POST" && c.url.pathname.endsWith("/contact-lists"))!.body).toEqual({
+      name: "Staff",
+      contacts: [{ email: "ana@example.com", name: "Ana" }, { phone: "+359881234567" }],
+    });
+    expect(target.querySelector(".kv-dash-list")!.textContent).toContain("Staff");
+
+    target.querySelector<HTMLButtonElement>(".kv-dash-list-send")!.click();
+    await settle();
+    const sent = server.calls.find((c) => c.url.pathname.endsWith("/send"))!.body as { channel: string; remind: unknown };
+    expect(sent).toMatchObject({ channel: "email", remind: { afterDays: 3, max: 2 } });
+    expect(target.querySelector(".kv-dash-notice")!.textContent).toBe("Staff: 2 sent, 0 skipped, 0 failed.");
+    expect(target.querySelector(".kv-dash-list-rate")!.textContent).toBe("50%");
+
+    target.querySelector<HTMLButtonElement>(".kv-dash-remind")!.click();
+    await settle();
+    expect(target.querySelector(".kv-dash-notice")!.textContent).toBe("Reminders: 1 sent, 0 failed.");
+    unmount(view);
+  });
+
+  it("shows why when the server can't send", async () => {
+    const server = fakeServer({
+      "GET /surveys/poll/contact-lists": () => ({ items: [{ id: "l1", name: "Staff", contacts: 1, invited: 0, started: 0, completed: 0, unsubscribed: 0, rate: null }] }),
+      "POST /surveys/poll/contact-lists/l1/send": () => new Response(JSON.stringify({ error: "This server can't send messages" }), { status: 501 }),
+    });
+    const target = document.createElement("div");
+    const view = mount(SurveyResults, { target, props: { survey: poll as never, responses: [], api: server.api } });
+    flushSync();
+    target.querySelector<HTMLButtonElement>(".kv-dash-invitations-open")!.click();
+    await settle();
+    target.querySelector<HTMLButtonElement>(".kv-dash-list-send")!.click();
+    await settle();
+    expect(target.querySelector(".kv-dash-error")!.textContent).toContain("This server can't send messages");
+    unmount(view);
+  });
+});

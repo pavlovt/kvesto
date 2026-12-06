@@ -3,7 +3,7 @@
  * is the type of its answers, with the choices as literal unions and the items of a repeating panel as arrays.
  * Nothing here runs: it only gives the compiler the shape of the survey.
  */
-import type { FileAnswer } from "@kvesto/schema";
+import type { FileAnswer, LocationAnswer } from "@kvesto/schema";
 
 /** What `defineSurvey` accepts: the part of a survey the types read. The full check is `createSurvey`'s. */
 export interface TypedSurveyShape {
@@ -75,7 +75,11 @@ type Answer<Q, S> = Q extends { readonly type: "text"; readonly mask: { readonly
                             ? { [K in Values<I> & string]?: string }
                             : Q extends { readonly type: "file" | "signature" }
                               ? FileAnswer[]
-                              : Q extends { readonly type: "panel"; readonly elements: readonly unknown[] }
+                              : Q extends { readonly type: "location" }
+                                ? LocationAnswer
+                                : Q extends { readonly type: "barcode" }
+                                  ? { text: string; format?: string }
+                                  : Q extends { readonly type: "panel"; readonly elements: readonly unknown[] }
                                 ? Shape<Q["elements"][number], S>[]
                                 : unknown;
 

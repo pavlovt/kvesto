@@ -3,7 +3,7 @@
  * for the `.xlsx` format (an uncompressed zip of SpreadsheetML parts). The
  * columns are the same as the CSV export's (`exportTable` in the core).
  */
-import { exportTable, type ExportOptions, type Survey, type SurveyResponse } from "@kvesto/core";
+import { allQuestions, exportTable, locationFeature, textOf, validateLocation, type ExportOptions, type Survey, type SurveyResponse } from "@kvesto/core";
 
 export interface XlsxOptions extends ExportOptions {
   /** Worksheet name. Default: the survey id (Excel allows 31 characters, and not `\ / ? * [ ] :`). */
@@ -153,3 +153,33 @@ export function zip(files: [string, string | Uint8Array][]): Uint8Array {
 }
 
 export { statTable, responsesToSav, responsesToDta, responsesToR, SAV_SYSMIS, type StatsOptions, type StatVariable } from "./stats.js";
+
+// ── GeoJSON ──────────────────────────────────────────────────────────────────
+
+/** A GeoJSON `FeatureCollection` of a survey's location answers. */
+export interface GeoJsonCollection {
+  type: "FeatureCollection";
+  features: { type: "Feature"; geometry: { type: string; coordinates: unknown }; properties: Record<string, unknown> }[];
+}
+
+/**
+ * The location answers of `responses` as GeoJSON: one feature per answer, with `responseId`, `questionId`,
+ * `question` (its title) and `createdAt`, and `accuracy` for a point taken from a device. `questionId` limits it to
+ * one question. An answer that is missing or masked (a `pii` answer the reader may not see) is left out.
+ */
+export function responsesToGeoJson(survey: Survey, responses: SurveyResponse[], options: { questionId?: string; locale?: string } = {}): GeoJsonCollection {
+  const questions = allQuestions(survey).filter((q) => q.type === "location" && (!options.questionId || q.id === options.questionId));
+  const features: GeoJsonCollection["features"] = [];
+  for (const response of responses) {
+    for (const q of questions) {
+      const feature = locationFeature(response.answers[q.id], {
+        responseId: response.id,
+        questionId: q.id,
+        question: textOf(q.title, options.locale ?? survey.defaultLocale, survey.defaultLocale),
+        createdAt: response.createdAt,
+      });
+      if (feature && validateLocation(q as never, response.answers[q.id]) === null) features.push(feature);
+    }
+  }
+  return { type: "FeatureCollection", features };
+}
