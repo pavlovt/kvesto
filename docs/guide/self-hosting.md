@@ -58,7 +58,7 @@ Everything is configured with environment variables.
 | `KVESTO_OIDC_ALLOWED_DOMAINS` | any | Only these email domains may sign in |
 | `KVESTO_ENCRYPTION_KEYS` | none | `id:base64key,…` encrypts `pii` answers and files at rest |
 | `KVESTO_S3_BUCKET`, `KVESTO_S3_REGION`, `KVESTO_S3_ACCESS_KEY_ID`, `KVESTO_S3_SECRET_ACCESS_KEY`, `KVESTO_S3_ENDPOINT`, `KVESTO_S3_PREFIX` | none | Keep uploaded files in an S3-compatible bucket instead of the database |
-| `KVESTO_ADMIN_ORIGINS` | none with keys | Other origins allowed to call the admin routes from a browser (not needed for `/app`) |
+| `KVESTO_ADMIN_ORIGINS` | none with keys | Other origins allowed to call the admin routes from a browser (not needed for `/app`). Sign-in doesn't work from them: they need a token |
 | `KVESTO_RATE_LIMIT` | on | `off` turns the rate limits off |
 | `KVESTO_TRUST_PROXY` | `0` | How many proxies sit in front, for client addresses |
 

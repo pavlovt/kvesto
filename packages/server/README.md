@@ -43,6 +43,8 @@ const login = oidcLogin({
   redirectUri: "https://surveys.example.com/auth/callback",
   sessionSecret: process.env.KVESTO_SECRET!,
   role: (claims) => (claims.email === "me@example.com" ? "owner" : null), // or read a groups claim
+  // `redirectUri`'s origin is trusted too. With `userAuth` behind a proxy that ends HTTPS, name your public origin
+  // in its `trustedOrigins`.
   trustedOrigins: ["https://admin.example.com"],
 });
 const app = createApp({
@@ -61,6 +63,9 @@ app.route("/", login.routes); // /auth/login, /auth/callback, /auth/me, /auth/lo
 - **CSRF:** a write with the session cookie is refused unless its `Origin` is the server's own or in
   `trustedOrigins` (or, without `Origin`, `Sec-Fetch-Site` is `same-origin`). Token requests don't send cookies and
   aren't affected.
+- **Another origin:** an editor or dashboard served from a different origin can't use the session. The server's
+  `adminCors` doesn't allow credentials, so the browser doesn't send the cookie, whatever `trustedOrigins` says.
+  Serve it from the server's origin (as `/app` is), or have it send a token.
 
 ### Users and workspaces
 
@@ -321,12 +326,16 @@ if (!verifyWebhook(secret, req.headers["kvesto-signature"], rawBody)) return res
 ```
 
 A delivery that doesn't get a 2xx is retried after 10 s, 1 min, 5 min, 30 min and 2 h, then marked failed;
-`GET /surveys/{id}/webhooks/{webhookId}/deliveries` shows the log. Managing webhooks is the `webhook:manage` action
+`GET /surveys/{id}/webhooks/{webhookId}/deliveries` shows the log. A restart loses the retry timers: waiting
+deliveries then go out on the next request, or on a timer with `webhooks: { pollEverySeconds: 60 }` (on in
+`kvesto-server`). Managing webhooks is the `webhook:manage` action
 (admin-only with `apiKeyAuth`). For in-process integrations, `createApp({ onResponse: (event, response, survey) => … })`.
 
 **Outbound requests are guarded.** The server only calls public https URLs: private, loopback, link-local and cloud
 metadata addresses are refused after DNS resolution, checked again before every delivery (so a name that starts
-pointing inside your network is caught), and redirects are never followed. For local development pass
+pointing inside your network is caught), the connection itself checks the address it uses (DNS rebinding), and
+redirects are never followed. A `webhooks: { fetch }` of your own, say for a proxy, resolves names itself without
+that last check. For local development pass
 `webhooks: { outbound: { allowHttp: true, allowPrivate: true } }`. The same check is exported as `guardOutboundUrl`.
 
 ## License

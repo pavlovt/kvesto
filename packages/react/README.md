@@ -31,4 +31,5 @@ export function Custom() {
 }
 ```
 
-Pass a stable `survey` object: a new one rebuilds the survey. MIT licensed.
+Pass a stable `survey` object: a new one rebuilds the survey. Unmounting disposes the model `useSurvey` made, so a
+time limit can't submit a survey that is no longer on screen. MIT licensed.

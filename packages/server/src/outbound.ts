@@ -4,14 +4,16 @@
  * request forgery: only http(s), HTTPS by default, and never an address
  * inside the network the server runs in (loopback, private, link-local,
  * cloud metadata), checked after DNS resolution and again before each
- * request, so a name that has started resolving elsewhere is caught. The
- * request itself resolves the name again, so a resolver that answers
- * differently between the check and the request (DNS rebinding with a very
- * short TTL) is not stopped here; block private ranges at the network level
- * too where that matters.
+ * request, so a name that has started resolving elsewhere is caught.
+ * `postGuarded` also checks the addresses its connection uses, so a resolver
+ * that answers differently the second time (DNS rebinding) is caught too. A
+ * request made another way, such as with `fetch`, resolves the name again and
+ * has no such check.
  */
 import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { isIP, type LookupFunction } from "node:net";
 
 export interface OutboundOptions {
   /** Allow plain http URLs. Default false. */
@@ -89,6 +91,46 @@ function v6Groups(ip: string): number[] {
 
 const systemResolve = async (host: string) => (await lookup(host, { all: true, verbatim: true })).map((a) => a.address);
 
+const PRIVATE = "That address is inside a private network";
+
+/**
+ * POST to a URL that passed `guardOutboundUrl`, and return the status. The connection resolves the name itself, so
+ * what it gets is checked again there. Redirects are not followed.
+ */
+export function postGuarded(
+  url: URL,
+  { headers, body, signal }: { headers: Record<string, string>; body: string; signal: AbortSignal },
+  options: OutboundOptions = {},
+): Promise<number> {
+  const checked: LookupFunction = (host, { all }, callback) => {
+    (options.resolve ?? systemResolve)(host).then(
+      (addresses) => {
+        const refused = !addresses.length
+          ? `Could not resolve ${host}`
+          : !options.allowPrivate && addresses.some(isPrivateAddress)
+            ? PRIVATE
+            : null;
+        if (refused) return callback(new OutboundUrlError(refused), []);
+        const found = addresses.map((address) => ({ address, family: isIP(address) }));
+        if (all) callback(null, found);
+        else callback(null, found[0]!.address, found[0]!.family);
+      },
+      (e) => callback(e as NodeJS.ErrnoException, []),
+    );
+  };
+  return new Promise((resolve, reject) => {
+    const request = url.protocol === "http:" ? httpRequest : httpsRequest;
+    // `agent: false`: a new connection every time, never one that something else opened without the check.
+    const req = request(url, { method: "POST", headers, signal, lookup: checked, agent: false }, (res) => {
+      res.on("error", () => {});
+      res.resume();
+      resolve(res.statusCode ?? 0);
+    });
+    req.on("error", reject);
+    req.end(body);
+  });
+}
+
 /**
  * Check a URL before calling it. Throws an `OutboundUrlError` saying why it
  * is refused; returns the parsed URL otherwise.
@@ -117,6 +159,6 @@ export async function guardOutboundUrl(raw: string, options: OutboundOptions = {
   }
   if (!addresses.length) throw new OutboundUrlError(`Could not resolve ${host}`);
   // Every address must be public: a name with one private address could be steered to it.
-  if (addresses.some(isPrivateAddress)) throw new OutboundUrlError("That address is inside a private network");
+  if (addresses.some(isPrivateAddress)) throw new OutboundUrlError(PRIVATE);
   return url;
 }

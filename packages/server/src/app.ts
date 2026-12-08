@@ -68,7 +68,7 @@ import {
   type RateLimitOptions,
   type VerifyChallenge,
 } from "./abuse.js";
-import { QuotaFullError, type QuotaLimit, type RespondentRecord, type SurveyRepository } from "./repository.js";
+import { QuotaFullError, ResponseCompleteError, SurveyFullError, type QuotaLimit, type RespondentRecord, type SurveyRepository } from "./repository.js";
 import * as routes from "./routes.js";
 import { guardOutboundUrl, OutboundUrlError } from "./outbound.js";
 import { APP_CSP, APP_CSS, APP_JS, appBundles, appPage } from "./selfhosted.js";
@@ -1345,7 +1345,8 @@ export function createApp(options: CreateAppOptions) {
     try {
       if (!partial) {
         const quotas = quotasOf(survey, checked.answers, record.meta);
-        const saved = await repo.saveResponse(id, record, { respondent, tokenHash: hashSecret(secret), ...(quotas ? { quotas } : {}), ...(idempotencyKey ? { idempotencyKey } : {}) });
+        const max = survey.settings?.maxResponses;
+        const saved = await repo.saveResponse(id, record, { respondent, tokenHash: hashSecret(secret), ...(quotas ? { quotas } : {}), ...(idempotencyKey ? { idempotencyKey } : {}), ...(max !== undefined ? { maxResponses: max } : {}) });
         if (invited) await inviteStore!.markCompleted(invited.invite.id, saved.id, new Date().toISOString());
         notify(survey, saved);
         mail(c, survey, saved);
@@ -1357,10 +1358,12 @@ export function createApp(options: CreateAppOptions) {
       return c.json({ ...forRespondent(saved), resumeToken: `${saved.id}.${secret}` }, 201);
     } catch (e) {
       if (e instanceof QuotaFullError) return c.json(quotaFull(survey, e.quotaId), 409);
-      if (!duplicate(e)) throw e;
+      const full = e instanceof SurveyFullError;
+      if (!full && !duplicate(e)) throw e;
       // Two sends of the same submission at once: the second finds the first.
       const stored = idempotencyKey ? await repo.findResponseByKey(id, idempotencyKey) : null;
       if (stored) return c.json(forRespondent(stored), 200);
+      if (full) return c.json({ error: CLOSED.full[1], reason: "full" as const }, 409);
       const [status, error] = CLOSED.answered;
       return c.json({ error, reason: "answered" as const }, status);
     }
@@ -1458,9 +1461,18 @@ export function createApp(options: CreateAppOptions) {
     let updated: SurveyResponse;
     try {
       const quotas = partial ? undefined : quotasOf(survey, checked.answers, record.meta);
-      updated = await repo.updateResponse(id, responseId, record, quotas ? { quotas } : undefined);
+      // A draft is updated only while it is still one, so another request completing it at the same moment wins once.
+      const draft = found.response!.status === "partial";
+      const max = draft && !partial ? survey.settings?.maxResponses : undefined;
+      updated = await repo.updateResponse(id, responseId, record, {
+        ...(quotas ? { quotas } : {}),
+        ...(draft ? { onlyIfPartial: true } : {}),
+        ...(max !== undefined ? { maxResponses: max } : {}),
+      });
     } catch (e) {
       if (e instanceof QuotaFullError) return c.json(quotaFull(survey, e.quotaId), 409);
+      if (e instanceof SurveyFullError) return c.json({ error: CLOSED.full[1], reason: "full" as const }, 409);
+      if (e instanceof ResponseCompleteError) return c.json({ error: e.message }, 409);
       throw e;
     }
     if (invited) {

@@ -33,6 +33,15 @@ export function useSurvey(options: UseSurveyOptions): { model: SurveyModel; stat
     // A new survey (or locale) means a new model; other options are read when they are used.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [options.survey, options.locale]);
+  // On unmount, stop the model's time limit. StrictMode runs this cleanup and then the effect again at once, on a
+  // model that stays in use, so the dispose waits a tick and the second run cancels it.
+  const disposal = useRef<{ model: SurveyModel; timer: ReturnType<typeof setTimeout> } | null>(null);
+  useEffect(() => {
+    if (disposal.current?.model === model) clearTimeout(disposal.current.timer);
+    return () => {
+      disposal.current = { model, timer: setTimeout(() => model.dispose()) };
+    };
+  }, [model]);
   const state = useSyncExternalStore(
     (onChange) => model.subscribe(() => onChange()),
     () => model.snapshot,

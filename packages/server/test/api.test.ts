@@ -831,6 +831,22 @@ describe("partial responses", () => {
     expect((await send("POST", `/surveys/feedback/responses/${id}/resume`, { token: resumeToken })).status).toBe(409);
   });
 
+  it("completes a partial response once when two requests arrive together", async () => {
+    const completed = vi.fn();
+    app = createApp({
+      repository: drizzleRepository(createSqliteDb(":memory:")),
+      authorize: openAccess,
+      onResponse: (event) => void (event === "response.completed" && completed()),
+    });
+    await send("POST", "/surveys", survey);
+    const { id, resumeToken } = await (await send("POST", "/surveys/feedback/responses", { answers: { score: 7 }, status: "partial" })).json();
+    const done = () => patch(id, { token: resumeToken, answers: { score: 8, email: "a@b.co" } });
+    const statuses = (await Promise.all([done(), done()])).map((r) => r.status).sort();
+    expect(statuses).toEqual([200, 409]);
+    await vi.waitFor(() => expect(completed).toHaveBeenCalled());
+    expect(completed).toHaveBeenCalledTimes(1);
+  });
+
   it("leaves partial responses out of lists and counts unless asked", async () => {
     await send("POST", "/surveys/feedback/responses", { answers: { score: 1 }, status: "partial" });
     await send("POST", "/surveys/feedback/responses", { answers: { email: "a@b.co", score: 2 } });

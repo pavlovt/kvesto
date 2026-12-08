@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { describe, expect, it, vi } from "vitest";
 import { createApp, createSqliteDb, drizzleRepository, guardOutboundUrl, isPrivateAddress, openAccess, signWebhook, verifyWebhook } from "../src/index.js";
 
@@ -198,6 +199,81 @@ describe("webhooks", () => {
     await second.request("/health");
     await new Promise((r) => setTimeout(r, 20));
     expect(calls).toEqual(["https://hooks.test/h"]);
+  });
+
+  it("checks for waiting deliveries on a timer, with no requests coming in", async () => {
+    vi.useFakeTimers();
+    try {
+      const repository = drizzleRepository(createSqliteDb(":memory:"));
+      const calls: string[] = [];
+      const app = createApp({
+        repository,
+        authorize: openAccess,
+        webhooks: {
+          pollEverySeconds: 60,
+          fetch: (async (url: string) => (calls.push(String(url)), new Response("ok"))) as unknown as typeof globalThis.fetch,
+          outbound: { resolve: async () => ["93.184.216.34"] },
+        },
+      });
+      await repository.createSurvey(survey as never);
+      const hook = await repository.createWebhook({ surveyId: "hooked", url: "https://hooks.test/h", secret: "s", events: ["response.completed"] });
+      await repository.createDelivery({ webhookId: hook.id, event: "response.completed", payload: "{}" });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(calls).toEqual(["https://hooks.test/h"]);
+      app.webhooks.stop();
+      await repository.createDelivery({ webhookId: hook.id, event: "response.completed", payload: "{}" });
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(calls).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /** Submits to a survey with one webhook at `url`, sent by Kvesto itself, and returns its delivery log entry. */
+  async function deliver(url: string, outbound: Record<string, unknown>) {
+    const app = createApp({ repository: drizzleRepository(createSqliteDb(":memory:")), authorize: openAccess, webhooks: { retryDelays: [], outbound } });
+    const send = (method: string, path: string, body?: unknown) =>
+      app.request(path, { method, ...(body !== undefined ? { body: JSON.stringify(body), headers: { "content-type": "application/json" } } : {}) });
+    await send("POST", "/surveys", survey);
+    const hook = await (await send("POST", "/surveys/hooked/webhooks", { url })).json();
+    await send("POST", "/surveys/hooked/responses", { answers: { name: "Ana" } });
+    await new Promise((r) => setTimeout(r, 10));
+    await app.webhooks.flush();
+    const log = await (await send("GET", `/surveys/hooked/webhooks/${hook.id}/deliveries`)).json();
+    return log.items[0] as { status: string; lastStatusCode: number | null; lastError: string | null };
+  }
+
+  it("connects only to an address that passed the check, even when the name then resolves elsewhere", async () => {
+    // Registering resolves once, the delivery's check once more; the connection's own lookup gets the private address.
+    let asked = 0;
+    const resolve = async () => (++asked <= 2 ? ["93.184.216.34"] : ["127.0.0.1"]);
+    const entry = await deliver("https://rebind.test/h", { resolve });
+    expect(entry).toMatchObject({ status: "failed", lastError: "That address is inside a private network" });
+    expect(asked).toBe(3);
+  });
+
+  it("sends the signed body to the address the resolver gave", async () => {
+    const received: { host?: string; signature?: unknown; body: string }[] = [];
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        received.push({ host: req.headers.host, signature: req.headers["kvesto-signature"], body });
+        res.writeHead(302, { location: "http://127.0.0.1:1/elsewhere" }).end();
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const { port } = server.address() as { port: number };
+      const entry = await deliver(`http://hooks.test:${port}/h`, { allowHttp: true, allowPrivate: true, resolve: async () => ["127.0.0.1"] });
+      // A redirect is a failed delivery, not a second request.
+      expect(entry).toMatchObject({ status: "failed", lastStatusCode: 302 });
+      expect(received).toHaveLength(1);
+      expect(received[0]).toMatchObject({ host: `hooks.test:${port}`, signature: expect.stringMatching(/^t=\d+,v1=/) });
+      expect(JSON.parse(received[0]!.body)).toMatchObject({ response: { answers: { name: "Ana" } } });
+    } finally {
+      server.close();
+    }
   });
 
   it("signs with a timestamp that receivers can check for replays", () => {

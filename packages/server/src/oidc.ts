@@ -26,7 +26,10 @@ export interface OidcOptions {
   sessionSeconds?: number;
   /** Where to go after signing in. Default "/". */
   afterLogin?: string;
-  /** Origins (besides the server's own) whose pages may write with the session, such as the editor's. */
+  /**
+   * Origins (besides the server's own and `redirectUri`'s) whose pages may write with the session, such as the
+   * editor's.
+   */
   trustedOrigins?: string[];
   fetch?: typeof fetch;
 }
@@ -115,6 +118,8 @@ export function oidcLogin(options: OidcOptions): { routes: Hono; authorize: Auth
       throw e;
     });
   const cookie = { httpOnly: true, secure: true, sameSite: "Lax" as const, path: "/" };
+  // `redirectUri` is the address browsers use. Behind a proxy that ends HTTPS, the server's own request URL says http.
+  const trusted = [new URL(options.redirectUri).origin, ...(options.trustedOrigins ?? [])];
   const routes = new Hono();
 
   routes.get("/auth/login", async (c) => {
@@ -185,7 +190,7 @@ export function oidcLogin(options: OidcOptions): { routes: Hono; authorize: Auth
   });
 
   routes.post("/auth/logout", (c) => {
-    if (!sameOriginWrite(c, options.trustedOrigins)) return c.json({ error: "Cross-site request refused" }, 403);
+    if (!sameOriginWrite(c, trusted)) return c.json({ error: "Cross-site request refused" }, 403);
     deleteCookie(c, SESSION, { path: "/" });
     return c.body(null, 204);
   });
@@ -196,7 +201,7 @@ export function oidcLogin(options: OidcOptions): { routes: Hono; authorize: Auth
     if (!session) return c.json({ error: "Please sign in" }, 401);
     // The cookie goes along with any request to this server, so writes must come from a page allowed to make them.
     setActor(c, `user:${session.sub}`);
-    if (!sameOriginWrite(c, options.trustedOrigins)) return c.json({ error: "Cross-site request refused" }, 403);
+    if (!sameOriginWrite(c, trusted)) return c.json({ error: "Cross-site request refused" }, 403);
     return ROLE_ACTIONS[session.role].includes(action);
   };
   return { routes, authorize };

@@ -129,13 +129,13 @@ describe("OpenID Connect sign-in", () => {
     return { fetch, setNonce: (n: string) => (nonce = n) };
   }
 
-  function setupLogin(claimsFor: (nonce: string) => Record<string, unknown>, issuer = ISSUER) {
+  function setupLogin(claimsFor: (nonce: string) => Record<string, unknown>, issuer = ISSUER, redirectUri = "http://kvesto.test/auth/callback") {
     const p = provider(claimsFor);
     const login = oidcLogin({
       issuer,
       clientId: "kvesto",
       clientSecret: "s3cret",
-      redirectUri: "http://kvesto.test/auth/callback",
+      redirectUri,
       sessionSecret: "session-secret-for-tests",
       role: (claims) => (claims.email === "ed@example.com" ? "editor" : claims.email === "vi@example.com" ? "viewer" : null),
       fetch: p.fetch as unknown as typeof fetch,
@@ -205,6 +205,15 @@ describe("OpenID Connect sign-in", () => {
     expect((await write({ "sec-fetch-site": "same-origin" })).status).toBe(200);
     // Reading doesn't need the check.
     expect((await app.request("http://kvesto.test/surveys", { headers: { cookie: cookie!, origin: "https://evil.test" } })).status).toBe(200);
+  });
+
+  it("accepts writes from the public origin behind a proxy that ends HTTPS", async () => {
+    // The browser sends `Origin: https://…`, but the proxy talks plain HTTP to the server.
+    const { app, signIn } = setupLogin((n) => good(n), ISSUER, "https://kvesto.test/auth/callback");
+    const { cookie } = await signIn();
+    const headers = { cookie: cookie!, "content-type": "application/json", origin: "https://kvesto.test" };
+    expect((await app.request("http://kvesto.test/surveys/team", { method: "PUT", body: JSON.stringify(survey), headers })).status).toBe(200);
+    expect((await app.request("http://kvesto.test/auth/logout", { method: "POST", headers })).status).toBe(204);
   });
 
   it("refuses a bad state, a bad code, a wrong nonce, audience or expiry, and an account without a role", async () => {

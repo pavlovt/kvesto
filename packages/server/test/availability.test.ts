@@ -71,6 +71,34 @@ describe("survey availability", () => {
     expect(await res.json()).toMatchObject({ reason: "full" });
   });
 
+  it("doesn't go over maxResponses when submissions arrive together", async () => {
+    const { answer, send, ready } = setup({ maxResponses: 1 });
+    await ready;
+    const replies = await Promise.all([answer(), answer(), answer()]);
+    expect(replies.map((r) => r.status).sort()).toEqual([201, 409, 409]);
+    expect(await replies.find((r) => r.status === 409)!.json()).toMatchObject({ reason: "full" });
+    expect((await (await send("GET", "/surveys/limited/responses")).json()).total).toBe(1);
+  });
+
+  it("doesn't go over maxResponses when drafts are completed together", async () => {
+    const { answer, send, ready } = setup({ maxResponses: 1 });
+    await ready;
+    const drafts = [await (await answer({}, { status: "partial" })).json(), await (await answer({}, { status: "partial" })).json()];
+    const replies = await Promise.all(drafts.map((d) => send("PATCH", `/surveys/limited/responses/${d.id}`, { answers: { name: "B" }, token: d.resumeToken })));
+    expect(replies.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect((await (await send("GET", "/surveys/limited/responses")).json()).total).toBe(1);
+  });
+
+  it("answers a retry of the last submission with it, not with \"full\"", async () => {
+    const { answer, ready } = setup({ maxResponses: 1 });
+    await ready;
+    const meta = { idempotencyKey: "retry-key-0123456789" };
+    const replies = await Promise.all([answer({}, { meta }), answer({}, { meta })]);
+    expect(replies.map((r) => r.status).sort()).toEqual([200, 201]);
+    const [a, b] = await Promise.all(replies.map((r) => r.json()));
+    expect(a.id).toBe(b.id);
+  });
+
   it("takes one response per respondent, and needs one to be identified", async () => {
     const { answer } = setup({ oneResponsePer: "respondent" });
     const anon = await answer();

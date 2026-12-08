@@ -247,9 +247,29 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - Clearing the dashboard's token expiry field gives the server's default (90 days), not a token that never expires;
   only 0 means never.
 - An XLIFF import with an invalid character reference (`&#99999999;`) reads it as U+FFFD instead of failing.
+- Signed in behind a reverse proxy that ends HTTPS, saving and signing out are no longer refused as "Cross-site
+  request refused". `kvesto-server` trusts the origin of `KVESTO_PUBLIC_URL`, and `oidcLogin` that of its
+  `redirectUri` (M85, M86).
+- Two requests at the same moment can no longer both complete a partial response (and send `response.completed`
+  twice): the second gets 409. Simultaneous submissions can't go over `maxResponses` either. Custom repositories:
+  `saveResponse` and `updateResponse` get a `maxResponses` option and `updateResponse` an `onlyIfPartial` one;
+  throw the new `SurveyFullError` and `ResponseCompleteError` (M83).
+- React's `useSurvey` disposes its model when the component unmounts, also working under StrictMode, so a timed
+  quiz can't submit after it is gone (M83).
+- Webhook retries left waiting by a restart no longer need a request to go out: `kvesto-server` looks every minute,
+  and `createApp` takes `webhooks: { pollEverySeconds }` (M29).
 
 ### Security
 
+- A webhook's name can't resolve to a public address for the check and a private one for the request (DNS
+  rebinding): deliveries are now sent with `node:https`, which checks the address it connects to. They no longer go
+  through `globalThis.fetch`, so pass `webhooks: { fetch }` if you relied on a proxy set up there (M83).
+- With encryption at rest, an answer stored by an earlier version that only looks encrypted (`kv:enc:1:…`) no
+  longer breaks reading the survey's responses, or `reencrypt`. A `pii` value that can't be opened is still an
+  error (M83).
+- Built editor and dashboard apps no longer contain `VITE_KVESTO_API_KEY`: anyone who opened a deployed build could
+  read the admin key. The key now works in `vite dev` only. A privately hosted build that relied on it needs the
+  server's own app at `/app` instead (M83).
 - With `releaseScores: "manual"`, an unreleased quiz score is no longer sent back to the respondent: replies to
   submitting, completing a partial response and `/mine` carry `meta.quiz: { released: false }` until an admin
   releases it. `GET /surveys/{id}` also leaves the quiz answer keys out for callers who can't `survey:write`, unless
@@ -275,6 +295,8 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 ### Docs
 
 - The quiz guide says who can see scores and answer keys, and that time limits are a guide, not a control (M83).
+- The server, dashboard and self-hosting docs say that a page on another origin can't use the sign-in session and
+  needs a token (M83).
 - A documentation site on GitHub Pages (`apps/docs`, SvelteKit and Tailwind) at `/kvesto`, with the editor demo at
   `/kvesto/demo`. It renders `docs/guide/*.md` and the editor, dashboard and server READMEs. The long README
   sections (survey JSON, embedding, results, server) move to `docs/guide`. ([134d5b7])

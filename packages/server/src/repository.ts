@@ -113,11 +113,29 @@ export class QuotaFullError extends Error {
   }
 }
 
+/** Thrown by `saveResponse` and `updateResponse` when the survey already has `maxResponses`. Nothing was stored. */
+export class SurveyFullError extends Error {
+  constructor() {
+    super("The survey has all the responses it takes");
+  }
+}
+
+/** Thrown by `updateResponse` with `onlyIfPartial` when the response is not a draft any more. Nothing was stored. */
+export class ResponseCompleteError extends Error {
+  constructor() {
+    super("The response is already complete");
+  }
+}
+
 export interface SurveyRepository extends Required<Omit<SurveyStorage, "uploadFile" | "saveProgress" | "loadProgress" | "checkQuotas" | keyof LibraryStorage>> {
   saveResponse(
     surveyId: string,
     input: ResponseInput,
-    opts?: { resumeToken?: string; respondent?: RespondentRecord; tokenHash?: string; quotas?: QuotaLimit[]; idempotencyKey?: string },
+    /**
+     * `maxResponses`: check the survey has fewer completed responses and store this one in one step, or throw
+     * `SurveyFullError`.
+     */
+    opts?: { resumeToken?: string; respondent?: RespondentRecord; tokenHash?: string; quotas?: QuotaLimit[]; idempotencyKey?: string; maxResponses?: number },
   ): Promise<SurveyResponse>;
   /** The response stored for this idempotency key, if any. */
   findResponseByKey(surveyId: string, key: string): Promise<SurveyResponse | null>;
@@ -150,8 +168,16 @@ export interface SurveyRepository extends Required<Omit<SurveyStorage, "uploadFi
   savePartialResponse(surveyId: string, input: ResponseInput, tokenHash: string, respondent?: RespondentRecord, idempotencyKey?: string): Promise<SurveyResponse>;
   /** A response with its token hash, for checking a resume token. */
   loadResponse(surveyId: string, responseId: string): Promise<{ response: SurveyResponse; tokenHash: string | null } | null>;
-  /** Replace a response's answers and meta, and set its status. */
-  updateResponse(surveyId: string, responseId: string, input: ResponseInput, opts?: { quotas?: QuotaLimit[] }): Promise<SurveyResponse>;
+  /**
+   * Replace a response's answers and meta, and set its status. With `onlyIfPartial`, only while it is still a draft
+   * (else throw `ResponseCompleteError`), so two requests can't both complete it. `maxResponses` as in `saveResponse`.
+   */
+  updateResponse(
+    surveyId: string,
+    responseId: string,
+    input: ResponseInput,
+    opts?: { quotas?: QuotaLimit[]; onlyIfPartial?: boolean; maxResponses?: number },
+  ): Promise<SurveyResponse>;
   /** Replace the meta of a response, and nothing else (answers and status stay). */
   setResponseMeta(surveyId: string, responseId: string, meta: Record<string, unknown>): Promise<void>;
   createWebhook(webhook: Omit<StoredWebhook, "id" | "createdAt">): Promise<StoredWebhook>;
@@ -334,8 +360,17 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
   };
   const seal = async (surveyId: string, answers: Answers): Promise<Answers> =>
     enc ? (mapAnswerValues(answers, await sealedQuestions(surveyId), (v) => enc.sealValue(v)) as Answers) : answers;
-  const read = (row: typeof responses.$inferSelect): SurveyResponse =>
-    toResponse(enc ? { ...row, answers: openAnswers(enc, row.answers) as Answers } : row);
+  /** Opens the encrypted values in a survey's stored answers. */
+  const opener = async (surveyId: string) => {
+    if (!enc) return (answers: Answers) => answers;
+    const pii = await sealedQuestions(surveyId);
+    return (answers: Answers) => openAnswers(enc, answers, pii) as Answers;
+  };
+  /** Turns a survey's stored rows into responses. */
+  const reader = async (surveyId: string) => {
+    const open = await opener(surveyId);
+    return (row: typeof responses.$inferSelect): SurveyResponse => toResponse({ ...row, answers: open(row.answers) });
+  };
 
   /** Reviews and revisions of responses that no longer exist (deleted, expired or test responses) go with them. */
   const dropOrphans = async (surveyId: string) => {
@@ -354,6 +389,12 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
     }
     store();
     for (const q of quotas) tx.insert(quotaHits).values({ surveyId, quotaId: q.id, responseId }).run();
+  };
+
+  /** Throw `SurveyFullError` when the survey has `max` completed responses. Call it in the storing transaction. */
+  const checkRoom = (tx: Pick<typeof db, "select">, surveyId: string, max: number | undefined) => {
+    if (max === undefined) return;
+    if ((tx.select({ n: count() }).from(responses).where(byFilter(surveyId)).get()?.n ?? 0) >= max) throw new SurveyFullError();
   };
 
   const publishedVersionOf = async (surveyId: string) =>
@@ -424,13 +465,14 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
     },
     async listRevisions(surveyId, responseId) {
       const rows = await db.select().from(responseRevisions).where(and(eq(responseRevisions.surveyId, surveyId), eq(responseRevisions.responseId, responseId))).orderBy(responseRevisions.at).all();
-      const open = (a: Answers) => (enc ? (openAnswers(enc, a) as Answers) : a);
+      const open = await opener(surveyId);
       return rows.map(({ surveyId: _s, ...r }) => ({ ...r, before: open(r.before), after: open(r.after) }));
     },
     async originalAnswers(surveyId) {
       const rows = await db.select().from(responseRevisions).where(eq(responseRevisions.surveyId, surveyId)).orderBy(responseRevisions.at).all();
       const out = new Map<string, Answers>();
-      for (const r of rows) if (!out.has(r.responseId)) out.set(r.responseId, enc ? (openAnswers(enc, r.before) as Answers) : r.before);
+      const open = await opener(surveyId);
+      for (const r of rows) if (!out.has(r.responseId)) out.set(r.responseId, open(r.before));
       return out;
     },
     async createReport(report) {
@@ -502,20 +544,29 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
       let changedResponses = 0;
       for (const row of await db.select().from(responses).all()) {
         let changed = false;
-        // Values under an older key move to the current one; values under the current key stay as they are.
-        const rekey = (v: unknown): unknown => {
+        const pii = await sealedQuestions(row.surveyId);
+        // Values under an older key move to the current one; values under the current key stay as they are. Text
+        // that only looks encrypted is left alone, as when reading.
+        const rekey = (v: unknown, strict: boolean): unknown => {
           if (typeof v === "string") {
             const id = enc.keyOf(v);
             if (id === null || id === enc.current) return v;
+            let plain: unknown;
+            try {
+              plain = enc.openValue(v);
+            } catch (e) {
+              if (strict) throw e;
+              return v;
+            }
             changed = true;
-            return enc.sealValue(enc.openValue(v));
+            return enc.sealValue(plain);
           }
-          if (Array.isArray(v)) return v.map(rekey);
-          if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, rekey(x)]));
+          if (Array.isArray(v)) return v.map((x) => rekey(x, strict));
+          if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, rekey(x, strict || pii.has(k))]));
           return v;
         };
         // Then plaintext answers of `pii` questions (stored before encryption, or before the question was marked).
-        const answers = mapAnswerValues(rekey(row.answers) as Answers, await sealedQuestions(row.surveyId), (v) => {
+        const answers = mapAnswerValues(rekey(row.answers, false) as Answers, pii, (v) => {
           if (enc.keyOf(v) !== null) return v;
           changed = true;
           return enc.sealValue(v);
@@ -604,7 +655,7 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
       const rows = await db.select({ id: quotaHits.quotaId, n: count() }).from(quotaHits).where(eq(quotaHits.surveyId, surveyId)).groupBy(quotaHits.quotaId).all();
       return Object.fromEntries(rows.map((r) => [r.id, r.n]));
     },
-    async saveResponse(surveyId: string, input: ResponseInput, opts?: { respondent?: RespondentRecord; tokenHash?: string; quotas?: QuotaLimit[]; idempotencyKey?: string }) {
+    async saveResponse(surveyId: string, input: ResponseInput, opts?: { respondent?: RespondentRecord; tokenHash?: string; quotas?: QuotaLimit[]; idempotencyKey?: string; maxResponses?: number }) {
       const ts = now();
       const row = {
         id: randomUUID(),
@@ -621,13 +672,17 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
         idempotencyKey: opts?.idempotencyKey ?? null,
       };
       // The count and the insert are one synchronous transaction, so two responses can't both take the last place.
-      if (opts?.quotas?.length) db.transaction((tx) => takeQuotas(tx, surveyId, row.id, opts.quotas!, () => void tx.insert(responses).values(row).run()), { behavior: "immediate" });
-      else await db.insert(responses).values(row).run();
+      if (opts?.quotas?.length || opts?.maxResponses !== undefined) {
+        db.transaction((tx) => {
+          checkRoom(tx, surveyId, opts.maxResponses);
+          takeQuotas(tx, surveyId, row.id, opts.quotas ?? [], () => void tx.insert(responses).values(row).run());
+        }, { behavior: "immediate" });
+      } else await db.insert(responses).values(row).run();
       return toResponse({ ...row, answers: input.answers });
     },
     async findResponseByKey(surveyId, key) {
       const row = await db.select().from(responses).where(and(eq(responses.surveyId, surveyId), eq(responses.idempotencyKey, key))).get();
-      return row ? read(row) : null;
+      return row ? (await reader(surveyId))(row) : null;
     },
     async savePartialResponse(surveyId, input, tokenHash, respondent, idempotencyKey) {
       const ts = now();
@@ -654,7 +709,7 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
         .from(responses)
         .where(and(eq(responses.surveyId, surveyId), eq(responses.id, responseId)))
         .get();
-      return row ? { response: read(row), tokenHash: row.resumeTokenHash } : null;
+      return row ? { response: (await reader(surveyId))(row), tokenHash: row.resumeTokenHash } : null;
     },
     async setResponseMeta(surveyId, responseId, meta) {
       await db.update(responses).set({ meta }).where(and(eq(responses.surveyId, surveyId), eq(responses.id, responseId))).run();
@@ -664,10 +719,16 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
       const set = { answers: await seal(surveyId, input.answers), meta: input.meta ?? null, status, updatedAt: now() };
       const where = and(eq(responses.surveyId, surveyId), eq(responses.id, responseId));
       // With `quotas` (even none), the response's place in the quotas is worked out again from its new answers.
-      if (opts?.quotas) {
+      if (opts?.quotas || opts?.onlyIfPartial || opts?.maxResponses !== undefined) {
         db.transaction((tx) => {
+          if (opts.onlyIfPartial && tx.select({ status: responses.status }).from(responses).where(where).get()?.status !== "partial") {
+            throw new ResponseCompleteError();
+          }
+          checkRoom(tx, surveyId, opts.maxResponses);
+          const write = () => void tx.update(responses).set(set).where(where).run();
+          if (!opts.quotas) return write();
           tx.delete(quotaHits).where(and(eq(quotaHits.surveyId, surveyId), eq(quotaHits.responseId, responseId))).run();
-          takeQuotas(tx, surveyId, responseId, opts.quotas!, () => void tx.update(responses).set(set).where(where).run());
+          takeQuotas(tx, surveyId, responseId, opts.quotas, write);
         }, { behavior: "immediate" });
       } else await db.update(responses).set(set).where(where).run();
       return (await this.loadResponse(surveyId, responseId))!.response;
@@ -686,7 +747,7 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
         await db.delete(responses).where(where).run();
         await dropOrphans(surveyId);
       }
-      return rows.map(read);
+      return rows.map(await reader(surveyId));
     },
     async deleteTestResponses(surveyId) {
       const changes = (await db.delete(responses).where(byFilter(surveyId, { status: "all", test: "only" })).run()).changes;
@@ -726,11 +787,11 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
         .limit(limit)
         .offset(after ? 0 : offset)
         .all();
-      return rows.map(read);
+      return rows.map(await reader(surveyId));
     },
     async listResponses(surveyId) {
       const rows = await db.select().from(responses).where(eq(responses.surveyId, surveyId)).all();
-      return rows.map(read);
+      return rows.map(await reader(surveyId));
     },
     async createWebhook(input) {
       const row = { ...input, id: randomUUID(), createdAt: now() };

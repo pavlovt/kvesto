@@ -5,7 +5,7 @@
  */
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Survey, SurveyResponse } from "@kvesto/core";
-import { guardOutboundUrl, OutboundUrlError, type OutboundOptions } from "./outbound.js";
+import { guardOutboundUrl, OutboundUrlError, postGuarded, type OutboundOptions } from "./outbound.js";
 import type { SurveyRepository } from "./repository.js";
 
 /** `response.reviewed` (M78): a review status, assignee, tag or approval decision changed. */
@@ -13,7 +13,10 @@ export const WEBHOOK_EVENTS = ["response.completed", "response.updated", "respon
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
 
 export interface WebhookOptions {
-  /** How requests are sent. Default `globalThis.fetch`. */
+  /**
+   * How requests are sent. Default: `node:https`, checking the address the connection uses. A `fetch` given here
+   * (say for a proxy) resolves names itself, without that check.
+   */
   fetch?: typeof fetch;
   /** Delays before each retry, in milliseconds. Default 10 s, 1 min, 5 min, 30 min, 2 h. */
   retryDelays?: number[];
@@ -21,6 +24,11 @@ export interface WebhookOptions {
   timeoutMs?: number;
   /** Which URLs may be called. Default: public https only. */
   outbound?: OutboundOptions;
+  /**
+   * Also look for due deliveries this often, so retries left waiting by a process that stopped go out on a server
+   * nobody is calling. Without it they wait for the next request. `kvesto-server` uses 60.
+   */
+  pollEverySeconds?: number;
 }
 
 /** A new signing secret for a webhook. */
@@ -57,7 +65,7 @@ export interface WebhookDispatcher {
    * deliveries left waiting by a process that stopped (their retry timers went with it) still go out.
    */
   poll(): void;
-  /** Stop the retry timers. */
+  /** Stop the retry and polling timers. */
   stop(): void;
 }
 
@@ -68,7 +76,10 @@ const DEFAULT_DELAYS = [10_000, 60_000, 300_000, 1_800_000, 7_200_000];
 
 export function createWebhookDispatcher(repo: SurveyRepository, options: WebhookOptions = {}): WebhookDispatcher {
   const delays = options.retryDelays ?? DEFAULT_DELAYS;
-  const doFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
+  const custom = options.fetch;
+  const post = async (url: URL, request: { headers: Record<string, string>; body: string; signal: AbortSignal }) =>
+    // A redirect could point anywhere, so none are followed.
+    custom ? (await custom(url, { ...request, method: "POST", redirect: "manual" })).status : postGuarded(url, request, options.outbound);
   let running: Promise<void> | null = null;
   let again = false;
   let lastPoll = -Infinity;
@@ -92,8 +103,7 @@ export function createWebhookDispatcher(repo: SurveyRepository, options: Webhook
     try {
       // Checked again on every attempt, so a host that now resolves to a private address is caught.
       const url = await guardOutboundUrl(d.url, options.outbound);
-      const res = await doFetch(url, {
-        method: "POST",
+      const status = await post(url, {
         headers: {
           "content-type": "application/json",
           "user-agent": "Kvesto-Webhooks/1",
@@ -102,16 +112,14 @@ export function createWebhookDispatcher(repo: SurveyRepository, options: Webhook
           "kvesto-signature": signWebhook(d.secret, d.payload),
         },
         body: d.payload,
-        // A redirect could point anywhere, so none are followed.
-        redirect: "manual",
         signal: AbortSignal.timeout(options.timeoutMs ?? 10_000),
       });
-      statusCode = res.status;
-      if (res.status >= 200 && res.status < 300) {
+      statusCode = status;
+      if (status >= 200 && status < 300) {
         await repo.updateDelivery(d.id, { status: "succeeded", attempts, lastStatusCode: statusCode, lastError: null, nextAttemptAt: null });
         return;
       }
-      error = `HTTP ${res.status}`;
+      error = `HTTP ${status}`;
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
       if (e instanceof OutboundUrlError) retry = false;
@@ -159,6 +167,9 @@ export function createWebhookDispatcher(repo: SurveyRepository, options: Webhook
     return running;
   }
 
+  const interval = options.pollEverySeconds ? setInterval(background, options.pollEverySeconds * 1000) : undefined;
+  (interval as { unref?: () => void } | undefined)?.unref?.();
+
   return {
     async emit(survey, event, response, extra) {
       const hooks = (await repo.listWebhooks(survey.id)).filter((h) => h.events.includes(event));
@@ -175,6 +186,7 @@ export function createWebhookDispatcher(repo: SurveyRepository, options: Webhook
       while (running) await running;
     },
     stop() {
+      clearInterval(interval);
       for (const t of timers) clearTimeout(t);
       timers.clear();
     },

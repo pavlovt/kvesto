@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement, useState } from "react";
+import { act, createElement, StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import { Survey, useSurvey } from "../src/index.js";
@@ -52,6 +52,51 @@ describe("@kvesto/react", () => {
       await act(async () => root.unmount());
       await act(async () => vi.advanceTimersByTimeAsync(61_000));
       expect(onComplete).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("useSurvey stops the time limit when it unmounts", async () => {
+    vi.useFakeTimers();
+    try {
+      const timed = { ...survey, settings: { quiz: { timeLimit: 60 } } };
+      const onComplete = vi.fn();
+      function Custom() {
+        useSurvey({ survey: timed, onComplete });
+        return null;
+      }
+      const root = createRoot(document.createElement("div"));
+      await act(async () => root.render(createElement(Custom)));
+      await act(async () => root.unmount());
+      await act(async () => vi.advanceTimersByTimeAsync(61_000));
+      expect(onComplete).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("useSurvey keeps a working model under StrictMode", async () => {
+    vi.useFakeTimers();
+    try {
+      const timed = { ...survey, settings: { quiz: { timeLimit: 60 } } };
+      const onComplete = vi.fn();
+      let live: ReturnType<typeof useSurvey>["model"] | undefined;
+      function Custom() {
+        const { model, state } = useSurvey({ survey: timed, onComplete });
+        live = model;
+        return createElement("p", null, state.status);
+      }
+      const target = document.createElement("div");
+      const root = createRoot(target);
+      await act(async () => root.render(createElement(StrictMode, null, createElement(Custom))));
+      await act(async () => vi.advanceTimersByTimeAsync(1_000));
+      await act(async () => live!.setValue("name", "Ana"));
+      expect(onComplete).not.toHaveBeenCalled();
+      // The model on screen still runs its time limit.
+      await act(async () => vi.advanceTimersByTimeAsync(60_000));
+      expect(target.textContent).toBe("completed");
+      await act(async () => root.unmount());
     } finally {
       vi.useRealTimers();
     }

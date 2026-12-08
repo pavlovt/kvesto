@@ -73,7 +73,7 @@ pnpm dev:docs     # documentation site on :5175
 ```
 
 The apps use `localStorage` by default. Set `VITE_KVESTO_API=http://localhost:3000` (see `.env.example` in each
-app) to point them at the server.
+app) to point them at the server. `VITE_KVESTO_API_KEY` works in `vite dev` only; a built app leaves it out.
 
 Svelte markup is written in [BraceML](https://github.com/pavlovt/braceml) (`<template lang="braceml">`), compiled by
 the `@braceml/svelte` preprocessor. `pnpm typecheck` compiles the templates first so svelte-check sees real markup.

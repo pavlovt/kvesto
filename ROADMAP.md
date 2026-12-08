@@ -4,9 +4,10 @@ This is the plan for growing Kvesto from today's skeleton into a full survey too
 Each milestone is meant to be one focused change on `main`: it builds, type-checks and passes tests on its own, and
 can ship in a patch or minor release without waiting for the next one.
 
-> **Where we are now:** M41 (security test suite) is the latest finished milestone, and M42, M43, M45, M47, M48, M49, M50, M51, M74, M75, M77, M58, M63, M64, M68, M71, M46, M44, M60, M62, M79, M78, M61, M59, M72, M85, M86, M80–M84, M87, M56, M57 are
-> done but not released. Next up: step 8, larger or more specialised work (step 7 is finished), of the
-> [build order](#build-order-from-here) below. The [Status](#status) table at the bottom lists every milestone.
+> **Where we are now:** M41 (security test suite) is the latest released milestone. M42–M52, M56–M64, M71, M72,
+> M74–M84 and M87 are done but not released, and M68, M85 and M86 are partly done. Next up: step 8, larger or more
+> specialised work, of the [build order](#build-order-from-here) below, plus M88 and the unfinished parts of M68,
+> M85 and M86. The [Status](#status) table at the bottom lists every milestone.
 
 ## Build order from here
 
@@ -22,7 +23,7 @@ on its own. Within a step, any order works.
 | 2 | M74, M75, M42, M43, M47 | Basics people look for first: "Other" and "None of the above", random order, start and end screens. M74 and M75 change answer shapes, so they go before more is built on them. All small or medium. |
 | 3 | M49, M50, M45, M77, M48, M51, M58, M87 | The rest of the expected basics: phone, address and masked inputs, response emails, choices from a URL, test responses, score presets, right-to-left, QR codes and short links, and host functions called from triggers. |
 | 4 | M71, M63, M72 | Typed answers once the answer shapes are final, survey versions before results features depend on what a response belongs to, and lint in the editor. |
-| 5 | M85, M68, M86, M64 | Running Kvesto as a team: users and workspaces, Postgres, one self-hosted install, and templates for its "new survey" screen. |
+| 5 | M85, M68, M86, M64, M88 | Running Kvesto as a team: users and workspaces, Postgres, one self-hosted install, and templates for its "new survey" screen. M88 (`npm create kvesto@latest`) goes last, because it writes the project that M86's image and settings describe. |
 | 6 | M59, M61, M78, M79, M62, M60 | Results: cross-tabs and timings first (M79 needs them), then shared reports, review and approvals (with M85's users as assignees), quality flags, statistical exports and text analysis. |
 | 7 | M44, M46, M56, M57, M52, M76 | Advanced flow and distribution: loop and merge, quotas, invitations, in-app targeting, offline collection and field capture (M76 is most useful with M52). |
 | 8 | M53, M54, M55, M65, M66, M67, M69, M70, M73 | Larger or more specialised work, taken in whatever order users ask for it. |
@@ -1237,34 +1238,10 @@ already (see the changelog).
 - **Done when:** a respondent can't see an unreleased score in any reply; the answer-key and time-limit decisions
   are made, implemented or documented, and tested.
 
-Also left from the review:
-
-- React `useSurvey` doesn't dispose its model on unmount, so a timed quiz built with it can still submit after the
-  component is gone. Disposing in an effect cleanup would also stop the live model under React StrictMode (which
-  runs cleanups on a model that stays in use), so it needs a StrictMode-safe approach.
-- **Races between requests at the same moment.** The server checks `maxResponses` by counting responses and then
-  stores the new one, so two submissions together can go over the limit. Two `PATCH` requests that complete the
-  same partial response can both store it and both send `response.completed` to webhooks and `onResponse`. Fix the
-  second with an update that only applies while the response is still partial (`WHERE status = 'partial'`, then
-  check how many rows changed); the first matters only if people use `maxResponses` for limited places.
-- **The admin key in the editor and dashboard apps' bundles.** `VITE_KVESTO_API_KEY` (read in
-  `apps/editor/src/lib/storage.ts` and `apps/dashboard/src/lib/storage.ts`) is compiled into the built JavaScript,
-  so a deployed build hands the full admin key to anyone who opens it. Document it as for local development only,
-  and point deployments at the OpenID Connect session instead.
-- **Cookie sessions from another origin.** `oidcLogin`'s `trustedOrigins` lets a dashboard on another origin write
-  with the session cookie, but the admin CORS set up in `createApp` never allows credentials, so the browser
-  doesn't send the cookie. Only matters if a dashboard on another origin is supported: then allow credentials for
-  the listed admin origins.
-- **DNS rebinding for webhooks.** The URL guard checks the addresses a name resolves to, then `fetch` resolves the
-  name again, so a resolver that answers differently in between (a very short TTL) can still reach a private
-  address. Closing it means connecting to the checked address (an undici `Agent` with a `lookup` that runs the same
-  check, which needs undici as a dependency, or `node:https` in place of `fetch`).
-- **Answers stored before the `kv:enc:1:` check.** New answers can't start with the encryption prefix any more, but
-  one stored before that fix still makes reading the survey's responses fail when encryption is on. Opening only
-  the `pii` questions' values when reading would cover those rows too.
-- **Webhook retries on a quiet server.** Deliveries left waiting by a restart go out on the next request, so a
-  server that gets no requests never sends them. A timer that calls `poll()` on runtimes that allow one (Node, Bun,
-  Deno; `serve.ts`) would cover it.
+The rest of what the review left is fixed too (see the changelog): React `useSurvey` disposes its model, the
+`maxResponses` and double-completion races, the admin key in the apps' builds, DNS rebinding for webhooks, old answers
+that look encrypted, and webhook retries on a quiet server. Sign-in from another origin stays unsupported, and the docs
+say so; supporting it would mean allowing credentials for the listed admin origins.
 
 ## Phase 19 · Tooling upgrades
 
@@ -1388,6 +1365,73 @@ registers it, the same way custom validators and expression functions work.
   `dispose()` whose later `setValue` does nothing, and an unregistered name refused by `createSurvey`; and a render
   test for the busy state.
 
+## Phase 22 · Getting started
+
+### M88 · ★ `create-kvesto`
+
+Today a new user reads three guides to get going: install the packages, work out which of the server, editor and
+dashboard they want, and write the `.env` by hand. Other tools solve this with one command that asks a few
+questions and writes a working project (Brace CMS has `npm create @brace-cms@latest`). Kvesto gets the same, with
+the same shape: a small package that only writes files, and a project that then runs on its own.
+
+- **Scope:** a package `create-kvesto`, so that `npm create kvesto@latest my-surveys` (also `pnpm create kvesto`,
+  `yarn create kvesto`, `bun create kvesto`) writes a project, installs it and prints what to do next.
+  - **Questions**, each with a flag, in this order: where to put it; **what you are making**; the extras; install
+    now; start a git repository. `--yes` takes the defaults and asks nothing; with no terminal (CI, a pipe) it does
+    the same, never waiting for input.
+  - **What you are making** (`--template`):
+    - `app` (default): the self-hosted app of M86. A `package.json` that depends on `@kvesto/server` and starts it
+      (`npm start`, `npm run dev`), a `.env` with a freshly generated `KVESTO_SECRET` and admin key, a
+      `.env.example` listing every setting from the Self-hosting guide, a `data/` folder for SQLite and uploads, and
+      a `.gitignore` that keeps `.env` and `data/` out of git. It opens with the first-run screen (M86), or with
+      the admin key when the choice below is "key".
+    - `embed`: a survey inside a site that already exists. A `surveys/` folder with one survey, a small page that
+      renders it, and the dependency for the chosen framework. A second question picks the framework: plain
+      browser, React, Vue or Svelte. It also asks whether to add the server (`none`, or `local`: the `app`
+      template's server in a `server/` folder) for storing responses.
+    - `library`: the smallest start: `kvesto`, one survey JSON file, a script that validates it and a page that
+      shows it, with nothing running on a server.
+  - **Extras** (`--features`, a comma-separated list, none by default): `docker` (the Dockerfile and
+    `docker-compose.yml` from M86, with a volume), `postgres` (M68: the adapter, a compose service and
+    `KVESTO_DATABASE_URL`), `editor` and `dashboard` (for `embed` and `library`, which don't include them),
+    `oidc` (the sign-in variables, commented out, with a link to the guide), `lint` (a `kvesto lint` script, M72)
+    and `types` (generated answer types, M71).
+  - **Example content** (`--example`, on by default, `--no-example` leaves it out): a short survey that uses
+    branching, a rating and a text question, written to the chosen place and, for `app`, loaded into the database
+    on first start.
+  - **After the files:** installs with the package manager that ran it (`--pm` overrides), checks that the project
+    starts (`kvesto validate` on the example survey), starts a git repository with one commit, and prints the next
+    steps, such as `cd my-surveys`, `npm run dev`, and the address to open. Nothing outside the new folder is
+    touched, and an existing folder that isn't empty is refused, so a re-run never overwrites work. `--no-install`
+    and `--no-git` skip those steps; a failed install or commit is a note at the end, not an error that deletes
+    the files.
+  - **Secrets** are generated with `node:crypto`, written only to `.env` (mode `0600` where the system has modes),
+    and never put in a file that git tracks, in a log, or in the output except the admin key, which is printed once
+    with a reminder to store it. The first-run screen (M86) is explained as "open it before anyone else can".
+  - **Templates are plain files** in `packages/create/templates/`, copied with a small substitution (name, package
+    manager, chosen extras), not generated from code. The versions in the generated `package.json` are the current
+    release of each Kvesto package, filled in by `release:version`, so a project always gets packages that work
+    together.
+  - **Dependencies:** one prompt library at most (as Brace CMS's package uses `@clack/prompts`) and no others; the
+    package ships its templates and a built `dist/index.js` and nothing from the monorepo. `node >=20`.
+- **Depends on:** M86 (the `app` template and its first-run screen); M68 for the `postgres` extra; M72 for `lint`;
+  M71 for `types`. The `library` and `embed` templates can ship before M86, and the other templates are added as
+  their milestones land.
+- **Packages:** a new `packages/create` (published as `create-kvesto`), `scripts/set-version.mjs` (versions in the
+  templates), the CI release workflow (publish with provenance, as for the other packages), and the docs
+  (Getting started starts with the command; Self-hosting links to it).
+- **Schema impact:** none.
+- **Effort:** M.
+- **Done when:** a test per template that scaffolds into a temporary folder and checks the file list, the
+  substitutions and that `.env` and `data/` are listed in the generated `.gitignore`; one that refuses a non-empty folder and leaves it
+  unchanged; one that runs with no terminal and `--yes`; flag tests (an unknown template or extra is an error that
+  lists the valid values); a test that every generated survey passes `validateSurvey` and every `package.json`
+  names only released versions; and a CI job that scaffolds each template, installs, builds and starts it, then
+  fetches `/health` (for `app`) or renders the example in a browser test (for `embed`). The Getting started guide
+  begins with `npm create kvesto@latest`, and its steps are the ones the command prints.
+
+---
+
 ---
 
 ## Open decisions
@@ -1405,6 +1449,9 @@ These do not block the first milestones, but should be settled before the one th
 - **M78:** whether admin edits to answers are allowed at all, or only per survey (recommended: off unless a survey
   turns them on, because edited research data has to be disclosed).
 - **M79:** the default thresholds for speeders and straight-lining.
+- **M88:** whether the package is `create-kvesto` (runs as `npm create kvesto`, recommended: the name is free of a
+  scope and is what people type) or `@kvesto/create`; and whether `app` generates the admin key at all, or only
+  uses the first-run screen (recommended: generate one, so scripts and the API work from the first minute).
 
 Decided:
 
@@ -1488,18 +1535,15 @@ Decided:
 | M52 · Offline-first collection | Done (not released yet). `offlineQueue` with idempotency keys, a service worker for the hosted page and kiosk mode, checked in Chromium (offline reload, one response after reconnecting, kiosk restart). Not done: files while offline (uploads need a connection), sending while the page is closed (no Background Sync), a "saved on this device" note, kiosk in the React and Vue wrappers, kiosk with `oneResponsePer: "browser"`, and translations of the kiosk messages other than bg and de |
 | M56 · Invitations and reminders | Done (not released yet). Contact lists, personal one-use links with hashed tokens, `sendMessage` / `sendMail` delivery, reminders through a callable job, unsubscribe, a response rate per list, a dashboard card, and a Chromium check of the link and unsubscribe page. Not done: workspace-wide lists, CSV upload, per-language templates, bounce handling, an automatic schedule (call `app.invitations.remind()` or the route from cron), translated unsubscribe pages. |
 | M57 · In-app targeting | Done (not released yet). `settings.targeting`, `@kvesto/intercept` (event, URL and segment triggers, seeded sampling, caps, waiting period, `<dialog>`), `POST /targeting` for rules kept on the server, and the editor's Targeting fields. Tested in happy-dom, not in a real browser. Not done: shows stored on the server, a dashboard view, React and Vue wrappers. |
-| M53 – M55, M65 – M73 | Planned |
+| M53 – M55, M65 – M67, M69, M70, M73 | Planned |
 | M74 · Choice options and per-choice logic | Done (not released yet). Other, exclusive choices, select all, columns, conditions on choices and matrix rows and columns, and shared `choiceLists`. Not done: conditions on single choices in the editor and editing the shared lists there (use the Source tab); a choice-list reference works on single choice, multiple choice and dropdown only |
 | M75 · Finishing the containers | Done (not released yet). `repeat.count`, table layout, grids with added rows, nested repeating panels (two levels), and files and signatures inside repeats. Not done: the editor doesn't preview table layout |
 | M76 · Location, scanning and photo capture | Done (not released yet). `location`, `barcode`, `capture` and `maxImageWidth`, with `mapAdapter`, `scanBarcode` and `geolocation` hooks, server GeoJSON checks, GeoJSON export, a dashboard map and the editor's settings. Checked with mocked Geolocation, BarcodeDetector and image APIs, not on a real device or map. Not done: a bundled map, live video scanning (it reads a photo), a map in the editor's preview, the server enforcing `maxImageWidth`, and translations of the new labels other than bg and de |
 | M77 · Test responses | Done (not released yet). Files, signatures and custom question types are not generated. Not done: the editor's "Fill with test data" button, the dashboard's show-test toggle, webhook opt-in for test responses (none are sent), and quotas (M46 doesn't exist yet) |
-| M78 – M79 | Planned |
 | M80 · Editor package on Tailwind | Done (not released yet). Computed styles match 0.3.0 in 18 editor states at five widths, light and dark. The utilities hold under a host's Preflight or element reset; elements the editor leaves to browser defaults (palette buttons, selects, the preview's form) still follow such a reset, so the editor app keeps loading Tailwind without Preflight |
 | M81 · Dashboard package on Tailwind | Done (not released yet). Computed styles match 0.3.0 in 21 dashboard states (list, summary, table, response detail, print, tokens, audit, dark) at two widths. Same limit as M80: the utilities hold under a host's reset, elements left to browser defaults still follow it, so the dashboard app keeps loading Tailwind without Preflight |
 | M82 · Core form styles on Tailwind | Done (not released yet). `@kvesto/core/styles.css` is compiled from `src/styles.css` into `dist/styles.css`; the rules keep their `kv-` selectors and `@apply` exact utilities, so computed styles match 0.3.0 for every fixture and an all-types survey in each preset, a custom theme, the error state, focus and print. The `background` shorthands stay plain CSS so a host's `background-image` is still reset. The M70 renderer theme with utility classes in the markup is not part of this |
-| M83 · Quiz integrity | Done (not released yet). Unreleased scores are hidden from respondents; answer keys are left out of the served survey only with manual release and no `score()` in expressions; time limits are documented as a guide. Not done: the React `useSurvey` disposal, the request races and the admin key in the app bundles, listed under M83 |
+| M83 · Quiz integrity | Done (not released yet). Unreleased scores are hidden from respondents; answer keys are left out of the served survey only with manual release and no `score()` in expressions; time limits are documented as a guide. The other items from the review are fixed too. Not done: sign-in from another origin (documented as unsupported) |
 | M84 · BraceML 0.7 | Done (not released yet). Bumped to `^0.7.0`: the 24 templates compile the same as with 0.5.0, and build, typecheck and tests pass. The AGENTS.md quote rule is now a style rule. `scripts/svelte-check-braceml.mjs` uses a junction, so typecheck works on Windows without Developer Mode. Not done: trying `braceml check` (not run), and the visual check of the editor and dashboard in a browser |
-| M85 · Users and workspaces | Planned |
-| M86 · Self-hosted app | Planned |
-| M87 · Host actions in triggers | Planned |
+| M88 · create-kvesto | Planned |
 Update this table as milestones land, with the release they shipped in.

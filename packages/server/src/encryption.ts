@@ -122,13 +122,24 @@ export function mapAnswerValues(answers: Record<string, unknown>, ids: Set<strin
   return walk(answers);
 }
 
-/** Every encrypted value in the answers opened, wherever it is. */
-export function openAnswers(enc: Encryption, answers: Record<string, unknown>): Record<string, unknown> {
-  const walk = (v: unknown): unknown => {
-    if (typeof v === "string") return enc.openValue(v);
-    if (Array.isArray(v)) return v.map(walk);
-    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+/**
+ * Every encrypted value in the answers opened, wherever it is (a question may have stopped being `pii`). Under the
+ * `pii` question ids a value that can't be opened is an error. Elsewhere it stays as it is: it can be an answer that
+ * only looks encrypted, stored before such text was refused.
+ */
+export function openAnswers(enc: Encryption, answers: Record<string, unknown>, pii: Set<string>): Record<string, unknown> {
+  const walk = (v: unknown, strict: boolean): unknown => {
+    if (typeof v === "string") {
+      try {
+        return enc.openValue(v);
+      } catch (e) {
+        if (strict) throw e;
+        return v;
+      }
+    }
+    if (Array.isArray(v)) return v.map((x) => walk(x, strict));
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, strict || pii.has(k))]));
     return v;
   };
-  return walk(answers) as Record<string, unknown>;
+  return walk(answers, false) as Record<string, unknown>;
 }

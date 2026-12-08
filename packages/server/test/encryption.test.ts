@@ -124,6 +124,34 @@ describe("encryption at rest", () => {
     s.close();
   });
 
+  it("reads and re-encrypts responses that hold look-alike text stored before it was refused", async () => {
+    dir = mkdtempSync(join(tmpdir(), "kvesto-enc-"));
+    const file = join(dir, "kvesto.db");
+    const k1 = key();
+    const first = open(file, { keys: { k1 }, current: "k1" });
+    const notes = { ...survey, pages: [{ id: "p", elements: [...survey.pages[0]!.elements, { id: "note", type: "text", title: "Note" }] }] };
+    await first.json("POST", "/surveys", notes);
+    await first.json("POST", "/surveys/secret/responses", { answers: { email: "ana@example.com", note: "fine" } });
+    // As an older version stored it: a plain answer that looks like an encrypted value.
+    first.db.$client.prepare("update responses set answers = json_set(answers, '$.note', 'kv:enc:1:nokey:AAAA')").run();
+    const list = await first.json("GET", "/surveys/secret/responses");
+    expect(list.status).toBe(200);
+    expect((await list.json()).items[0].answers).toMatchObject({ email: "ana@example.com", note: "kv:enc:1:nokey:AAAA" });
+    first.close();
+
+    const k2 = key();
+    const both = open(file, { keys: { k1, k2 }, current: "k2" });
+    expect((await both.repository.reencrypt()).responses).toBe(1);
+    expect((await (await both.json("GET", "/surveys/secret/responses")).json()).items[0].answers.note).toBe("kv:enc:1:nokey:AAAA");
+    both.close();
+
+    // A `pii` answer whose key is gone is still an error, never shown as its encrypted text.
+    const wrong = open(file, { keys: { k3: key() }, current: "k3" });
+    expect((await wrong.json("GET", "/surveys/secret/responses")).status).toBe(500);
+    await expect(wrong.repository.reencrypt()).rejects.toThrow('No encryption key "k2"');
+    wrong.close();
+  });
+
   it("checks keys, refuses tampering, and reads keys from the environment", () => {
     expect(() => createEncryption({ keys: { k1: "c2hvcnQ=" }, current: "k1" })).toThrow("32 bytes");
     expect(() => createEncryption({ keys: { k1: key() }, current: "k9" })).toThrow("not among the keys");

@@ -53,7 +53,8 @@ const dashboard = mountDashboard(document.getElementById("results")!, {
 
 `api` takes the same options as `httpStorage` (`baseUrl`, `headers`, `fetch`). With it, `Dashboard` adds "API tokens"
 and "Audit log" sections and a Delete button on each response. A dashboard on another origin needs the server's
-`adminCors` (or `KVESTO_ADMIN_ORIGINS`). Answers masked for the viewer's role (`pii` questions) show as "redacted".
+`adminCors` (or `KVESTO_ADMIN_ORIGINS`) and a token in `headers`: the server's sign-in cookie works only on its own
+origin. Answers masked for the viewer's role (`pii` questions) show as "redacted".
 
 ```ts
 const options = { baseUrl: "/api/kvesto", headers: { authorization: `Bearer ${key}` } };

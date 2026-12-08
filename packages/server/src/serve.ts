@@ -86,7 +86,8 @@ if (oidcIssuer) {
     },
   });
   authorize = anyAuthorize(
-    userAuth({ store: repository, sessionSecret: secret }),
+    // Behind a proxy that ends HTTPS the server sees http, so the public origin is named.
+    userAuth({ store: repository, sessionSecret: secret, trustedOrigins: [new URL(publicUrl).origin] }),
     tokenAuth({ store: repository, workspaces: repository, adminKeys: keys }),
   );
 }
@@ -103,6 +104,8 @@ const app = createApp({
   clientAddress: { trustProxy: Number(process.env.KVESTO_TRUST_PROXY ?? 0) || 0 },
   // Uploads no response refers to are deleted after a day, checked every hour.
   uploads: { sweepEverySeconds: 3600 },
+  // Webhook retries left waiting by a restart go out even when nobody calls the server.
+  webhooks: { pollEverySeconds: 60 },
   ...(process.env.KVESTO_SECRET ? { signingSecret: process.env.KVESTO_SECRET, respondentSecret: process.env.KVESTO_SECRET } : {}),
 });
 
