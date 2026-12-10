@@ -1,9 +1,12 @@
 <script lang="ts">
   import { base } from "$app/paths";
+  import { page } from "$app/state";
   import { repo } from "$lib/pages";
   import "../app.css";
 
   let { children } = $props();
+
+  let canonical = $derived(`https://pavlovt.github.io${page.url.pathname}`);
 
   function toggleTheme() {
     const dark = document.documentElement.classList.toggle("dark");
@@ -16,6 +19,7 @@
 <template lang="braceml">
   svelte:head {
     link rel=icon href="{base}/favicon.svg"
+    link rel=canonical href={canonical}
     meta name=description content="Kvesto documentation: open source surveys from JSON, with an editor, a dashboard and a REST server."
   }
 
