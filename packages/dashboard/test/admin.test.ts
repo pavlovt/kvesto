@@ -1,7 +1,7 @@
 import { flushSync, mount, unmount } from "svelte";
 import { describe, expect, it } from "vitest";
 import { memoryStorage } from "@kvesto/core";
-import { ApiTokens, AuditLog, SurveyResults, mountDashboard } from "../src/lib/index.js";
+import { ApiTokens, AuditLog, Members, SurveyResults, mountDashboard } from "../src/lib/index.js";
 
 const settle = async () => {
   for (let i = 0; i < 3; i++) {
@@ -394,6 +394,127 @@ describe("invitations", () => {
     target.querySelector<HTMLButtonElement>(".kv-dash-list-send")!.click();
     await settle();
     expect(target.querySelector(".kv-dash-error")!.textContent).toContain("This server can't send messages");
+    unmount(view);
+  });
+});
+
+describe("workspaces (M85)", () => {
+  const select = (el: HTMLSelectElement, value: string) => {
+    el.value = value;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    flushSync();
+  };
+  const team = [
+    { id: "w1", name: "Research", slug: "research", createdAt: "2026-01-01T00:00:00Z", role: "owner" },
+    { id: "w2", name: "Sales", slug: "sales", createdAt: "2026-01-02T00:00:00Z", role: "viewer" },
+  ];
+
+  it("lists a chosen workspace's surveys and shows Members to its owner only", async () => {
+    const chosen: string[] = [];
+    const server = fakeServer({
+      "GET /me": () => ({ workspaces: team }),
+      "GET /surveys": () => ({ items: [{ id: "s1", title: "Team survey", responseCount: 2 }] }),
+    });
+    const target = document.createElement("div");
+    const dash = mountDashboard(target, { storage: memoryStorage(), api: server.api, onworkspace: (id: string) => chosen.push(id) });
+    await settle();
+    const workspace = target.querySelector<HTMLSelectElement>(".kv-dash-workspace")!;
+    expect([...workspace.options].map((o) => o.textContent)).toEqual(["All my surveys", "Research", "Sales"]);
+    expect(button(target, "Members")).toBeUndefined();
+
+    select(workspace, "w1");
+    await settle();
+    expect(target.querySelector(".kv-dash-list")!.textContent).toContain("Team survey");
+    expect(server.calls.find((c) => c.url.pathname === "/api/surveys")!.headers["x-kvesto-workspace"]).toBe("w1");
+    expect(button(target, "Members")).toBeDefined();
+
+    select(target.querySelector<HTMLSelectElement>(".kv-dash-workspace")!, "w2");
+    await settle();
+    expect(button(target, "Members")).toBeUndefined();
+    expect(chosen).toEqual(["w1", "w2"]);
+    dash.destroy();
+  });
+
+  it("creates a workspace and switches to it", async () => {
+    const mine = [] as typeof team;
+    const server = fakeServer({
+      "GET /me": () => ({ workspaces: [...mine] }),
+      "GET /workspaces": () => ({ items: [...mine] }),
+      "POST /workspaces": (_u, body) => {
+        mine.push({ ...team[0]!, name: (body as { name: string }).name });
+        return new Response(JSON.stringify(mine[0]), { status: 201 });
+      },
+    });
+    const target = document.createElement("div");
+    const dash = mountDashboard(target, { storage: memoryStorage(), api: server.api, section: "workspaces" });
+    await settle();
+    expect(target.querySelector("tbody")!.textContent).toBe("No workspaces yet.");
+    enter(input(target, "Name"), "Research");
+    submit(target);
+    await settle();
+    expect(server.calls.find((c) => c.method === "POST")!.body).toEqual({ name: "Research" });
+    expect(target.querySelector<HTMLSelectElement>(".kv-dash-workspace")!.value).toBe("w1");
+    expect(target.querySelector("tbody")!.textContent).toContain("Current");
+    dash.destroy();
+  });
+
+  it("changes roles, removes members after a second press, invites and revokes", async () => {
+    let members = [
+      { user: { id: "u1", email: "ana@example.com", name: "Ana", disabled: false }, role: "owner" },
+      { user: { id: "u2", email: "bo@example.com", name: null, disabled: false }, role: "viewer" },
+    ];
+    const invitations = [] as { id: string; email: string; role: string; expiresAt: string; usedAt: null; revokedAt: string | null }[];
+    const server = fakeServer({
+      "GET /workspaces/w1/members": () => ({ items: members }),
+      "GET /workspaces/w1/invitations": () => ({ items: invitations }),
+      "PUT /workspaces/w1/members/u1": () => new Response(JSON.stringify({ error: "A workspace needs at least one owner" }), { status: 409 }),
+      "DELETE /workspaces/w1/members/u2": () => {
+        members = members.slice(0, 1);
+        return new Response(null, { status: 204 });
+      },
+      "POST /workspaces/w1/invitations": (_u, body) => {
+        const b = body as { email: string; role: string };
+        invitations.push({ id: "i1", ...b, expiresAt: "2099-01-01T00:00:00Z", usedAt: null, revokedAt: null });
+        return new Response(JSON.stringify({ invitation: invitations[0], token: "i1.s", link: "http://kv.test/accept-invitation#token=i1.s" }), { status: 201 });
+      },
+      "DELETE /workspaces/w1/invitations/i1": () => {
+        invitations[0]!.revokedAt = "2026-01-01T00:00:00Z";
+        return new Response(null, { status: 204 });
+      },
+    });
+    const target = document.createElement("div");
+    const view = mount(Members, { target, props: { api: server.api, workspaceId: "w1" } });
+    await settle();
+
+    // A refused change shows why and puts the old role back.
+    const anaRole = target.querySelector<HTMLSelectElement>('[aria-label="Role of Ana"]')!;
+    select(anaRole, "viewer");
+    await settle();
+    expect(server.calls.find((c) => c.method === "PUT")!.body).toEqual({ role: "viewer" });
+    expect(target.querySelector(".kv-dash-error")!.textContent).toBe("A workspace needs at least one owner (409).");
+    expect(anaRole.value).toBe("owner");
+
+    const remove = target.querySelector<HTMLButtonElement>('[aria-label="Remove bo@example.com"]')!;
+    remove.click();
+    flushSync();
+    expect(server.calls.some((c) => c.method === "DELETE")).toBe(false);
+    remove.click();
+    await settle();
+    expect(target.querySelector('[aria-label="Remove bo@example.com"]')).toBeNull();
+
+    enter(input(target, "Email"), "cy@example.com");
+    enter(input(target, "Role"), "analyst", "change");
+    submit(target);
+    await settle();
+    expect(server.calls.find((c) => c.method === "POST")!.body).toEqual({ email: "cy@example.com", role: "analyst" });
+    expect(target.querySelector<HTMLInputElement>(".kv-dash-invite-link")!.value).toBe("http://kv.test/accept-invitation#token=i1.s");
+
+    const revoke = target.querySelector<HTMLButtonElement>('[aria-label="Revoke the invitation for cy@example.com"]')!;
+    revoke.click();
+    flushSync();
+    revoke.click();
+    await settle();
+    expect(target.querySelector(".kv-dash-invitation-list tbody")!.textContent).toContain("Revoked");
     unmount(view);
   });
 });

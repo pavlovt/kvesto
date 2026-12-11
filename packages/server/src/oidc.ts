@@ -40,11 +40,16 @@ export interface Session {
   name?: string;
   role: Role;
   exp: number;
+  /** When it was issued, in ms: `userAuth` refuses sessions older than the account's last password change. */
+  iat?: number;
 }
 
 const b64 = (s: string | Buffer) => Buffer.from(s).toString("base64url");
 const SESSION = "kvesto_session";
 const FLOW = "kvesto_oidc";
+const COOKIE = { httpOnly: true, secure: true, sameSite: "Lax" as const, path: "/" };
+/** A session subject starting with this is a local account of this server (M85), never a provider's. */
+export const LOCAL_SUBJECT = "local:";
 
 function signed(secret: string, value: object): string {
   const body = b64(JSON.stringify(value));
@@ -86,6 +91,15 @@ export async function verifyIdToken(
   return claims;
 }
 
+/** Sets the session cookie, for `oidcLogin` and local accounts alike. */
+export function issueSession(c: Context, secret: string, session: Omit<Session, "exp" | "iat">, seconds: number): void {
+  const now = Date.now();
+  setCookie(c, SESSION, signed(secret, { ...session, iat: now, exp: Math.floor(now / 1000) + seconds }), { ...COOKIE, maxAge: seconds });
+}
+export function clearSession(c: Context): void {
+  deleteCookie(c, SESSION, { path: "/" });
+}
+
 /** The session in the request's cookie, if it is valid. */
 export function sessionOf(c: Context, secret: string): Session | null {
   const session = unsigned<Session>(secret, getCookie(c, SESSION));
@@ -117,7 +131,6 @@ export function oidcLogin(options: OidcOptions): { routes: Hono; authorize: Auth
       discovery = null;
       throw e;
     });
-  const cookie = { httpOnly: true, secure: true, sameSite: "Lax" as const, path: "/" };
   // `redirectUri` is the address browsers use. Behind a proxy that ends HTTPS, the server's own request URL says http.
   const trusted = [new URL(options.redirectUri).origin, ...(options.trustedOrigins ?? [])];
   const routes = new Hono();
@@ -127,7 +140,7 @@ export function oidcLogin(options: OidcOptions): { routes: Hono; authorize: Auth
     const state = b64(randomBytes(16));
     const nonce = b64(randomBytes(16));
     const verifier = b64(randomBytes(32));
-    setCookie(c, FLOW, signed(options.sessionSecret, { state, nonce, verifier, exp: Math.floor(Date.now() / 1000) + 600 }), { ...cookie, maxAge: 600 });
+    setCookie(c, FLOW, signed(options.sessionSecret, { state, nonce, verifier, exp: Math.floor(Date.now() / 1000) + 600 }), { ...COOKIE, maxAge: 600 });
     const url = new URL(config.authorization_endpoint);
     url.search = new URLSearchParams({
       response_type: "code",
@@ -171,16 +184,15 @@ export function oidcLogin(options: OidcOptions): { routes: Hono; authorize: Auth
       return c.json({ error: e instanceof Error ? e.message : "Invalid ID token" }, 401);
     }
     const role = await options.role(claims);
-    if (!role) return c.json({ error: "This account has no access" }, 403);
-    const seconds = options.sessionSeconds ?? 8 * 3600;
-    const session: Session = {
+    // A provider must not name someone after a local account.
+    if (!role || String(claims.sub).startsWith(LOCAL_SUBJECT)) return c.json({ error: "This account has no access" }, 403);
+    const session = {
       sub: String(claims.sub),
       ...(typeof claims.email === "string" ? { email: claims.email } : {}),
       ...(typeof claims.name === "string" ? { name: claims.name } : {}),
       role,
-      exp: Math.floor(Date.now() / 1000) + seconds,
     };
-    setCookie(c, SESSION, signed(options.sessionSecret, session), { ...cookie, maxAge: seconds });
+    issueSession(c, options.sessionSecret, session, options.sessionSeconds ?? 8 * 3600);
     return c.redirect(options.afterLogin ?? "/", 302);
   });
 
@@ -191,14 +203,15 @@ export function oidcLogin(options: OidcOptions): { routes: Hono; authorize: Auth
 
   routes.post("/auth/logout", (c) => {
     if (!sameOriginWrite(c, trusted)) return c.json({ error: "Cross-site request refused" }, 403);
-    deleteCookie(c, SESSION, { path: "/" });
+    clearSession(c);
     return c.body(null, 204);
   });
 
   const authorize: Authorize = (c, { action }) => {
     if (RESPONDENT_ACTIONS.includes(action)) return true;
     const session = sessionOf(c, options.sessionSecret);
-    if (!session) return c.json({ error: "Please sign in" }, 401);
+    // A local account's role is kept in the database, which only `userAuth` reads.
+    if (!session || session.sub.startsWith(LOCAL_SUBJECT)) return c.json({ error: "Please sign in" }, 401);
     // The cookie goes along with any request to this server, so writes must come from a page allowed to make them.
     setActor(c, `user:${session.sub}`);
     if (!sameOriginWrite(c, trusted)) return c.json({ error: "Cross-site request refused" }, 403);

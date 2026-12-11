@@ -9,6 +9,11 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Added
 
+- The dashboard has "Workspaces" and "Members" screens and a workspace switcher for a signed-in user: create a
+  workspace, change roles, remove members, invite people and revoke invitations. `Workspaces` and `Members` are also
+  exported, and `Dashboard` takes `section`, `workspaceId` and `onworkspace`. The self-hosted app opens them with
+  **Team** (M85, M86).
+- "New survey" in the self-hosted app offers a blank survey or one of the starter templates (M64, M86).
 - Survey versions (M63): `POST /surveys/{id}/publish` freezes the draft as the next version and makes it what
   respondents see; editing (`PUT`) changes only the draft, which editors read with `GET /surveys/{id}?draft=true`.
   Each response records `surveyVersion`, `GET /surveys/{id}/responses?version=n` lists one version's responses,
@@ -227,6 +232,8 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Fixed
 
+- "New survey" in the self-hosted app gave every survey the id `customer-feedback`, so saving a second new survey
+  overwrote the first one's draft. Each new survey now gets its own id (M86).
 - The editor's and dashboard's light theme declares `color-scheme: only light`, so a browser's forced dark mode or a
   dark-mode extension no longer repaints it. ([bfb0c13])
 - The Light / Dark / Auto choice in the editor and dashboard is saved in localStorage and restored on reload; the

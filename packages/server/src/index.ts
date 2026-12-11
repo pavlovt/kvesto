@@ -60,5 +60,9 @@ export {
   type UserAuthOptions,
   type Workspace,
   type WorkspaceStore,
+  type LocalAccountStore,
+  type RegisterResult,
+  type ResetResult,
 } from "./workspaces.js";
+export { newSetupCode } from "./local-accounts.js";
 export { APP_CSP, appBundles } from "./selfhosted.js";

@@ -4,11 +4,11 @@
  * the survey's workspace, not from a claim; `workspaceStore` keeps it all in the Drizzle database.
  */
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { setActor } from "./audit.js";
 import { RESPONDENT_ACTIONS, type Authorize } from "./auth.js";
-import { sameOriginWrite, sessionOf } from "./oidc.js";
+import { LOCAL_SUBJECT, sameOriginWrite, sessionOf } from "./oidc.js";
 import type { KvestoDb } from "./db/sqlite.js";
 import { apiTokens, invitations, memberships, surveyShares, surveys, users, workspaces } from "./db/schema.js";
 import { ROLE_ACTIONS, ROLES, type Role } from "./tokens.js";
@@ -21,6 +21,12 @@ export interface User {
   createdAt: string;
   lastSeenAt: string;
   disabled: boolean;
+  /** Signs in with an email and password kept by this server. */
+  local: boolean;
+  /** A local account's role for surveys with no workspace; null: none. Others get theirs from their sign-in. */
+  siteRole: Role | null;
+  /** Sessions issued before this time (ms) are refused. */
+  sessionsValidAfter: number | null;
 }
 
 export interface Workspace {
@@ -48,6 +54,30 @@ export interface Invitation {
 }
 
 export type AcceptResult = { ok: true; workspace: Workspace; role: Role } | { ok: false; reason: "invalid" | "expired" | "used" | "revoked" | "email" };
+
+export type RegisterResult =
+  | { ok: true; user: User; workspace: Workspace; role: Role }
+  | { ok: false; reason: "invalid" | "expired" | "used" | "revoked" | "exists" | "weak" };
+
+export type ResetResult = { ok: true; user: User } | { ok: false; reason: "invalid" | "gone" | "disabled" };
+
+/** Accounts with a password kept by this server (M85). Emails are compared in lower case. */
+export interface LocalAccountStore {
+  countUsers(): Promise<number>;
+  localCredentials(email: string): Promise<{ user: User; passwordHash: string } | null>;
+  /** With `endSessionsAt`, a new password: older sessions and reset links stop working. Without it, only the hash changes. */
+  setPassword(userId: string, passwordHash: string, endSessionsAt: string | null): Promise<void>;
+  /** The first account of an empty server, an owner everywhere. Null when there is already any user. */
+  createFirstOwner(input: { email: string; name: string | null; passwordHash: string }, at: string): Promise<User | null>;
+  /**
+   * A new account for the invited email, a member of the invitation's workspace and nothing else. Uses the invitation.
+   * `refusedEmail` is the password in lower case: when it is the invited email, the account isn't made ("weak").
+   */
+  registerFromInvitation(token: string, input: { name: string | null; passwordHash: string; refusedEmail?: string }, at: string): Promise<RegisterResult>;
+  /** A single-use token (`<userId>.<secret>`) good for 24 hours, replacing any earlier one. Null when not a local account. */
+  createPasswordReset(userId: string, at: string): Promise<{ token: string; email: string; expiresAt: string } | null>;
+  usePasswordReset(token: string, passwordHash: string, at: string): Promise<ResetResult>;
+}
 
 export interface WorkspaceStore {
   /** The user for a sign-in: created the first time, and its name, email and last seen time updated. */
@@ -98,14 +128,34 @@ export function slugOf(name: string): string {
   );
 }
 
-const rowUser = (r: typeof users.$inferSelect): User => ({ ...r });
+// The password and reset hashes never leave the store.
+const rowUser = ({ passwordHash, siteRole, resetHash: _h, resetExpiresAt: _e, ...r }: typeof users.$inferSelect): User => ({
+  ...r,
+  local: passwordHash !== null,
+  siteRole: siteRole && isRole(siteRole) ? siteRole : null,
+});
+const sameHash = (secret: string, hash: string) => {
+  const given = Buffer.from(sha(secret));
+  const expected = Buffer.from(hash);
+  return given.length === expected.length && timingSafeEqual(given, expected);
+};
+/** Why an invitation can't be used, or null when it can. */
+const invitationProblem = (row: typeof invitations.$inferSelect | undefined, secret: string, at: string) =>
+  !row || !sameHash(secret, row.hash) ? "invalid" : row.revokedAt ? "revoked" : row.usedAt ? "used" : Date.parse(row.expiresAt) <= Date.parse(at) ? "expired" : null;
+const noAccount = { passwordHash: null, siteRole: null, sessionsValidAfter: null, resetHash: null, resetExpiresAt: null };
 const rowInvitation = (r: typeof invitations.$inferSelect): Invitation => {
   const { hash: _h, ...rest } = r;
   return { ...rest, role: r.role as Role };
 };
 
 /** The store for the Drizzle database. */
-export function workspaceStore(db: KvestoDb): WorkspaceStore {
+export function workspaceStore(db: KvestoDb): WorkspaceStore & LocalAccountStore {
+  const insertLocal = (tx: Pick<KvestoDb, "insert">, input: { email: string; name: string | null; passwordHash: string; siteRole: Role | null }, at: string): User => {
+    const id = `usr_${randomUUID()}`;
+    const row = { ...noAccount, ...input, id, subject: `${LOCAL_SUBJECT}${id}`, createdAt: at, lastSeenAt: at, disabled: false };
+    tx.insert(users).values(row).run();
+    return rowUser(row);
+  };
   const revokeTokensOf = (userId: string, workspaceId: string | null, at: string) =>
     db
       .update(apiTokens)
@@ -120,7 +170,7 @@ export function workspaceStore(db: KvestoDb): WorkspaceStore {
       .where(and(eq(memberships.workspaceId, workspaceId), eq(memberships.role, "owner")))
       .get();
 
-  const store: WorkspaceStore = {
+  const store: WorkspaceStore & LocalAccountStore = {
     async signIn({ subject, email, name }, at) {
       const found = await db.select().from(users).where(eq(users.subject, subject)).get();
       if (found) {
@@ -133,7 +183,7 @@ export function workspaceStore(db: KvestoDb): WorkspaceStore {
         if (Object.keys(patch).length) await db.update(users).set(patch).where(eq(users.id, found.id)).run();
         return rowUser({ ...found, ...patch });
       }
-      const row = { id: `usr_${randomUUID()}`, subject, email: email ?? null, name: name ?? null, createdAt: at, lastSeenAt: at, disabled: false };
+      const row = { ...noAccount, id: `usr_${randomUUID()}`, subject, email: email ?? null, name: name ?? null, createdAt: at, lastSeenAt: at, disabled: false };
       await db.insert(users).values(row).run();
       return rowUser(row);
     },
@@ -145,7 +195,9 @@ export function workspaceStore(db: KvestoDb): WorkspaceStore {
       return (await db.select().from(users).orderBy(asc(users.createdAt)).all()).map(rowUser);
     },
     async setDisabled(id, disabled, at) {
-      const changed = (await db.update(users).set({ disabled }).where(eq(users.id, id)).run()).changes > 0;
+      // Disabling also ends the sessions for good: enabling the account again doesn't bring them back.
+      const patch = { disabled, ...(disabled ? { sessionsValidAfter: Date.parse(at) } : {}) };
+      const changed = (await db.update(users).set(patch).where(eq(users.id, id)).run()).changes > 0;
       if (changed && disabled) await revokeTokensOf(id, null, at);
       return changed;
     },
@@ -271,13 +323,8 @@ export function workspaceStore(db: KvestoDb): WorkspaceStore {
     async acceptInvitation(token, user, at) {
       const [id = "", secret = ""] = token.split(".");
       const row = await db.select().from(invitations).where(eq(invitations.id, id)).get();
-      if (!row) return { ok: false, reason: "invalid" };
-      const given = Buffer.from(sha(secret));
-      const expected = Buffer.from(row.hash);
-      if (given.length !== expected.length || !timingSafeEqual(given, expected)) return { ok: false, reason: "invalid" };
-      if (row.revokedAt) return { ok: false, reason: "revoked" };
-      if (row.usedAt) return { ok: false, reason: "used" };
-      if (Date.parse(row.expiresAt) <= Date.parse(at)) return { ok: false, reason: "expired" };
+      const problem = invitationProblem(row, secret, at);
+      if (!row || problem) return { ok: false, reason: problem ?? "invalid" };
       if (!user.email || user.email.toLowerCase() !== row.email) return { ok: false, reason: "email" };
       // Mark it used first, only if nobody else did: a link works once.
       const claimed = (await db.update(invitations).set({ usedAt: at }).where(and(eq(invitations.id, id), isNull(invitations.usedAt))).run()).changes > 0;
@@ -290,6 +337,75 @@ export function workspaceStore(db: KvestoDb): WorkspaceStore {
       const role = current && ROLES.indexOf(current) < ROLES.indexOf(invited) ? current : invited;
       await store.setMember(row.workspaceId, user.id, role, at);
       return { ok: true, workspace, role };
+    },
+
+    async countUsers() {
+      return (await db.select({ n: sql<number>`count(*)` }).from(users).get())?.n ?? 0;
+    },
+    async localCredentials(email) {
+      const row = await db
+        .select()
+        .from(users)
+        .where(and(eq(users.email, email.trim().toLowerCase()), isNotNull(users.passwordHash)))
+        .get();
+      return row ? { user: rowUser(row), passwordHash: row.passwordHash! } : null;
+    },
+    async setPassword(userId, passwordHash, endSessionsAt) {
+      const ended = endSessionsAt === null ? {} : { sessionsValidAfter: Date.parse(endSessionsAt), resetExpiresAt: null };
+      await db.update(users).set({ passwordHash, ...ended }).where(eq(users.id, userId)).run();
+    },
+    async createFirstOwner({ email, name, passwordHash }, at) {
+      return db.transaction(
+        (tx) => {
+          if ((tx.select({ n: sql<number>`count(*)` }).from(users).get()?.n ?? 0) > 0) return null;
+          return insertLocal(tx, { email: email.trim().toLowerCase(), name, passwordHash, siteRole: "owner" }, at);
+        },
+        { behavior: "immediate" },
+      );
+    },
+    async registerFromInvitation(token, { name, passwordHash, refusedEmail }, at) {
+      const [id = "", secret = ""] = token.split(".");
+      return db.transaction(
+        (tx): RegisterResult => {
+          const row = tx.select().from(invitations).where(eq(invitations.id, id)).get();
+          const problem = invitationProblem(row, secret, at);
+          if (!row || problem) return { ok: false, reason: problem ?? "invalid" };
+          const workspace = tx.select().from(workspaces).where(eq(workspaces.id, row.workspaceId)).get();
+          if (!workspace) return { ok: false, reason: "invalid" };
+          const taken = tx.select({ id: users.id }).from(users).where(and(eq(users.email, row.email), isNotNull(users.passwordHash))).get();
+          if (taken) return { ok: false, reason: "exists" };
+          if (refusedEmail === row.email) return { ok: false, reason: "weak" };
+          const user = insertLocal(tx, { email: row.email, name, passwordHash, siteRole: null }, at);
+          const role = row.role as Role;
+          tx.insert(memberships).values({ userId: user.id, workspaceId: workspace.id, role, createdAt: at }).run();
+          tx.update(invitations).set({ usedAt: at }).where(eq(invitations.id, id)).run();
+          return { ok: true, user, workspace, role };
+        },
+        { behavior: "immediate" },
+      );
+    },
+    async createPasswordReset(userId, at) {
+      const row = await db.select().from(users).where(and(eq(users.id, userId), isNotNull(users.passwordHash))).get();
+      if (!row) return null;
+      const secret = randomBytes(32).toString("base64url");
+      const expiresAt = new Date(Date.parse(at) + 86_400_000).toISOString();
+      await db.update(users).set({ resetHash: sha(secret), resetExpiresAt: expiresAt }).where(eq(users.id, userId)).run();
+      return { token: `${userId}.${secret}`, email: row.email!, expiresAt };
+    },
+    async usePasswordReset(token, passwordHash, at) {
+      const [userId = "", secret = ""] = token.split(".");
+      return db.transaction(
+        (tx): ResetResult => {
+          const row = tx.select().from(users).where(eq(users.id, userId)).get();
+          if (!row?.resetHash || !sameHash(secret, row.resetHash)) return { ok: false, reason: "invalid" };
+          if (!row.resetExpiresAt || Date.parse(row.resetExpiresAt) <= Date.parse(at)) return { ok: false, reason: "gone" };
+          if (row.disabled) return { ok: false, reason: "disabled" };
+          const patch = { passwordHash, sessionsValidAfter: Date.parse(at), resetExpiresAt: null };
+          tx.update(users).set(patch).where(eq(users.id, userId)).run();
+          return { ok: true, user: rowUser({ ...row, ...patch }) };
+        },
+        { behavior: "immediate" },
+      );
     },
   };
   return store;
@@ -340,19 +456,25 @@ export function userAuth(options: UserAuthOptions): Authorize {
     if (!session) return c.json({ error: "Please sign in" }, 401);
     if (!sameOriginWrite(c, options.trustedOrigins)) return c.json({ error: "Cross-site request refused" }, 403);
     const at = new Date().toISOString();
+    // A local account must already exist: its sign-in never creates one.
+    const local = session.sub.startsWith(LOCAL_SUBJECT);
+    if (local && !(await store.getUser(session.sub.slice(LOCAL_SUBJECT.length)))?.local) return c.json({ error: "Please sign in" }, 401);
     const user = await store.signIn({ subject: session.sub, ...(session.email ? { email: session.email } : {}), ...(session.name ? { name: session.name } : {}) }, at);
     setActor(c, `user:${user.id}`);
     if (user.disabled) return c.json({ error: "This account is disabled" }, 403);
+    if (user.sessionsValidAfter !== null && (session.iat ?? 0) < user.sessionsValidAfter) return c.json({ error: "Please sign in again" }, 401);
     set(c, "kvestoUser", user);
-    if (options.joinWorkspace && !joined.has(user.id)) {
+    // The role for what belongs to no workspace: a local account's own, kept here; otherwise what the sign-in said.
+    const siteRole = local ? user.siteRole : session.role;
+    if (siteRole && options.joinWorkspace && !joined.has(user.id)) {
       if (!(await store.roleIn(user.id, options.joinWorkspace)) && (await store.getWorkspace(options.joinWorkspace))) {
-        await store.setMember(options.joinWorkspace, user.id, session.role, at);
+        await store.setMember(options.joinWorkspace, user.id, siteRole, at);
       }
       joined.add(user.id);
     }
     if (SIGNED_IN_ACTIONS.has(action)) return true;
     // Listing and disabling users is for site administrators: the global role, never a workspace role.
-    if (action === "user:manage") return ROLE_ACTIONS[session.role].includes(action);
+    if (action === "user:manage") return !!siteRole && ROLE_ACTIONS[siteRole].includes(action);
 
     const hint = c.req.param("workspaceId") ?? c.req.header("x-kvesto-workspace") ?? c.req.query("workspace");
     let role: Role | null;
@@ -364,8 +486,10 @@ export function userAuth(options: UserAuthOptions): Authorize {
       // A request inside a workspace, or one that would create a survey in it.
       role = await store.roleIn(user.id, hint);
       set(c, "kvestoWorkspace", hint);
+    } else if (!siteRole && action === "survey:list" && c.req.path.endsWith("/surveys")) {
+      return true; // the list shows such a person only the surveys of their workspaces
     } else {
-      role = session.role; // no workspace: today's behaviour
+      role = siteRole; // no workspace
     }
     if (!role) return c.json({ error: "You are not a member of this workspace" }, 403);
     set(c, "kvestoRole", role);

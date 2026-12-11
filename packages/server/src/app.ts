@@ -75,12 +75,14 @@ import { APP_CSP, APP_CSS, APP_JS, appBundles, appPage } from "./selfhosted.js";
 import { EMBED_JS, HOSTED_CSP, hostedAssets, hostedPage, PAGE_CSS, RUN_JS, SW_JS } from "./hosted.js";
 import { checkUploadType, fileUrlValid, safeFileName, signFileUrl } from "./uploads.js";
 import { ROLE_ACTIONS, newToken, type TokenStore } from "./tokens.js";
-import { roleCovers, roleOf, slugOf, userOf, workspaceOf, type User, type WorkspaceStore } from "./workspaces.js";
+import { roleCovers, roleOf, slugOf, userOf, workspaceOf, type LocalAccountStore, type User, type WorkspaceStore } from "./workspaces.js";
+import { clearSession, issueSession, LOCAL_SUBJECT, sameOriginWrite } from "./oidc.js";
+import { hashPassword, NO_ACCOUNT_HASH, sameSecret, verifyPassword } from "./local-accounts.js";
 import type { LibraryStore, ReportStore, ResponseReview, ReviewStore, SurveyScope } from "./repository.js";
 import { applicableSteps, emptyReview, pendingStep, reviewStatuses, type WorkflowStep } from "./reviews.js";
 import { newReportToken, parseReportToken } from "./reports.js";
 import { fillMessage, newInviteToken, parseInviteToken, EMAIL, PHONE, type Channel, type Contact, type Invite, type InvitationStore, type SendMessage } from "./invitations.js";
-import { actorOf, createAuditLog, type AuditEntry, type AuditStore } from "./audit.js";
+import { actorOf, createAuditLog, setActor, type AuditEntry, type AuditStore } from "./audit.js";
 import { createWebhookDispatcher, newWebhookSecret, type WebhookEvent, type WebhookOptions } from "./webhooks.js";
 import { SEALED_PREFIX } from "./encryption.js";
 
@@ -150,6 +152,24 @@ export interface CreateAppOptions {
    * (needs `@kvesto/editor` and `@kvesto/dashboard` installed next to the server). Default false.
    */
   app?: boolean | { title?: string };
+  /**
+   * Sign-in with an email and password kept by this server (M85), for deployments with no identity provider. Off
+   * unless set. `authorize` must include `userAuth` with the same `sessionSecret`.
+   */
+  localAccounts?: {
+    /** Signs the session cookie: a long random string. */
+    sessionSecret: string;
+    /** How long a session lasts. Default 8 hours. */
+    sessionSeconds?: number;
+    /** Origins (besides the server's own and `publicUrl`'s) whose pages may sign in. */
+    trustedOrigins?: string[];
+    /** Allows `POST /setup` to create the first owner, while there are no users. Make one with `newSetupCode()`. */
+    setupCode?: string;
+    /** Default 12. */
+    minPasswordLength?: number;
+    /** There is another sign-in at `auth/login` (`oidcLogin`), so the app offers it too. */
+    externalSignIn?: boolean;
+  };
   /** Largest accepted upload in bytes, whatever a question allows. Default 10 MB. */
   maxFileSize?: number;
   /**
@@ -977,7 +997,8 @@ export function createApp(options: CreateAppOptions) {
     const user = userOf(c);
     if (!user) return c.json({ error: "Not signed in as a user" }, 404);
     const mine = await people.listWorkspaces(user.id);
-    return c.json({ user: userBody(user), workspaces: mine.map((m) => ({ ...m.workspace, role: m.role })) }, 200);
+    const workspaceOnly = user.local && !user.siteRole;
+    return c.json({ user: userBody(user), workspaces: mine.map((m) => ({ ...m.workspace, role: m.role })), workspaceOnly }, 200);
   });
   app.openapi(routes.listUsers, async (c) => {
     if (!people) return c.json(NO_USERS, 501);
@@ -1060,6 +1081,162 @@ export function createApp(options: CreateAppOptions) {
     if (result.reason === "email") return c.json({ error: "This invitation is for another email address" }, 403);
     return c.json({ error: `The invitation was ${result.reason === "expired" ? "expired" : result.reason === "used" ? "already used" : "revoked"}` }, 410);
   });
+  // ── Local accounts (M85) ──
+  if (options.localAccounts) {
+    const local = options.localAccounts;
+    if (!("createFirstOwner" in repo)) throw new Error("localAccounts needs a repository that stores users (the Drizzle one does)");
+    const accounts = repo as unknown as WorkspaceStore & LocalAccountStore;
+    const minLength = local.minPasswordLength ?? 12;
+    const trusted = [...(local.trustedOrigins ?? []), ...(options.publicUrl ? [new URL(options.publicUrl).origin] : [])];
+    const originOf = (c: Context) => (options.publicUrl ?? new URL(c.req.url).origin).replace(/\/$/, "");
+    const signInAs = (c: Context, userId: string) =>
+      // The role in the cookie isn't used for local accounts: `userAuth` reads theirs from the database.
+      issueSession(c, local.sessionSecret, { sub: `${LOCAL_SUBJECT}${userId}`, role: "viewer" }, local.sessionSeconds ?? 8 * 3600);
+    // These routes have no `guard`, so what they do is named for the audit log here.
+    const record = (c: Context, action: string, userId?: string) => {
+      (c as unknown as { set(k: string, v: unknown): void }).set("kvestoAction", action);
+      if (userId) setActor(c, `user:${userId}`);
+    };
+    const CROSS_SITE = { error: "Cross-site request refused" };
+    const weak = (password: string, email: string) =>
+      password.length < minLength
+        ? { error: `The password needs at least ${minLength} characters` }
+        : password.toLowerCase() === email.trim().toLowerCase()
+          ? { error: "The password can't be your email address" }
+          : null;
+    // Guessing is limited whether or not `rateLimit` is on: per address, and per account being guessed at.
+    const attempt = async (c: Context, subject?: string) => {
+      const counted = [{ ...(await spamStore.hit(`password:${ipOf(c)}`, 900_000)), limit: 30 }];
+      if (subject) counted.push({ ...(await spamStore.hit(`password-for:${createHash("sha256").update(subject).digest("hex")}`, 900_000)), limit: 10 });
+      const over = counted.find((h) => h.count > h.limit);
+      return over ? { "retry-after": String(Math.max(1, Math.ceil((over.resetAt - Date.now()) / 1000))) } : null;
+    };
+    const TOO_MANY = { error: "Too many attempts, try again later" };
+    for (const path of ["/setup", "/auth/local/login", "/auth/local/reset", "/invitations/register"]) app.on("POST", path, tooLarge(16 * 1024));
+    guard("PUT", "/auth/local/password", "workspace:list");
+    guard("POST", "/users/:userId/password-reset", "user:manage");
+
+    app.openapi(routes.authOptions, async (c) => {
+      const setupNeeded = !!local.setupCode && (await accounts.countUsers()) === 0;
+      return c.json({ password: true, setupNeeded, externalSignIn: !!local.externalSignIn }, 200);
+    });
+
+    app.openapi(routes.setup, async (c) => {
+      if (!local.setupCode) return c.json({ error: "This server has no setup code" }, 404);
+      record(c, "account:setup");
+      const { count, resetAt } = await spamStore.hit(`setup:${ipOf(c)}`, 900_000);
+      if (count > 5) return c.json(TOO_MANY, 429, { "retry-after": String(Math.max(1, Math.ceil((resetAt - Date.now()) / 1000))) });
+      if (!sameOriginWrite(c, trusted)) return c.json(CROSS_SITE, 403);
+      const { code, email, password, name } = c.req.valid("json");
+      const DONE = { error: "Already set up" };
+      if ((await accounts.countUsers()) > 0) return c.json(DONE, 409);
+      if (!sameSecret(code.trim(), local.setupCode)) return c.json({ error: "Wrong setup code" }, 403);
+      const problem = weak(password, email);
+      if (problem) return c.json(problem, 400);
+      const user = await accounts.createFirstOwner({ email, name: name?.trim() || null, passwordHash: await hashPassword(password) }, nowIso());
+      if (!user) return c.json(DONE, 409);
+      record(c, "account:setup", user.id);
+      signInAs(c, user.id);
+      return c.json({ user: userBody(user) }, 201);
+    });
+
+    app.openapi(routes.localLogin, async (c) => {
+      record(c, "account:sign-in");
+      if (!sameOriginWrite(c, trusted)) return c.json(CROSS_SITE, 403);
+      const { email, password } = c.req.valid("json");
+      const wait = await attempt(c, email.trim().toLowerCase());
+      if (wait) return c.json(TOO_MANY, 429, wait);
+      const found = await accounts.localCredentials(email);
+      const check = await verifyPassword(password, found?.passwordHash ?? NO_ACCOUNT_HASH);
+      // One answer whether the account or the password is wrong, so nobody learns who has an account.
+      if (!found || !check.ok) return c.json({ error: "Wrong email or password" }, 401);
+      record(c, "account:sign-in", found.user.id);
+      if (found.user.disabled) return c.json({ error: "This account is disabled" }, 403);
+      if (check.rehash) await accounts.setPassword(found.user.id, await hashPassword(password), null);
+      signInAs(c, found.user.id);
+      return c.json({ user: userBody(found.user) }, 200);
+    });
+
+    app.openapi(routes.localLogout, (c) => {
+      if (!sameOriginWrite(c, trusted)) return c.json(CROSS_SITE, 403);
+      clearSession(c);
+      return c.body(null, 204);
+    });
+
+    app.openapi(routes.changePassword, async (c) => {
+      const user = userOf(c);
+      const NOT_LOCAL = { error: "Not signed in with a local account" };
+      if (!user?.local || !user.email) return c.json(NOT_LOCAL, 404);
+      const wait = await attempt(c, user.email);
+      if (wait) return c.json(TOO_MANY, 429, wait);
+      const { current, password } = c.req.valid("json");
+      const found = await accounts.localCredentials(user.email);
+      if (!found) return c.json(NOT_LOCAL, 404);
+      if (!(await verifyPassword(current, found.passwordHash)).ok) return c.json({ error: "The current password is wrong" }, 401);
+      const problem = weak(password, user.email);
+      if (problem) return c.json(problem, 400);
+      await accounts.setPassword(user.id, await hashPassword(password), nowIso());
+      signInAs(c, user.id);
+      return c.body(null, 204);
+    });
+
+    app.openapi(routes.registerInvitation, async (c) => {
+      record(c, "account:register");
+      if (!sameOriginWrite(c, trusted)) return c.json(CROSS_SITE, 403);
+      const { token, password, name } = c.req.valid("json");
+      const wait = await attempt(c, `invitation:${token.split(".")[0]}`);
+      if (wait) return c.json(TOO_MANY, 429, wait);
+      const short = weak(password, "");
+      if (short) return c.json(short, 400);
+      const input = { name: name?.trim() || null, passwordHash: await hashPassword(password), refusedEmail: password.trim().toLowerCase() };
+      const result = await accounts.registerFromInvitation(token, input, nowIso());
+      if (!result.ok) {
+        if (result.reason === "weak") return c.json({ error: "The password can't be your email address" }, 400);
+        if (result.reason === "invalid") return c.json({ error: "No such invitation" }, 404);
+        if (result.reason === "exists") return c.json({ error: "There is already an account with this email: sign in, then accept the invitation" }, 409);
+        return c.json({ error: `The invitation was ${result.reason === "expired" ? "expired" : result.reason === "used" ? "already used" : "revoked"}` }, 410);
+      }
+      record(c, "account:register", result.user.id);
+      signInAs(c, result.user.id);
+      return c.json({ user: userBody(result.user), workspace: result.workspace, role: result.role }, 201);
+    });
+
+    app.openapi(routes.createPasswordReset, async (c) => {
+      const { userId } = c.req.valid("param");
+      if (!(await accounts.getUser(userId))) return c.json({ error: "No such user" }, 404);
+      const reset = await accounts.createPasswordReset(userId, nowIso());
+      if (!reset) return c.json({ error: "This user has no password here" }, 409);
+      const link = `${originOf(c)}/app#reset=${encodeURIComponent(reset.token)}`;
+      if (options.sendMail) {
+        const send = options.sendMail;
+        void Promise.resolve(send({ to: reset.email, subject: "Set a new password", text: `Set a new password for your account: ${link}\n\nThe link works once and expires on ${reset.expiresAt.slice(0, 16).replace("T", " ")} UTC.` })).catch((e) =>
+          console.error("[kvesto] sending a password reset failed", e),
+        );
+      }
+      return c.json({ link, expiresAt: reset.expiresAt }, 201);
+    });
+
+    app.openapi(routes.resetPassword, async (c) => {
+      record(c, "account:password-reset");
+      if (!sameOriginWrite(c, trusted)) return c.json(CROSS_SITE, 403);
+      const { token, password } = c.req.valid("json");
+      const userId = token.split(".")[0]!;
+      const wait = await attempt(c, `reset:${userId}`);
+      if (wait) return c.json(TOO_MANY, 429, wait);
+      const problem = weak(password, (await accounts.getUser(userId))?.email ?? "");
+      if (problem) return c.json(problem, 400);
+      const result = await accounts.usePasswordReset(token, await hashPassword(password), nowIso());
+      if (!result.ok) {
+        if (result.reason === "invalid") return c.json({ error: "No such reset link" }, 404);
+        if (result.reason === "disabled") return c.json({ error: "This account is disabled" }, 403);
+        return c.json({ error: "This reset link was already used or has expired" }, 410);
+      }
+      record(c, "account:password-reset", result.user.id);
+      signInAs(c, result.user.id);
+      return c.body(null, 204);
+    });
+  }
+
   app.openapi(routes.shareSurvey, async (c) => {
     if (!people) return c.json(NO_USERS, 501);
     const { id, userId } = c.req.valid("param");
@@ -1098,7 +1275,8 @@ export function createApp(options: CreateAppOptions) {
     if (scoped && people && inWorkspace) return c.json({ items: await scoped.listSurveysScoped({ workspaceIds: [inWorkspace], includeUnassigned: false }) }, 200);
     if (scoped && people && user) {
       const mine = await people.listWorkspaces(user.id);
-      return c.json({ items: await scoped.listSurveysScoped({ workspaceIds: mine.map((m) => m.workspace.id), includeUnassigned: true }) }, 200);
+      const includeUnassigned = !user.local || user.siteRole !== null;
+      return c.json({ items: await scoped.listSurveysScoped({ workspaceIds: mine.map((m) => m.workspace.id), includeUnassigned }) }, 200);
     }
     return c.json({ items: await repo.listSurveys() }, 200);
   });
@@ -2119,15 +2297,9 @@ export function createApp(options: CreateAppOptions) {
   if (options.app) {
     const title = typeof options.app === "object" && options.app.title ? options.app.title : "Kvesto";
     const NO_APP = "The app needs @kvesto/editor and @kvesto/dashboard installed next to the server.";
-    app.openapi(routes.appPage, (c) => {
-      if (!appBundles()) return c.body(NO_APP, 501, { "content-type": "text/plain; charset=utf-8" });
-      return c.body(appPage(title), 200, {
-        ...hostedHeaders,
-        "content-type": "text/html; charset=utf-8",
-        "content-security-policy": APP_CSP,
-        "cache-control": "no-store",
-      });
-    });
+    const pageHeaders = { ...hostedHeaders, "content-type": "text/html; charset=utf-8", "content-security-policy": APP_CSP, "cache-control": "no-store" };
+    app.openapi(routes.appPage, (c) => (appBundles() ? c.body(appPage(title), 200, pageHeaders) : c.body(NO_APP, 501, { "content-type": "text/plain; charset=utf-8" })));
+    app.openapi(routes.invitationPage, (c) => (appBundles() ? c.body(appPage(title), 200, pageHeaders) : c.body(NO_APP, 501, { "content-type": "text/plain; charset=utf-8" })));
     app.openapi(routes.appAsset, (c) => {
       const bundles = appBundles();
       if (!bundles) return c.body(NO_APP, 501, { "content-type": "text/plain; charset=utf-8" });

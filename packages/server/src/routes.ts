@@ -692,7 +692,14 @@ export const getMe = createRoute({
   summary: "The signed-in user and their workspaces",
   ...admin,
   responses: {
-    200: json(z.object({ user: UserBody, workspaces: z.array(WorkspaceWithRole) }), "The user, and each workspace with their role"),
+    200: json(
+      z.object({
+        user: UserBody,
+        workspaces: z.array(WorkspaceWithRole),
+        workspaceOnly: z.boolean().openapi({ description: "Has access only through workspaces, so a new survey needs one" }),
+      }),
+      "The user, and each workspace with their role",
+    ),
     404: error("Not signed in as a user (an API key has no user)"),
     501: notUsers,
     ...refused,
@@ -844,6 +851,136 @@ export const acceptInvitation = createRoute({
     501: notUsers,
     ...refused,
   },
+});
+
+// ── Local accounts (M85): only on a server with `localAccounts` ──
+
+const NewPassword = z.string().max(256);
+const Email = z.string().trim().email().max(254);
+const crossSite = error("A cross-site request");
+const tooMany = error("Too many attempts, try again later");
+const signedIn = (description: string) => json(z.object({ user: UserBody }), description);
+const body = <T extends z.ZodType>(schema: T, description: string) => ({ body: { ...json(schema, description), required: true } });
+
+export const authOptions = createRoute({
+  method: "get",
+  path: "/auth/options",
+  tags: ["Accounts"],
+  summary: "How people sign in here",
+  responses: {
+    200: json(z.object({ password: z.boolean(), setupNeeded: z.boolean(), externalSignIn: z.boolean() }).openapi("SignInOptions"), "The options"),
+  },
+});
+
+export const setup = createRoute({
+  method: "post",
+  path: "/setup",
+  tags: ["Accounts"],
+  summary: "Create the first owner of a new server",
+  description: "Needs the one-time setup code the server printed when it started. Works only while there are no users.",
+  request: body(z.object({ code: z.string().max(200), email: Email, password: NewPassword, name: z.string().max(200).optional() }), "The code and the account"),
+  responses: {
+    201: signedIn("The owner, signed in"),
+    400: error("The password is too short or is the email"),
+    403: error("Wrong setup code, or a cross-site request"),
+    404: error("This server has no setup code"),
+    409: error("Already set up"),
+    429: tooMany,
+  },
+});
+
+export const localLogin = createRoute({
+  method: "post",
+  path: "/auth/local/login",
+  tags: ["Accounts"],
+  summary: "Sign in with an email and password",
+  description: "Sets the session cookie. For browsers on this server's origin; scripts use API tokens.",
+  request: body(z.object({ email: z.string().max(254), password: NewPassword }), "The email and password"),
+  responses: { 200: signedIn("Signed in"), 401: error("Wrong email or password"), 403: error("The account is disabled, or a cross-site request"), 429: tooMany },
+});
+
+export const localLogout = createRoute({
+  method: "post",
+  path: "/auth/local/logout",
+  tags: ["Accounts"],
+  summary: "Sign out",
+  responses: { 204: { description: "Signed out" }, 403: crossSite },
+});
+
+export const changePassword = createRoute({
+  method: "put",
+  path: "/auth/local/password",
+  tags: ["Accounts"],
+  summary: "Change your password",
+  description: "Ends your other sessions.",
+  ...admin,
+  request: body(z.object({ current: z.string().max(256), password: NewPassword }), "The current and the new password"),
+  responses: {
+    204: { description: "Changed; a new session cookie is set" },
+    400: error("The new password is too short or is the email"),
+    404: error("Not signed in with a local account"),
+    429: tooMany,
+    ...refused,
+  },
+});
+
+export const registerInvitation = createRoute({
+  method: "post",
+  path: "/invitations/register",
+  tags: ["Accounts"],
+  summary: "Create an account from an invitation",
+  description: "A new account for the invited email, a member of that workspace only. The invitation is used up.",
+  request: body(z.object({ token: z.string().min(3).max(200), password: NewPassword, name: z.string().max(200).optional() }), "The invitation and the account"),
+  responses: {
+    201: json(z.object({ user: UserBody, workspace: WorkspaceBody, role: RoleName }), "The account, signed in"),
+    400: error("The password is too short or is the email"),
+    403: crossSite,
+    404: error("No such invitation"),
+    409: error("There is already an account with this email"),
+    410: error("The invitation expired, was used, or was revoked"),
+    429: tooMany,
+  },
+});
+
+export const createPasswordReset = createRoute({
+  method: "post",
+  path: "/users/{userId}/password-reset",
+  tags: ["Accounts"],
+  summary: "Make a password reset link",
+  description: "A site administrator's: a single-use link good for 24 hours, also mailed when the server sends mail.",
+  ...admin,
+  request: { params: z.object({ userId: userParam }) },
+  responses: {
+    201: json(z.object({ link: z.string(), expiresAt: z.string() }), "The link"),
+    404: error("No such user"),
+    409: error("This user has no password here"),
+    ...refused,
+  },
+});
+
+export const resetPassword = createRoute({
+  method: "post",
+  path: "/auth/local/reset",
+  tags: ["Accounts"],
+  summary: "Set a new password from a reset link",
+  request: body(z.object({ token: z.string().min(3).max(200), password: NewPassword }), "The token from the link and the new password"),
+  responses: {
+    204: { description: "Changed and signed in" },
+    400: error("The password is too short or is the email"),
+    403: error("The account is disabled, or a cross-site request"),
+    404: error("No such reset link"),
+    410: error("The link expired or was used"),
+    429: tooMany,
+  },
+});
+
+export const invitationPage = createRoute({
+  method: "get",
+  path: "/accept-invitation",
+  tags: ["App"],
+  summary: "The page behind an invitation link",
+  description: "The self-hosted app, only with `app` on. The token is in the link's fragment, which isn't sent here.",
+  responses: { 200: text("text/html", "The app"), 501: text("text/plain", "The app's packages are not installed") },
 });
 
 export const shareSurvey = createRoute({

@@ -36,9 +36,12 @@ KVESTO_OIDC_CLIENT_SECRET=...
 KVESTO_OIDC_ADMINS=you@example.com            # owners of everything
 ```
 
-People are created on their first sign-in. Create a **workspace** in the app (the creator is its owner), invite
-colleagues by email with a role (the invitation endpoints are in the [server reference](../../packages/server/README.md#users-and-workspaces)),
-and surveys made inside a workspace are visible and editable only to its members, with the role they were given.
+People are created on their first sign-in. Create a **workspace** in the app (the creator is its owner), and surveys
+made inside it are visible and editable only to its members, with the role they were given. **Team** opens the
+Workspaces and Members screens, where an owner changes roles, removes people and invites colleagues by email. The
+app does not serve the page behind the invitation link yet: until it does, the invited person's token (after
+`#token=` in the link) has to be sent to
+[`POST /invitations/accept`](../../packages/server/README.md#users-and-workspaces) by your own page or script.
 
 ## Settings
 
@@ -81,4 +84,4 @@ without the keys.
 ## Not there yet
 
 Postgres for larger installs, sign-in with an email and password when there is no identity provider, a first-run
-screen, members and workspace screens in the app (the API has them), and a signed, scanned image on a registry.
+screen, the page behind an invitation link, and a signed, scanned image on a registry.

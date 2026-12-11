@@ -67,6 +67,11 @@ button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
 code { background: #eee; padding: .1rem .3rem; border-radius: .25rem; }
 .app-error { color: #b91c1c; }
 .app-muted { color: #666; }
+.app-choices { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem; }
+.app-form { max-width: 22rem; }
+.app-form label { display: grid; gap: .2rem; margin-block: .6rem; }
+.app-form input { padding: .3rem .5rem; border: 1px solid #bbb; border-radius: .35rem; }
+.app-warning { background: #fef3c7; border: 1px solid #d97706; border-radius: .35rem; padding: .5rem .75rem; }
 `;
 
 /**
@@ -75,13 +80,14 @@ code { background: #eee; padding: .1rem .3rem; border-radius: .25rem; }
  * textContent, never as markup.
  */
 export const APP_JS = String.raw`
-import { mountEditor, starterSurvey } from "./editor.js";
+import { mountEditor } from "./editor.js";
 import { mountDashboard, mountSharedReport } from "./dashboard.js";
 
 var K = window.Kvesto;
 var root = document.getElementById("app");
 var KEY = "kvesto-admin-key";
-var state = { workspace: "", me: null, workspaces: [], mounted: null };
+var INVITE = "kvesto-invitation";
+var state = { workspace: "", me: null, workspaces: [], mounted: null, options: { password: false } };
 
 function el(tag, props, children) {
   var node = document.createElement(tag);
@@ -113,25 +119,113 @@ function clear() {
   root.replaceChildren();
 }
 
-function signIn(message) {
+function card(children) {
   clear();
+  // A browser keeps the session cookie only over HTTPS (or on this computer), so a password sign-in can't last.
+  var insecure = state.options.password && location.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].indexOf(location.hostname) < 0;
+  var warning = insecure ? el("p", { class: "app-warning", role: "alert", text: "This address is not HTTPS, so signing in with a password will not work here." }) : null;
+  root.append(el("main", { class: "app-main" }, [el("div", { class: "app-card" }, [warning].concat(children))]));
+}
+
+// fields: [name, label, type, autocomplete, optional]. The CSP forbids form submission, so the page sends it itself.
+function form(fields, button, send, done) {
+  var inputs = {};
+  var error = el("p", { class: "app-error", role: "alert" });
+  var rows = fields.map(function (f) {
+    var input = el("input", { type: f[2], autocomplete: f[3] });
+    if (!f[4]) input.required = true;
+    inputs[f[0]] = input;
+    return el("label", { text: f[1] }, [input]);
+  });
+  return el("form", { class: "app-form", onsubmit: function (event) {
+    event.preventDefault();
+    var values = {};
+    fields.forEach(function (f) { if (inputs[f[0]].value) values[f[0]] = inputs[f[0]].value; });
+    error.textContent = "";
+    send(values).then(function (r) {
+      if (r.ok) return done(r);
+      return r.json().then(function (e) { error.textContent = e.error || "HTTP " + r.status; });
+    });
+  } }, rows.concat([el("p", {}, [el("button", { class: "primary", type: "submit", text: button })]), error]));
+}
+
+// Signed in: back to the app's own address, so links built from it are right, and carry on.
+function enter() {
+  history.replaceState(null, "", "app");
+  start();
+}
+
+var EMAIL = ["email", "Email", "email", "username"];
+var NEW_PASSWORD = ["password", "New password", "password", "new-password"];
+var NAME = ["name", "Your name", "text", "name", true];
+
+function signIn(message) {
   var input = el("input", { type: "password", placeholder: "Admin key", autocomplete: "off" });
-  var error = el("p", { class: "app-error", text: message || "" });
-  var card = el("div", { class: "app-card" }, [
+  var password = state.options.password;
+  var external = !password || state.options.externalSignIn;
+  card([
     el("h2", { text: "Sign in" }),
-    el("p", {}, [el("a", { href: "auth/login", text: "Sign in with your account" })]),
+    password ? form([EMAIL, ["password", "Password", "password", "current-password"]], "Sign in", function (v) { return api("POST", "auth/local/login", v); }, enter) : null,
+    password ? el("p", { class: "app-muted", text: "Lost your password? Ask an administrator for a reset link." }) : null,
+    external ? el("p", {}, [el("a", { href: "auth/login", text: "Sign in with your account" })]) : null,
     el("p", { class: "app-muted", text: "Or, for a server that uses an admin key:" }),
-    el("p", {}, [input, document.createTextNode(" "), el("button", { class: "primary", text: "Use key", onclick: function () {
+    el("p", {}, [input, document.createTextNode(" "), el("button", { text: "Use key", onclick: function () {
       sessionStorage.setItem(KEY, input.value.trim());
       start();
     } })]),
-    error,
+    el("p", { class: "app-error", text: message || "" }),
   ]);
-  root.append(el("main", { class: "app-main" }, [card]));
 }
 
-function bar(extra) {
-  var select = el("select", { "aria-label": "Workspace" }, [el("option", { value: "", text: "No workspace" })]);
+function setupScreen() {
+  card([
+    el("h2", { text: "Set up this server" }),
+    el("p", { text: "Create the first account. The setup code is in the server's log." }),
+    form([["code", "Setup code", "text", "off"], EMAIL, NAME, NEW_PASSWORD], "Create the account", function (v) { return api("POST", "setup", v); }, enter),
+  ]);
+}
+
+function joinScreen() {
+  card([
+    el("h2", { text: "Join the workspace" }),
+    el("p", { text: "Create an account for the email address the invitation was sent to." }),
+    form([NAME, NEW_PASSWORD], "Create my account", function (v) {
+      v.token = sessionStorage.getItem(INVITE);
+      return api("POST", "invitations/register", v);
+    }, function (r) {
+      sessionStorage.removeItem(INVITE);
+      return r.json().then(function (joined) { state.workspace = joined.workspace.id; enter(); });
+    }),
+    el("p", {}, [el("button", { text: "I already have an account", onclick: function () { signIn(); } })]),
+  ]);
+}
+
+function resetScreen(token) {
+  card([
+    el("h2", { text: "Set a new password" }),
+    form([NEW_PASSWORD], "Save the password", function (v) {
+      v.token = token;
+      return api("POST", "auth/local/reset", v);
+    }, enter),
+  ]);
+}
+
+// The invitation kept from the link, for a person who is signed in.
+function acceptInvitation() {
+  var token = sessionStorage.getItem(INVITE);
+  sessionStorage.removeItem(INVITE);
+  return api("POST", "invitations/accept", { token: token }).then(function (r) {
+    return r.json().then(function (result) {
+      if (r.ok) state.workspace = result.workspace.id;
+      else alert(result.error || "Could not accept the invitation");
+    });
+  });
+}
+
+function bar(extra, noSelect) {
+  // Someone with access only through workspaces always works in one.
+  var none = state.me && state.me.workspaceOnly && state.workspaces.length ? null : el("option", { value: "", text: "No workspace" });
+  var select = el("select", { "aria-label": "Workspace" }, [none]);
   state.workspaces.forEach(function (w) {
     var o = el("option", { value: w.id, text: w.name + " (" + w.role + ")" });
     if (w.id === state.workspace) o.selected = true;
@@ -141,8 +235,9 @@ function bar(extra) {
   var who = state.me ? (state.me.user.name || state.me.user.email || "You") : "Admin key";
   return el("header", { class: "app-bar" }, [
     el("h1", { text: "Kvesto" }),
-    state.me ? select : null,
-    state.me ? el("button", { text: "New workspace", onclick: newWorkspace }) : null,
+    state.me && !noSelect ? select : null,
+    state.me && !noSelect ? el("button", { text: "New workspace", onclick: newWorkspace }) : null,
+    state.me ? el("button", { text: "Team", onclick: team }) : null,
     extra,
     el("span", { class: "app-muted", text: who }),
     el("button", { text: "Sign out", onclick: signOut }),
@@ -151,7 +246,8 @@ function bar(extra) {
 
 function signOut() {
   sessionStorage.removeItem(KEY);
-  api("POST", "auth/logout").finally(function () { location.reload(); });
+  // Whichever way they signed in; the one that isn't there answers 404.
+  Promise.all([api("POST", "auth/logout"), api("POST", "auth/local/logout")]).finally(function () { location.reload(); });
 }
 
 function newWorkspace() {
@@ -163,14 +259,14 @@ function newWorkspace() {
   });
 }
 
-function shell(content, wide, extra) {
+function shell(content, wide, extra, noSelect) {
   clear();
-  root.append(bar(extra), el("main", { class: wide ? "app-main wide" : "app-main" }, [content]));
+  root.append(bar(extra, noSelect), el("main", { class: wide ? "app-main wide" : "app-main" }, [content]));
 }
 
 function list() {
   api("GET", "surveys").then(function (r) {
-    if (r.status === 401) return signIn("That key was not accepted.");
+    if (r.status === 401) return signIn(sessionStorage.getItem(KEY) ? "That key was not accepted." : "Please sign in again.");
     if (!r.ok) return shell(el("p", { class: "app-error", text: "Could not load the surveys (HTTP " + r.status + ")." }));
     return r.json().then(function (data) {
       var table = el("table", { class: "app-table" }, [
@@ -192,7 +288,7 @@ function list() {
       });
       table.append(body);
       shell(el("div", { class: "app-card" }, [
-        el("p", {}, [el("button", { class: "primary", text: "New survey", onclick: function () { editor(null); } })]),
+        el("p", {}, [el("button", { class: "primary", text: "New survey", onclick: newSurvey })]),
         data.items.length ? table : el("p", { class: "app-muted", text: "No surveys yet." }),
       ]));
     });
@@ -205,7 +301,8 @@ function publish(id) {
   });
 }
 
-function back() { return el("button", { text: "Back to surveys", onclick: list }); }
+// Through start(), so workspaces made or left on the way are up to date.
+function back() { return el("button", { text: "Back to surveys", onclick: start }); }
 
 function edit(id) {
   api("GET", "surveys/" + encodeURIComponent(id) + "?draft=true").then(function (r) {
@@ -214,10 +311,26 @@ function edit(id) {
   });
 }
 
+// A blank survey or one of the starter templates (M64), each with an id of its own: saving writes to that id.
+function newSurvey() {
+  var blank = { id: "survey", name: "Blank survey", description: "One empty page.", survey: { schemaVersion: 1, title: "Untitled survey", pages: [{ id: "page-1", elements: [] }] } };
+  var choices = [blank].concat(K.surveyTemplates).map(function (t) {
+    return el("li", {}, [
+      el("button", { text: t.name, onclick: function () {
+        var survey = structuredClone(t.survey);
+        survey.id = t.id + "-" + Math.random().toString(36).slice(2, 8);
+        editor(survey);
+      } }),
+      el("span", { class: "app-muted", text: " " + t.description }),
+    ]);
+  });
+  shell(el("div", { class: "app-card" }, [el("h2", { text: "New survey" }), el("ul", { class: "app-choices" }, choices)]), false, back());
+}
+
 function editor(survey) {
   shell(el("div", { id: "editor" }), true, back());
   state.mounted = mountEditor(document.getElementById("editor"), {
-    survey: survey || starterSurvey,
+    survey: survey,
     storage: storage(),
     library: storage(),
     publicUrl: location.origin + location.pathname.replace(/app\/?$/, "").replace(/\/$/, ""),
@@ -228,17 +341,41 @@ function editor(survey) {
   });
 }
 
-function results(id) {
-  shell(el("div", { id: "results" }), true, back());
-  state.mounted = mountDashboard(document.getElementById("results"), { storage: storage(), surveyId: id, api: { baseUrl: location.origin, headers: headers } });
+// The dashboard has its own workspace switcher, so the bar's is left out there.
+function dashboard(extra) {
+  shell(el("div", { id: "results" }), true, back(), true);
+  var props = {
+    storage: storage(),
+    api: { baseUrl: location.origin, headers: headers },
+    workspaceId: state.workspace,
+    onworkspace: function (id) { state.workspace = id; },
+  };
+  state.mounted = mountDashboard(document.getElementById("results"), Object.assign(props, extra));
 }
 
+function results(id) { dashboard({ surveyId: id }); }
+function team() { dashboard({ section: "workspaces" }); }
+
 function start() {
-  api("GET", "me").then(function (r) {
-    if (r.status === 401 && !sessionStorage.getItem(KEY)) return signIn();
+  // How people sign in here: 404 on a server without local accounts.
+  fetch("auth/options").then(function (r) { return r.ok ? r.json() : { password: false }; }).then(function (options) {
+    state.options = options;
+    if (options.setupNeeded && !sessionStorage.getItem(KEY)) return setupScreen();
+    return who();
+  });
+}
+
+function who() {
+  return api("GET", "me").then(function (r) {
+    if (r.status === 401 && !sessionStorage.getItem(KEY)) {
+      return state.options.password && sessionStorage.getItem(INVITE) ? joinScreen() : signIn();
+    }
     if (r.ok) return r.json().then(function (me) {
+      if (sessionStorage.getItem(INVITE)) return acceptInvitation().then(who);
       state.me = me;
       state.workspaces = me.workspaces;
+      if (!me.workspaces.some(function (w) { return w.id === state.workspace; })) state.workspace = "";
+      if (!state.workspace && me.workspaceOnly && me.workspaces.length) state.workspace = me.workspaces[0].id;
       list();
     });
     // An admin key (or a server with no user records) has no "me".
@@ -248,10 +385,21 @@ function start() {
 }
 
 var shared = /^#report=([A-Za-z0-9_-]+)$/.exec(location.hash);
+var invited = /\/accept-invitation\/?$/.test(location.pathname) && /^#token=([^&]+)$/.exec(location.hash);
+var reset = /^#reset=([^&]+)$/.exec(location.hash);
+// Kept for this tab, so it survives signing in, also through another site; and taken out of the address bar.
+if (invited) {
+  sessionStorage.setItem(INVITE, decodeURIComponent(invited[1]));
+  history.replaceState(null, "", "app");
+}
 if (shared) {
   // A shared report: numbers only, opened with its own token, no sign-in.
   root.append(el("main", { class: "app-main" }, [el("div", { id: "report" })]));
   mountSharedReport(document.getElementById("report"), { baseUrl: location.origin, token: shared[1] });
+} else if (reset) {
+  state.options = { password: true };
+  history.replaceState(null, "", "app");
+  resetScreen(decodeURIComponent(reset[1]));
 } else {
   start();
 }

@@ -45,16 +45,23 @@ const dashboard = mountDashboard(document.getElementById("results")!, {
 
 | Component | Props |
 | --- | --- |
-| `Dashboard` | `storage` (needs `listSurveys`, `loadSurvey`, `listResponses`), optional `surveyId`, `api` |
+| `Dashboard` | `storage` (needs `listSurveys`, `loadSurvey`, `listResponses`), optional `surveyId`, `api`, `section`, `workspaceId`, `onworkspace` |
 | `SurveyList` | `storage` (needs `listSurveys`), `href(id)` or `onselect(id)`, optional `emptyText` |
 | `SurveyResults` | `storage` + `surveyId`, or `survey` + `responses`; optional `api` |
 | `ApiTokens` | `api`: create, list and revoke API tokens (needs `token:manage`) |
 | `AuditLog` | `api`, optional `pageSize`: the audit log with filters and a CSV download (needs `audit:read`) |
+| `Workspaces` | `api`, optional `current`, `onopen(id)`, `oncreate(id)`: your workspaces, and creating one |
+| `Members` | `api`, `workspaceId`: roles, removing members, invitations (needs `workspace:manage`, so an owner) |
 
 `api` takes the same options as `httpStorage` (`baseUrl`, `headers`, `fetch`). With it, `Dashboard` adds "API tokens"
 and "Audit log" sections and a Delete button on each response. A dashboard on another origin needs the server's
 `adminCors` (or `KVESTO_ADMIN_ORIGINS`) and a token in `headers`: the server's sign-in cookie works only on its own
 origin. Answers masked for the viewer's role (`pii` questions) show as "redacted".
+
+When `api` calls the server as a signed-in user ([users and workspaces](../server/README.md#users-and-workspaces)),
+`Dashboard` also has a workspace switcher and "Workspaces" and "Members" sections. In a chosen workspace it reads
+surveys and results through `api` (naming the workspace in `X-Kvesto-Workspace`) instead of `storage`. With an API
+key or a token that has no user, none of this appears.
 
 ```ts
 const options = { baseUrl: "/api/kvesto", headers: { authorization: `Bearer ${key}` } };

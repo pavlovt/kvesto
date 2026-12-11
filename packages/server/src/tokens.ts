@@ -118,6 +118,8 @@ export function tokenAuth(options: TokenAuthOptions): Authorize {
     if (found.revokedAt) return deny(c, "This API token was revoked");
     if (found.expiresAt && Date.parse(found.expiresAt) <= now.getTime()) return deny(c, "This API token has expired");
     if (!found.actions.includes(action)) return deny(c, `This token may not ${action}`, 403);
+    // Managing users is for site administrators. Being an owner of a workspace, which anyone can create, is not that.
+    if (found.userId && action === "user:manage") return deny(c, "A token made in a workspace can't manage users", 403);
     if (found.userId && options.workspaces) {
       const store = options.workspaces;
       const user = await store.getUser(found.userId);

@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { blob, index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type { Answers, Survey } from "@kvesto/schema";
 
@@ -170,8 +171,20 @@ export const users = sqliteTable(
     createdAt: text("created_at").notNull(),
     lastSeenAt: text("last_seen_at").notNull(),
     disabled: integer("disabled", { mode: "boolean" }).notNull().default(false),
+    /** Local accounts only: the scrypt hash of the password. Null for people from an identity provider. */
+    passwordHash: text("password_hash"),
+    /** A local account's role for surveys with no workspace. Null: none. */
+    siteRole: text("site_role"),
+    /** Sessions issued before this time (ms) are refused. */
+    sessionsValidAfter: integer("sessions_valid_after"),
+    /** The SHA-256 of the secret in the last password reset link, and when it stops working (null once used). */
+    resetHash: text("reset_hash"),
+    resetExpiresAt: text("reset_expires_at"),
   },
-  (t) => [uniqueIndex("users_subject_idx").on(t.subject)],
+  (t) => [
+    uniqueIndex("users_subject_idx").on(t.subject),
+    uniqueIndex("users_local_email_idx").on(t.email).where(sql`${t.passwordHash} is not null`),
+  ],
 );
 
 export const workspaces = sqliteTable(

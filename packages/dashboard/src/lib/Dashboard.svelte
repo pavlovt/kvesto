@@ -19,17 +19,75 @@
     api?: HttpStorageOptions;
     /** The map for location questions (M76). Without one they are listed as text. */
     mapAdapter?: import("@kvesto/core").MapAdapter;
+    /** The section shown first. All but "surveys" need `api`. */
+    section?: "surveys" | "workspaces" | "members" | "tokens" | "audit";
+    /**
+     * The workspace chosen first (M85). When `api` calls the server as a signed-in user, the dashboard has a
+     * workspace switcher and "Workspaces" and "Members" sections; in a chosen workspace it reads the surveys
+     * through `api` (with `x-kvesto-workspace`) instead of `storage`.
+     */
+    workspaceId?: string;
+    /** Called when another workspace is chosen; "" means all of them. */
+    onworkspace?: (workspaceId: string) => void;
   }
 </script>
 
 <script lang="ts">
+  import { untrack } from "svelte";
+  import { httpStorage } from "@kvesto/core";
   import SurveyList from "./SurveyList.svelte";
   import SurveyResults from "./SurveyResults.svelte";
   import ApiTokens from "./ApiTokens.svelte";
   import AuditLog from "./AuditLog.svelte";
+  import Members from "./Members.svelte";
+  import Workspaces, { type WorkspaceInfo } from "./Workspaces.svelte";
+  import { apiRequest } from "./api.js";
 
-  let { storage, surveyId, locale, theme = "light", api, analyzeText, mapAdapter }: DashboardProps = $props();
-  let section = $state<"surveys" | "tokens" | "audit">("surveys");
+  let { storage, surveyId, locale, theme = "light", api, analyzeText, mapAdapter, section: first = "surveys", workspaceId, onworkspace }: DashboardProps = $props();
+  // svelte-ignore state_referenced_locally
+  let section = $state(first);
+
+  // The signed-in user's workspaces. Stays null with an API key or token, which has no user: nothing changes then.
+  let workspaces = $state<WorkspaceInfo[] | null>(null);
+  // svelte-ignore state_referenced_locally
+  let current = $state(workspaceId ?? "");
+  const owns = (id: string) => workspaces?.some((w) => w.id === id && w.role === "owner") ?? false;
+
+  async function loadWorkspaces() {
+    try {
+      workspaces = api ? (await apiRequest<{ workspaces: WorkspaceInfo[] }>(api, "GET", "/me"))!.workspaces : null;
+    } catch {
+      workspaces = null;
+    }
+    // Left or removed from the chosen workspace.
+    if (workspaces && current && !workspaces.some((w) => w.id === current)) pick("");
+    else if (section === "members" && !owns(current)) section = "workspaces";
+  }
+  $effect(() => {
+    void api;
+    untrack(() => loadWorkspaces());
+  });
+
+  function pick(id: string) {
+    current = id;
+    selected = null;
+    if (section === "members" && !owns(id)) section = "workspaces";
+    onworkspace?.(id);
+  }
+
+  async function created(id: string) {
+    await loadWorkspaces();
+    pick(id);
+  }
+
+  // In a chosen workspace every call names it; otherwise `api` and `storage` are used as given.
+  const scoped = $derived.by(() => {
+    if (!api || !current) return api;
+    const given = api.headers;
+    const id = current;
+    return { ...api, headers: async () => ({ ...(typeof given === "function" ? await given() : given), "x-kvesto-workspace": id }) };
+  });
+  const surveys = $derived(scoped && current ? httpStorage(scoped) : storage);
   // The menu's choice is remembered in this browser; `theme` is the default until one is made.
   const themeKey = "kvesto-dashboard-theme";
   function savedTheme(): typeof theme | undefined {
@@ -76,26 +134,47 @@
       option value="auto" 'Auto'
     }
     if api {
-      nav.kv-dash-sections class="kv:flex kv:gap-1 kv:[margin:0_0_1rem]" aria-label="Dashboard" {
+      nav.kv-dash-sections class="kv:flex kv:flex-wrap kv:gap-1 kv:[margin:0_0_1rem]" aria-label="Dashboard" {
+        if workspaces {
+          select.kv-dash-workspace class="kv:font-inherit kv:text-[0.9rem] kv:me-2" aria-label="Workspace" value={current} onchange={(e) => pick(e.currentTarget.value)} {
+            option value="" 'All my surveys'
+            each workspaces as w (w.id) {
+              option value={w.id} selected={w.id === current} '{w.name}'
+            }
+          }
+        }
         button type=button class={sectionButton(section === 'surveys')} aria-pressed={section === "surveys"} onclick={() => (section = "surveys")} 'Surveys'
+        if workspaces {
+          button type=button class={sectionButton(section === 'workspaces')} aria-pressed={section === "workspaces"} onclick={() => (section = "workspaces")} 'Workspaces'
+          if owns(current) {
+            button type=button class={sectionButton(section === 'members')} aria-pressed={section === "members"} onclick={() => (section = "members")} 'Members'
+          }
+        }
         button type=button class={sectionButton(section === 'tokens')} aria-pressed={section === "tokens"} onclick={() => (section = "tokens")} 'API tokens'
         button type=button class={sectionButton(section === 'audit')} aria-pressed={section === "audit"} onclick={() => (section = "audit")} 'Audit log'
       }
     }
-    if api && section === "tokens" {
-      ApiTokens api={api}
-    } else if api && section === "audit" {
-      AuditLog api={api}
-    } else if selected {
-      p > button.kv-dash-back(
-        type=button
-        class="kv:font-inherit kv:[font-size:inherit] kv:text-ui-accent kv:bg-transparent kv:[border:0] kv:p-0 kv:cursor-pointer"
-        onclick={() => (selected = null)}
-      ) '← All surveys'
-      SurveyResults storage={storage} surveyId={selected} locale={locale} api={api} analyzeText={analyzeText} mapAdapter={mapAdapter}
-    } else {
-      h1 class="kv:text-[1.5rem] kv:[margin:0_0_0.75rem]" 'Surveys'
-      SurveyList storage={storage} onselect={(id) => (selected = id)}
+    // Everything below starts afresh in another workspace.
+    key current {
+      if scoped && section === "tokens" {
+        ApiTokens api={scoped}
+      } else if scoped && section === "audit" {
+        AuditLog api={scoped}
+      } else if scoped && section === "workspaces" {
+        Workspaces api={scoped} current={current} onopen={(id) => { section = "surveys"; pick(id); }} oncreate={created}
+      } else if scoped && section === "members" && current {
+        Members api={scoped} workspaceId={current} onchange={loadWorkspaces}
+      } else if selected {
+        p > button.kv-dash-back(
+          type=button
+          class="kv:font-inherit kv:[font-size:inherit] kv:text-ui-accent kv:bg-transparent kv:[border:0] kv:p-0 kv:cursor-pointer"
+          onclick={() => (selected = null)}
+        ) '← All surveys'
+        SurveyResults storage={surveys} surveyId={selected} locale={locale} api={scoped} analyzeText={analyzeText} mapAdapter={mapAdapter}
+      } else {
+        h1 class="kv:text-[1.5rem] kv:[margin:0_0_0.75rem]" 'Surveys'
+        SurveyList storage={surveys} onselect={(id) => (selected = id)}
+      }
     }
   }
 </template>

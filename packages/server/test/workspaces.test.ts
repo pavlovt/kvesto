@@ -9,8 +9,8 @@ const survey = (id: string) => ({ schemaVersion: 1, id, title: id, pages: [{ id:
 afterEach(() => vi.useRealTimers());
 
 /** A session cookie as `oidcLogin` would set it, for a person the identity provider already vouched for. */
-function cookieFor(sub: string, email: string, role: Role = "editor") {
-  const body = Buffer.from(JSON.stringify({ sub, email, name: sub, role, exp: Math.floor(Date.now() / 1000) + 30 * 86_400 })).toString("base64url");
+function cookieFor(sub: string, email: string, role: Role = "editor", iat?: number) {
+  const body = Buffer.from(JSON.stringify({ sub, email, name: sub, role, iat, exp: Math.floor(Date.now() / 1000) + 30 * 86_400 })).toString("base64url");
   return `kvesto_session=${body}.${createHmac("sha256", SECRET).update(body).digest("base64url")}`;
 }
 
@@ -203,7 +203,10 @@ describe("users and workspaces", () => {
     expect((await send("GET", "/surveys/a-survey/responses", a.who)).status).toBe(403);
     expect((await send("GET", "/surveys/a-survey/responses", { token: made.token })).status).toBe(401);
     expect((await send("PUT", `/users/${annId}/disabled`, admin, { disabled: false })).status).toBe(204);
-    expect((await send("GET", "/surveys/a-survey/responses", a.who)).status).toBe(200);
+    // Disabling ended the session for good: enabling the account again needs a new sign-in.
+    expect((await send("GET", "/surveys/a-survey/responses", a.who)).status).toBe(401);
+    const again = { cookie: cookieFor("ann", "ann@example.com", "editor", Date.now()) };
+    expect((await send("GET", "/surveys/a-survey/responses", again)).status).toBe(200);
   });
 
   it("never lets a token do more than its creator's role, even after a demotion", async () => {
@@ -242,11 +245,36 @@ describe("users and workspaces", () => {
   });
 });
 
+describe("site administration", () => {
+  it("is not given to a token made in a workspace, whatever the token lists", async () => {
+    const { send, team } = setup();
+    // Anyone who signs in can make a workspace of their own and an owner token in it.
+    const eve = await team("eve", "eve-survey");
+    const made = await send("POST", "/tokens", eve.who, { name: "mine", role: "owner" }, eve.ws);
+    expect(made.status).toBe(201);
+    const { token } = (await made.json()) as { token: string };
+    expect((await send("GET", "/surveys", { token })).status).toBe(200);
+    // Refused: with two checks, the first one's refusal (no session) is the one sent.
+    expect((await send("GET", "/users", { token })).status).toBe(401);
+    const me = (await (await send("GET", "/me", eve.who)).json()) as { user: { id: string } };
+    expect((await send("PUT", `/users/${me.user.id}/disabled`, { token }, { disabled: true })).status).toBe(401);
+  });
+});
+
 describe("the self-hosted app", () => {
   const make = (app: boolean) => createApp({ repository: drizzleRepository(createSqliteDb(":memory:")), authorize: openAccess, app });
 
   it("is off unless asked for", async () => {
     expect((await make(false).request("http://kvesto.test/app")).status).toBe(404);
+  });
+
+  it("serves the page behind an invitation link", async () => {
+    const page = await make(true).request(`${ORIGIN}/accept-invitation`);
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-type")).toContain("text/html");
+    expect(page.headers.get("content-security-policy")).toContain("script-src 'self'");
+    // Without the app, an embedding host serves its own page there.
+    expect((await make(false).request(`${ORIGIN}/accept-invitation`)).status).toBe(404);
   });
 
   it("serves a page with no inline script under a strict policy, and the bundles", async () => {

@@ -10,3 +10,5 @@ export { default as SharedReport, type SharedReportProps } from "./SharedReport.
 export { default as SharedReports } from "./SharedReports.svelte";
 export { mountSharedReport } from "./mount.js";
 export { default as ReviewPanel } from "./ReviewPanel.svelte";
+export { default as Workspaces, type WorkspacesProps, type WorkspaceInfo } from "./Workspaces.svelte";
+export { default as Members, type MembersProps, type WorkspaceRole } from "./Members.svelte";
