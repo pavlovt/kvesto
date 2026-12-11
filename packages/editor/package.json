@@ -60,7 +60,8 @@
     }
   },
   "dependencies": {
-    "@kvesto/core": "workspace:^"
+    "@kvesto/core": "workspace:^",
+    "@kvesto/import": "workspace:^"
   },
   "devDependencies": {
     "@braceml/svelte": "^0.7.0",

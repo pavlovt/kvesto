@@ -9,6 +9,11 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Added
 
+- `@kvesto/import` (M66): `importSurvey` turns an XLSForm workbook or a list of questions in `.xlsx` or `.csv` into
+  a valid draft survey, with a report (sheet, row, reason) of everything that couldn't be taken over as it was.
+  XLSForm groups, repeats, `relevant`, `required`, `constraint`, defaults, `calculate` rows and translations carry
+  over, with XPath translated to Kvesto expressions. Question lists match column names and type names loosely. The
+  editor's Templates tab has an "Import from a spreadsheet" box that uses it, as one undo step.
 - Audio and video answers (M54): a `recording` question type (`media`, `maxDuration`, `maxSize`) records with the
   browser's `MediaRecorder`, shows the time left, stops at the limit, plays the recording back and can record again
   or delete it. The recording is uploaded through `uploadFile` and checked like a file (one file of the media's type,

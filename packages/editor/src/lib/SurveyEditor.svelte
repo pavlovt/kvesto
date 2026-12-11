@@ -52,6 +52,7 @@
   import TemplatesPanel from "./panels/TemplatesPanel.svelte";
   import LibraryPanel from "./panels/LibraryPanel.svelte";
   import GeneratePanel from "./panels/GeneratePanel.svelte";
+  import ImportPanel from "./panels/ImportPanel.svelte";
   import { lintSurvey, type ElementInput, type LintIssue, type SurveyTemplate } from "@kvesto/core";
   import ThemePanel from "./panels/ThemePanel.svelte";
   import SharePanel from "./panels/SharePanel.svelte";
@@ -106,6 +107,14 @@
   function useTemplate(template: SurveyTemplate) {
     doc.replace({ ...structuredClone(template.survey), id: doc.survey.id });
     doc.select(null);
+    tab = "design";
+  }
+
+  /** An imported survey replaces this one like a template: it keeps this survey's id, and one undo brings it back. */
+  function useImported(imported: Survey) {
+    doc.replace({ ...structuredClone(imported), id: doc.survey.id });
+    doc.select(null);
+    status = `Imported "${imported.title}". Undo brings the previous survey back.`;
     tab = "design";
   }
 
@@ -400,6 +409,10 @@
       section.kv-editor-pane.kv-editor-templates class={pane} {
         h2 class={heading} 'Templates'
         TemplatesPanel onuse={useTemplate}
+        .kv-editor-import class="kv:mt-6" {
+          h2 class={heading} 'Import from a spreadsheet'
+          ImportPanel onuse={useImported}
+        }
       }
     } else if tab === "library" && library {
       section.kv-editor-pane.kv-editor-library class={pane} {

@@ -1,0 +1,7 @@
+id;Question;Type;Choices;Required;Min;Max
+q-role;"Your role; and team";Radio;"Developer|Designer|""Product"" manager";Y;;
+;Rate the docs;rating;;;0;10
+;When did you start?;date;;;;
+;Rate again;stars;;;1;99
+;Which tools?;teleport;;;;
+;;;;;;

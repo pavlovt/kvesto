@@ -77,6 +77,12 @@ inside a repeating panel the same item's answers), shows the condition in plain 
 The **JSON** tab edits the raw survey next to the
 preview.
 
+## Import from a spreadsheet
+
+The **Templates** tab can also import an XLSForm or a spreadsheet list of questions (`.xlsx` or `.csv`) with
+[`@kvesto/import`](../import). It shows how many questions were found and what couldn't be taken over (with sheet and
+row), and **Use this survey** replaces the survey being edited, keeping its id, as one undo step.
+
 ## Generate with AI
 
 Pass a `generate` function, usually a call to a language model on your server, and the **Generate** tab offers
