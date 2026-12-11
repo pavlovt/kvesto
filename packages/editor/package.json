@@ -10,7 +10,7 @@
     "svelte",
     "kvesto"
   ],
-  "homepage": "https://github.com/pavlovt/kvesto/tree/main/packages/editor#readme",
+  "homepage": "https://pavlovt.github.io/kvesto/editor/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/pavlovt/kvesto.git",

@@ -11,7 +11,7 @@
     "sqlite",
     "kvesto"
   ],
-  "homepage": "https://github.com/pavlovt/kvesto/tree/main/packages/server#readme",
+  "homepage": "https://pavlovt.github.io/kvesto/server/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/pavlovt/kvesto.git",

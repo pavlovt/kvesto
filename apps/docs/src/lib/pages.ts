@@ -37,6 +37,21 @@ export interface TocEntry {
   depth: number;
 }
 
+/** A page's first paragraph as plain text of about 160 characters: its description for search engines. */
+export function describe(page: Page): string {
+  const paragraph = page.source
+    .replace(/```[\s\S]*?```/g, "")
+    .split(/\n\s*\n/)
+    .map((block) => block.trim())
+    .find((block) => block && !/^(#|[-*>|<!\[]|\d+\.)/.test(block));
+  if (!paragraph) return `${page.title}: Kvesto documentation.`;
+  const text = paragraph
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/[`*_]/g, "")
+    .replace(/\s+/g, " ");
+  return text.length <= 160 ? text : `${text.slice(0, 157).replace(/\s+\S*$/, "")}…`;
+}
+
 /** GitHub's heading anchors, so links such as README.md#safe-defaults keep working. */
 function slugify(text: string): string {
   return text

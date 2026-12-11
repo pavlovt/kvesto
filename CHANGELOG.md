@@ -352,6 +352,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   a trigger action that calls a function registered by the host page, in place of code inside survey documents.
 - Getting started puts embedding right after Install, starting with the hosted embed script; Architecture and
   Storage move to the end.
+- The docs site has a `sitemap.xml`, a canonical link on every page and a description taken from each page's first paragraph, so search engines index it. Every package's `homepage` is the docs site.
 
 ### Tests
 

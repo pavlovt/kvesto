@@ -6,6 +6,11 @@
 
   let { children } = $props();
 
+  // a page describes itself with `description` in its load data
+  let description = $derived(
+    (page.data as { description?: string }).description ??
+      "Kvesto documentation: open source surveys from JSON, with an editor, a dashboard and a REST server.",
+  );
   let canonical = $derived(`https://pavlovt.github.io${page.url.pathname}`);
 
   function toggleTheme() {
@@ -20,7 +25,7 @@
   svelte:head {
     link rel=icon href="{base}/favicon.svg"
     link rel=canonical href={canonical}
-    meta name=description content="Kvesto documentation: open source surveys from JSON, with an editor, a dashboard and a REST server."
+    meta name=description content={description}
   }
 
   div class="flex min-h-dvh flex-col" {
