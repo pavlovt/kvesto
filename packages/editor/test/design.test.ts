@@ -650,6 +650,7 @@ describe("field capture questions", () => {
           { id: "spot", type: "location", title: "Spot", mode: "point" },
           { id: "tag", type: "barcode", title: "Tag" },
           { id: "photo", type: "file", title: "Photo" },
+          { id: "voice", type: "recording", title: "Voice" },
         ],
       },
     ],
@@ -698,5 +699,17 @@ describe("field capture questions", () => {
     ui.set(ui.labelled<HTMLSelectElement>("Camera"), "environment");
     ui.set(ui.labelled<HTMLInputElement>("Shrink photos"), "1280", "input");
     expect(ui.changes.at(-1)!.pages[0]!.elements[2]).toMatchObject({ capture: "environment", maxImageWidth: 1280 });
+  });
+
+  it("sets a recording's media, longest duration and size", () => {
+    const ui = open();
+    ui.pick("voice");
+    expect(ui.labelled<HTMLInputElement>("Longest recording").value).toBe("120");
+    ui.set(ui.labelled<HTMLSelectElement>("Record"), "video");
+    ui.set(ui.labelled<HTMLInputElement>("Longest recording"), "45", "input");
+    ui.set(ui.labelled<HTMLInputElement>("Max size"), "2000000", "input");
+    expect(ui.changes.at(-1)!.pages[0]!.elements[3]).toMatchObject({ type: "recording", media: "video", maxDuration: 45, maxSize: 2000000 });
+    ui.set(ui.labelled<HTMLSelectElement>("Record"), "audio");
+    expect(ui.changes.at(-1)!.pages[0]!.elements[3]).toMatchObject({ media: "audio" });
   });
 });

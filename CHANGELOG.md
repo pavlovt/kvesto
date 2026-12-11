@@ -9,6 +9,12 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Added
 
+- Audio and video answers (M54): a `recording` question type (`media`, `maxDuration`, `maxSize`) records with the
+  browser's `MediaRecorder`, shows the time left, stops at the limit, plays the recording back and can record again
+  or delete it. The recording is uploaded through `uploadFile` and checked like a file (one file of the media's type,
+  default 10 MB for audio and 50 MB for video), on the server too; where the browser can't record, a file can be
+  chosen instead. The `recorder` render option replaces the browser's recorder. Labels in all built-in languages,
+  editor settings, and a player in the dashboard. Format stays at version 1.
 - AI-assisted authoring in the editor (M65): with a `generate` prop (a host function, usually a call to a language
   model), the **Generate** tab writes a survey from a description or suggests questions to add after the selection.
   The answer is parsed and checked by the survey schema before it is used, nothing changes if any part is invalid,
@@ -248,6 +254,9 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Fixed
 
+- Uploads in a media container that holds audio or video are accepted under either type: an `audio/mp4` (`.m4a`)
+  file was refused because its bytes read as `video/mp4`. WebM and Ogg are now recognised from their bytes, so a file
+  that only claims to be one of them is refused (M54).
 - "New survey" in the self-hosted app gave every survey the id `customer-feedback`, so saving a second new survey
   overwrote the first one's draft. Each new survey now gets its own id (M86).
 - The editor's and dashboard's light theme declares `color-scheme: only light`, so a browser's forced dark mode or a

@@ -427,6 +427,12 @@
                   if isFileUrl(file.url) {
                     if file.type.startsWith("image/") {
                       img.kv-dash-thumb class="kv:block kv:max-w-[12rem] kv:max-h-[5rem] kv:border kv:border-ui-border kv:rounded-[0.25rem] kv:mb-[0.2rem] kv:bg-[#fff]" src={file.url} alt={file.name} loading=lazy
+                    } else if file.type.startsWith("audio/") {
+                      audio.kv-dash-player class="kv:block kv:w-[min(100%,20rem)] kv:mb-[0.2rem]" src={file.url} controls preload=none aria-label={file.name}
+                    } else if file.type.startsWith("video/") {
+                      // A respondent's own recording comes with no captions to offer.
+                      /* svelte-ignore a11y_media_has_caption */
+                      video.kv-dash-player class="kv:block kv:w-[min(100%,20rem)] kv:max-h-48 kv:mb-[0.2rem] kv:rounded-[0.25rem] kv:bg-[#000]" src={file.url} controls preload=none aria-label={file.name}
                     }
                     a href={file.url} download={file.name} target=_blank rel=noopener '{file.name}'
                   } else {

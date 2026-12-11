@@ -240,6 +240,7 @@ export function summarizeResponses(survey: Survey, responses: SurveyResponse[], 
           break;
         }
         case "signature":
+        case "recording":
         case "file": {
           const all = values.flatMap((v) => (Array.isArray(v) ? (v as FileAnswer[]).filter((f) => typeof f === "object") : []));
           summary.fileCount = all.length;

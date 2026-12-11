@@ -30,6 +30,7 @@ import { formatAnswer, formatComputed, pipeText } from "./piping.js";
 import { isRtlLocale, labelsFor, type Labels } from "./i18n.js";
 import { applyTheme, type Theme } from "./theme.js";
 import { renderBarcode, renderLocation } from "./render-location.js";
+import { renderRecording, type RecorderHooks } from "./render-recording.js";
 import type { MapAdapter, ScanResult } from "./location.js";
 import { downsizeImage } from "./files.js";
 import { questionType } from "./question-types.js";
@@ -49,6 +50,8 @@ export interface RenderOptions {
   scanBarcode?: () => Promise<ScanResult>;
   /** The Geolocation API to use for a location question. Default `navigator.geolocation`. */
   geolocation?: Pick<Geolocation, "getCurrentPosition">;
+  /** The microphone and camera for a recording question. Default `navigator.mediaDevices` and the global `MediaRecorder`. */
+  recorder?: RecorderHooks;
   /**
    * Kiosk mode, for a shared device: a finished survey starts over after `restartSeconds`, and one nobody uses
    * is cleared after `idleSeconds`, with a warning `warningSeconds` before. It never resumes saved progress.
@@ -1042,6 +1045,15 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
       case "location":
         refresh = renderLocation({ doc, labels, ...captureHooks }, q, qid, wrap, b);
         break;
+      case "recording":
+        refresh = renderRecording(
+          { doc, labels, recorder: options.recorder, addFile: (file) => model.addFiles(q.id, [file], b.at), uploading: (s) => s.uploading.includes(b.key) },
+          q,
+          qid,
+          wrap,
+          b,
+        );
+        break;
       case "barcode":
         refresh = renderBarcode({ doc, labels, ...captureHooks }, q, qid, wrap, b);
         break;
@@ -1771,9 +1783,9 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
 
 /** One-call embed: create the model and render it into `target`. */
 export function mountSurvey(target: El, options: CreateSurveyOptions & RenderOptions): RenderedSurvey {
-  const { labels, sanitizeHtml, layout, progressBar, autoAdvance, theme, onRedirect, mode, kiosk, mapAdapter, scanBarcode, geolocation, ...modelOptions } = options;
+  const { labels, sanitizeHtml, layout, progressBar, autoAdvance, theme, onRedirect, mode, kiosk, mapAdapter, scanBarcode, geolocation, recorder, ...modelOptions } = options;
   if (mode === "kiosk") return mountKiosk(target, options);
-  const render: RenderOptions = { labels, sanitizeHtml, layout, progressBar, autoAdvance, theme, onRedirect, mode, mapAdapter, scanBarcode, geolocation };
+  const render: RenderOptions = { labels, sanitizeHtml, layout, progressBar, autoAdvance, theme, onRedirect, mode, mapAdapter, scanBarcode, geolocation, recorder };
   // Leave unset options out, so the survey's own settings apply.
   for (const k of Object.keys(render) as (keyof RenderOptions)[]) if (render[k] === undefined) delete render[k];
   const view = renderSurvey(target, createSurvey(modelOptions), render);
@@ -1792,7 +1804,7 @@ export function mountSurvey(target: El, options: CreateSurveyOptions & RenderOpt
  * new form, so nothing of the one before is left; saved progress is never offered.
  */
 function mountKiosk(target: El, options: CreateSurveyOptions & RenderOptions): RenderedSurvey {
-  const { kiosk, mode: _mode, resume: _resume, autoSaveProgress: _auto, mapAdapter: _m, scanBarcode: _s, geolocation: _g, labels: _l, sanitizeHtml: _h, layout: _y, progressBar: _p, autoAdvance: _a, theme: _t, onRedirect: _o, ...rest } = options;
+  const { kiosk, mode: _mode, resume: _resume, autoSaveProgress: _auto, mapAdapter: _m, scanBarcode: _s, geolocation: _g, recorder: _r, labels: _l, sanitizeHtml: _h, layout: _y, progressBar: _p, autoAdvance: _a, theme: _t, onRedirect: _o, ...rest } = options;
   const idle = (kiosk?.idleSeconds ?? 90) * 1000;
   const warn = Math.min(kiosk?.warningSeconds ?? 15, kiosk?.idleSeconds ?? 90) * 1000;
   const restartAfter = (kiosk?.restartSeconds ?? 5) * 1000;
@@ -1836,8 +1848,8 @@ function mountKiosk(target: El, options: CreateSurveyOptions & RenderOptions): R
     view?.destroy();
     view?.model.dispose();
     touched = false;
-    const { locale, labels: given, sanitizeHtml, layout, progressBar, autoAdvance, theme, onRedirect, mapAdapter, scanBarcode, geolocation } = options;
-    const render: RenderOptions = { labels: given, sanitizeHtml, layout, progressBar, autoAdvance, theme, onRedirect, mapAdapter, scanBarcode, geolocation };
+    const { locale, labels: given, sanitizeHtml, layout, progressBar, autoAdvance, theme, onRedirect, mapAdapter, scanBarcode, geolocation, recorder } = options;
+    const render: RenderOptions = { labels: given, sanitizeHtml, layout, progressBar, autoAdvance, theme, onRedirect, mapAdapter, scanBarcode, geolocation, recorder };
     for (const k of Object.keys(render) as (keyof RenderOptions)[]) if (render[k] === undefined) delete render[k];
     view = renderSurvey(target, createSurvey({ ...rest, locale, answered: false }), render);
     unsubscribe = view.model.subscribe((state) => {

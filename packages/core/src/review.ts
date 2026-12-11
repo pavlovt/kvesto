@@ -63,6 +63,7 @@ export function answerLines(q: Question, value: unknown, answers: Answers, label
       return Array.isArray(value) ? value.map((v, i) => `${i + 1}. ${formatAnswer(q, v, [], pipe)}`) : [];
     case "file":
     case "signature":
+    case "recording":
       return Array.isArray(value) ? value.map((f) => (isRecord(f) && typeof f.name === "string" ? f.name : "")).filter(Boolean) : [];
     case "computed":
       return [formatComputed(q, value as never)];

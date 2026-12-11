@@ -35,6 +35,10 @@ Location questions use a map you provide (`mapAdapter`, see `MapAdapter`); witho
 position for a point. `scanBarcode` replaces the browser's BarcodeDetector for barcode questions, and
 `maxImageWidth` on a file question shrinks photos before upload.
 
+Recording questions (`"type": "recording"`) record audio or video with the browser's `MediaRecorder`, stop at
+`maxDuration`, and upload the result through `uploadFile` like any file, so its size and type rules apply. The
+`recorder` render option replaces `getUserMedia` and `MediaRecorder` (a native app's recorder, or a test's).
+
 `SurveyModel` (from `createSurvey`) is DOM-free and its `subscribe` follows the Svelte store contract, so you can
 drive your own UI in React, Vue or Svelte instead of using the bundled renderer.
 

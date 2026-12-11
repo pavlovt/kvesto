@@ -21,9 +21,24 @@ const MAGIC: [string, (b: Uint8Array) => boolean][] = [
   ["audio/wav", (b) => startsWith(b, ascii("RIFF")) && startsWith(b, ascii("WAVE"), 8)],
   ["audio/mpeg", (b) => startsWith(b, ascii("ID3")) || startsWith(b, [0xff, 0xfb])],
   ["video/mp4", (b) => startsWith(b, ascii("ftyp"), 4)],
+  // Matroska / WebM, what most browsers record into.
+  ["video/webm", (b) => startsWith(b, [0x1a, 0x45, 0xdf, 0xa3])],
+  ["audio/ogg", (b) => startsWith(b, ascii("OggS"))],
   ["application/x-msdownload", (b) => startsWith(b, ascii("MZ"))],
   ["application/x-executable", (b) => startsWith(b, [0x7f, 0x45, 0x4c, 0x46])],
 ];
+
+/**
+ * Containers that hold audio, video or both: the bytes show the container, not which of them the file is, so any of
+ * these declared types matches (a phone's audio recording is `audio/mp4` in an MP4 container).
+ */
+const SAME_CONTAINER: Record<string, readonly string[]> = {
+  "video/webm": ["video/webm", "audio/webm"],
+  "audio/ogg": ["audio/ogg", "video/ogg", "application/ogg"],
+  "video/mp4": ["video/mp4", "audio/mp4", "audio/x-m4a", "audio/m4a", "video/quicktime"],
+  "audio/wav": ["audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave"],
+  "audio/mpeg": ["audio/mpeg", "audio/mp3"],
+};
 
 /** Declared types that are zip files inside (Office documents, OpenDocument, EPUB). */
 const ZIP_TYPES = /^application\/(zip|x-zip-compressed|epub\+zip|vnd\.openxmlformats-officedocument\..+|vnd\.oasis\.opendocument\..+)$/;
@@ -66,9 +81,12 @@ export function checkUploadType(declared: string, bytes: Uint8Array): { type: st
     return claimed.startsWith("text/") || TEXT_FAMILY.test(claimed) ? { type: claimed } : { error: `The file's content doesn't match its type (${claimed})` };
   }
   if (real === "application/zip" && ZIP_TYPES.test(claimed)) return { type: claimed };
-  if (real) return real === claimed ? { type: claimed } : { error: `The file's content doesn't match its type (${claimed})` };
+  if (real) {
+    return real === claimed || SAME_CONTAINER[real]?.includes(claimed) ? { type: claimed } : { error: `The file's content doesn't match its type (${claimed})` };
+  }
   // Unknown bytes: fine for types we can't recognise, not for one we can.
-  const recognisable = MAGIC.some(([t]) => t === claimed) || claimed.startsWith("image/") || claimed === "application/pdf";
+  const recognisable =
+    MAGIC.some(([t]) => t === claimed) || Object.values(SAME_CONTAINER).some((types) => types.includes(claimed)) || claimed.startsWith("image/") || claimed === "application/pdf";
   return recognisable ? { error: `The file's content doesn't match its type (${claimed})` } : { type: claimed };
 }
 

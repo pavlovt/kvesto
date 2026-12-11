@@ -190,6 +190,15 @@
 .kv-signature-clear { font: inherit; @apply cursor-pointer; }
 .kv-signature-clear[hidden] { @apply hidden; }
 .kv-signature-status { @apply m-0 text-[0.9em] opacity-75; }
+.kv-recording { @apply grid gap-2 justify-items-start; }
+.kv-recording-actions { @apply flex gap-3 items-center; }
+.kv-recording-start, .kv-recording-stop, .kv-recording-delete { font: inherit; @apply cursor-pointer; }
+.kv-recording [hidden] { @apply hidden; }
+.kv-recording-live, video.kv-recording-player { @apply w-[min(100%,32rem)] h-auto rounded-kv; background: #000; }
+audio.kv-recording-player { @apply w-[min(100%,24rem)]; }
+.kv-recording-status { @apply m-0 text-[0.9em] opacity-75; }
+.kv-recording-choose { @apply text-[0.9em]; }
+.kv-recording-choose input { font: inherit; @apply block mt-1; }
 .kv-progress { @apply flex gap-[0.6rem] items-center text-[0.85em]; }
 .kv-progress-bar { @apply flex-1 h-2 accent-primary; }
 .kv-timer { @apply m-0 tabular-nums text-muted; }
@@ -235,7 +244,7 @@
 @media print {
   .kv-survey .kv-nav, .kv-survey .kv-progress, .kv-survey .kv-timer, .kv-survey .kv-error-summary,
   .kv-survey .kv-repeat-add, .kv-survey .kv-repeat-remove, .kv-survey .kv-ranking-item button,
-  .kv-survey .kv-signature-actions, .kv-survey .kv-signature-typed, .kv-survey .kv-ranking-keep { @apply hidden!; }
+  .kv-survey .kv-signature-actions, .kv-survey .kv-signature-typed, .kv-survey .kv-recording-actions, .kv-survey .kv-recording-choose, .kv-survey .kv-ranking-keep { @apply hidden!; }
   .kv-survey .kv-question, .kv-survey .kv-panel { @apply break-inside-avoid; }
   .kv-survey { background: none; @apply max-w-none text-black; }
 }

@@ -27,6 +27,7 @@ import {
   surveyExpressions,
   scoreSurvey,
   fileRules,
+  isFileLike,
   findElement,
   allQuestions,
   buildReport,
@@ -1750,7 +1751,7 @@ export function createApp(options: CreateAppOptions) {
       return c.json({ error: CLOSED[available.reason][1], reason: available.reason }, 403);
     }
     const question = findElement(survey, questionId)?.element;
-    if (!question || (question.type !== "file" && question.type !== "signature")) {
+    if (!question || !isFileLike(question)) {
       return c.json({ error: "Not a file question", issues: [{ path: ["questionId"], message: `No file question "${questionId}"` }] }, 400);
     }
     if (file.size > maxFileSize) return c.json({ error: `Files are limited to ${formatBytes(maxFileSize)}` }, 413);

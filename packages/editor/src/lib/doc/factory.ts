@@ -24,6 +24,7 @@ export const QUESTION_TYPES: readonly QuestionType[] = [
   "signature",
   "location",
   "barcode",
+  "recording",
 ];
 
 export const PALETTE: readonly { kind: PaletteKind; label: string }[] = [

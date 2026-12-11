@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, count, desc, eq, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { LibraryItem, LibraryStorage, SurveyStorage, SurveySummary } from "@kvesto/core";
-import { textOf, walkElements, type Answers, type ResponseInput, type Survey, type SurveyResponse } from "@kvesto/schema";
+import { isFileLike, textOf, walkElements, type Answers, type ResponseInput, type Survey, type SurveyResponse } from "@kvesto/schema";
 import { createEncryption, mapAnswerValues, openAnswers, type EncryptionOptions } from "./encryption.js";
 
 /** The survey's title in its default locale, for listings. */
@@ -353,7 +353,7 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
     const survey = enc ? await repo.loadSurvey(surveyId) : null;
     if (survey) {
       walkElements(survey, (el) => {
-        if ("pii" in el && el.pii && el.type !== "file" && el.type !== "signature") ids.add(el.id);
+        if ("pii" in el && el.pii && !isFileLike(el)) ids.add(el.id);
       });
     }
     return ids;

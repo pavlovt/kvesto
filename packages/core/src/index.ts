@@ -89,6 +89,7 @@ export { localStorageStorage, type LocalStorageOptions } from "./adapters/local-
 export { offlineQueue, type OfflineQueue, type OfflineQueueOptions, type QueuedResponse } from "./adapters/offline.js";
 export { httpChoiceSource, httpStorage, HttpStorageError, type HttpStorageOptions } from "./adapters/http.js";
 export { renderSurvey, mountSurvey, type RenderOptions, type RenderedSurvey } from "./render.js";
+export type { RecorderHooks } from "./render-recording.js";
 export { defineSurveyElement, type SurveyElementOptions } from "./element.js";
 export { filterResponses, responseColumns, responseRow, type ResponseColumn, type ResponseFilter } from "./table.js";
 export { exportTable, responsesToCsv, safeCell, type ExportOptions } from "./export.js";

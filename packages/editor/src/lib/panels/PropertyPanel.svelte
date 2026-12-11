@@ -1085,6 +1085,23 @@
           }
         }
       }
+      if el.type === "recording" {
+        label class={labelClass} {
+          span 'Record'
+          select.kv-props-media class={fieldClass} value={el.media ?? "audio"} onchange={(e) => set("media", e.currentTarget.value === 'audio' ? undefined : e.currentTarget.value)} {
+            option value=audio 'Audio'
+            option value=video 'Video'
+          }
+        }
+        label class={labelClass} {
+          span 'Longest recording (seconds)'
+          input.kv-props-max-duration class={fieldClass} type=number min=1 max=3600 value={el.maxDuration ?? 120} oninput={(e) => set("maxDuration", num(e.currentTarget.value))}
+        }
+        label class={labelClass} {
+          span 'Max size (bytes, empty for the default)'
+          input class={fieldClass} type=number min=1 value={el.maxSize ?? ""} oninput={(e) => set("maxSize", num(e.currentTarget.value))}
+        }
+      }
       if el.type === "barcode" {
         label class={labelClass} {
           span 'Accepted formats (comma separated, empty for all)'

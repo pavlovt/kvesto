@@ -76,6 +76,17 @@ export const ENGLISH_LABELS = {
   scanCode: "Scan a code",
   codeNotFound: "No code was found. Type it instead.",
   typeCode: "Or type the code",
+  /** A recording question (`{time}` and `{max}` are minutes and seconds, such as 0:42). */
+  recordAudio: "Record",
+  recordVideo: "Record video",
+  recordAgain: "Record again",
+  stopRecording: "Stop",
+  deleteRecording: "Delete recording",
+  recordingNow: "Recording… {time} of {max}",
+  recorded: "Recorded.",
+  recordingFailed: "Recording isn't possible: {error}",
+  recordingUnsupported: "This browser can't record here. Choose a file instead.",
+  chooseRecording: "Or choose a file",
   /** The consent checkbox's label. */
   agree: "I agree",
   /** The label of the "Other" choice, and the hint on its text box. */
@@ -190,6 +201,7 @@ const packs: Record<string, LocalePack> = {
       locateMe: "Използвай местоположението ми", locating: "Определяне на позицията…", locationDenied: "Достъпът до местоположението е отказан.",
       locationInaccurate: "Позицията не е достатъчно точна. Преместете се на открито и опитайте пак.", locationUnavailable: "Позицията не е налична.",
       locationNeedsMap: "Този въпрос изисква карта, а такава не е настроена.", scanCode: "Сканирай код", codeNotFound: "Не е намерен код. Въведете го ръчно.", typeCode: "Или въведете кода",
+      recordAudio: "Запиши", recordVideo: "Запиши видео", recordAgain: "Запиши отново", stopRecording: "Спри", deleteRecording: "Изтрий записа", recordingNow: "Записване… {time} от {max}", recorded: "Записано.", recordingFailed: "Записът не е възможен: {error}", recordingUnsupported: "Този браузър не може да записва тук. Изберете файл.", chooseRecording: "Или изберете файл",
     },
     messages: {
       required: "Този въпрос е задължителен.", chooseOne: "Изберете една от възможностите.", chooseMany: "Изберете от възможностите.",
@@ -226,6 +238,7 @@ const packs: Record<string, LocalePack> = {
       locateMe: "Meinen Standort verwenden", locating: "Position wird ermittelt …", locationDenied: "Der Zugriff auf den Standort wurde verweigert.",
       locationInaccurate: "Die Position ist nicht genau genug. Gehen Sie ins Freie und versuchen Sie es erneut.", locationUnavailable: "Ihre Position ist nicht verfügbar.",
       locationNeedsMap: "Diese Frage braucht eine Karte, und es ist keine eingerichtet.", scanCode: "Code scannen", codeNotFound: "Kein Code gefunden. Geben Sie ihn von Hand ein.", typeCode: "Oder den Code eintippen",
+      recordAudio: "Aufnehmen", recordVideo: "Video aufnehmen", recordAgain: "Neu aufnehmen", stopRecording: "Stopp", deleteRecording: "Aufnahme löschen", recordingNow: "Aufnahme… {time} von {max}", recorded: "Aufgenommen.", recordingFailed: "Aufnahme nicht möglich: {error}", recordingUnsupported: "Dieser Browser kann hier nicht aufnehmen. Wählen Sie stattdessen eine Datei.", chooseRecording: "Oder eine Datei wählen",
     },
     messages: {
       required: "Diese Frage ist erforderlich.", chooseOne: "Wählen Sie eine der Optionen.", chooseMany: "Wählen Sie aus den Optionen.",
@@ -256,6 +269,7 @@ const packs: Record<string, LocalePack> = {
       score: "Votre score : {score} sur {max}.", passed: "Réussi.", failed: "Pas réussi cette fois-ci.", correctAnswer: "Bonne réponse : {answer}", yourAnswer: "Votre réponse : {answer}", timeLeft: "Temps restant : {time}", scoreLater: "Votre score vous sera communiqué plus tard.",
       errorSummary: "Veuillez vérifier ces réponses :", typeToSign: "Saisissez votre nom complet pour signer",
       rankPosition: "{item} : position {n} sur {total}",
+      recordAudio: "Enregistrer", recordVideo: "Enregistrer une vidéo", recordAgain: "Enregistrer à nouveau", stopRecording: "Arrêter", deleteRecording: "Supprimer l'enregistrement", recordingNow: "Enregistrement… {time} sur {max}", recorded: "Enregistré.", recordingFailed: "L'enregistrement est impossible : {error}", recordingUnsupported: "Ce navigateur ne peut pas enregistrer ici. Choisissez plutôt un fichier.", chooseRecording: "Ou choisissez un fichier",
     },
     messages: {
       required: "Cette question est obligatoire.", chooseOne: "Choisissez l’une des options.", chooseMany: "Choisissez parmi les options.",
@@ -286,6 +300,7 @@ const packs: Record<string, LocalePack> = {
       score: "Tu puntuación: {score} de {max}.", passed: "Has aprobado.", failed: "Esta vez no has aprobado.", correctAnswer: "Respuesta correcta: {answer}", yourAnswer: "Tu respuesta: {answer}", timeLeft: "Tiempo restante: {time}", scoreLater: "Te comunicaremos tu puntuación más adelante.",
       errorSummary: "Revisa estas respuestas:", typeToSign: "Escribe tu nombre completo para firmar",
       rankPosition: "{item}: posición {n} de {total}",
+      recordAudio: "Grabar", recordVideo: "Grabar vídeo", recordAgain: "Volver a grabar", stopRecording: "Detener", deleteRecording: "Borrar grabación", recordingNow: "Grabando… {time} de {max}", recorded: "Grabado.", recordingFailed: "No se puede grabar: {error}", recordingUnsupported: "Este navegador no puede grabar aquí. Elige un archivo.", chooseRecording: "O elige un archivo",
     },
     messages: {
       required: "Esta pregunta es obligatoria.", chooseOne: "Elige una de las opciones.", chooseMany: "Elige entre las opciones.",
@@ -316,6 +331,7 @@ const packs: Record<string, LocalePack> = {
       score: "Il tuo punteggio: {score} su {max}.", passed: "Superato.", failed: "Questa volta non hai superato il test.", correctAnswer: "Risposta corretta: {answer}", yourAnswer: "La tua risposta: {answer}", timeLeft: "Tempo rimasto: {time}", scoreLater: "Il punteggio ti sarà comunicato più tardi.",
       errorSummary: "Controlla queste risposte:", typeToSign: "Scrivi il tuo nome completo per firmare",
       rankPosition: "{item}: posizione {n} di {total}",
+      recordAudio: "Registra", recordVideo: "Registra video", recordAgain: "Registra di nuovo", stopRecording: "Ferma", deleteRecording: "Elimina registrazione", recordingNow: "Registrazione… {time} di {max}", recorded: "Registrato.", recordingFailed: "Impossibile registrare: {error}", recordingUnsupported: "Questo browser non può registrare qui. Scegli un file.", chooseRecording: "Oppure scegli un file",
     },
     messages: {
       required: "Questa domanda è obbligatoria.", chooseOne: "Scegli una delle opzioni.", chooseMany: "Scegli tra le opzioni.",
@@ -346,6 +362,7 @@ const packs: Record<string, LocalePack> = {
       score: "A sua pontuação: {score} de {max}.", passed: "Passou.", failed: "Desta vez não passou.", correctAnswer: "Resposta correta: {answer}", yourAnswer: "A sua resposta: {answer}", timeLeft: "Tempo restante: {time}", scoreLater: "A sua pontuação será partilhada mais tarde.",
       errorSummary: "Verifique estas respostas:", typeToSign: "Escreva o seu nome completo para assinar",
       rankPosition: "{item}: posição {n} de {total}",
+      recordAudio: "Gravar", recordVideo: "Gravar vídeo", recordAgain: "Gravar de novo", stopRecording: "Parar", deleteRecording: "Apagar gravação", recordingNow: "A gravar… {time} de {max}", recorded: "Gravado.", recordingFailed: "Não é possível gravar: {error}", recordingUnsupported: "Este navegador não consegue gravar aqui. Escolha um ficheiro.", chooseRecording: "Ou escolha um ficheiro",
     },
     messages: {
       required: "Esta pergunta é obrigatória.", chooseOne: "Escolha uma das opções.", chooseMany: "Escolha entre as opções.",
@@ -376,6 +393,7 @@ const packs: Record<string, LocalePack> = {
       score: "Je score: {score} van {max}.", passed: "Geslaagd.", failed: "Deze keer niet geslaagd.", correctAnswer: "Juiste antwoord: {answer}", yourAnswer: "Jouw antwoord: {answer}", timeLeft: "Resterende tijd: {time}", scoreLater: "Je score wordt later met je gedeeld.",
       errorSummary: "Controleer deze antwoorden:", typeToSign: "Typ je volledige naam om te ondertekenen",
       rankPosition: "{item}: positie {n} van {total}",
+      recordAudio: "Opnemen", recordVideo: "Video opnemen", recordAgain: "Opnieuw opnemen", stopRecording: "Stop", deleteRecording: "Opname verwijderen", recordingNow: "Opnemen… {time} van {max}", recorded: "Opgenomen.", recordingFailed: "Opnemen is niet mogelijk: {error}", recordingUnsupported: "Deze browser kan hier niet opnemen. Kies een bestand.", chooseRecording: "Of kies een bestand",
     },
     messages: {
       required: "Deze vraag is verplicht.", chooseOne: "Kies een van de opties.", chooseMany: "Kies uit de opties.",
@@ -406,6 +424,7 @@ const packs: Record<string, LocalePack> = {
       score: "Twój wynik: {score} z {max}.", passed: "Zaliczono.", failed: "Tym razem bez zaliczenia.", correctAnswer: "Poprawna odpowiedź: {answer}", yourAnswer: "Twoja odpowiedź: {answer}", timeLeft: "Pozostały czas: {time}", scoreLater: "Wynik zostanie przekazany później.",
       errorSummary: "Sprawdź te odpowiedzi:", typeToSign: "Wpisz imię i nazwisko, aby podpisać",
       rankPosition: "{item}: pozycja {n} z {total}",
+      recordAudio: "Nagraj", recordVideo: "Nagraj wideo", recordAgain: "Nagraj ponownie", stopRecording: "Zatrzymaj", deleteRecording: "Usuń nagranie", recordingNow: "Nagrywanie… {time} z {max}", recorded: "Nagrano.", recordingFailed: "Nagrywanie jest niemożliwe: {error}", recordingUnsupported: "Ta przeglądarka nie może tu nagrywać. Wybierz plik.", chooseRecording: "Lub wybierz plik",
     },
     messages: {
       required: "To pytanie jest wymagane.", chooseOne: "Wybierz jedną z opcji.", chooseMany: "Wybierz spośród opcji.",
@@ -436,6 +455,7 @@ const packs: Record<string, LocalePack> = {
       score: "Ваш результат: {score} из {max}.", passed: "Вы сдали.", failed: "В этот раз не сдано.", correctAnswer: "Правильный ответ: {answer}", yourAnswer: "Ваш ответ: {answer}", timeLeft: "Осталось времени: {time}", scoreLater: "Результат сообщим позже.",
       errorSummary: "Проверьте эти ответы:", typeToSign: "Введите полное имя, чтобы подписать",
       rankPosition: "{item}: позиция {n} из {total}",
+      recordAudio: "Записать", recordVideo: "Записать видео", recordAgain: "Записать заново", stopRecording: "Стоп", deleteRecording: "Удалить запись", recordingNow: "Запись… {time} из {max}", recorded: "Записано.", recordingFailed: "Запись невозможна: {error}", recordingUnsupported: "Этот браузер не может записывать здесь. Выберите файл.", chooseRecording: "Или выберите файл",
     },
     messages: {
       required: "Это обязательный вопрос.", chooseOne: "Выберите один из вариантов.", chooseMany: "Выберите из вариантов.",
@@ -466,6 +486,7 @@ const packs: Record<string, LocalePack> = {
       score: "您的得分：{score} / {max}。", passed: "您已通过。", failed: "这次未通过。", correctAnswer: "正确答案：{answer}", yourAnswer: "您的答案：{answer}", timeLeft: "剩余时间：{time}", scoreLater: "您的成绩稍后公布。",
       errorSummary: "请检查以下回答：", typeToSign: "输入您的全名以签名",
       rankPosition: "{item}：第 {n} 位，共 {total} 位",
+      recordAudio: "录制", recordVideo: "录制视频", recordAgain: "重新录制", stopRecording: "停止", deleteRecording: "删除录音", recordingNow: "正在录制… {time} / {max}", recorded: "已录制。", recordingFailed: "无法录制：{error}", recordingUnsupported: "此浏览器无法在这里录制。请改为选择文件。", chooseRecording: "或选择文件",
     },
     messages: {
       required: "此题为必答题。", chooseOne: "请选择一个选项。", chooseMany: "请从选项中选择。",
@@ -496,6 +517,7 @@ const packs: Record<string, LocalePack> = {
       score: "あなたのスコア：{score} / {max}", passed: "合格です。", failed: "今回は不合格です。", correctAnswer: "正解：{answer}", yourAnswer: "あなたの回答：{answer}", timeLeft: "残り時間：{time}", scoreLater: "スコアは後でお知らせします。",
       errorSummary: "次の回答を確認してください：", typeToSign: "署名するには氏名を入力してください",
       rankPosition: "{item}：{total} 件中 {n} 位",
+      recordAudio: "録音", recordVideo: "録画", recordAgain: "撮り直す", stopRecording: "停止", deleteRecording: "録音を削除", recordingNow: "録音中… {time} / {max}", recorded: "録音しました。", recordingFailed: "録音できません: {error}", recordingUnsupported: "このブラウザーではここで録音できません。ファイルを選んでください。", chooseRecording: "またはファイルを選ぶ",
     },
     messages: {
       required: "この質問は必須です。", chooseOne: "選択肢から 1 つ選んでください。", chooseMany: "選択肢から選んでください。",

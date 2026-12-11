@@ -11,6 +11,7 @@ import {
   ITEM_CHOICE,
   allQuestions,
   fileRules,
+  isFileLike,
   isQuestion,
   migrateSurvey,
   OTHER_SUFFIX,
@@ -842,15 +843,15 @@ export class SurveyModel {
    */
   async addFiles(questionId: string, files: Iterable<File>, item?: ItemPath): Promise<boolean> {
     const question = this.question(questionId);
-    if (question.type !== "file" && question.type !== "signature") throw new Error(`"${questionId}" is not a file question`);
+    if (!isFileLike(question)) throw new Error(`"${questionId}" is not a file question`);
     const q = fileRules(question);
     const list = [...files];
     // Inside a repeating panel the answer, its error and its upload are those of one item.
     const key = item ? itemKeyOf(item, questionId) : questionId;
-    // A new signature replaces the old one.
+    // A new signature or recording replaces the old one.
     const current = () => {
       const v = this.valueAt(questionId, item);
-      return Array.isArray(v) && question.type !== "signature" ? (v as FileAnswer[]) : [];
+      return Array.isArray(v) && question.type === "file" ? (v as FileAnswer[]) : [];
     };
     const fail = (message: string) => {
       this.update({ errors: { ...this.state.errors, [key]: message } });

@@ -47,6 +47,35 @@ describe("mountDashboard", () => {
     dash.destroy();
   });
 
+  it("plays audio and video recordings, and never a link it can't trust", async () => {
+    const storage = memoryStorage();
+    const rec: SurveyInput = {
+      schemaVersion: 1,
+      id: "rec",
+      title: "Recordings",
+      pages: [{ id: "p", elements: [{ id: "voice", type: "recording", title: "Voice" }, { id: "clip", type: "recording", title: "Clip", media: "video" }] }],
+    };
+    const saved = await storage.saveSurvey(rec as never);
+    await storage.saveResponse(saved.id, {
+      answers: {
+        voice: [{ name: "a.webm", type: "audio/webm", size: 10, url: "https://files/a.webm" }],
+        clip: [{ name: "v.webm", type: "video/webm", size: 10, url: "https://files/v.webm" }],
+      },
+    });
+    await storage.saveResponse(saved.id, { answers: { voice: [{ name: "bad.webm", type: "audio/webm", size: 10, url: "javascript:alert(1)" }] } });
+    const target = document.createElement("div");
+    const dash = mountDashboard(target, { storage });
+    await settle();
+    [...target.querySelectorAll("button")].find((b) => b.textContent === "Recordings")!.click();
+    await settle();
+    const audio = [...target.querySelectorAll<HTMLAudioElement>("audio.kv-dash-player")];
+    expect(audio.map((a) => [a.getAttribute("src"), a.getAttribute("preload"), a.hasAttribute("controls")])).toEqual([["https://files/a.webm", "none", true]]);
+    expect(target.querySelector("video.kv-dash-player")?.getAttribute("src")).toBe("https://files/v.webm");
+    expect(target.textContent).toContain("bad.webm");
+    expect(target.innerHTML).not.toContain("javascript:");
+    dash.destroy();
+  });
+
   it("shows location answers on the host's map and offers them as GeoJSON", async () => {
     const storage = memoryStorage();
     const field: SurveyInput = {

@@ -139,6 +139,7 @@ export function answerSchema(q: Question): Schema {
     case "file":
       return { ...base, type: "array", items: FILE, maxItems: q.maxFiles, ...fromValidators(q.validators, "array") };
     case "signature":
+    case "recording":
       return { ...base, type: "array", items: FILE, maxItems: 1 };
     case "location": {
       const position = { type: "array", items: { type: "number" }, minItems: 2, maxItems: 3 };

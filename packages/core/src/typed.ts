@@ -73,7 +73,7 @@ type Answer<Q, S> = Q extends { readonly type: "text"; readonly mask: { readonly
                           ? Record<string, { [K in Extract<C, readonly unknown[]>[number] as K extends { readonly value: infer V extends string } ? V : never]?: CellType<K> }>
                           : Q extends { readonly type: "multi-text"; readonly items: infer I }
                             ? { [K in Values<I> & string]?: string }
-                            : Q extends { readonly type: "file" | "signature" }
+                            : Q extends { readonly type: "file" | "signature" | "recording" }
                               ? FileAnswer[]
                               : Q extends { readonly type: "location" }
                                 ? LocationAnswer

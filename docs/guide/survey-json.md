@@ -43,6 +43,7 @@ A survey is a JSON document in a versioned format (`schemaVersion: 1`). The form
 | `tags` | values (and typed entries) | searchable `choices`, `allowCustom`, `maxTags` |
 | `image-choice` | choice value(s) | `choices` with `imageUrl`; `multiple` for several |
 | `signature` | `[{ name, type, size, url }]` | drawn with a mouse, pen or finger and uploaded as one PNG like a file; `width`, `height`, `penColor`, `maxSize` (default 512 KB) |
+| `recording` | `[{ name, type, size, url }]` | recorded in the browser and uploaded as one file; `media` (`"audio"`, the default, or `"video"`), `maxDuration` in seconds (default 120, recording stops there), `maxSize` (default 10 MB for audio, 50 MB for video). Where the browser can't record, a file can be chosen instead. The server checks the type and size, not the length |
 | `location` | `{ type, coordinates, accuracy? }` (a GeoJSON `Point`, `LineString` or `Polygon`) | `mode`: `point` (default), `path` or `area`; `minAccuracy` in metres for a point from the device. A point comes from the device's position or a pin on the host's map (`mapAdapter`); paths and areas need the map. `pii` is on by default |
 | `barcode` | `{ text, format? }` | scanned with the host's `scanBarcode` or the browser's BarcodeDetector, or typed; `formats` limits the types, `allowTyped: false` requires a scan |
 
@@ -181,7 +182,7 @@ Four more options finish the container:
   item, `"scope": "parent"` (`{$parent.q}` in expressions) is the item around it, and error keys look like
   `kids.0.toys.1.toy`. `SurveyModel` names the item around with a path:
   `model.addItem("toys", [{ panel: "kids", index: 0 }])`.
-- Repeating panels can hold file and signature questions; each item keeps its own files.
+- Repeating panels can hold file, signature and recording questions; each item keeps its own files.
 
 A `grid` can let respondents add rows: set `addRows: true` (with `minRows`, `maxRows` and `addRowLabel`). Added rows
 get generated ids (`r1`, `r2`, …) next to any fixed `rows`, and `rows` may then be empty.
@@ -489,7 +490,7 @@ webhooks, and answers are cached for `cacheSeconds` (300 by default). The server
 
 `generateResponses(survey, { count: 50, seed: "demo" })` returns random answers that follow the survey's logic (hidden
 questions stay empty, repeating panels get items) and its rules (lengths, ranges, masks, exclusive choices). The same
-seed gives the same answers. Files, signatures and custom question types are not generated (locations and barcodes are).
+seed gives the same answers. Files, signatures, recordings and custom question types are not generated (locations and barcodes are).
 
 On the server, `POST /surveys/{id}/test-responses` with `{ count, seed? }` stores them marked `meta.test: true`.
 Lists, exports, summaries and `maxResponses` leave them out; add `test=include` (or `test=only`) to a list or export to

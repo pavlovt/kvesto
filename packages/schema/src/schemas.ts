@@ -720,6 +720,22 @@ export const SignatureQuestionSchema = z.object({
   maxSize: z.number().int().positive().optional(),
 });
 
+/**
+ * An audio or video answer recorded in the browser (`MediaRecorder`). The recording is uploaded through the storage
+ * adapter's `uploadFile`, like a file question, so the answer is a one-item list of files and every upload check
+ * applies. Recording stops on its own at `maxDuration`; the server can't measure a recording's length, so it checks
+ * the size (`maxSize`) and the type.
+ */
+export const RecordingQuestionSchema = z.object({
+  ...questionBase,
+  type: z.literal("recording"),
+  media: z.enum(["audio", "video"]).default("audio"),
+  /** Longest recording in seconds. Default 120. */
+  maxDuration: z.number().int().min(1).max(3600).default(120),
+  /** Largest recording in bytes. Default 10 MB for audio, 50 MB for video. */
+  maxSize: z.number().int().positive().optional(),
+});
+
 /** The type name of a custom question type: `x-` and then lower-case letters, digits and dashes. */
 export const CustomQuestionTypeSchema = z.templateLiteral(["x-", z.string().regex(/^[a-z0-9][a-z0-9-]*$/)]);
 export type CustomQuestionType = z.infer<typeof CustomQuestionTypeSchema>;
@@ -752,6 +768,7 @@ export const BuiltinQuestionSchema = z.discriminatedUnion("type", [
   ImageChoiceQuestionSchema,
   SignatureQuestionSchema,
   LocationQuestionSchema,
+  RecordingQuestionSchema,
   BarcodeQuestionSchema,
 ]);
 
@@ -768,9 +785,25 @@ export function signatureFileRules(q: SignatureQuestion): FileQuestion {
   return { ...q, type: "file", accept: ["image/png"], maxSize: q.maxSize ?? DEFAULT_SIGNATURE_MAX_SIZE, maxFiles: 1 } as FileQuestion;
 }
 
-/** A file or signature question as the file rules that apply to it. */
-export function fileRules(q: FileQuestion | SignatureQuestion): FileQuestion {
-  return q.type === "signature" ? signatureFileRules(q) : q;
+/** Largest recording accepted by default, in bytes. */
+export const DEFAULT_RECORDING_MAX_SIZE = { audio: 10 * 1024 * 1024, video: 50 * 1024 * 1024 } as const;
+
+/** The upload rules of a recording, as a file question: one audio (or video) file, up to `maxSize`. */
+export function recordingFileRules(q: RecordingQuestion): FileQuestion {
+  const media = q.media ?? "audio";
+  return { ...q, type: "file", accept: [`${media}/*`], maxSize: q.maxSize ?? DEFAULT_RECORDING_MAX_SIZE[media], maxFiles: 1 } as FileQuestion;
+}
+
+/** The question types whose answer is a list of uploaded files. */
+export type FileLikeQuestion = FileQuestion | SignatureQuestion | RecordingQuestion;
+
+export function isFileLike(q: { type: string }): q is FileLikeQuestion {
+  return q.type === "file" || q.type === "signature" || q.type === "recording";
+}
+
+/** A file, signature or recording question as the file rules that apply to it. */
+export function fileRules(q: FileLikeQuestion): FileQuestion {
+  return q.type === "signature" ? signatureFileRules(q) : q.type === "recording" ? recordingFileRules(q) : q;
 }
 
 /** Is this a question of a registered custom type (`x-…`)? */
@@ -2173,6 +2206,7 @@ export type MatrixQuestion = z.infer<typeof MatrixQuestionSchema>;
 export type RankingQuestion = z.infer<typeof RankingQuestionSchema>;
 export type FileQuestion = z.infer<typeof FileQuestionSchema>;
 export type SignatureQuestion = z.infer<typeof SignatureQuestionSchema>;
+export type RecordingQuestion = z.infer<typeof RecordingQuestionSchema>;
 export type LocationQuestion = z.infer<typeof LocationQuestionSchema>;
 export type BarcodeQuestion = z.infer<typeof BarcodeQuestionSchema>;
 export type LocationAnswer = z.infer<typeof LocationAnswerSchema>;

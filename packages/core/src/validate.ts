@@ -5,6 +5,7 @@ import {
   resolveChoiceLists,
   textOf,
   signatureFileRules,
+  recordingFileRules,
   gridCellQuestion,
   isQuestion,
   walkElements,
@@ -312,6 +313,8 @@ function checkShape(question: Question, value: AnswerValue, required: boolean, o
     }
     case "signature":
       return checkShape(signatureFileRules(question), value, required, options);
+    case "recording":
+      return checkShape(recordingFileRules(question), value, required, options);
     case "location":
       return validateLocation(question, value);
     case "barcode":

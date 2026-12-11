@@ -58,7 +58,7 @@ export interface Report {
 }
 
 /** Types whose answers are free text, files or a signature: a summary would be the answers themselves. */
-const NOT_SHOWN = new Set(["text", "comment", "file", "signature", "location", "barcode", "scan", "photo"]);
+const NOT_SHOWN = new Set(["text", "comment", "file", "signature", "recording", "location", "barcode", "scan", "photo"]);
 
 /**
  * The report for a survey's responses. `minimum` defaults to the survey's `settings.reportMinimum`, then 5.
