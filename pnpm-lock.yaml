@@ -370,11 +370,11 @@ importers:
   packages/server:
     dependencies:
       '@hono/node-server':
-        specifier: ^1.19.0
-        version: 1.19.19(hono@4.13.22)
+        specifier: ^2.1.11
+        version: 2.1.11(hono@5.0.1)
       '@hono/zod-openapi':
-        specifier: ^1.6.0
-        version: 1.6.3(hono@4.13.22)(zod@4.6.7)
+        specifier: ^1.6.4
+        version: 1.6.4(hono@5.0.1)(zod@4.6.7)
       '@kvesto/core':
         specifier: workspace:^
         version: link:../core
@@ -382,8 +382,8 @@ importers:
         specifier: workspace:^
         version: link:../schema
       '@scalar/hono-api-reference':
-        specifier: ^0.12.0
-        version: 0.12.26(hono@4.13.22)
+        specifier: ^0.12.31
+        version: 0.12.31(hono@5.0.1)
       better-sqlite3:
         specifier: ^12.10.0
         version: 12.11.1
@@ -391,8 +391,8 @@ importers:
         specifier: ^0.45.0
         version: 0.45.4(@types/better-sqlite3@7.6.13)(better-sqlite3@12.11.1)
       hono:
-        specifier: ^4.12.5
-        version: 4.13.22
+        specifier: ^5.0.1
+        version: 5.0.1
       kvesto:
         specifier: workspace:^
         version: link:../kvesto
@@ -939,14 +939,14 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@hono/node-server@1.19.19':
-    resolution: {integrity: sha512-Fy9R7PACOzHU9LDpfnuzVyuVYevKQRcEG2mZhmfc+DRdmayEd3RVfa2XOt2IgGcPNgA77Yk63KBszepcMFK5Ng==}
-    engines: {node: '>=18.14.1'}
+  '@hono/node-server@2.1.11':
+    resolution: {integrity: sha512-KzKz9vl4vvr1vgLHamj+g5uonbrj5NwAdO3yzOS6cd2HjALVeOgTgeZOyAzNxejbkfOOPIcvuf/Tg8l1pEFLog==}
+    engines: {node: '>=20'}
     peerDependencies:
-      hono: ^4
+      hono: ^4 || ^5.0.0-0
 
-  '@hono/zod-openapi@1.6.3':
-    resolution: {integrity: sha512-VYR82Y60plu8g3pN60OUXMVKpmxh3R04Qs++3DY9vtwZ9/sA/BRY0PcRIR+Z37/3itWtM7pYwT9bKiH9JhqV6Q==}
+  '@hono/zod-openapi@1.6.4':
+    resolution: {integrity: sha512-lovYu5WjAAKLZA+wuTfEqQUpdLJK5TSlBQoQmNscoUd+Z0W1jf9cBBtS839oA/KXhLrUKQ/DN+70U5t20slzmw==}
     engines: {node: '>=16.0.0'}
     peerDependencies:
       hono: '>=4.10.0'
@@ -1183,26 +1183,26 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@scalar/client-side-rendering@0.4.25':
-    resolution: {integrity: sha512-KVdzrPswoq5tstjqLkqwotYrvNwP5wJke3RYVxZcssE7Z7OgHsddcHnkMfIJXugNfPfJYGxb/GsmzUIm+2vhnQ==}
+  '@scalar/client-side-rendering@0.4.30':
+    resolution: {integrity: sha512-w0KpU9eXarwGqf6ltC0jWE36O4bty2m4POyFnhNpMKl/OmL6pXjbjEichLMJWOT+7eGEWWF8p1hz71U8ptvSwQ==}
     engines: {node: '>=22'}
 
-  '@scalar/helpers@0.20.1':
-    resolution: {integrity: sha512-5Tgfrn5+zqaa/AQy9qiys2s1wvvnGisAvF0eKpszjLnm9trtyUu4PXxlFfpdni8ACLIP+RsS2Gu898DNa93FdA==}
+  '@scalar/helpers@0.21.2':
+    resolution: {integrity: sha512-chB1k4RMUNfZZozfn8tQpgX//s1yKd5rTqBAwdeiAvbqU71mhf6mAGG4o7EFMdy/Fs1/X2yoNF/7Zbc2014UHw==}
     engines: {node: '>=22'}
 
-  '@scalar/hono-api-reference@0.12.26':
-    resolution: {integrity: sha512-pgpeF78jW55ZUtjjVkfYwWbJOYje48LiQlGOeXGe2CYo8iq9HICJSwyCSUrFnYUzHC5QnuVNXF6kzVg8f7COQg==}
+  '@scalar/hono-api-reference@0.12.31':
+    resolution: {integrity: sha512-cvC2cjv5TCbohovF9XFY9Ls98+eGWWmSYqB5YMSBG2D/5nbEjip5sKakDkyBLirTffgB3O+ifDhbMIqQzAjDVA==}
     engines: {node: '>=22'}
     peerDependencies:
-      hono: ^4.12.5
+      hono: ^4.12.5 || ^5.0.0
 
-  '@scalar/schemas@0.21.0':
-    resolution: {integrity: sha512-Qx6xyETewKTbptSDu8a59dgjGnFcXevyXLanp5+r4BEWnLmUrboJNOAe72ZJcuzVpnxX1h5wtC8IeG1P/XN8HA==}
+  '@scalar/schemas@0.24.0':
+    resolution: {integrity: sha512-Zbin+0VYAaiXOzhTN7HujMMVIH4chm3SHQ/dcAR9V6on7Ai+NvSisFZgMbUVR3ha/P4SjgCpMqOskLBK4esTqg==}
     engines: {node: '>=22'}
 
-  '@scalar/types@0.33.0':
-    resolution: {integrity: sha512-KpNe/hnNj4R188FYjRCjiV7bDim9x22QVOjwlimQG5A2fWhnyI5wsTO5Ako+zJrDFgX0lf5BpZzuYT7LnsK8HA==}
+  '@scalar/types@0.36.0':
+    resolution: {integrity: sha512-ATCLb3GCpJY7q4ygh4rYUCnS5waz21rafsevAEH96NQlABhTQRnYuZnFRYw8xx7PbcguZyFmNbjUPSM+sat+JA==}
     engines: {node: '>=22'}
 
   '@scalar/validation@0.6.9':
@@ -1789,9 +1789,9 @@ packages:
     resolution: {integrity: sha512-tFm+GaLBgo6o0awHnvHaNoraVo27qJ+2tZEtZ+cIa08hXbeitrxAJajLI05hsUy/2/YTKcUjQYzHe5mCcraLBw==}
     engines: {node: '>=20.0.0'}
 
-  hono@4.13.22:
-    resolution: {integrity: sha512-wncKd5/40Pj8grx0RZ2fgNIicFEmVFwIHT5UFLTnphR8I6AQWFf9c2JoM6ZJ9g8y4pMzg3sNlCVNe0m2Yclg0Q==}
-    engines: {node: '>=16.9.0'}
+  hono@5.0.1:
+    resolution: {integrity: sha512-siurwv4W+0FS3eK2HSrvq01HB3HPC4dQCKtjiKVArZfCFgZldKjAqjrSJwjGTFY3oDjOrholT29hcV/VzMiiWw==}
+    engines: {node: '>=22.12.0'}
 
   ieee754@1.2.1:
     resolution: {integrity: sha512-dcyqhDvX1C46lXZcVqCpK+FtMRQVdIMN6/Df5js2zouUsqG7I6sFxitIC+7KYK29KdXOLHdu9zL4sFnoVQnqaA==}
@@ -2588,21 +2588,21 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@hono/node-server@1.19.19(hono@4.13.22)':
+  '@hono/node-server@2.1.11(hono@5.0.1)':
     dependencies:
-      hono: 4.13.22
+      hono: 5.0.1
 
-  '@hono/zod-openapi@1.6.3(hono@4.13.22)(zod@4.6.7)':
+  '@hono/zod-openapi@1.6.4(hono@5.0.1)(zod@4.6.7)':
     dependencies:
       '@asteasolutions/zod-to-openapi': 9.1.0(zod@4.6.7)
-      '@hono/zod-validator': 0.9.1(hono@4.13.22)(zod@4.6.7)
-      hono: 4.13.22
+      '@hono/zod-validator': 0.9.1(hono@5.0.1)(zod@4.6.7)
+      hono: 5.0.1
       openapi3-ts: 4.6.2
       zod: 4.6.7
 
-  '@hono/zod-validator@0.9.1(hono@4.13.22)(zod@4.6.7)':
+  '@hono/zod-validator@0.9.1(hono@5.0.1)(zod@4.6.7)':
     dependencies:
-      hono: 4.13.22
+      hono: 5.0.1
       zod: 4.6.7
 
   '@jridgewell/gen-mapping@0.3.13':
@@ -2760,29 +2760,29 @@ snapshots:
   '@rollup/rollup-win32-x64-msvc@4.68.8':
     optional: true
 
-  '@scalar/client-side-rendering@0.4.25':
+  '@scalar/client-side-rendering@0.4.30':
     dependencies:
-      '@scalar/helpers': 0.20.1
-      '@scalar/schemas': 0.21.0
-      '@scalar/types': 0.33.0
+      '@scalar/helpers': 0.21.2
+      '@scalar/schemas': 0.24.0
+      '@scalar/types': 0.36.0
       '@scalar/validation': 0.6.9
 
-  '@scalar/helpers@0.20.1': {}
+  '@scalar/helpers@0.21.2': {}
 
-  '@scalar/hono-api-reference@0.12.26(hono@4.13.22)':
+  '@scalar/hono-api-reference@0.12.31(hono@5.0.1)':
     dependencies:
-      '@scalar/client-side-rendering': 0.4.25
-      hono: 4.13.22
+      '@scalar/client-side-rendering': 0.4.30
+      hono: 5.0.1
 
-  '@scalar/schemas@0.21.0':
+  '@scalar/schemas@0.24.0':
     dependencies:
-      '@scalar/helpers': 0.20.1
-      '@scalar/types': 0.33.0
+      '@scalar/helpers': 0.21.2
+      '@scalar/types': 0.36.0
       '@scalar/validation': 0.6.9
 
-  '@scalar/types@0.33.0':
+  '@scalar/types@0.36.0':
     dependencies:
-      '@scalar/helpers': 0.20.1
+      '@scalar/helpers': 0.21.2
       nanoid: 6.0.2
       type-fest: 5.10.0
       zod: 4.6.7
@@ -3344,7 +3344,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  hono@4.13.22: {}
+  hono@5.0.1: {}
 
   ieee754@1.2.1: {}
 

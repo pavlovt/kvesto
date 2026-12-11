@@ -211,6 +211,13 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   rules in the property panel. Not yet: shows stored on the server (so caps don't follow a user across devices), a
   dashboard view, and React and Vue wrappers. Format stays at version 1.
 
+### Breaking changes
+
+- `@kvesto/server` runs on Hono 5 (`hono` 5.0, `@hono/node-server` 2.1, `@hono/zod-openapi` 1.6.4) and needs
+  Node.js 22.12 or later (`engines` was `>=20`; Node 20 is past its end of life). The other packages still run on
+  Node 20. Code that adds its own Hono routes or middleware to the app should check the
+  [Hono 5 migration guide](https://github.com/honojs/hono/blob/main/docs/MIGRATION.md).
+
 ### Changed
 
 - The editor package styles its components with `kv:`-prefixed Tailwind utilities instead of scoped `<style>` blocks

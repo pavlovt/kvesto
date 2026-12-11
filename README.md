@@ -59,7 +59,7 @@ and the [Server](docs/guide/server.md).
 
 ## Development
 
-Requires Node 20+ and pnpm 10.
+Requires Node 22.12+ (the server needs it) and pnpm 10.
 
 ```sh
 pnpm install
