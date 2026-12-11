@@ -91,10 +91,15 @@ export async function verifyIdToken(
   return claims;
 }
 
-/** Sets the session cookie, for `oidcLogin` and local accounts alike. */
-export function issueSession(c: Context, secret: string, session: Omit<Session, "exp" | "iat">, seconds: number): void {
+/**
+ * Sets the session cookie, for `oidcLogin` and local accounts alike. `endedAt` is when the request just ended the
+ * user's other sessions: the new one is dated after it, since ending covers every session issued up to that
+ * millisecond, also this one if it were dated the same.
+ */
+export function issueSession(c: Context, secret: string, session: Omit<Session, "exp" | "iat">, seconds: number, endedAt?: number): void {
   const now = Date.now();
-  setCookie(c, SESSION, signed(secret, { ...session, iat: now, exp: Math.floor(now / 1000) + seconds }), { ...COOKIE, maxAge: seconds });
+  const iat = endedAt === undefined ? now : Math.max(now, endedAt + 1);
+  setCookie(c, SESSION, signed(secret, { ...session, iat, exp: Math.floor(now / 1000) + seconds }), { ...COOKIE, maxAge: seconds });
 }
 export function clearSession(c: Context): void {
   deleteCookie(c, SESSION, { path: "/" });

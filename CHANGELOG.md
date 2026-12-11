@@ -264,6 +264,8 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Fixed
 
+- Disabling an account, changing its password or resetting it now also ends a session signed in during that same
+  millisecond, which used to stay valid; the session the change itself starts still works (M85).
 - Uploads in a media container that holds audio or video are accepted under either type: an `audio/mp4` (`.m4a`)
   file was refused because its bytes read as `video/mp4`. WebM and Ogg are now recognised from their bytes, so a file
   that only claims to be one of them is refused (M54).

@@ -211,6 +211,31 @@ describe("local accounts (M85)", { timeout: 60_000 }, () => {
     expect((await send("GET", "/me", { cookie: (await login("bo@example.com")).cookie })).status).toBe(200);
   });
 
+  it("ends sessions started in the same millisecond, but not the one a password change or reset starts", async () => {
+    // Every request below happens in one millisecond.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-11T10:00:00.000Z"));
+    const { send, login, owner, member } = setup();
+    const boss = await owner();
+    const bo = await member(boss, "bo@example.com");
+    const disable = (disabled: boolean) => send("PUT", `/users/${bo.id}/disabled`, boss.who, { disabled });
+    expect((await disable(true)).status).toBe(204);
+    expect((await disable(false)).status).toBe(204);
+    expect((await send("GET", "/me", bo.who)).status).toBe(401);
+
+    const second = (await login("ana@example.com")).cookie;
+    const changed = await send("PUT", "/auth/local/password", boss.who, { current: PASSWORD, password: "another long password" });
+    expect(changed.status).toBe(204);
+    expect((await send("GET", "/me", { cookie: second })).status).toBe(401);
+    expect((await send("GET", "/me", boss.who)).status).toBe(401);
+    expect((await send("GET", "/me", { cookie: changed.cookie })).status).toBe(200);
+
+    const link = (await send("POST", `/users/${bo.id}/password-reset`, { cookie: changed.cookie })).body.link as string;
+    const reset = await send("POST", "/auth/local/reset", {}, { token: decodeURIComponent(link.split("#reset=")[1]!), password: "a brand new password" });
+    expect(reset.status).toBe(204);
+    expect((await send("GET", "/me", { cookie: reset.cookie })).status).toBe(200);
+  });
+
   it("resets a lost password with a link a site administrator makes, once", async () => {
     const { send, login, owner, member, mails, repository } = setup();
     const boss = await owner();

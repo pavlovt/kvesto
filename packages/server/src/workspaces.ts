@@ -462,7 +462,9 @@ export function userAuth(options: UserAuthOptions): Authorize {
     const user = await store.signIn({ subject: session.sub, ...(session.email ? { email: session.email } : {}), ...(session.name ? { name: session.name } : {}) }, at);
     setActor(c, `user:${user.id}`);
     if (user.disabled) return c.json({ error: "This account is disabled" }, 403);
-    if (user.sessionsValidAfter !== null && (session.iat ?? 0) < user.sessionsValidAfter) return c.json({ error: "Please sign in again" }, 401);
+    // Ending sessions at time T covers those issued in that same millisecond: a sign-in just before the end must not
+    // outlive it. The session the ending request starts itself is dated T + 1 (`issueSession`'s `endedAt`).
+    if (user.sessionsValidAfter !== null && (session.iat ?? 0) <= user.sessionsValidAfter) return c.json({ error: "Please sign in again" }, 401);
     set(c, "kvestoUser", user);
     // The role for what belongs to no workspace: a local account's own, kept here; otherwise what the sign-in said.
     const siteRole = local ? user.siteRole : session.role;

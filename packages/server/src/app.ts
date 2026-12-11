@@ -1090,9 +1090,10 @@ export function createApp(options: CreateAppOptions) {
     const minLength = local.minPasswordLength ?? 12;
     const trusted = [...(local.trustedOrigins ?? []), ...(options.publicUrl ? [new URL(options.publicUrl).origin] : [])];
     const originOf = (c: Context) => (options.publicUrl ?? new URL(c.req.url).origin).replace(/\/$/, "");
-    const signInAs = (c: Context, userId: string) =>
+    /** `endedAt`: the time this request ended the user's other sessions (a new password), as an ISO string. */
+    const signInAs = (c: Context, userId: string, endedAt?: string) =>
       // The role in the cookie isn't used for local accounts: `userAuth` reads theirs from the database.
-      issueSession(c, local.sessionSecret, { sub: `${LOCAL_SUBJECT}${userId}`, role: "viewer" }, local.sessionSeconds ?? 8 * 3600);
+      issueSession(c, local.sessionSecret, { sub: `${LOCAL_SUBJECT}${userId}`, role: "viewer" }, local.sessionSeconds ?? 8 * 3600, endedAt === undefined ? undefined : Date.parse(endedAt));
     // These routes have no `guard`, so what they do is named for the audit log here.
     const record = (c: Context, action: string, userId?: string) => {
       (c as unknown as { set(k: string, v: unknown): void }).set("kvestoAction", action);
@@ -1176,8 +1177,9 @@ export function createApp(options: CreateAppOptions) {
       if (!(await verifyPassword(current, found.passwordHash)).ok) return c.json({ error: "The current password is wrong" }, 401);
       const problem = weak(password, user.email);
       if (problem) return c.json(problem, 400);
-      await accounts.setPassword(user.id, await hashPassword(password), nowIso());
-      signInAs(c, user.id);
+      const at = nowIso();
+      await accounts.setPassword(user.id, await hashPassword(password), at);
+      signInAs(c, user.id, at);
       return c.body(null, 204);
     });
 
@@ -1226,14 +1228,15 @@ export function createApp(options: CreateAppOptions) {
       if (wait) return c.json(TOO_MANY, 429, wait);
       const problem = weak(password, (await accounts.getUser(userId))?.email ?? "");
       if (problem) return c.json(problem, 400);
-      const result = await accounts.usePasswordReset(token, await hashPassword(password), nowIso());
+      const at = nowIso();
+      const result = await accounts.usePasswordReset(token, await hashPassword(password), at);
       if (!result.ok) {
         if (result.reason === "invalid") return c.json({ error: "No such reset link" }, 404);
         if (result.reason === "disabled") return c.json({ error: "This account is disabled" }, 403);
         return c.json({ error: "This reset link was already used or has expired" }, 410);
       }
       record(c, "account:password-reset", result.user.id);
-      signInAs(c, result.user.id);
+      signInAs(c, result.user.id, at);
       return c.body(null, 204);
     });
   }
