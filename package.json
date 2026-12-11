@@ -22,6 +22,6 @@
   "devDependencies": {
     "@braceml/svelte": "^0.7.0",
     "svelte": "^5.59.2",
-    "typescript": "5.9.3"
+    "typescript": "7.0.2"
   }
 }
