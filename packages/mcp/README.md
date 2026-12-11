@@ -1,0 +1,63 @@
+# @kvesto/mcp
+
+A [Model Context Protocol](https://modelcontextprotocol.io) server for [Kvesto](https://github.com/pavlovt/kvesto),
+so AI agents (Claude, IDE assistants, other MCP clients) can create and edit surveys and read their results.
+
+It is a thin client of a running Kvesto server: every tool is a call to the REST API with one
+[scoped API token](../server/README.md). So the server, not this package, decides what an agent may do:
+
+- **The token's actions are the limit.** A `viewer` token lists and reads; an `editor` token can also create, edit
+  and publish surveys. Give the agent the smallest role that does the job, and limit the token to some surveys if
+  it only needs those.
+- **Personal data stays masked.** Answers to questions marked `pii` come back as `[redacted]` unless the token may
+  `response:read-pii` (the `analyst` and `owner` roles).
+- **Writes are checked and logged.** Surveys go through the server's schema validation, and every call is in the
+  audit log under the token's name.
+
+## Use it
+
+Create a token in the dashboard ("API tokens") or with `POST /tokens`, then add the server to your MCP client. For
+clients that take a JSON config:
+
+```json
+{
+  "mcpServers": {
+    "kvesto": {
+      "command": "npx",
+      "args": ["-y", "@kvesto/mcp"],
+      "env": { "KVESTO_URL": "https://surveys.example.com", "KVESTO_TOKEN": "kv_…" }
+    }
+  }
+}
+```
+
+It speaks MCP over stdio (one JSON-RPC message per line) and supports protocol versions 2024-11-05 to 2025-11-25.
+
+## Tools
+
+| Tool | What it does | Writes |
+| --- | --- | --- |
+| `list_surveys` | The surveys the token can see. | |
+| `get_survey` | A survey's draft, or with `published: true` what respondents see. | |
+| `survey_format` | The JSON Schema of a survey document. | |
+| `validate_survey` | Schema check and lint of a document, saving nothing (runs locally). | |
+| `create_survey` | Saves a new survey. | yes |
+| `update_survey` | Replaces a survey's draft. Respondents see it only after `publish_survey`. | yes |
+| `publish_survey` | Publishes the draft as a new version. | yes |
+| `list_responses` | A page of responses (`limit`, `offset`, `status`). | |
+| `summarize_responses` | Per-question summaries and completion figures, over up to 10 000 completed responses. | |
+
+There is no tool to delete surveys or responses.
+
+## In your own code
+
+`createMcpServer` gives the protocol handling without the stdio loop, for another transport or for tests:
+
+```ts
+import { createMcpServer } from "@kvesto/mcp";
+
+const server = createMcpServer({ url: "https://surveys.example.com", token: process.env.KVESTO_TOKEN! });
+const reply = await server.handle({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+```
+
+MIT licensed.

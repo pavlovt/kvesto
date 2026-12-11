@@ -9,6 +9,10 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Added
 
+- `@kvesto/mcp`, a Model Context Protocol server (M73): `kvesto-mcp` (stdio, `KVESTO_URL` and `KVESTO_TOKEN`) gives
+  AI agents tools to list, read, validate, create, update and publish surveys, list responses and summarize them.
+  Every tool calls the REST API with one scoped token, so the token's actions, `pii` masking, the server's schema
+  validation and the audit log all apply. There is no delete tool.
 - The dashboard has "Workspaces" and "Members" screens and a workspace switcher for a signed-in user: create a
   workspace, change roles, remove members, invite people and revoke invitations. `Workspaces` and `Members` are also
   exported, and `Dashboard` takes `section`, `workspaceId` and `onworkspace`. The self-hosted app opens them with

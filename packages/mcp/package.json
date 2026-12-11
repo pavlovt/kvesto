@@ -1,0 +1,60 @@
+{
+  "name": "@kvesto/mcp",
+  "version": "0.3.0",
+  "description": "A Model Context Protocol server for Kvesto: AI agents create and edit surveys and read results through a scoped API token.",
+  "license": "MIT",
+  "keywords": [
+    "survey",
+    "mcp",
+    "model-context-protocol",
+    "ai",
+    "kvesto"
+  ],
+  "homepage": "https://github.com/pavlovt/kvesto/tree/main/packages/mcp#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pavlovt/kvesto.git",
+    "directory": "packages/mcp"
+  },
+  "bugs": {
+    "url": "https://github.com/pavlovt/kvesto/issues"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "kvesto-mcp": "./dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepack": "pnpm run build",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@kvesto/core": "workspace:^"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@kvesto/server": "workspace:^",
+    "@types/node": "^22.20.0",
+    "typescript": "5.9.3",
+    "vitest": "3.2.7"
+  }
+}
