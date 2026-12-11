@@ -1,5 +1,6 @@
 <script lang="ts" module>
   import type { LibraryStorage, Survey, SurveyInput, SurveyStorage, TranslateFn } from "@kvesto/core";
+  import type { GenerateFn } from "./doc/generate.js";
 
   export interface SurveyEditorProps {
     /** Survey to start from. Defaults to a small example survey. */
@@ -13,7 +14,7 @@
     /** Show the live preview. Default true. */
     preview?: boolean;
     /** The view to open with: the visual designer, the translations or the JSON source. Default "design". */
-    view?: "design" | "theme" | "translations" | "json" | "issues" | "templates" | "library";
+    view?: "design" | "theme" | "translations" | "json" | "issues" | "templates" | "library" | "generate";
     /**
      * Where saved questions live (the question library): `listLibrary`, `saveLibraryItem` and `deleteLibraryItem`, which
      * `httpStorage` has (per workspace) and the in-browser storages keep locally. Without it there is no Library tab.
@@ -25,6 +26,12 @@
      * review. Without it the "Translate with AI" button is hidden.
      */
     translate?: TranslateFn;
+    /**
+     * AI-assisted authoring, e.g. a call to a language model: gets what the author described (and the survey and its
+     * JSON Schema) and returns a survey, or questions to add, as JSON. The answer is checked by the schema before it is
+     * used, and one undo removes it. Without it there is no Generate tab.
+     */
+    generate?: GenerateFn;
     /** The editor's own look: "light" (default), "dark", or "auto" to follow the device. A toolbar menu changes it, and the choice is remembered in this browser. */
     theme?: "light" | "dark" | "auto";
     /** Where the Kvesto server is reachable, e.g. "https://example.com/api". Shows link and embed snippets on the Theme tab. */
@@ -44,12 +51,13 @@
   import IssuesPanel from "./panels/IssuesPanel.svelte";
   import TemplatesPanel from "./panels/TemplatesPanel.svelte";
   import LibraryPanel from "./panels/LibraryPanel.svelte";
+  import GeneratePanel from "./panels/GeneratePanel.svelte";
   import { lintSurvey, type ElementInput, type LintIssue, type SurveyTemplate } from "@kvesto/core";
   import ThemePanel from "./panels/ThemePanel.svelte";
   import SharePanel from "./panels/SharePanel.svelte";
   import { OutlineDrag } from "./panels/drag.svelte.js";
 
-  let { survey = starterSurvey, storage, onchange, onsave, preview = true, view = "design", translate, theme = "light", publicUrl, library }: SurveyEditorProps =
+  let { survey = starterSurvey, storage, onchange, onsave, preview = true, view = "design", translate, generate, theme = "light", publicUrl, library }: SurveyEditorProps =
     $props();
   // The toolbar menu's choice is remembered in this browser; `theme` is the default until one is made.
   const themeKey = "kvesto-editor-theme";
@@ -72,7 +80,7 @@
   // svelte-ignore state_referenced_locally
   let uiTheme = $state(savedTheme() ?? theme);
   // svelte-ignore state_referenced_locally
-  let tab = $state<"design" | "theme" | "translations" | "json" | "issues" | "templates" | "library">(view);
+  let tab = $state<"design" | "theme" | "translations" | "json" | "issues" | "templates" | "library" | "generate">(view);
 
   // The `survey` prop is only the starting point; edits live in the document.
   // svelte-ignore state_referenced_locally
@@ -103,6 +111,11 @@
 
   function insertFromLibrary(element: ElementInput) {
     if (doc.addElement(structuredClone(element))) tab = "design";
+  }
+
+  function generated(message: string) {
+    status = message;
+    tab = "design";
   }
 
   function pickIssue(issue: LintIssue) {
@@ -259,6 +272,16 @@
             onclick={() => (tab = "library")}
           ) 'Library'
         }
+        if generate {
+          button(
+            type=button
+            role=tab
+            aria-selected={tab === "generate"}
+            class={tabClass(tab === 'generate')}
+            class:kv-editor-tab-on={tab === "generate"}
+            onclick={() => (tab = "generate")}
+          ) 'Generate'
+        }
       }
       select.kv-editor-ui-theme aria-label="Editor theme" value={uiTheme} onchange={(e) => setTheme(e.currentTarget.value as typeof uiTheme)} {
         option value="light" 'Light'
@@ -382,6 +405,11 @@
       section.kv-editor-pane.kv-editor-library class={pane} {
         h2 class={heading} 'Question library'
         LibraryPanel library={library} selected={docState.selected ? (doc.find(docState.selected)?.element ?? null) : null} oninsert={insertFromLibrary}
+      }
+    } else if tab === "generate" && generate {
+      section.kv-editor-pane.kv-editor-generate class={pane} {
+        h2 class={heading} 'Generate with AI'
+        GeneratePanel doc={doc} generate={generate} ondone={generated}
       }
     } else if tab === "issues" {
       section.kv-editor-pane.kv-editor-issues class={pane} {

@@ -47,6 +47,7 @@ const editor = mountEditor(document.getElementById("editor")!, {
 | `onsave` | `(survey) => void` | Called after a successful save. |
 | `preview` | `boolean` | Show the live preview. Default `true`. |
 | `view` | `"design" \| "json"` | Which tab opens first. Default `"design"`. |
+| `generate` | `GenerateFn` | AI-assisted authoring: adds the **Generate** tab. See [Generate with AI](#generate-with-ai). |
 
 The editor's styles are Tailwind CSS, compiled into the package: you don't need Tailwind yourself. The Svelte
 component imports `@kvesto/editor`'s own CSS file, and the `standalone` build adds it to the page when it loads.
@@ -75,6 +76,29 @@ inside a repeating panel the same item's answers), shows the condition in plain 
 
 The **JSON** tab edits the raw survey next to the
 preview.
+
+## Generate with AI
+
+Pass a `generate` function, usually a call to a language model on your server, and the **Generate** tab offers
+**Write the survey** (from a description, replacing the survey) and **Suggest questions** (added after the selection).
+The editor doesn't ship a model or an API key: you choose the provider and keep the key on your server.
+
+`generate` gets `{ kind, prompt, survey, schema, expects }`: `"survey"` or `"questions"`, what the author typed, the
+current survey, the survey's JSON Schema and a sentence saying what to return. It returns JSON text (a model's reply,
+even with a fenced code block around it) or an already parsed value.
+
+```ts
+mountEditor(target, {
+  generate: async (request) => {
+    const res = await fetch("/api/ai/survey", { method: "POST", body: JSON.stringify(request) });
+    return res.text(); // your endpoint puts request.schema and request.expects in the model's instructions
+  },
+});
+```
+
+Whatever comes back is checked by the survey schema before it touches the survey: if any part is invalid nothing is
+changed, and the reasons are listed. A generated survey keeps the current survey's id, and the whole result is one
+undo step. `generateInto(doc, generate, kind, prompt)` does the same on a `SurveyDocument` without the UI.
 
 ## Undo, redo and the document model
 

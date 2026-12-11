@@ -9,6 +9,11 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Added
 
+- AI-assisted authoring in the editor (M65): with a `generate` prop (a host function, usually a call to a language
+  model), the **Generate** tab writes a survey from a description or suggests questions to add after the selection.
+  The answer is parsed and checked by the survey schema before it is used, nothing changes if any part is invalid,
+  and the result is one undo step. Also exported: `generateInto`, `readGenerated`, and `SurveyDocument.addElements`
+  (several elements as one undo step).
 - `@kvesto/mcp`, a Model Context Protocol server (M73): `kvesto-mcp` (stdio, `KVESTO_URL` and `KVESTO_TOKEN`) gives
   AI agents tools to list, read, validate, create, update and publish surveys, list responses and summarize them.
   Every tool calls the REST API with one scoped token, so the token's actions, `pii` masking, the server's schema

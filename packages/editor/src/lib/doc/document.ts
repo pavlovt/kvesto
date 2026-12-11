@@ -279,6 +279,32 @@ export class SurveyDocument {
     return id;
   }
 
+  /**
+   * Add several elements as one undo step, in order, where `addElement` would put the first. Ids in use are replaced
+   * with fresh ones. `check` sees the survey with them added and can refuse it by returning false, which leaves the
+   * document unchanged. Returns the new ids, or null when nothing was added.
+   */
+  addElements(elements: ElementInput[], options: { label?: string; check?: (survey: SurveyInput) => boolean } = {}): string[] | null {
+    const ids: string[] = [];
+    const ok = this.run(options.label ?? (elements.length === 1 ? "Add question" : "Add questions"), (draft) => {
+      const position = this.defaultPosition(draft);
+      if (!position || !elements.length) return false;
+      const list = containerList(draft, position.container);
+      if (!list) return false;
+      if ("panel" in position.container && elements.some(containsRepeat) && this.insideRepeat(draft, position.container.panel)) return false;
+      let index = clampIndex(position.index, list.length);
+      for (const element of elements) {
+        const fresh = withFreshIds(draft, element);
+        ids.push(fresh.id);
+        list.splice(index++, 0, fresh);
+      }
+      if (options.check && !options.check(draft)) return false;
+    });
+    if (!ok) return null;
+    this.select(ids[0] ?? null);
+    return ids;
+  }
+
   /** Where an element goes when no position is given: after the selected question, at the end of the selected panel, or at the end of the last page. */
   private defaultPosition(survey: SurveyInput): { container: Container; index?: number } | null {
     const sel = this.current.selected ? findElementIn(survey, this.current.selected) : undefined;
