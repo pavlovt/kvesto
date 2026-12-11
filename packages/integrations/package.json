@@ -1,0 +1,54 @@
+{
+  "name": "@kvesto/integrations",
+  "version": "0.3.0",
+  "description": "Send Kvesto responses to Google Sheets, Slack and automation tools (Zapier, Make, n8n) from its signed webhooks, with personal data kept masked.",
+  "license": "MIT",
+  "keywords": [
+    "survey",
+    "webhooks",
+    "google-sheets",
+    "slack",
+    "zapier",
+    "kvesto"
+  ],
+  "homepage": "https://github.com/pavlovt/kvesto/tree/main/packages/integrations#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pavlovt/kvesto.git",
+    "directory": "packages/integrations"
+  },
+  "bugs": {
+    "url": "https://github.com/pavlovt/kvesto/issues"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepack": "pnpm run build",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@kvesto/core": "workspace:^"
+  },
+  "devDependencies": {
+    "@kvesto/server": "workspace:^",
+    "typescript": "5.9.3",
+    "vitest": "3.2.7"
+  }
+}

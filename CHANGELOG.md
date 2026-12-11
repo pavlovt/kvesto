@@ -9,6 +9,11 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Added
 
+- `@kvesto/integrations` (M69): `createRelay` receives Kvesto's signed webhooks (checked with WebCrypto) and passes
+  each response on to Google Sheets (a row per response, columns matched by title, values never run as formulas),
+  Slack (an incoming-webhook message) or an automation tool's webhook (Zapier, Make, n8n: flat JSON), with plain
+  `fetch` calls. Given the survey, it masks `pii` answers again, so they never leave even from a misconfigured server.
+  A failing target answers 502, so Kvesto retries the delivery.
 - `@kvesto/import` (M66): `importSurvey` turns an XLSForm workbook or a list of questions in `.xlsx` or `.csv` into
   a valid draft survey, with a report (sheet, row, reason) of everything that couldn't be taken over as it was.
   XLSForm groups, repeats, `relevant`, `required`, `constraint`, defaults, `calculate` rows and translations carry

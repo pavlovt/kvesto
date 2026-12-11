@@ -52,6 +52,7 @@ and the [Server](docs/guide/server.md).
 | [`packages/export`](packages/export) | `@kvesto/export`: Excel export of responses, with no dependencies. |
 | [`packages/react`](packages/react) | `@kvesto/react`: a `useSurvey` hook and a `<Survey>` component. |
 | [`packages/import`](packages/import) | `@kvesto/import`: turn an XLSForm or a spreadsheet list of questions (`.xlsx`, `.csv`) into a survey, with a report of what couldn't be taken over. |
+| [`packages/integrations`](packages/integrations) | `@kvesto/integrations`: send responses from webhooks to Google Sheets, Slack and automation tools (Zapier, Make, n8n), with personal data kept masked. |
 | [`packages/mcp`](packages/mcp) | `@kvesto/mcp`: a Model Context Protocol server, so AI agents can edit surveys and read results through a scoped token. |
 | [`packages/intercept`](packages/intercept) | `@kvesto/intercept`: show a survey in your app on an event, a URL or a segment, with sampling and frequency caps. |
 | [`packages/vue`](packages/vue) | `@kvesto/vue`: a `useSurvey` composable and a `<Survey>` component. |

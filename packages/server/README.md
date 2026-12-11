@@ -330,6 +330,8 @@ A delivery that doesn't get a 2xx is retried after 10 s, 1 min, 5 min, 30 min an
 deliveries then go out on the next request, or on a timer with `webhooks: { pollEverySeconds: 60 }` (on in
 `kvesto-server`). Managing webhooks is the `webhook:manage` action
 (admin-only with `apiKeyAuth`). For in-process integrations, `createApp({ onResponse: (event, response, survey) => … })`.
+[`@kvesto/integrations`](../integrations) is a ready-made receiver that passes responses on to Google Sheets, Slack
+and automation tools.
 
 **Outbound requests are guarded.** The server only calls public https URLs: private, loopback, link-local and cloud
 metadata addresses are refused after DNS resolution, checked again before every delivery (so a name that starts

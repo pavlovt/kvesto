@@ -4,9 +4,9 @@ This is the plan for growing Kvesto from today's skeleton into a full survey too
 Each milestone is meant to be one focused change on `main`: it builds, type-checks and passes tests on its own, and
 can ship in a patch or minor release without waiting for the next one.
 
-> **Where we are now:** M41 (security test suite) is the latest released milestone. M42–M52, M56–M64, M71, M72,
-> M74–M84 and M87 are done but not released, and M68, M85 and M86 are partly done. Next up: step 8, larger or more
-> specialised work, of the [build order](#build-order-from-here) below, plus M88 and the unfinished parts of M68,
+> **Where we are now:** M41 (security test suite) is the latest released milestone. M42–M52, M54, M56–M66, M69,
+> M71–M84 and M87 are done but not released, and M68, M85 and M86 are partly done. Next up: the rest of step 8 (M53,
+> M55, M67 and M70) of the [build order](#build-order-from-here) below, plus M88 and the unfinished parts of M68,
 > M85 and M86. The [Status](#status) table at the bottom lists every milestone.
 
 ## Build order from here
@@ -1535,7 +1535,8 @@ Decided:
 | M52 · Offline-first collection | Done (not released yet). `offlineQueue` with idempotency keys, a service worker for the hosted page and kiosk mode, checked in Chromium (offline reload, one response after reconnecting, kiosk restart). Not done: files while offline (uploads need a connection), sending while the page is closed (no Background Sync), a "saved on this device" note, kiosk in the React and Vue wrappers, kiosk with `oneResponsePer: "browser"`, and translations of the kiosk messages other than bg and de |
 | M56 · Invitations and reminders | Done (not released yet). Contact lists, personal one-use links with hashed tokens, `sendMessage` / `sendMail` delivery, reminders through a callable job, unsubscribe, a response rate per list, a dashboard card, and a Chromium check of the link and unsubscribe page. Not done: workspace-wide lists, CSV upload, per-language templates, bounce handling, an automatic schedule (call `app.invitations.remind()` or the route from cron), translated unsubscribe pages. |
 | M57 · In-app targeting | Done (not released yet). `settings.targeting`, `@kvesto/intercept` (event, URL and segment triggers, seeded sampling, caps, waiting period, `<dialog>`), `POST /targeting` for rules kept on the server, and the editor's Targeting fields. Tested in happy-dom, not in a real browser. Not done: shows stored on the server, a dashboard view, React and Vue wrappers. |
-| M53, M55, M67, M69, M70 | Planned |
+| M53, M55, M67, M70 | Planned |
+| M69 · Integrations | Done (not released yet). `@kvesto/integrations`: a webhook relay with Google Sheets, Slack and generic automation targets, tested with mocked APIs and end to end from an in-process server (signature, `pii` still masked, the delivery logged as succeeded). Not tried against the real Google, Slack or Zapier APIs. Not done: getting a Google token (the host passes one), deduplicating a retried delivery per target, and one package per service (one small package holds all three) |
 | M66 · Importers | Done (not released yet). `@kvesto/import` for XLSForm and plain question lists (`.xlsx` and `.csv`, read without dependencies), tested with fixture workbooks (deflated and stored, shared and inline strings), a CSV file and a workbook written by `@kvesto/export`, and the editor's import box. Not tried with files saved by Excel, Google Sheets or LibreOffice. Not done: other form builders' own export formats, `.xls` and `.ods`, choice filters, external choice files |
 | M54 · Audio and video answers | Done (not released yet). The `recording` question, checked with a mocked `MediaRecorder` and `getUserMedia` (recording, the time limit, the size limit, video preview, a refused microphone, leaving the page while recording) and on the server with WebM, Ogg and MP4 bytes. Not tried in a real browser or on a phone. Not done: the length of a recording checked on the server (it checks size and type), pausing a recording, and a transcript |
 | M65 · AI-assisted authoring | Done (not released yet). The editor's Generate tab and `generateInto`, tested with mocked generators (valid and invalid surveys and questions, non-JSON replies, a failing generator). No model or prompt ships with Kvesto: the host's `generate` calls its own. Not done: streaming a reply as it is written, and rewriting a selected question |
