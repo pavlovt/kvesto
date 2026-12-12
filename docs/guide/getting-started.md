@@ -209,6 +209,8 @@ class name is a CSS selector (the kits use them for inputs, which have no class)
 | `@kvesto/vue` | A `useSurvey` composable and a `<Survey>` component. |
 | `@kvesto/svelte` | A `survey` action and a `surveyStore` store. |
 | `@kvesto/ui-kits` | Class maps that style the form with Tailwind or shadcn/ui, through the `classes` render option. |
+| `@kvesto/payments` | A payment question: the server makes the checkout, and only the provider's signed webhook marks it paid. |
+| `@kvesto/scheduling` | A booking question that embeds Calendly and stores the booking id, checked on the server. |
 
 ## Storage is configuration
 

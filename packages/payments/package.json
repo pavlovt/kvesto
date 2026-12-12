@@ -1,0 +1,57 @@
+{
+  "name": "@kvesto/payments",
+  "version": "0.3.0",
+  "description": "A payment question for Kvesto: the server creates the checkout, and the payment counts only once the provider's signed webhook says it is paid (Stripe included).",
+  "license": "MIT",
+  "keywords": [
+    "survey",
+    "payments",
+    "stripe",
+    "checkout",
+    "kvesto"
+  ],
+  "homepage": "https://pavlovt.github.io/kvesto/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pavlovt/kvesto.git",
+    "directory": "packages/payments"
+  },
+  "bugs": {
+    "url": "https://github.com/pavlovt/kvesto/issues"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepack": "pnpm run build",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@kvesto/core": "workspace:^"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@kvesto/server": "workspace:^",
+    "happy-dom": "21.0.4",
+    "typescript": "5.9.3",
+    "vitest": "3.2.7"
+  }
+}

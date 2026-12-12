@@ -9,6 +9,14 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Added
 
+- Payments and scheduling (M53): `createApp({ verifyAnswers })` checks a completed response's answers against
+  something outside the answer (one verifier or a list; `{ verify, commit }` uses up what it checked only when all
+  accepted). `@kvesto/payments` is an `x-payment` question: the server creates the checkout from the survey's amount, the
+  status comes only from the provider's signed webhook (Stripe is built in; any provider fits a small interface), and a
+  response is refused unless its payment is confirmed, for that question and price, and not used before.
+  `@kvesto/scheduling` is an `x-booking` question that embeds a Calendly widget (https on the provider's site only) and
+  stores the booking id; with a token the server looks the booking up and refuses missing or cancelled ones, and a
+  booking belongs to one response. Both ship in-memory stores for tests; production needs a durable store.
 - Research question types (M55): `constant-sum` (share a total between options, with what is left shown while typing),
   `hotspot` (click regions of an image; rectangles and circles in percent, each a button named by its label),
   `card-sort` (sort cards into groups with a select per card or by dragging) and `maxdiff` (best and worst in each of

@@ -189,6 +189,15 @@ export interface CreateAppOptions {
    */
   questionTypes?: QuestionTypeDefinition[];
   /**
+   * Checks what a custom type can't check from the answer alone, because it needs a provider or a database: a
+   * payment is paid, a booking exists. Called once for each completed response, after the other checks and before it
+   * is stored, with every answer given; return the problems (an empty list accepts). Partial responses are not
+   * checked. `@kvesto/payments` and `@kvesto/scheduling` make one each; pass a list to use several. A verifier given
+   * as `{ verify, commit }` has its `commit` called only once every verifier has accepted the answers, to use up what
+   * they checked (a payment can pay for one response), so one verifier's refusal never costs another's.
+   */
+  verifyAnswers?: AnswerVerifier | AnswerVerifier[];
+  /**
    * Remote choice sources (M45), by the name a survey uses in `choicesFrom: { source }`. The server fetches the
    * URL through the same checks as webhooks (`webhooks.outbound`), so a survey can only ask for what the host listed.
    */
@@ -226,6 +235,17 @@ export interface CreateAppOptions {
    * nobody with the database can test guessed ids against the hashes. Default: a fixed key.
    */
   respondentSecret?: string;
+}
+
+type VerifyAnswers = (survey: Survey, answers: Answers) => AnswerProblem[] | Promise<AnswerProblem[]>;
+
+/** A check of a completed response's answers (see `CreateAppOptions.verifyAnswers`). */
+export type AnswerVerifier = VerifyAnswers | { verify: VerifyAnswers; commit?: VerifyAnswers };
+
+/** One answer `verifyAnswers` refuses. */
+export interface AnswerProblem {
+  questionId: string;
+  message: string;
 }
 
 /** A remote list of choices the server may fetch for surveys. */
@@ -1331,6 +1351,18 @@ export function createApp(options: CreateAppOptions) {
     };
   };
 
+  /** The 400 body when `verifyAnswers` refuses a completed response's answers, or null. */
+  const verified = async (survey: Survey, answers: Answers, partial: boolean) => {
+    if (partial || !options.verifyAnswers) return null;
+    const verifiers = [options.verifyAnswers].flat().map((v) => (typeof v === "function" ? { verify: v, commit: undefined } : v));
+    const problems: AnswerProblem[] = [];
+    for (const v of verifiers) problems.push(...(await v.verify(survey, answers)));
+    for (const v of problems.length ? [] : verifiers) problems.push(...((await v.commit?.(survey, answers)) ?? []));
+    return problems.length
+      ? { error: "Answers do not match the survey", issues: problems.map((p) => ({ path: ["answers", p.questionId], message: p.message })) }
+      : null;
+  };
+
   /** Quality flags (M79): with `settings.quality`, a completed response gets `meta.quality` (the flags it triggers and how long it took). */
   const withQuality = async <T extends { answers: Answers; meta?: Record<string, unknown> }>(survey: Survey, record: T, partial: boolean): Promise<T> => {
     if (partial || !survey.settings?.quality) return record;
@@ -1518,6 +1550,8 @@ export function createApp(options: CreateAppOptions) {
     if (!partial && (await isDuplicate(c, survey, checked.answers))) return c.json(DUPLICATE, 409);
     const overQuota = await overResponseQuota(id, checked.answers);
     if (overQuota) return c.json(overQuota, 413);
+    const refused = await verified(survey, checked.answers, partial);
+    if (refused) return c.json(refused, 400);
     // Answers to questions hidden by conditional logic are dropped, as the core runtime does.
     const { status: _status, ...given } = withoutBrowserId(input);
     const rest = withQuiz(survey, withHidden(given, hidden), checked.answers, hidden, partial);
@@ -1625,6 +1659,8 @@ export function createApp(options: CreateAppOptions) {
     if (!partial && (await isDuplicate(c, survey, checked.answers))) return c.json(DUPLICATE, 409);
     const overQuota = await overResponseQuota(id, checked.answers);
     if (overQuota) return c.json(overQuota, 413);
+    const refused = await verified(survey, checked.answers, partial);
+    if (refused) return c.json(refused, 400);
     const record = await withQuality(
       survey,
       finalize(

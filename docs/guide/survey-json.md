@@ -902,6 +902,13 @@ too. A survey that uses an unregistered type, or breaks a type's `schema`, is re
 Without `render` the runner shows a text input; without `validate` any answer is accepted; without `summarize` the
 dashboard lists the latest answers.
 
+`validate` sees only the answer. For a check that needs a provider or a database (a payment is paid, a booking exists),
+pass `createApp({ verifyAnswers })`: it is called for each completed response, after the other checks, and refuses it
+with problems at the right questions. It can be a list, and a verifier given as `{ verify, commit }` has `commit`
+called only when every verifier accepted, to use up what it checked. `@kvesto/payments` (`x-payment`, with the amount
+fixed by the survey and the status taken only from the provider's signed webhook) and `@kvesto/scheduling`
+(`x-booking`, a Calendly widget whose booking the server looks up) are made this way.
+
 ## File uploads
 
 Files are stored by the storage adapter's optional `uploadFile` as soon as the respondent picks them. `httpStorage`
