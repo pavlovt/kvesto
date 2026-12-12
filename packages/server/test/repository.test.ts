@@ -1,0 +1,331 @@
+/**
+ * The repository's own behaviour, run on every database it supports: SQLite, Postgres in-process (PGlite) and, with
+ * `KVESTO_TEST_POSTGRES_URL`, a Postgres server. Whatever a test here expects, each backend must do alike.
+ */
+import { describe, expect, it } from "vitest";
+import type { Survey } from "@kvesto/schema";
+import { QuotaFullError, ResponseCompleteError, SurveyFullError } from "../src/repository.js";
+import { backends } from "./backends.js";
+
+const survey = (id: string, title = "Survey"): Survey =>
+  ({ schemaVersion: 1, id, title, pages: [{ id: "p", elements: [{ id: "q", type: "text", title: "Q" }] }] }) as unknown as Survey;
+
+describe.each(backends)("repository on $name", ({ make }) => {
+  it("keeps surveys, drafts and published versions", async () => {
+    const repo = await make();
+    await repo.createSurvey(survey("a", "First"));
+    expect(await repo.surveyExists("a")).toBe(true);
+    expect(await repo.surveyExists("b")).toBe(false);
+    await repo.saveSurvey(survey("a", "Renamed"));
+    expect((await repo.listSurveys()).map((s) => [s.id, s.title, s.responseCount])).toEqual([["a", "Renamed", 0]]);
+    expect(await repo.publishSurvey!("nope")).toBeNull();
+    const v1 = (await repo.publishSurvey!("a", "first publish"))!;
+    expect(v1).toMatchObject({ version: 1, note: "first publish" });
+    await repo.saveSurvey(survey("a", "Draft after"));
+    expect((await repo.loadSurvey("a"))!.title).toBe("Renamed"); // respondents still see the published one
+    expect((await repo.loadDraft!("a"))!.title).toBe("Draft after");
+    expect((await repo.publishSurvey!("a"))!.version).toBe(2);
+    expect((await repo.listVersions!("a")).map((v) => v.version)).toEqual([2, 1]);
+    expect((await repo.loadVersion!("a", 1))!.title).toBe("Renamed");
+    await repo.deleteSurvey("a");
+    expect(await repo.loadSurvey("a")).toBeNull();
+  });
+
+  it("stores responses, pages through them and counts the complete ones", async () => {
+    const repo = await make();
+    await repo.createSurvey(survey("s"));
+    for (let i = 0; i < 5; i++) await repo.saveResponse("s", { answers: { q: `a${i}` } });
+    await repo.savePartialResponse("s", { answers: { q: "draft" }, status: "partial" }, "hash");
+    expect(await repo.countResponses("s")).toBe(5);
+    expect(await repo.countResponses("s", { status: "all" })).toBe(6);
+    expect((await repo.listSurveys())[0]!.responseCount).toBe(5);
+    const first = await repo.listResponsesPage("s", { limit: 2, offset: 0 });
+    expect(first).toHaveLength(2);
+    const next = await repo.listResponsesPage("s", { limit: 10, offset: 0, after: { createdAt: first[1]!.createdAt, id: first[1]!.id } });
+    expect(next).toHaveLength(3);
+    expect(new Set([...first, ...next].map((r) => r.id)).size).toBe(5); // no skips, no repeats
+    expect((await repo.listResponses("s")).length).toBe(6);
+  });
+
+  it("filters responses on hidden fields, answers, test flag, dates, versions, quality flags and review state", async () => {
+    const repo = await make();
+    await repo.createSurvey(survey("s"));
+    await repo.publishSurvey!("s");
+    const a = await repo.saveResponse("s", { answers: { q: "x", n: 5, ok: true }, meta: { hidden: { src: "mail" }, quality: { flags: ["speeding"] } } });
+    const b = await repo.saveResponse("s", { answers: { q: "y", n: 7 }, meta: { hidden: { src: "web" }, quality: { flags: [] } } });
+    const t = await repo.saveResponse("s", { answers: { q: "z" }, meta: { test: true } });
+    const ids = async (filter: Parameters<typeof repo.countResponses>[1]) => (await repo.listResponsesPage("s", { limit: 10, offset: 0, ...filter })).map((r) => r.id).sort();
+    expect(await ids({ hidden: { src: "mail" } })).toEqual([a.id]);
+    expect(await ids({ answers: { n: "7" } })).toEqual([b.id]);
+    expect(await ids({ answers: { q: "x", n: "5" } })).toEqual([a.id]);
+    expect(await ids({})).toEqual([a.id, b.id].sort()); // tests are left out
+    expect(await ids({ test: "only" })).toEqual([t.id]);
+    expect(await ids({ test: "include" })).toEqual([a.id, b.id, t.id].sort());
+    expect(await ids({ surveyVersion: 1 })).toEqual([a.id, b.id, t.id].sort().filter((id) => id !== t.id));
+    expect(await ids({ surveyVersion: 2 })).toEqual([]);
+    expect(await ids({ from: "2999-01-01T00:00:00.000Z" })).toEqual([]);
+    expect(await ids({ to: "2999-01-01T00:00:00.000Z" })).toEqual([a.id, b.id].sort());
+    expect(await ids({ flag: "speeding" })).toEqual([a.id]);
+    expect(await ids({ unflagged: true })).toEqual([b.id]);
+    await repo.saveReview("s", { responseId: a.id, status: "approved", assignee: "ann", tags: ["vip", "late"], notes: [], decisions: [], updatedAt: "2026-01-01T00:00:00.000Z" });
+    expect(await ids({ reviewStatus: "approved" })).toEqual([a.id]);
+    expect(await ids({ reviewStatus: "new" })).toEqual([b.id]);
+    expect(await ids({ assignee: "ann" })).toEqual([a.id]);
+    expect(await ids({ tag: "vip" })).toEqual([a.id]);
+    expect(await ids({ tag: "other" })).toEqual([]);
+  });
+
+  it("updates, completes once, and deletes responses", async () => {
+    const repo = await make();
+    await repo.createSurvey(survey("s"));
+    const draft = await repo.savePartialResponse("s", { answers: { q: "1" }, status: "partial" }, "tok", { id: "r1", key: "k1" });
+    expect(await repo.hasRespondent("s", "k1")).toBe(true);
+    expect((await repo.loadResponse("s", draft.id))!.tokenHash).toBe("tok");
+    const done = await repo.updateResponse("s", draft.id, { answers: { q: "2" }, status: "complete" }, { onlyIfPartial: true });
+    expect(done).toMatchObject({ status: "complete", answers: { q: "2" } });
+    await expect(repo.updateResponse("s", draft.id, { answers: { q: "3" } }, { onlyIfPartial: true })).rejects.toBeInstanceOf(ResponseCompleteError);
+    await repo.setResponseMeta("s", draft.id, { note: "kept" });
+    expect((await repo.loadResponse("s", draft.id))!.response).toMatchObject({ meta: { note: "kept" }, answers: { q: "2" } });
+    expect((await repo.deleteResponse("s", draft.id))!.id).toBe(draft.id);
+    expect(await repo.deleteResponse("s", draft.id)).toBeNull();
+    const old = await repo.saveResponse("s", { answers: { q: "old" } });
+    expect((await repo.deleteResponsesBefore("s", "2999-01-01T00:00:00.000Z")).map((r) => r.id)).toEqual([old.id]);
+    await repo.saveResponse("s", { answers: { q: "t" }, meta: { test: true } });
+    expect(await repo.deleteTestResponses("s")).toBe(1);
+  });
+
+  it("finds a retried submission by its key, and takes each respondent key once", async () => {
+    const repo = await make();
+    await repo.createSurvey(survey("s"));
+    const first = await repo.saveResponse("s", { answers: { q: "1" } }, { idempotencyKey: "k-1", respondent: { key: "me" } });
+    expect((await repo.findResponseByKey("s", "k-1"))!.id).toBe(first.id);
+    expect(await repo.findResponseByKey("s", "k-2")).toBeNull();
+    await expect(repo.saveResponse("s", { answers: { q: "2" } }, { respondent: { key: "me" } })).rejects.toThrow();
+    await expect(repo.saveResponse("s", { answers: { q: "2" } }, { idempotencyKey: "k-1" })).rejects.toThrow();
+  });
+
+  it("stops at the response limit and at a full quota, and counts quotas", async () => {
+    const repo = await make();
+    await repo.createSurvey(survey("s"));
+    await repo.saveResponse("s", { answers: {} }, { maxResponses: 2 });
+    await repo.saveResponse("s", { answers: {} }, { maxResponses: 2 });
+    await expect(repo.saveResponse("s", { answers: {} }, { maxResponses: 2 })).rejects.toBeInstanceOf(SurveyFullError);
+    expect(await repo.countResponses("s")).toBe(2);
+    await repo.createSurvey(survey("q"));
+    const quotas = [{ id: "eu", limit: 1 }];
+    const kept = await repo.saveResponse("q", { answers: {} }, { quotas });
+    await expect(repo.saveResponse("q", { answers: {} }, { quotas })).rejects.toBeInstanceOf(QuotaFullError);
+    expect(await repo.quotaCounts("q")).toEqual({ eu: 1 });
+    // Editing a response works out its place again; deleting it frees the place.
+    await repo.updateResponse("q", kept.id, { answers: { x: 1 } }, { quotas });
+    expect(await repo.quotaCounts("q")).toEqual({ eu: 1 });
+    await repo.deleteResponse("q", kept.id);
+    expect(await repo.quotaCounts("q")).toEqual({});
+  });
+
+  it("lets only one of several simultaneous responses take the last place", async () => {
+    const repo = await make();
+    await repo.createSurvey(survey("s"));
+    const results = await Promise.allSettled(Array.from({ length: 4 }, () => repo.saveResponse("s", { answers: {} }, { maxResponses: 1, quotas: [{ id: "one", limit: 1 }] })));
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(await repo.countResponses("s")).toBe(1);
+  });
+
+  it("keeps webhooks and their deliveries", async () => {
+    const repo = await make();
+    await repo.createSurvey(survey("s"));
+    const hook = await repo.createWebhook({ surveyId: "s", url: "https://x.test/h", events: ["response.completed"], secret: "sec" });
+    expect((await repo.listWebhooks("s")).map((w) => w.id)).toEqual([hook.id]);
+    const d = await repo.createDelivery({ webhookId: hook.id, event: "response.completed", payload: "{}" });
+    expect((await repo.dueDeliveries("2999-01-01T00:00:00.000Z", 10))[0]).toMatchObject({ id: d.id, url: "https://x.test/h", secret: "sec" });
+    await repo.updateDelivery(d.id, { status: "succeeded", attempts: 1, lastStatusCode: 200, nextAttemptAt: null });
+    expect(await repo.dueDeliveries("2999-01-01T00:00:00.000Z", 10)).toEqual([]);
+    expect((await repo.listDeliveries(hook.id, 5))[0]).toMatchObject({ status: "succeeded", attempts: 1, lastStatusCode: 200 });
+    expect(await repo.deleteWebhook("s", hook.id)).toBe(true);
+    expect(await repo.deleteWebhook("s", hook.id)).toBe(false);
+  });
+
+  it("keeps files, finds the ones nothing refers to, and counts bytes", async () => {
+    const repo = await make();
+    await repo.createSurvey(survey("s"));
+    const bytes = new Uint8Array([1, 2, 3, 4, 5]);
+    const kept = await repo.saveFile({ surveyId: "s", questionId: "f", name: "a.png", type: "image/png", size: 5 }, bytes);
+    const lost = await repo.saveFile({ surveyId: "s", questionId: "f", name: "b.png", type: "image/png", size: 5 }, bytes);
+    expect([...(await repo.loadFile("s", kept.id))!.data]).toEqual([1, 2, 3, 4, 5]);
+    expect(await repo.fileBytes("s")).toBe(10);
+    expect(await repo.fileSizes("s", [kept.id, "missing"])).toEqual({ [kept.id]: 5 });
+    await repo.saveResponse("s", { answers: { f: `/surveys/s/files/${kept.id}` } });
+    expect(await repo.deleteOrphanFiles("2999-01-01T00:00:00.000Z")).toBe(1);
+    expect(await repo.loadFile("s", lost.id)).toBeNull();
+    expect(await repo.deleteFiles("s", [kept.id])).toBe(1);
+    expect(await repo.loadFile("s", kept.id)).toBeNull();
+  });
+
+  it("keeps tokens, an audit chain, library items and reports", async () => {
+    const repo = await make();
+    await repo.createSurvey(survey("s"));
+    await repo.createToken({ id: "t1", name: "CI", hash: "h", actions: ["survey:read"], surveyIds: ["s"], expiresAt: null, createdAt: "2026-01-01T00:00:00.000Z", lastUsedAt: null, revokedAt: null });
+    expect(await repo.findToken("t1")).toMatchObject({ name: "CI", surveyIds: ["s"], hash: "h" });
+    await repo.touchToken("t1", "2026-02-01T00:00:00.000Z");
+    expect((await repo.listTokens())[0]).toMatchObject({ id: "t1", lastUsedAt: "2026-02-01T00:00:00.000Z" });
+    expect(await repo.revokeToken("t1", "2026-03-01T00:00:00.000Z")).toBe(true);
+    expect(await repo.revokeToken("nope", "2026-03-01T00:00:00.000Z")).toBe(false);
+
+    expect(await repo.auditTail()).toEqual({ hash: null, seq: 1 });
+    const entry = (seq: number, hash: string) => ({ seq, at: `2026-01-0${seq}T00:00:00.000Z`, actor: "api-key", action: "survey:read", method: "GET", path: "/surveys", surveyId: null, status: 200, ip: "::1", requestId: `r${seq}`, hash });
+    await repo.appendAudit(entry(1, "aa"));
+    await repo.appendAudit(entry(2, "bb"));
+    expect(await repo.auditTail()).toEqual({ hash: "bb", seq: 3 });
+    expect((await repo.listAudit({ after: 1, limit: 10 })).map((e) => e.seq)).toEqual([2]);
+
+    const item = await repo.addLibraryItem({ name: "Email", element: { type: "text" } }, null, null);
+    expect((await repo.listLibraryItems(null)).map((i) => i.id)).toEqual([item.id]);
+    expect(await repo.removeLibraryItem(item.id, null)).toBe(true);
+    expect(await repo.removeLibraryItem(item.id, null)).toBe(false);
+
+    await repo.createReport({ id: "r1", surveyId: "s", name: "R", config: { a: 1 }, minimum: 5, hash: "rh", expiresAt: null, createdBy: null, createdAt: "2026-01-01T00:00:00.000Z", revokedAt: null });
+    expect((await repo.findReport("r1"))!.hash).toBe("rh");
+    expect((await repo.listReports("s"))[0]).toMatchObject({ name: "R", minimum: 5, config: { a: 1 } });
+    expect(await repo.revokeReport("s", "r1", "2026-02-01T00:00:00.000Z")).toBe(true);
+    expect(await repo.revokeReport("s", "r1", "2026-02-01T00:00:00.000Z")).toBe(false);
+  });
+
+  it("keeps reviews, and the revisions of edited answers", async () => {
+    const repo = await make();
+    await repo.createSurvey(survey("s"));
+    const r = await repo.saveResponse("s", { answers: { q: "before" } });
+    expect(await repo.getReview("s", r.id)).toBeNull();
+    const review = { responseId: r.id, status: "approved", assignee: null, tags: ["a"], notes: [{ id: "n1", at: "t", by: "u", text: "ok" }], decisions: [], updatedAt: "2026-01-01T00:00:00.000Z" };
+    await repo.saveReview("s", review);
+    await repo.saveReview("s", { ...review, status: "rejected" });
+    expect(await repo.getReview("s", r.id)).toMatchObject({ status: "rejected", tags: ["a"], notes: [{ text: "ok" }] });
+    expect(await repo.listReviews("s")).toHaveLength(1);
+    const revision = (await repo.editAnswers("s", r.id, { q: "after" }, "ann", "typo"))!;
+    expect(revision).toMatchObject({ before: { q: "before" }, after: { q: "after" }, by: "ann" });
+    expect((await repo.loadResponse("s", r.id))!.response.answers).toEqual({ q: "after" });
+    expect((await repo.listRevisions("s", r.id)).map((x) => x.reason)).toEqual(["typo"]);
+    expect((await repo.originalAnswers("s")).get(r.id)).toEqual({ q: "before" });
+    expect(await repo.editAnswers("s", "missing", {}, "ann", null)).toBeNull();
+    await repo.deleteResponse("s", r.id);
+    expect(await repo.getReview("s", r.id)).toBeNull(); // goes with the response
+    expect(await repo.listRevisions("s", r.id)).toEqual([]);
+  });
+
+  it("keeps users, workspaces, members, shares and invitations", async () => {
+    const repo = await make();
+    const at = "2026-01-01T00:00:00.000Z";
+    const ann = await repo.signIn({ subject: "s|ann", email: "ann@x.test", name: "Ann" }, at);
+    expect(await repo.signIn({ subject: "s|ann", name: "Ann B" }, "2026-01-02T00:00:00.000Z")).toMatchObject({ id: ann.id, name: "Ann B" });
+    const bob = await repo.signIn({ subject: "s|bob", email: "bob@x.test" }, at);
+    expect((await repo.listUsers()).map((u) => u.id).sort()).toEqual([ann.id, bob.id].sort());
+    const ws = (await repo.createWorkspace({ name: "Team", slug: "team" }, ann.id, at))!;
+    expect(await repo.createWorkspace({ name: "Again", slug: "team" }, bob.id, at)).toBeNull();
+    expect(await repo.roleIn(ann.id, ws.id)).toBe("owner");
+    // The last owner can't leave or be demoted.
+    expect(await repo.setMember(ws.id, ann.id, "editor", at)).toBe(false);
+    expect(await repo.removeMember(ws.id, ann.id, at)).toBe(false);
+    expect(await repo.setMember(ws.id, bob.id, "viewer", at)).toBe(true);
+    expect((await repo.listMembers(ws.id)).map((m) => m.role).sort()).toEqual(["owner", "viewer"]);
+    expect(await repo.setMember(ws.id, bob.id, "owner", at)).toBe(true);
+    expect(await repo.setMember(ws.id, ann.id, "editor", at)).toBe(true);
+    expect((await repo.listWorkspaces(bob.id)).map((w) => w.workspace.slug)).toEqual(["team"]);
+    expect(await repo.removeMember(ws.id, "nobody", at)).toBe(false);
+    expect(await repo.removeMember(ws.id, ann.id, at)).toBe(true);
+    // Disabling a user.
+    expect(await repo.setDisabled(bob.id, true, at)).toBe(true);
+    expect((await repo.getUser(bob.id))!.disabled).toBe(true);
+    expect(await repo.setDisabled("nobody", true, at)).toBe(false);
+
+    await repo.createSurvey(survey("s"));
+    await repo.assignSurvey("s", ws.id, ann.id);
+    expect(await repo.surveyOwner("s")).toEqual({ workspaceId: ws.id, createdBy: ann.id });
+    await repo.shareSurvey("s", bob.id, "viewer");
+    expect(await repo.shareRole("s", bob.id)).toBe("viewer");
+    await repo.shareSurvey("s", bob.id, null);
+    expect(await repo.shareRole("s", bob.id)).toBeNull();
+    expect((await repo.listSurveysScoped({ workspaceIds: [ws.id], includeUnassigned: false })).map((s) => s.id)).toEqual(["s"]);
+    expect(await repo.listSurveysScoped({ workspaceIds: [], includeUnassigned: false })).toEqual([]);
+
+    const { invitation, token } = await repo.createInvitation({ workspaceId: ws.id, email: "cy@x.test", role: "editor", createdBy: bob.id }, at);
+    expect((await repo.listInvitations(ws.id)).map((i) => i.id)).toEqual([invitation.id]);
+    const cy = await repo.signIn({ subject: "s|cy", email: "cy@x.test" }, at);
+    expect(await repo.acceptInvitation(token, { ...cy, email: "other@x.test" }, at)).toEqual({ ok: false, reason: "email" });
+    expect(await repo.acceptInvitation(token, cy, at)).toMatchObject({ ok: true, role: "editor" });
+    expect(await repo.acceptInvitation(token, cy, at)).toEqual({ ok: false, reason: "used" });
+    const second = await repo.createInvitation({ workspaceId: ws.id, email: "di@x.test", role: "viewer", createdBy: null }, at);
+    expect(await repo.revokeInvitation(ws.id, second.invitation.id, at)).toBe(true);
+    expect(await repo.revokeInvitation(ws.id, second.invitation.id, at)).toBe(false);
+    expect(await repo.acceptInvitation(second.token, cy, at)).toEqual({ ok: false, reason: "revoked" });
+  });
+
+  it("keeps local accounts: a first owner once, invitations and password resets", async () => {
+    const repo = await make();
+    const at = "2026-01-01T00:00:00.000Z";
+    expect(await repo.countUsers()).toBe(0);
+    const owner = (await repo.createFirstOwner({ email: " Boss@X.test ", name: "Boss", passwordHash: "h1" }, at))!;
+    expect(owner).toMatchObject({ email: "boss@x.test", local: true, siteRole: "owner" });
+    expect(await repo.createFirstOwner({ email: "two@x.test", name: null, passwordHash: "h" }, at)).toBeNull();
+    expect((await repo.localCredentials("boss@x.test"))!.passwordHash).toBe("h1");
+    expect(await repo.localCredentials("nobody@x.test")).toBeNull();
+    await repo.setPassword(owner.id, "h2", null);
+    expect((await repo.localCredentials("boss@x.test"))!.passwordHash).toBe("h2");
+
+    const ws = (await repo.createWorkspace({ name: "Team", slug: "team" }, owner.id, at))!;
+    const { token } = await repo.createInvitation({ workspaceId: ws.id, email: "new@x.test", role: "editor", createdBy: owner.id }, at);
+    expect(await repo.registerFromInvitation(token, { name: "New", passwordHash: "p", refusedEmail: "new@x.test" }, at)).toEqual({ ok: false, reason: "weak" });
+    const made = await repo.registerFromInvitation(token, { name: "New", passwordHash: "p" }, at);
+    expect(made).toMatchObject({ ok: true, role: "editor", user: { email: "new@x.test", local: true } });
+    expect(await repo.registerFromInvitation(token, { name: "New", passwordHash: "p" }, at)).toEqual({ ok: false, reason: "used" });
+    expect(await repo.roleIn((made as { user: { id: string } }).user.id, ws.id)).toBe("editor");
+
+    expect(await repo.createPasswordReset("nobody", at)).toBeNull();
+    const reset = (await repo.createPasswordReset(owner.id, at))!;
+    expect(await repo.usePasswordReset(`${owner.id}.wrong`, "h3", at)).toEqual({ ok: false, reason: "invalid" });
+    expect(await repo.usePasswordReset(reset.token, "h3", "2026-01-05T00:00:00.000Z")).toEqual({ ok: false, reason: "gone" });
+    const used = await repo.usePasswordReset(reset.token, "h3", at);
+    expect(used).toMatchObject({ ok: true, user: { sessionsValidAfter: Date.parse(at) } });
+    expect(await repo.usePasswordReset(reset.token, "h4", at)).toEqual({ ok: false, reason: "gone" }); // single use
+    expect((await repo.localCredentials("boss@x.test"))!.passwordHash).toBe("h3");
+  });
+
+  it("keeps contact lists, invitations to take a survey and reminders", async () => {
+    const repo = await make();
+    await repo.createSurvey(survey("s"));
+    const at = "2026-01-01T00:00:00.000Z";
+    await repo.createList("s", { id: "l1", name: "Customers", createdAt: at }, [{ email: "A@x.test", name: "A" }, { phone: "+359 88 123 4567" }, { email: "b@x.test" }]);
+    expect((await repo.listLists("s"))[0]).toMatchObject({ id: "l1", contacts: 3, invited: 0, rate: null });
+    expect(await repo.getList("s", "l1")).toEqual({ id: "l1", name: "Customers" });
+    const people = await repo.invitable("s", "l1", "email");
+    expect(people.map((p) => p.email).sort()).toEqual(["a@x.test", "b@x.test"]);
+    const invite = (contactId: string, id: string) => ({ id, surveyId: "s", listId: "l1", contactId, tokenHashes: ["h"], channel: "email" as const, remindAfterDays: 1, maxReminders: 2, reminderSubject: null, reminderMessage: null, sentAt: at, remindedAt: null, reminders: 0, startedAt: null, completedAt: null, responseId: null });
+    await repo.addInvite(invite(people[0]!.id, "i1"));
+    await repo.addInvite(invite(people[1]!.id, "i2"));
+    expect((await repo.invitable("s", "l1", "email")).length).toBe(0);
+    await repo.markStarted("i1", at);
+    await repo.markCompleted("i1", "resp", "2026-01-01T01:00:00.000Z");
+    expect((await repo.listLists("s"))[0]).toMatchObject({ invited: 2, started: 1, completed: 1, rate: 0.5 });
+    expect((await repo.findInvite("s", "i1"))!.invite).toMatchObject({ completedAt: "2026-01-01T01:00:00.000Z", responseId: "resp" });
+    const due = await repo.dueReminders("2026-01-03T00:00:00.000Z");
+    expect(due.map((d) => d.invite.id)).toEqual(["i2"]); // i1 finished
+    await repo.recordReminder("i2", "h2", "2026-01-03T00:00:00.000Z");
+    expect((await repo.findInvite("s", "i2"))!.invite).toMatchObject({ reminders: 1, tokenHashes: ["h", "h2"] });
+    expect(await repo.unsubscribe("s", "i2", at)).toBe(true);
+    expect(await repo.dueReminders("2026-02-01T00:00:00.000Z")).toEqual([]);
+    expect(await repo.unsubscribe("s", "nope", at)).toBe(false);
+    // Someone who unsubscribed stays unsubscribed on a new list.
+    await repo.createList("s", { id: "l2", name: "Again", createdAt: at }, [{ email: people[1]!.email }]);
+    expect(await repo.invitable("s", "l2", "email")).toEqual([]);
+    expect(await repo.deleteList("s", "l1")).toBe(true);
+    expect(await repo.deleteList("s", "l1")).toBe(false);
+  });
+
+  it("encrypts personal answers at rest, and reads them back", async () => {
+    const key = Buffer.alloc(32, 7).toString("base64");
+    const repo = await make({ encryption: { keys: { k1: key }, current: "k1" } });
+    await repo.createSurvey({ schemaVersion: 1, id: "s", title: "S", pages: [{ id: "p", elements: [{ id: "name", type: "text", title: "Name", pii: true }, { id: "city", type: "text", title: "City" }] }] } as unknown as Survey);
+    const saved = await repo.saveResponse("s", { answers: { name: "Ann", city: "Sofia" } });
+    const [read] = await repo.listResponses("s");
+    expect(read).toMatchObject({ id: saved.id, answers: { name: "Ann", city: "Sofia" } });
+    expect(await repo.reencrypt()).toEqual({ responses: 0, files: 0 });
+  });
+});

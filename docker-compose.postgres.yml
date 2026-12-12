@@ -1,0 +1,32 @@
+# Kvesto on Postgres:  docker compose -f docker-compose.postgres.yml up  →  http://localhost:3000/app
+# The same settings as docker-compose.yml, with the data in a Postgres container instead of a SQLite file.
+services:
+  kvesto:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      KVESTO_API_KEYS: ${KVESTO_API_KEYS:?set KVESTO_API_KEYS in .env}
+      KVESTO_DATABASE_URL: postgres://kvesto:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/kvesto
+      KVESTO_SECRET: ${KVESTO_SECRET:-}
+      KVESTO_PUBLIC_URL: ${KVESTO_PUBLIC_URL:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: kvesto
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: kvesto
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kvesto"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  postgres-data:

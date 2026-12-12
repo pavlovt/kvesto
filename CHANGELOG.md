@@ -9,6 +9,13 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Added
 
+- Postgres (M68, M86): `createPostgresDb` and `postgresRepository` keep everything the SQLite repository does in Postgres
+  (surveys and versions, responses with their filters, quotas and limits, webhooks, files, tokens, the audit chain,
+  reviews, users, workspaces, local accounts and invitations), with JSON as `jsonb`, migrations in `drizzle-pg`, locks
+  where SQLite used immediate transactions, and `KVESTO_DATABASE_URL` for `kvesto-server`. `pg` is an optional peer
+  dependency. A new `docker-compose.postgres.yml` runs it with a Postgres container. The repository tests run on SQLite,
+  Postgres in PGlite and through the `pg` driver, and CI runs them on a Postgres service container too. MySQL is not
+  supported.
 - Payments and scheduling (M53): `createApp({ verifyAnswers })` checks a completed response's answers against
   something outside the answer (one verifier or a list; `{ verify, commit }` uses up what it checked only when all
   accepted). `@kvesto/payments` is an `x-payment` question: the server creates the checkout from the survey's amount, the

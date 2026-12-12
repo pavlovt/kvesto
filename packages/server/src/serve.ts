@@ -3,11 +3,13 @@ import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
 import { apiKeyAuth, type Authorize } from "./auth.js";
 import { createSqliteDb } from "./db/sqlite.js";
+import { createPostgresDb } from "./pg/db.js";
+import { postgresRepository } from "./pg/repository.js";
 import { encryptionFromEnv } from "./encryption.js";
 import { s3FileStore } from "./file-store.js";
 import { newSetupCode } from "./local-accounts.js";
 import { oidcLogin, anyAuthorize } from "./oidc.js";
-import { drizzleRepository } from "./repository.js";
+import { drizzleRepository, type DrizzleRepository } from "./repository.js";
 import { ROLES, tokenAuth, type Role } from "./tokens.js";
 import { userAuth } from "./workspaces.js";
 
@@ -39,8 +41,30 @@ const fileStore = bucket
       ...(process.env.KVESTO_S3_PREFIX ? { prefix: process.env.KVESTO_S3_PREFIX } : {}),
     })
   : undefined;
-const repositoryDb = createSqliteDb(dbFile);
-const repository = drizzleRepository(repositoryDb, { ...(encryption ? { encryption } : {}), ...(fileStore ? { fileStore } : {}) });
+const repositoryOptions = { ...(encryption ? { encryption } : {}), ...(fileStore ? { fileStore } : {}) };
+// KVESTO_DATABASE_URL (postgres://user:password@host/db) keeps everything in Postgres, needing the `pg` package;
+// without it the data is a SQLite file, KVESTO_DB.
+const databaseUrl = process.env.KVESTO_DATABASE_URL;
+let repository: DrizzleRepository;
+let closeDatabase: () => void | Promise<void>;
+if (databaseUrl) {
+  if (!/^postgres(ql)?:\/\//i.test(databaseUrl)) {
+    console.error("KVESTO_DATABASE_URL must be a postgres:// address");
+    process.exit(1);
+  }
+  try {
+    const db = await createPostgresDb(databaseUrl);
+    repository = postgresRepository(db, repositoryOptions);
+    closeDatabase = () => db.$client.end();
+  } catch (e) {
+    console.error(`Could not open the Postgres database (is the pg package installed?): ${e instanceof Error ? e.message : e}`);
+    process.exit(1);
+  }
+} else {
+  const db = createSqliteDb(dbFile);
+  repository = drizzleRepository(db, repositoryOptions);
+  closeDatabase = () => void db.$client.close();
+}
 
 // `kvesto-server reencrypt`: encrypt everything with the current key, then exit.
 if (process.argv[2] === "reencrypt") {
@@ -138,7 +162,7 @@ const app = createApp({
 if (login) app.route("/", login.routes); // /auth/login, /auth/callback, /auth/me, /auth/logout
 
 const server = serve({ fetch: app.fetch, port }, (info) => {
-  console.log(`Kvesto on http://localhost:${info.port} (app at /app, API docs at /docs, database ${dbFile})`);
+  console.log(`Kvesto on http://localhost:${info.port} (app at /app, API docs at /docs, database ${databaseUrl ? "Postgres" : dbFile})`);
 });
 
 // Graceful shutdown: stop taking connections, let requests in flight finish, close the database, then exit.
@@ -150,9 +174,9 @@ const stop = (signal: string) => {
   const force = setTimeout(() => process.exit(1), 10_000);
   force.unref();
   server.close(() => {
-    void app.audit.flush().then(() => {
+    void app.audit.flush().then(async () => {
       app.webhooks.stop();
-      repositoryDb.$client.close();
+      await closeDatabase();
       process.exit(0);
     });
   });

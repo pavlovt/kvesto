@@ -216,6 +216,27 @@ Surveys can add bot friction with `settings.antiSpam`, enforced by the server:
 
 Refusals carry `reason: "spam"` or `"duplicate"`; the fields used for the checks aren't stored.
 
+## Databases
+
+SQLite is the default (`createSqliteDb`, the `KVESTO_DB` file). Postgres is the other choice, with the same tables,
+the same behaviour and the same tests:
+
+```ts
+import { createApp, createPostgresDb, postgresRepository } from "@kvesto/server";
+
+const db = await createPostgresDb("postgres://user:password@host:5432/kvesto"); // applies the migrations
+const app = createApp({ repository: postgresRepository(db, { encryption, fileStore }), authorize });
+```
+
+It needs the `pg` package (`npm install pg`), which the server does not install for you. `kvesto-server` uses Postgres
+when `KVESTO_DATABASE_URL` is set. The migrations are in `drizzle-pg`; JSON is stored as `jsonb` and files as `bytea`
+(or in the bucket). `createPostgresDb` also takes a `pg` pool, and `postgresRepository` works on any Drizzle Postgres
+database made with the tables in `postgresTables`, such as PGlite. Moving data from a SQLite install is not automatic:
+export the responses (CSV or the API) and import them, or start a new database.
+
+The repository tests (`test/repository.test.ts`) run on SQLite, on Postgres in PGlite and through the `pg` driver, and, with
+`KVESTO_TEST_POSTGRES_URL` set, on a Postgres server (CI starts one in a container). MySQL is not supported.
+
 ## Mount it in your own Hono app
 
 ```ts

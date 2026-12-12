@@ -1,0 +1,641 @@
+import { randomUUID } from "node:crypto";
+import { and, count, desc, eq, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
+import type { LibraryItem, SurveySummary } from "@kvesto/core";
+import { isFileLike, textOf, walkElements, type Answers, type ResponseInput, type Survey, type SurveyResponse } from "@kvesto/schema";
+import { createEncryption, mapAnswerValues, openAnswers } from "../encryption.js";
+import type { KvestoAction } from "../auth.js";
+import {
+  QuotaFullError,
+  ResponseCompleteError,
+  SurveyFullError,
+  type DrizzleRepository,
+  type DrizzleRepositoryOptions,
+  type QuotaLimit,
+  type RespondentRecord,
+  type ResponseFilter,
+  type ResponseRevision,
+  type StoredFile,
+  type SurveyScope,
+} from "../repository.js";
+import type { StoredToken } from "../tokens.js";
+import { apiTokens, auditLog, files, libraryItems, quotaHits, reports, responseReviews, responseRevisions, responses, surveys, surveyVersions, webhookDeliveries, webhooks } from "./schema.js";
+import { workspaceStore } from "./workspaces.js";
+import { invitationStore } from "./invitations.js";
+import type { PgDb } from "./db.js";
+
+/** The survey's title in its default locale, for listings. */
+const titleOf = (survey: Survey) => textOf(survey.title, survey.defaultLocale, survey.defaultLocale);
+
+function toResponse(row: typeof responses.$inferSelect): SurveyResponse {
+  return {
+    id: row.id,
+    surveyId: row.surveyId,
+    answers: row.answers,
+    ...(row.meta ? { meta: row.meta } : {}),
+    status: row.status,
+    createdAt: row.createdAt,
+    ...(row.updatedAt ? { updatedAt: row.updatedAt } : {}),
+    ...(row.respondentId ? { respondentId: row.respondentId } : {}),
+    ...(row.surveyVersion != null ? { surveyVersion: row.surveyVersion } : {}),
+  };
+}
+
+const byFilter = (surveyId: string, { status = "complete", hidden = {}, answers = {}, from, to, test = "exclude", surveyVersion, reviewStatus, assignee, tag, flag, unflagged }: ResponseFilter = {}) =>
+  and(
+    eq(responses.surveyId, surveyId),
+    ...(status === "all" ? [] : [eq(responses.status, status)]),
+    // Names are checked by the API (letters, digits, - and _), and values are bound parameters.
+    ...Object.entries(hidden).map(([name, value]) => sql`jsonb_extract_path_text(${responses.meta}, 'hidden', ${name}) = ${value}`),
+    // Numbers and booleans compare as their text, so `score:5` matches 5.
+    ...Object.entries(answers).map(([q, value]) => sql`jsonb_extract_path_text(${responses.answers}, ${q}) = ${value}`),
+    ...(test === "include" ? [] : [sql`${test === "only" ? sql`` : sql`NOT `}coalesce(${responses.meta} @> '{"test":true}'::jsonb, false)`]),
+    ...(surveyVersion !== undefined ? [eq(responses.surveyVersion, surveyVersion)] : []),
+    ...(reviewStatus
+      ? [
+          reviewStatus === "new"
+            ? sql`NOT EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = ${responses.id} AND rr.status <> 'new')`
+            : sql`EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = ${responses.id} AND rr.status = ${reviewStatus})`,
+        ]
+      : []),
+    ...(assignee ? [sql`EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = ${responses.id} AND rr.assignee = ${assignee})`] : []),
+    ...(tag ? [sql`EXISTS (SELECT 1 FROM response_reviews rr, jsonb_array_elements_text(rr.tags) t(value) WHERE rr.response_id = ${responses.id} AND t.value = ${tag})`] : []),
+    ...(flag ? [sql`EXISTS (SELECT 1 FROM jsonb_array_elements_text(${responses.meta} #> '{quality,flags}') f(value) WHERE f.value = ${flag})`] : []),
+    ...(unflagged ? [sql`COALESCE(jsonb_array_length(${responses.meta} #> '{quality,flags}'), 0) = 0`] : []),
+    ...(from ? [gte(responses.createdAt, from)] : []),
+    ...(to ? [lte(responses.createdAt, to)] : []),
+  );
+
+/**
+ * The repository on Postgres (M68): the same as `drizzleRepository`, for a database from `createPostgresDb` (or
+ * Drizzle's own `pglite` and `node-postgres` drivers, with the tables of `./schema.js` migrated).
+ */
+export function postgresRepository(db: PgDb, options: DrizzleRepositoryOptions = {}): DrizzleRepository {
+  const now = () => new Date().toISOString();
+  const enc = options.encryption ? createEncryption(options.encryption) : null;
+  const store = options.fileStore ?? null;
+  const objectKey = (surveyId: string, id: string) => `${surveyId}/${id}`;
+  /** Files whose bytes are in the store: with one set, a row with no bytes. */
+  const inStore = sql`octet_length(${files.data}) = 0`;
+  /** Delete the stored bytes of files whose rows are gone. A failure is logged: the row is already deleted. */
+  const dropObjects = async (rows: { surveyId: string; id: string }[]) => {
+    if (!store || !rows.length) return;
+    try {
+      await store.delete(rows.map((r) => objectKey(r.surveyId, r.id)));
+    } catch (e) {
+      console.error("[kvesto] deleting stored files failed; they stay in the bucket", e);
+    }
+  };
+  /** The survey's `pii` questions whose answers are encrypted. File answers stay as they are: the files are. */
+  const sealedQuestions = async (surveyId: string) => {
+    const ids = new Set<string>();
+    const survey = enc ? await repo.loadSurvey(surveyId) : null;
+    if (survey) {
+      walkElements(survey, (el) => {
+        if ("pii" in el && el.pii && !isFileLike(el)) ids.add(el.id);
+      });
+    }
+    return ids;
+  };
+  const seal = async (surveyId: string, answers: Answers): Promise<Answers> =>
+    enc ? (mapAnswerValues(answers, await sealedQuestions(surveyId), (v) => enc.sealValue(v)) as Answers) : answers;
+  /** Opens the encrypted values in a survey's stored answers. */
+  const opener = async (surveyId: string) => {
+    if (!enc) return (answers: Answers) => answers;
+    const pii = await sealedQuestions(surveyId);
+    return (answers: Answers) => openAnswers(enc, answers, pii) as Answers;
+  };
+  /** Turns a survey's stored rows into responses. */
+  const reader = async (surveyId: string) => {
+    const open = await opener(surveyId);
+    return (row: typeof responses.$inferSelect): SurveyResponse => toResponse({ ...row, answers: open(row.answers) });
+  };
+
+  /** Reviews and revisions of responses that no longer exist (deleted, expired or test responses) go with them. */
+  const dropOrphans = async (surveyId: string) => {
+    await db.delete(quotaHits).where(and(eq(quotaHits.surveyId, surveyId), sql`${quotaHits.responseId} NOT IN (SELECT id FROM responses WHERE survey_id = ${surveyId})`));
+    for (const [table, column] of [[responseReviews, responseReviews.responseId], [responseRevisions, responseRevisions.responseId]] as const) {
+      const survey = table === responseReviews ? responseReviews.surveyId : responseRevisions.surveyId;
+      await db.delete(table).where(and(eq(survey, surveyId), sql`${column} NOT IN (SELECT id FROM responses WHERE survey_id = ${surveyId})`));
+    }
+  };
+
+  /** Check each quota has room, then run `store` and count the response towards them. Throws `QuotaFullError` first. */
+  const takeQuotas = async (tx: Pick<PgDb, "select" | "insert">, surveyId: string, responseId: string, quotas: QuotaLimit[], store: () => Promise<unknown>) => {
+    for (const q of quotas) {
+      const n = (await tx.select({ n: count() }).from(quotaHits).where(and(eq(quotaHits.surveyId, surveyId), eq(quotaHits.quotaId, q.id))))[0]?.n ?? 0;
+      if (n >= q.limit) throw new QuotaFullError(q.id);
+    }
+    await store();
+    for (const q of quotas) await tx.insert(quotaHits).values({ surveyId, quotaId: q.id, responseId });
+  };
+
+  /**
+   * Take a lock on the survey's row for the rest of the transaction, so two responses that count towards a quota or the
+   * survey's limit are checked and stored one after the other (the same guarantee SQLite's immediate transaction gives).
+   */
+  const lockSurvey = (tx: Pick<PgDb, "select">, surveyId: string) => tx.select({ id: surveys.id }).from(surveys).where(eq(surveys.id, surveyId)).for("update");
+
+  /** Throw `SurveyFullError` when the survey has `max` completed responses. Call it in the storing transaction. */
+  const checkRoom = async (tx: Pick<PgDb, "select">, surveyId: string, max: number | undefined) => {
+    if (max === undefined) return;
+    if (((await tx.select({ n: count() }).from(responses).where(byFilter(surveyId)))[0]?.n ?? 0) >= max) throw new SurveyFullError();
+  };
+
+  const publishedVersionOf = async (surveyId: string) =>
+    ((await db.select({ v: surveys.publishedVersion }).from(surveys).where(eq(surveys.id, surveyId)))[0])?.v ?? null;
+
+  const tokenOf = (row: typeof apiTokens.$inferSelect): StoredToken & { hash: string } => ({
+    ...row,
+    actions: row.actions as KvestoAction[],
+    surveyIds: row.surveyIds ?? null,
+  });
+  const listSurveys = async (scope?: SurveyScope): Promise<SurveySummary[]> => {
+    const where = scope
+      ? or(
+          scope.workspaceIds.length ? inArray(surveys.workspaceId, scope.workspaceIds) : undefined,
+          scope.includeUnassigned ? isNull(surveys.workspaceId) : undefined,
+        ) ?? sql`false`
+      : undefined;
+    return db
+      .select({ id: surveys.id, title: surveys.title, updatedAt: surveys.updatedAt, responseCount: count(responses.id) })
+      .from(surveys)
+      .leftJoin(responses, and(eq(responses.surveyId, surveys.id), eq(responses.status, "complete")))
+      .where(where)
+      .groupBy(surveys.id)
+      .orderBy(desc(surveys.updatedAt))
+      ;
+  };
+
+  const repo: DrizzleRepository = {
+    ...workspaceStore(db),
+    ...invitationStore(db),
+    async listLibraryItems(workspaceId) {
+      const rows = await db
+        .select()
+        .from(libraryItems)
+        .where(workspaceId ? eq(libraryItems.workspaceId, workspaceId) : isNull(libraryItems.workspaceId))
+        .orderBy(libraryItems.createdAt)
+        ;
+      return rows.map((r) => ({ id: r.id, name: r.name, element: r.element as unknown as LibraryItem["element"], createdAt: r.createdAt, ...(r.createdBy ? { createdBy: r.createdBy } : {}) }));
+    },
+    async addLibraryItem({ name, element }, workspaceId, createdBy) {
+      const row = { id: randomUUID(), workspaceId, name, element, createdBy, createdAt: now() };
+      await db.insert(libraryItems).values(row);
+      return { id: row.id, name, element: element as unknown as LibraryItem["element"], createdAt: row.createdAt, ...(createdBy ? { createdBy } : {}) };
+    },
+    async removeLibraryItem(id, workspaceId) {
+      const where = and(eq(libraryItems.id, id), workspaceId ? eq(libraryItems.workspaceId, workspaceId) : isNull(libraryItems.workspaceId));
+      return (await db.delete(libraryItems).where(where).returning({ id: libraryItems.id })).length > 0;
+    },
+    async getReview(surveyId, responseId) {
+      const row = (await db.select().from(responseReviews).where(and(eq(responseReviews.surveyId, surveyId), eq(responseReviews.responseId, responseId))))[0];
+      return row ? { responseId: row.responseId, status: row.status, assignee: row.assignee, tags: row.tags, notes: row.notes, decisions: row.decisions, updatedAt: row.updatedAt } : null;
+    },
+    async saveReview(surveyId, review) {
+      const row = { ...review, surveyId };
+      await db.insert(responseReviews).values(row).onConflictDoUpdate({ target: responseReviews.responseId, set: row });
+    },
+    async listReviews(surveyId) {
+      const rows = await db.select().from(responseReviews).where(eq(responseReviews.surveyId, surveyId));
+      return rows.map(({ surveyId: _s, ...review }) => review);
+    },
+    async editAnswers(surveyId, responseId, answers, by, reason) {
+      const found = await this.loadResponse(surveyId, responseId);
+      if (!found) return null;
+      const revision: ResponseRevision = { id: randomUUID(), responseId, at: now(), by, reason, before: found.response.answers, after: answers };
+      await db.update(responses).set({ answers: await seal(surveyId, answers), updatedAt: revision.at }).where(and(eq(responses.surveyId, surveyId), eq(responses.id, responseId)));
+      await db.insert(responseRevisions).values({ ...revision, surveyId, before: await seal(surveyId, revision.before), after: await seal(surveyId, revision.after) });
+      return revision;
+    },
+    async listRevisions(surveyId, responseId) {
+      const rows = await db.select().from(responseRevisions).where(and(eq(responseRevisions.surveyId, surveyId), eq(responseRevisions.responseId, responseId))).orderBy(responseRevisions.at);
+      const open = await opener(surveyId);
+      return rows.map(({ surveyId: _s, ...r }) => ({ ...r, before: open(r.before), after: open(r.after) }));
+    },
+    async originalAnswers(surveyId) {
+      const rows = await db.select().from(responseRevisions).where(eq(responseRevisions.surveyId, surveyId)).orderBy(responseRevisions.at);
+      const out = new Map<string, Answers>();
+      const open = await opener(surveyId);
+      for (const r of rows) if (!out.has(r.responseId)) out.set(r.responseId, open(r.before));
+      return out;
+    },
+    async createReport(report) {
+      await db.insert(reports).values(report);
+    },
+    async findReport(id) {
+      return ((await db.select().from(reports).where(eq(reports.id, id)))[0]) ?? null;
+    },
+    async listReports(surveyId) {
+      const rows = await db.select().from(reports).where(eq(reports.surveyId, surveyId)).orderBy(reports.createdAt);
+      return rows.map(({ hash: _hash, ...report }) => report);
+    },
+    async revokeReport(surveyId, id, at) {
+      return (await db.update(reports).set({ revokedAt: at }).where(and(eq(reports.id, id), eq(reports.surveyId, surveyId), isNull(reports.revokedAt))).returning({ id: reports.id })).length > 0;
+    },
+    listSurveysScoped: listSurveys,
+    async auditTail() {
+      const row = (await db.select({ seq: auditLog.seq, hash: auditLog.hash }).from(auditLog).orderBy(desc(auditLog.seq)).limit(1))[0];
+      return { hash: row?.hash ?? null, seq: (row?.seq ?? 0) + 1 };
+    },
+    async appendAudit(entry) {
+      await db.insert(auditLog).values(entry);
+    },
+    async listAudit({ actor, action, surveyId, from, to, after, limit = 100 }) {
+      return db
+        .select()
+        .from(auditLog)
+        .where(
+          and(
+            actor ? eq(auditLog.actor, actor) : undefined,
+            action ? eq(auditLog.action, action) : undefined,
+            surveyId ? eq(auditLog.surveyId, surveyId) : undefined,
+            from ? gte(auditLog.at, from) : undefined,
+            to ? lte(auditLog.at, to) : undefined,
+            after ? sql`${auditLog.seq} > ${after}` : undefined,
+          ),
+        )
+        .orderBy(auditLog.seq)
+        .limit(limit)
+        ;
+    },
+    async createToken(token) {
+      await db.insert(apiTokens).values(token);
+    },
+    async findToken(id) {
+      const row = (await db.select().from(apiTokens).where(eq(apiTokens.id, id)))[0];
+      return row ? tokenOf(row) : null;
+    },
+    async listTokens(workspaceId) {
+      const rows = await db
+        .select()
+        .from(apiTokens)
+        .where(workspaceId ? eq(apiTokens.workspaceId, workspaceId) : undefined)
+        .orderBy(desc(apiTokens.createdAt))
+        ;
+      return rows.map((r) => {
+        const { hash: _h, ...rest } = tokenOf(r);
+        return rest;
+      });
+    },
+    async revokeToken(id, at, workspaceId) {
+      return (await db.update(apiTokens).set({ revokedAt: at }).where(and(eq(apiTokens.id, id), workspaceId ? eq(apiTokens.workspaceId, workspaceId) : undefined)).returning({ id: apiTokens.id })).length > 0;
+    },
+    async touchToken(id, at) {
+      await db.update(apiTokens).set({ lastUsedAt: at }).where(eq(apiTokens.id, id));
+    },
+    async reencrypt() {
+      if (!enc) throw new Error("reencrypt needs the encryption option");
+      let changedResponses = 0;
+      for (const row of await db.select().from(responses)) {
+        let changed = false;
+        const pii = await sealedQuestions(row.surveyId);
+        // Values under an older key move to the current one; values under the current key stay as they are. Text
+        // that only looks encrypted is left alone, as when reading.
+        const rekey = (v: unknown, strict: boolean): unknown => {
+          if (typeof v === "string") {
+            const id = enc.keyOf(v);
+            if (id === null || id === enc.current) return v;
+            let plain: unknown;
+            try {
+              plain = enc.openValue(v);
+            } catch (e) {
+              if (strict) throw e;
+              return v;
+            }
+            changed = true;
+            return enc.sealValue(plain);
+          }
+          if (Array.isArray(v)) return v.map((x) => rekey(x, strict));
+          if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, rekey(x, strict || pii.has(k))]));
+          return v;
+        };
+        // Then plaintext answers of `pii` questions (stored before encryption, or before the question was marked).
+        const answers = mapAnswerValues(rekey(row.answers, false) as Answers, pii, (v) => {
+          if (enc.keyOf(v) !== null) return v;
+          changed = true;
+          return enc.sealValue(v);
+        }) as Answers;
+        if (!changed) continue;
+        await db.update(responses).set({ answers }).where(eq(responses.id, row.id));
+        changedResponses++;
+      }
+      let changedFiles = 0;
+      for (const { id, surveyId } of await db.select({ id: files.id, surveyId: files.surveyId }).from(files)) {
+        const row = ((await db.select({ data: files.data }).from(files).where(eq(files.id, id)))[0])!;
+        const external = store !== null && row.data.length === 0;
+        const data = external ? await store.get(objectKey(surveyId, id)) : new Uint8Array(row.data);
+        if (!data || enc.keyOf(data) === enc.current) continue;
+        const sealed = enc.sealBytes(enc.openBytes(data));
+        if (external) await store.put(objectKey(surveyId, id), sealed, "application/octet-stream");
+        else await db.update(files).set({ data: sealed }).where(eq(files.id, id));
+        changedFiles++;
+      }
+      return { responses: changedResponses, files: changedFiles };
+    },
+    async surveyExists(id) {
+      return ((await db.select({ id: surveys.id }).from(surveys).where(eq(surveys.id, id)))[0]) !== undefined;
+    },
+    async loadSurvey(id) {
+      const row = (await db.select().from(surveys).where(eq(surveys.id, id)))[0];
+      if (!row) return null;
+      if (row.publishedVersion == null) return row.definition;
+      return (await repo.loadVersion!(id, row.publishedVersion)) ?? row.definition;
+    },
+    async loadDraft(id) {
+      const row = (await db.select().from(surveys).where(eq(surveys.id, id)))[0];
+      return row?.definition ?? null;
+    },
+    async publishSurvey(id, note) {
+      return db.transaction(async (tx) => {
+        const row = (await tx.select().from(surveys).where(eq(surveys.id, id)).for("update"))[0];
+        if (!row) return null;
+        const last = (await tx.select({ v: sql<number>`max(${surveyVersions.version})` }).from(surveyVersions).where(eq(surveyVersions.surveyId, id)))[0];
+        const version = (last?.v ?? 0) + 1;
+        const createdAt = now();
+        await tx.insert(surveyVersions).values({ surveyId: id, version, definition: row.definition, note: note ?? null, createdAt });
+        await tx.update(surveys).set({ publishedVersion: version }).where(eq(surveys.id, id));
+        return { version, createdAt, ...(note ? { note } : {}) };
+      });
+    },
+    async listVersions(id) {
+      const rows = await db.select().from(surveyVersions).where(eq(surveyVersions.surveyId, id)).orderBy(desc(surveyVersions.version));
+      return rows.map((r) => ({ version: r.version, createdAt: r.createdAt, ...(r.note ? { note: r.note } : {}) }));
+    },
+    async loadVersion(id, version) {
+      const row = (await db.select().from(surveyVersions).where(and(eq(surveyVersions.surveyId, id), eq(surveyVersions.version, version))))[0];
+      return row?.definition ?? null;
+    },
+    async createSurvey(survey) {
+      const ts = now();
+      await db
+        .insert(surveys)
+        .values({ id: survey.id, title: titleOf(survey), schemaVersion: survey.schemaVersion, definition: survey, createdAt: ts, updatedAt: ts })
+        ;
+      return survey;
+    },
+    async saveSurvey(survey) {
+      const ts = now();
+      await db
+        .insert(surveys)
+        .values({ id: survey.id, title: titleOf(survey), schemaVersion: survey.schemaVersion, definition: survey, createdAt: ts, updatedAt: ts })
+        .onConflictDoUpdate({
+          target: surveys.id,
+          set: { title: titleOf(survey), schemaVersion: survey.schemaVersion, definition: survey, updatedAt: ts },
+        })
+        ;
+      return survey;
+    },
+    async deleteSurvey(id) {
+      const stored = store ? await db.select({ id: files.id, surveyId: files.surveyId }).from(files).where(and(eq(files.surveyId, id), inStore)) : [];
+      await db.delete(reports).where(eq(reports.surveyId, id));
+      await db.delete(responseReviews).where(eq(responseReviews.surveyId, id));
+      await db.delete(responseRevisions).where(eq(responseRevisions.surveyId, id));
+      await db.delete(quotaHits).where(eq(quotaHits.surveyId, id));
+      await db.delete(surveys).where(eq(surveys.id, id));
+      await dropObjects(stored);
+    },
+    listSurveys: () => listSurveys(),
+    async quotaCounts(surveyId) {
+      const rows = await db.select({ id: quotaHits.quotaId, n: count() }).from(quotaHits).where(eq(quotaHits.surveyId, surveyId)).groupBy(quotaHits.quotaId);
+      return Object.fromEntries(rows.map((r) => [r.id, r.n]));
+    },
+    async saveResponse(surveyId: string, input: ResponseInput, opts?: { respondent?: RespondentRecord; tokenHash?: string; quotas?: QuotaLimit[]; idempotencyKey?: string; maxResponses?: number }) {
+      const ts = now();
+      const row = {
+        id: randomUUID(),
+        surveyId,
+        answers: await seal(surveyId, input.answers),
+        meta: input.meta ?? null,
+        status: "complete" as const,
+        createdAt: ts,
+        updatedAt: ts,
+        resumeTokenHash: opts?.tokenHash ?? null,
+        respondentId: opts?.respondent?.id ?? null,
+        respondentKey: opts?.respondent?.key ?? null,
+        surveyVersion: await publishedVersionOf(surveyId),
+        idempotencyKey: opts?.idempotencyKey ?? null,
+      };
+      // The count and the insert are one transaction on the survey's locked row, so two responses can't both take the last place.
+      if (opts?.quotas?.length || opts?.maxResponses !== undefined) {
+        await db.transaction(async (tx) => {
+          await lockSurvey(tx, surveyId);
+          await checkRoom(tx, surveyId, opts.maxResponses);
+          await takeQuotas(tx, surveyId, row.id, opts.quotas ?? [], () => tx.insert(responses).values(row));
+        });
+      } else await db.insert(responses).values(row);
+      return toResponse({ ...row, answers: input.answers });
+    },
+    async findResponseByKey(surveyId, key) {
+      const row = (await db.select().from(responses).where(and(eq(responses.surveyId, surveyId), eq(responses.idempotencyKey, key))))[0];
+      return row ? (await reader(surveyId))(row) : null;
+    },
+    async savePartialResponse(surveyId, input, tokenHash, respondent, idempotencyKey) {
+      const ts = now();
+      const row = {
+        id: randomUUID(),
+        surveyId,
+        answers: await seal(surveyId, input.answers),
+        meta: input.meta ?? null,
+        status: "partial" as const,
+        createdAt: ts,
+        updatedAt: ts,
+        resumeTokenHash: tokenHash,
+        respondentId: respondent?.id ?? null,
+        respondentKey: respondent?.key ?? null,
+        surveyVersion: await publishedVersionOf(surveyId),
+        idempotencyKey: idempotencyKey ?? null,
+      };
+      await db.insert(responses).values(row);
+      return toResponse({ ...row, answers: input.answers });
+    },
+    async loadResponse(surveyId, responseId) {
+      const row = (await db
+        .select()
+        .from(responses)
+        .where(and(eq(responses.surveyId, surveyId), eq(responses.id, responseId)))
+        )[0];
+      return row ? { response: (await reader(surveyId))(row), tokenHash: row.resumeTokenHash } : null;
+    },
+    async setResponseMeta(surveyId, responseId, meta) {
+      await db.update(responses).set({ meta }).where(and(eq(responses.surveyId, surveyId), eq(responses.id, responseId)));
+    },
+    async updateResponse(surveyId, responseId, input, opts) {
+      const status = input.status ?? "complete";
+      const set = { answers: await seal(surveyId, input.answers), meta: input.meta ?? null, status, updatedAt: now() };
+      const where = and(eq(responses.surveyId, surveyId), eq(responses.id, responseId));
+      // With `quotas` (even none), the response's place in the quotas is worked out again from its new answers.
+      if (opts?.quotas || opts?.onlyIfPartial || opts?.maxResponses !== undefined) {
+        await db.transaction(async (tx) => {
+          await lockSurvey(tx, surveyId);
+          if (opts.onlyIfPartial && (await tx.select({ status: responses.status }).from(responses).where(where))[0]?.status !== "partial") {
+            throw new ResponseCompleteError();
+          }
+          await checkRoom(tx, surveyId, opts.maxResponses);
+          const write = () => tx.update(responses).set(set).where(where);
+          if (!opts.quotas) return void (await write());
+          await tx.delete(quotaHits).where(and(eq(quotaHits.surveyId, surveyId), eq(quotaHits.responseId, responseId)));
+          await takeQuotas(tx, surveyId, responseId, opts.quotas, write);
+        });
+      } else await db.update(responses).set(set).where(where);
+      return (await this.loadResponse(surveyId, responseId))!.response;
+    },
+    async deleteResponse(surveyId, responseId) {
+      const found = await this.loadResponse(surveyId, responseId);
+      if (!found) return null;
+      await db.delete(responses).where(and(eq(responses.surveyId, surveyId), eq(responses.id, responseId)));
+      await dropOrphans(surveyId);
+      return found.response;
+    },
+    async deleteResponsesBefore(surveyId, before) {
+      const where = and(eq(responses.surveyId, surveyId), lt(responses.createdAt, before));
+      const rows = await db.select().from(responses).where(where);
+      if (rows.length) {
+        await db.delete(responses).where(where);
+        await dropOrphans(surveyId);
+      }
+      return rows.map(await reader(surveyId));
+    },
+    async deleteTestResponses(surveyId) {
+      const changes = (await db.delete(responses).where(byFilter(surveyId, { status: "all", test: "only" })).returning({ id: responses.id })).length;
+      await dropOrphans(surveyId);
+      return changes;
+    },
+    async deleteFiles(surveyId, fileIds) {
+      if (!fileIds.length) return 0;
+      const where = and(eq(files.surveyId, surveyId), inArray(files.id, fileIds));
+      const stored = store ? await db.select({ id: files.id, surveyId: files.surveyId }).from(files).where(and(where, inStore)) : [];
+      const deleted = (await db.delete(files).where(where).returning({ id: files.id })).length;
+      await dropObjects(stored);
+      return deleted;
+    },
+    async hasRespondent(surveyId, key) {
+      const row = (await db
+        .select({ id: responses.id })
+        .from(responses)
+        .where(and(eq(responses.surveyId, surveyId), eq(responses.respondentKey, key)))
+        )[0];
+      return row !== undefined;
+    },
+    async countResponses(surveyId, filter) {
+      const row = (await db.select({ n: count() }).from(responses).where(byFilter(surveyId, filter)))[0];
+      return row?.n ?? 0;
+    },
+    async listResponsesPage(surveyId, { limit, offset, after, ...filter }) {
+      // Keyset paging: newest first, ties broken by id, so pages never skip or repeat a response.
+      const page = after
+        ? or(lt(responses.createdAt, after.createdAt), and(eq(responses.createdAt, after.createdAt), lt(responses.id, after.id)))
+        : undefined;
+      const rows = await db
+        .select()
+        .from(responses)
+        .where(and(byFilter(surveyId, filter), page))
+        .orderBy(desc(responses.createdAt), desc(responses.id))
+        .limit(limit)
+        .offset(after ? 0 : offset)
+        ;
+      return rows.map(await reader(surveyId));
+    },
+    async listResponses(surveyId) {
+      const rows = await db.select().from(responses).where(eq(responses.surveyId, surveyId));
+      return rows.map(await reader(surveyId));
+    },
+    async createWebhook(input) {
+      const row = { ...input, id: randomUUID(), createdAt: now() };
+      await db.insert(webhooks).values(row);
+      return row;
+    },
+    async listWebhooks(surveyId) {
+      return db.select().from(webhooks).where(eq(webhooks.surveyId, surveyId)).orderBy(webhooks.createdAt);
+    },
+    async deleteWebhook(surveyId, webhookId) {
+      const r = await db.delete(webhooks).where(and(eq(webhooks.surveyId, surveyId), eq(webhooks.id, webhookId))).returning({ id: webhooks.id });
+      return r.length > 0;
+    },
+    async createDelivery(input) {
+      const ts = now();
+      const row = {
+        ...input,
+        id: randomUUID(),
+        status: "pending" as const,
+        attempts: 0,
+        lastStatusCode: null,
+        lastError: null,
+        nextAttemptAt: ts,
+        createdAt: ts,
+        updatedAt: ts,
+      };
+      await db.insert(webhookDeliveries).values(row);
+      return row;
+    },
+    async updateDelivery(id, patch) {
+      await db.update(webhookDeliveries).set({ ...patch, updatedAt: now() }).where(eq(webhookDeliveries.id, id));
+    },
+    async listDeliveries(webhookId, limit) {
+      return db
+        .select()
+        .from(webhookDeliveries)
+        .where(eq(webhookDeliveries.webhookId, webhookId))
+        .orderBy(desc(webhookDeliveries.createdAt))
+        .limit(limit)
+        ;
+    },
+    async dueDeliveries(at, limit) {
+      const rows = await db
+        .select({ d: webhookDeliveries, url: webhooks.url, secret: webhooks.secret })
+        .from(webhookDeliveries)
+        .innerJoin(webhooks, eq(webhooks.id, webhookDeliveries.webhookId))
+        .where(and(eq(webhookDeliveries.status, "pending"), lte(webhookDeliveries.nextAttemptAt, at)))
+        .orderBy(webhookDeliveries.nextAttemptAt)
+        .limit(limit)
+        ;
+      return rows.map((r) => ({ ...r.d, url: r.url, secret: r.secret }));
+    },
+    async saveFile(input, data) {
+      const file: StoredFile = { ...input, id: randomUUID(), createdAt: now() };
+      const sealed = enc ? enc.sealBytes(data) : data;
+      // The bytes first: a file row without its bytes would be served as empty.
+      if (store) await store.put(objectKey(file.surveyId, file.id), sealed, "application/octet-stream");
+      await db.insert(files).values({ ...file, data: store ? new Uint8Array(0) : sealed });
+      return file;
+    },
+    async fileBytes(surveyId) {
+      const row = (await db.select({ n: sql<number>`coalesce(sum(${files.size}), 0)` }).from(files).where(eq(files.surveyId, surveyId)))[0];
+      return Number(row?.n ?? 0);
+    },
+    async fileSizes(surveyId, fileIds) {
+      if (!fileIds.length) return {};
+      const rows = await db
+        .select({ id: files.id, size: files.size })
+        .from(files)
+        .where(and(eq(files.surveyId, surveyId), inArray(files.id, fileIds)))
+        ;
+      return Object.fromEntries(rows.map((r) => [r.id, r.size]));
+    },
+    async deleteOrphanFiles(before) {
+      // A response refers to a file through its URL, which ends in the file id.
+      const where = and(
+        lt(files.createdAt, before),
+        sql`not exists (select 1 from ${responses} where ${responses.surveyId} = ${files.surveyId} and strpos(${responses.answers}::text, ${files.id}) > 0)`,
+      );
+      const stored = store ? await db.select({ id: files.id, surveyId: files.surveyId }).from(files).where(and(where, inStore)) : [];
+      const result = await db.delete(files).where(where).returning({ id: files.id });
+      await dropObjects(stored);
+      return result.length;
+    },
+    async loadFile(surveyId, fileId) {
+      const row = (await db
+        .select()
+        .from(files)
+        .where(and(eq(files.surveyId, surveyId), eq(files.id, fileId)))
+        )[0];
+      if (!row) return null;
+      const { data, ...file } = row;
+      // With a store set, a row with no bytes has them there (an empty file stays empty if the store doesn't have it).
+      const stored = store && data.length === 0 ? await store.get(objectKey(surveyId, fileId)) : null;
+      if (store && data.length === 0 && !stored && file.size > 0) return null;
+      const bytes = stored ?? new Uint8Array(data);
+      return { file, data: enc && bytes.length ? enc.openBytes(bytes) : bytes };
+    },
+  };
+  return repo;
+}

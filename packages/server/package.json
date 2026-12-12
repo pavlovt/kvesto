@@ -37,6 +37,7 @@
   "files": [
     "dist",
     "drizzle",
+    "drizzle-pg",
     "src",
     "README.md",
     "LICENSE"
@@ -50,7 +51,8 @@
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "openapi": "tsx scripts/export-openapi.ts",
-    "test:e2e": "node --test test/e2e/*.e2e.mjs"
+    "test:e2e": "node --test test/e2e/*.e2e.mjs",
+    "db:generate:pg": "drizzle-kit generate --config drizzle-pg.config.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
@@ -65,11 +67,15 @@
     "zod": "^4.1.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.3",
+    "@electric-sql/pglite-socket": "^0.3.3",
     "@kvesto/dashboard": "workspace:^",
     "@kvesto/editor": "workspace:^",
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.20.0",
+    "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.31.0",
+    "pg": "^8.23.1",
     "playwright": "1.63.0",
     "tsx": "^4.21.0",
     "typescript": "5.9.3",
@@ -83,13 +89,17 @@
   },
   "peerDependencies": {
     "@kvesto/dashboard": "workspace:^",
-    "@kvesto/editor": "workspace:^"
+    "@kvesto/editor": "workspace:^",
+    "pg": "^8.0.0"
   },
   "peerDependenciesMeta": {
     "@kvesto/dashboard": {
       "optional": true
     },
     "@kvesto/editor": {
+      "optional": true
+    },
+    "pg": {
       "optional": true
     }
   }

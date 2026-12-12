@@ -7,6 +7,8 @@ export { drizzleRepository, ResponseCompleteError, SurveyFullError, type Drizzle
 export { memoryFileStore, s3FileStore, signV4, type FileStore, type S3Options } from "./file-store.js";
 export { createEncryption, encryptionFromEnv, type Encryption, type EncryptionOptions } from "./encryption.js";
 export { createSqliteDb, type KvestoDb } from "./db/sqlite.js";
+export { createPostgresDb, postgresMigrationsFolder, type PgDb } from "./pg/db.js";
+export { postgresRepository } from "./pg/repository.js";
 export { guardOutboundUrl, isPrivateAddress, OutboundUrlError, type OutboundOptions } from "./outbound.js";
 export {
   signWebhook,
@@ -17,6 +19,7 @@ export {
   type WebhookOptions,
 } from "./webhooks.js";
 export * as tables from "./db/schema.js";
+export * as postgresTables from "./pg/schema.js";
 export {
   clientAddress,
   DEFAULT_BUDGETS,
