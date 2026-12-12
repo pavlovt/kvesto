@@ -218,8 +218,8 @@ Refusals carry `reason: "spam"` or `"duplicate"`; the fields used for the checks
 
 ## Databases
 
-SQLite is the default (`createSqliteDb`, the `KVESTO_DB` file). Postgres is the other choice, with the same tables,
-the same behaviour and the same tests:
+SQLite is the default (`createSqliteDb`, the `KVESTO_DB` file). Postgres and MySQL are the other choices, with the
+same tables, the same behaviour and the same tests:
 
 ```ts
 import { createApp, createPostgresDb, postgresRepository } from "@kvesto/server";
@@ -228,14 +228,25 @@ const db = await createPostgresDb("postgres://user:password@host:5432/kvesto"); 
 const app = createApp({ repository: postgresRepository(db, { encryption, fileStore }), authorize });
 ```
 
-It needs the `pg` package (`npm install pg`), which the server does not install for you. `kvesto-server` uses Postgres
-when `KVESTO_DATABASE_URL` is set. The migrations are in `drizzle-pg`; JSON is stored as `jsonb` and files as `bytea`
-(or in the bucket). `createPostgresDb` also takes a `pg` pool, and `postgresRepository` works on any Drizzle Postgres
-database made with the tables in `postgresTables`, such as PGlite. Moving data from a SQLite install is not automatic:
-export the responses (CSV or the API) and import them, or start a new database.
+```ts
+import { createMysqlDb, mysqlRepository } from "@kvesto/server";
 
-The repository tests (`test/repository.test.ts`) run on SQLite, on Postgres in PGlite and through the `pg` driver, and, with
-`KVESTO_TEST_POSTGRES_URL` set, on a Postgres server (CI starts one in a container). MySQL is not supported.
+const db = await createMysqlDb("mysql://user:password@host:3306/kvesto"); // applies the migrations
+const app = createApp({ repository: mysqlRepository(db, { encryption, fileStore }), authorize });
+```
+
+Postgres needs the `pg` package and MySQL (8.0.13 or newer, not MariaDB) needs `mysql2`; the server does not install
+them for you. `kvesto-server` picks the database from `KVESTO_DATABASE_URL` (`postgres://` or `mysql://`). The
+migrations are in `drizzle-pg` and `drizzle-mysql`. On Postgres, JSON is stored as `jsonb` and files as `bytea`; on
+MySQL, as `json` (which keeps object keys sorted, so a survey read back may list its keys in another order) and
+`longblob` (or in the bucket); MySQL tables are `utf8mb4_bin`, so ids are case-sensitive as elsewhere. `createPostgresDb`
+and `createMysqlDb` also take a `pg` or `mysql2` pool, and the repositories work on any Drizzle database made with the
+tables in `postgresTables` or `mysqlTables`, such as PGlite. Moving data from a SQLite install is not automatic: export
+the responses (CSV or the API) and import them, or start a new database.
+
+The repository tests (`test/repository.test.ts`) run on SQLite, on Postgres in PGlite and through the `pg` driver, and,
+with `KVESTO_TEST_POSTGRES_URL` or `KVESTO_TEST_MYSQL_URL` set, on a Postgres or MySQL server (CI starts each in a
+container). There is no in-process MySQL, so without that variable they do not run on MySQL.
 
 ## Mount it in your own Hono app
 

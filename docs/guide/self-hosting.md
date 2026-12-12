@@ -75,7 +75,7 @@ Everything is configured with environment variables.
 | --- | --- | --- |
 | `PORT` | `3000` | Port to listen on |
 | `KVESTO_DB` | `kvesto.db` (`/data/kvesto.db` in the image) | The SQLite file |
-| `KVESTO_DATABASE_URL` | none | `postgres://user:password@host/db` keeps the data in Postgres instead (the `KVESTO_DB` file is not used). See [Postgres](#postgres) |
+| `KVESTO_DATABASE_URL` | none | `postgres://user:password@host/db` or `mysql://user:password@host/db` keeps the data in Postgres or MySQL instead (the `KVESTO_DB` file is not used). See [Postgres](#postgres) and [MySQL](#mysql) |
 | `KVESTO_SURVEYS_DIR` | none | A folder of survey JSON files. Each one the database doesn't have yet is added at start, and none is ever changed after that |
 | `KVESTO_API_KEYS` | none | Comma-separated admin keys. With neither this nor sign-in, **anyone can edit surveys**: only for localhost |
 | `KVESTO_SECRET` | random per start | Signs sessions, start tokens and respondent ids. Set it so they survive a restart |
@@ -118,6 +118,15 @@ use Postgres: `docker compose -f docker-compose.postgres.yml up` starts Kvesto w
 the first start. Back it up with `pg_dump`. Data is not moved between SQLite and Postgres for you. Details are in
 [Databases](../../packages/server/README.md#databases).
 
+## MySQL
+
+MySQL 8.0.13 or newer works the same way: `docker compose -f docker-compose.mysql.yml up` starts Kvesto with a MySQL
+container (set `MYSQL_PASSWORD` and `KVESTO_API_KEYS` in `.env`), or set `KVESTO_DATABASE_URL=mysql://user:password@host/db`
+yourself. The tables are created on the first start, with a case-sensitive collation (`utf8mb4_bin`), so ids behave as
+they do in SQLite. Back it up with `mysqldump --single-transaction`. MariaDB is not supported (the migrations use a
+generated column and `JSON` functions written for MySQL 8). MySQL stores JSON with its keys sorted, so a survey read back
+has the same content, but its object keys may be in another order.
+
 ## Not there yet
 
-MySQL, and moving an existing SQLite database to Postgres.
+Moving an existing SQLite database to Postgres or MySQL.

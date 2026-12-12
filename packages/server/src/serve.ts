@@ -5,6 +5,8 @@ import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
 import { apiKeyAuth, type Authorize } from "./auth.js";
 import { createSqliteDb } from "./db/sqlite.js";
+import { createMysqlDb } from "./mysql/db.js";
+import { mysqlRepository } from "./mysql/repository.js";
 import { createPostgresDb } from "./pg/db.js";
 import { postgresRepository } from "./pg/repository.js";
 import { encryptionFromEnv } from "./encryption.js";
@@ -45,22 +47,29 @@ const fileStore = bucket
     })
   : undefined;
 const repositoryOptions = { ...(encryption ? { encryption } : {}), ...(fileStore ? { fileStore } : {}) };
-// KVESTO_DATABASE_URL (postgres://user:password@host/db) keeps everything in Postgres, needing the `pg` package;
-// without it the data is a SQLite file, KVESTO_DB.
+// KVESTO_DATABASE_URL keeps everything in Postgres (postgres://user:password@host/db, needing the `pg` package) or in
+// MySQL 8 (mysql://user:password@host/db, needing `mysql2`); without it the data is a SQLite file, KVESTO_DB.
 const databaseUrl = process.env.KVESTO_DATABASE_URL;
 let repository: DrizzleRepository;
 let closeDatabase: () => void | Promise<void>;
 if (databaseUrl) {
-  if (!/^postgres(ql)?:\/\//i.test(databaseUrl)) {
-    console.error("KVESTO_DATABASE_URL must be a postgres:// address");
+  const mysql = /^mysql:\/\//i.test(databaseUrl);
+  if (!mysql && !/^postgres(ql)?:\/\//i.test(databaseUrl)) {
+    console.error("KVESTO_DATABASE_URL must be a postgres:// or mysql:// address");
     process.exit(1);
   }
   try {
-    const db = await createPostgresDb(databaseUrl);
-    repository = postgresRepository(db, repositoryOptions);
-    closeDatabase = () => db.$client.end();
+    if (mysql) {
+      const db = await createMysqlDb(databaseUrl);
+      repository = mysqlRepository(db, repositoryOptions);
+      closeDatabase = () => db.$client.end();
+    } else {
+      const db = await createPostgresDb(databaseUrl);
+      repository = postgresRepository(db, repositoryOptions);
+      closeDatabase = () => db.$client.end();
+    }
   } catch (e) {
-    console.error(`Could not open the Postgres database (is the pg package installed?): ${e instanceof Error ? e.message : e}`);
+    console.error(`Could not open the ${mysql ? "MySQL (is the mysql2 package installed?)" : "Postgres (is the pg package installed?)"} database: ${e instanceof Error ? e.message : e}`);
     process.exit(1);
   }
 } else {
@@ -179,7 +188,7 @@ const app = createApp({
 if (login) app.route("/", login.routes); // /auth/login, /auth/callback, /auth/me, /auth/logout
 
 const server = serve({ fetch: app.fetch, port }, (info) => {
-  console.log(`Kvesto on http://localhost:${info.port} (app at /app, API docs at /docs, database ${databaseUrl ? "Postgres" : dbFile})`);
+  console.log(`Kvesto on http://localhost:${info.port} (app at /app, API docs at /docs, database ${databaseUrl ? (/^mysql:/i.test(databaseUrl) ? "MySQL" : "Postgres") : dbFile})`);
 });
 
 // Graceful shutdown: stop taking connections, let requests in flight finish, close the database, then exit.

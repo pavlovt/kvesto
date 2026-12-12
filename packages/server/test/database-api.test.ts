@@ -5,14 +5,14 @@ import { backends } from "./backends.js";
 const survey = {
   schemaVersion: 1,
   id: "pg",
-  title: "Postgres",
+  title: "Database",
   settings: { maxResponses: 2 },
   pages: [{ id: "p", elements: [{ id: "name", type: "text", title: "Name", pii: true }, { id: "score", type: "rating", title: "Score", max: 5 }] }],
 };
 const json = { "content-type": "application/json" };
 
-// The HTTP API over each Postgres: the same flows the SQLite tests run, in short.
-describe.each(backends.filter((b) => b.name.startsWith("postgres")))("the API on $name", ({ make }) => {
+// The HTTP API over each other database: the same flows the SQLite tests run, in short.
+describe.each(backends.filter((b) => b.name !== "sqlite"))("the API on $name", ({ make }) => {
   it("creates a survey, takes responses with a limit, filters them and exports", async () => {
     const app = createApp({ repository: await make(), authorize: openAccess });
     expect((await app.request("/surveys", { method: "POST", body: JSON.stringify(survey), headers: json })).status).toBe(201);

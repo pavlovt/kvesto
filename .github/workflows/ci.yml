@@ -56,4 +56,31 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - run: pnpm --filter @kvesto/server exec vitest run test/repository.test.ts test/postgres-api.test.ts
+      - run: pnpm --filter @kvesto/server exec vitest run test/repository.test.ts test/database-api.test.ts
+  mysql:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: kvesto
+          MYSQL_DATABASE: kvesto_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -pkvesto"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      KVESTO_TEST_MYSQL_URL: mysql://root:kvesto@127.0.0.1:3306/kvesto_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm --filter @kvesto/server exec vitest run test/repository.test.ts test/database-api.test.ts

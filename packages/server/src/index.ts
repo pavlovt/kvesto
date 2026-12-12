@@ -9,6 +9,8 @@ export { createEncryption, encryptionFromEnv, type Encryption, type EncryptionOp
 export { createSqliteDb, type KvestoDb } from "./db/sqlite.js";
 export { createPostgresDb, postgresMigrationsFolder, type PgDb } from "./pg/db.js";
 export { postgresRepository } from "./pg/repository.js";
+export { createMysqlDb, mysqlMigrationsFolder, type MysqlDb } from "./mysql/db.js";
+export { mysqlRepository } from "./mysql/repository.js";
 export { guardOutboundUrl, isPrivateAddress, OutboundUrlError, type OutboundOptions } from "./outbound.js";
 export {
   signWebhook,
@@ -20,6 +22,7 @@ export {
 } from "./webhooks.js";
 export * as tables from "./db/schema.js";
 export * as postgresTables from "./pg/schema.js";
+export * as mysqlTables from "./mysql/schema.js";
 export {
   clientAddress,
   DEFAULT_BUDGETS,

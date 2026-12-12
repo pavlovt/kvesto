@@ -37,6 +37,7 @@
   "files": [
     "dist",
     "drizzle",
+    "drizzle-mysql",
     "drizzle-pg",
     "src",
     "README.md",
@@ -52,6 +53,7 @@
     "db:generate": "drizzle-kit generate",
     "openapi": "tsx scripts/export-openapi.ts",
     "test:e2e": "node --test test/e2e/*.e2e.mjs",
+    "db:generate:mysql": "drizzle-kit generate --config drizzle-mysql.config.ts",
     "db:generate:pg": "drizzle-kit generate --config drizzle-pg.config.ts"
   },
   "dependencies": {
@@ -75,6 +77,7 @@
     "@types/node": "^22.20.0",
     "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.31.0",
+    "mysql2": "^3.26.6",
     "pg": "^8.23.1",
     "playwright": "1.63.0",
     "tsx": "^4.21.0",
@@ -90,6 +93,7 @@
   "peerDependencies": {
     "@kvesto/dashboard": "workspace:^",
     "@kvesto/editor": "workspace:^",
+    "mysql2": "^3.0.0",
     "pg": "^8.0.0"
   },
   "peerDependenciesMeta": {
@@ -97,6 +101,9 @@
       "optional": true
     },
     "@kvesto/editor": {
+      "optional": true
+    },
+    "mysql2": {
       "optional": true
     },
     "pg": {

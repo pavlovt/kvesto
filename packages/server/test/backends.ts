@@ -3,7 +3,7 @@ import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
-import { createPostgresDb, createSqliteDb, drizzleRepository, postgresMigrationsFolder, postgresRepository, type DrizzleRepository, type DrizzleRepositoryOptions, type PgDb } from "../src/index.js";
+import { createMysqlDb, createPostgresDb, createSqliteDb, drizzleRepository, mysqlRepository, postgresMigrationsFolder, postgresRepository, type DrizzleRepository, type DrizzleRepositoryOptions, type PgDb } from "../src/index.js";
 import * as schema from "../src/pg/schema.js";
 
 export interface Backend {
@@ -19,13 +19,28 @@ async function empty(db: PgDb) {
   if (names.length) await db.execute(sql.raw(`truncate ${names.join(", ")} restart identity cascade`));
 }
 
+/** Empties every table but the migrations', on one connection (the foreign key checks are a setting of the connection). */
+async function emptyMysql(db: Awaited<ReturnType<typeof createMysqlDb>>) {
+  const conn = await db.$client.getConnection();
+  try {
+    const [tables] = await conn.query("select table_name as name from information_schema.tables where table_schema = database() and table_name <> '__drizzle_migrations'");
+    await conn.query("set foreign_key_checks = 0");
+    for (const t of tables as { name: string }[]) await conn.query(`truncate table \`${t.name}\``);
+    await conn.query("set foreign_key_checks = 1");
+  } finally {
+    conn.release();
+  }
+}
+
 let pglite: PgDb | undefined;
 let real: Promise<PgDb> | undefined;
 let wire: Promise<PgDb> | undefined;
+let mysql: ReturnType<typeof createMysqlDb> | undefined;
 
 /**
  * The databases the repository tests run against: SQLite in memory, Postgres in-process (PGlite), and, when
- * `KVESTO_TEST_POSTGRES_URL` is set (CI starts one in a container), a real Postgres server.
+ * `KVESTO_TEST_POSTGRES_URL` is set (CI starts one in a container), a real Postgres server, and, with
+ * `KVESTO_TEST_MYSQL_URL`, a real MySQL server (there is no in-process MySQL to run them against otherwise).
  */
 export const backends: Backend[] = [
   { name: "sqlite", make: async (options) => drizzleRepository(createSqliteDb(":memory:"), options) },
@@ -64,6 +79,19 @@ export const backends: Backend[] = [
             const db = await real;
             await empty(db);
             return postgresRepository(db, options);
+          },
+        },
+      ]
+    : []),
+  ...(process.env.KVESTO_TEST_MYSQL_URL
+    ? [
+        {
+          name: "mysql (server)",
+          async make(options?: DrizzleRepositoryOptions) {
+            mysql ??= createMysqlDb(process.env.KVESTO_TEST_MYSQL_URL!);
+            const db = await mysql;
+            await emptyMysql(db);
+            return mysqlRepository(db, options);
           },
         },
       ]
