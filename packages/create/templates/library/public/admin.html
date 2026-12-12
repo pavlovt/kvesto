@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{{name}} · admin</title>
+  </head>
+  <body>
+{{#if editor}}
+    <div id="editor"></div>
+{{/if}}
+{{#if dashboard}}
+    <div id="results"></div>
+{{/if}}
+    <script src="vendor/kvesto.min.js"></script>
+    <script type="module" src="admin.js"></script>
+  </body>
+</html>

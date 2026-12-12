@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{{name}}</title>
+    <link rel="stylesheet" href="vendor/kvesto.css" />
+  </head>
+  <body>
+    <main id="survey"></main>
+    <script src="vendor/kvesto.min.js"></script>
+    <script>
+      fetch("survey.json")
+        .then((r) => r.json())
+        .then((survey) =>
+          Kvesto.mountSurvey(document.getElementById("survey"), {
+            survey,
+{{#if dashboard}}
+            storage: Kvesto.localStorageStorage(), // answers are kept in this browser, for admin.html to show
+{{/if}}
+            onComplete: ({ response }) => console.log("answers", response.answers), // send them to your backend here
+          }),
+        );
+    </script>
+  </body>
+</html>

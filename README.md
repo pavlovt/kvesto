@@ -59,6 +59,7 @@ and the [Server](docs/guide/server.md).
 | [`packages/svelte`](packages/svelte) | `@kvesto/svelte`: a `survey` action and a `surveyStore` store. |
 | [`packages/ui-kits`](packages/ui-kits) | `@kvesto/ui-kits`: class maps that style the survey form with Tailwind CSS or shadcn/ui. |
 | [`packages/payments`](packages/payments) | `@kvesto/payments`: a payment question whose checkout the server creates and whose status comes only from the provider's signed webhook (Stripe built in). |
+| [`packages/create`](packages/create) | `create-kvesto`: `npm create kvesto@latest` writes a working project (a self-hosted app, a survey in a Vite site, or a plain page), with the settings and secrets filled in. |
 | [`packages/scheduling`](packages/scheduling) | `@kvesto/scheduling`: a booking question that embeds Calendly and stores the booking id, checked on the server. |
 | [`apps/editor`](apps/editor) | SvelteKit demo app around `@kvesto/editor`. |
 | [`apps/dashboard`](apps/dashboard) | SvelteKit demo app around `@kvesto/dashboard`. |

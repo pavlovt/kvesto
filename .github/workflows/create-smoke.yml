@@ -1,0 +1,31 @@
+name: create-kvesto smoke test
+
+# Run by hand after a release: scaffolds every template from npm, installs it and builds or validates it.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        args:
+          - "--template app --features docker,postgres"
+          - "--template embed --framework react --features editor,dashboard,types"
+          - "--template embed --framework vue --server none"
+          - "--template embed --framework svelte"
+          - "--template embed --framework plain"
+          - "--template library --features editor,dashboard"
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm create kvesto@latest demo -- ${{ matrix.args }} --yes --no-git
+      - run: npm run validate
+        working-directory: demo
+      - run: npm run build
+        working-directory: demo
+        if: ${{ !startsWith(matrix.args, '--template app') }}

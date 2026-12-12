@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "customer-feedback",
+  "title": "Customer feedback",
+  "description": "Two minutes, and we read every answer.",
+  "pages": [
+    {
+      "id": "rating",
+      "title": "How are we doing?",
+      "elements": [
+        {
+          "id": "satisfaction",
+          "type": "rating",
+          "title": "How satisfied are you?",
+          "required": true,
+          "max": 5
+        },
+        {
+          "id": "why",
+          "type": "comment",
+          "title": "What went wrong? We would like to fix it.",
+          "visibleIf": {
+            "question": "satisfaction",
+            "op": "lte",
+            "value": 3
+          }
+        },
+        {
+          "id": "love",
+          "type": "text",
+          "title": "What do you like most?",
+          "visibleIf": {
+            "question": "satisfaction",
+            "op": "gte",
+            "value": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "contact",
+      "title": "Stay in touch",
+      "elements": [
+        {
+          "id": "email",
+          "type": "text",
+          "inputType": "email",
+          "title": "Your email, if you would like a reply"
+        }
+      ]
+    }
+  ]
+}

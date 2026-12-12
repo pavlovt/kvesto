@@ -1,0 +1,16 @@
+# docker compose up --build  →  http://localhost:3000/app
+services:
+  kvesto:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    env_file: {{envFile}}
+    environment:
+      KVESTO_DB: /data/kvesto.db
+    volumes:
+      - kvesto-data:/data # the database (and the uploads)
+    restart: unless-stopped
+volumes:
+  kvesto-data:

@@ -1,0 +1,22 @@
+{
+  "name": "{{name}}",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A self-hosted Kvesto survey app",
+  "scripts": {
+    "start": "node --env-file=.env node_modules/@kvesto/server/dist/serve.js",
+    "dev": "node --watch --env-file=.env node_modules/@kvesto/server/dist/serve.js"
+  },
+  "dependencies": {
+    "@kvesto/dashboard": "^{{version}}",
+    "@kvesto/editor": "^{{version}}",
+    "@kvesto/server": "^{{version}}"
+  },
+  "devDependencies": {
+    "kvesto": "^{{version}}"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}

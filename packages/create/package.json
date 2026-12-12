@@ -1,0 +1,49 @@
+{
+  "name": "create-kvesto",
+  "version": "0.3.0",
+  "description": "Start a Kvesto project with one command: npm create kvesto@latest",
+  "license": "MIT",
+  "keywords": [
+    "survey",
+    "kvesto",
+    "create",
+    "scaffold"
+  ],
+  "homepage": "https://pavlovt.github.io/kvesto/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pavlovt/kvesto.git",
+    "directory": "packages/create"
+  },
+  "bugs": {
+    "url": "https://github.com/pavlovt/kvesto/issues"
+  },
+  "type": "module",
+  "bin": {
+    "create-kvesto": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "templates",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepack": "pnpm run build",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "devDependencies": {
+    "@kvesto/core": "workspace:^",
+    "@types/node": "^22.20.0",
+    "typescript": "5.9.3",
+    "vitest": "3.2.7"
+  }
+}

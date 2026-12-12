@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "my-survey",
+  "title": "My survey",
+  "pages": [
+    {
+      "id": "page-1",
+      "elements": [
+        {
+          "id": "answer",
+          "type": "text",
+          "title": "What do you think?"
+        }
+      ]
+    }
+  ]
+}

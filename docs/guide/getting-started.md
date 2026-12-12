@@ -6,6 +6,16 @@ JavaScript core. Build surveys visually in the editor and explore responses in t
 Storage is just a setting. Keep responses in the browser, plug in your own backend, or use the included Hono server
 with SQLite and documented OpenAPI endpoints. Everything is MIT, including the editor and the dashboard.
 
+## Start a project
+
+```sh
+npm create kvesto@latest my-surveys
+```
+
+This asks what you are making (a self-hosted app, a survey inside a site, or a plain page), writes the project with
+its settings and secrets filled in, installs it and prints what to run next. See [`create-kvesto`](https://github.com/pavlovt/kvesto/tree/main/packages/create)
+for the options. The rest of this page installs the pieces by hand.
+
 ## Install
 
 ```sh

@@ -9,6 +9,13 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Added
 
+- `create-kvesto` (M88): `npm create kvesto@latest` writes a project: a self-hosted `app`, an `embed` survey in a Vite
+  site (plain, React, Vue or Svelte, with or without a server folder) or a `library` page, with an example survey, a
+  `.env` holding a generated secret and admin key (mode `0600`, kept out of git), and the extras `docker`, `postgres`,
+  `oidc`, `editor`, `dashboard` and `types`. It installs, checks the survey, makes a first git commit, refuses a folder
+  that has files and takes `--yes` or no terminal as "ask nothing". It has no runtime dependencies.
+- `KVESTO_SURVEYS_DIR` (M88): `kvesto-server` adds the `*.json` surveys in that folder that the database doesn't have
+  yet, and never changes one that exists. `kvesto-server` also creates the SQLite file's folder.
 - Postgres (M68, M86): `createPostgresDb` and `postgresRepository` keep everything the SQLite repository does in Postgres
   (surveys and versions, responses with their filters, quotas and limits, webhooks, files, tokens, the audit chain,
   reviews, users, workspaces, local accounts and invitations), with JSON as `jsonb`, migrations in `drizzle-pg`, locks

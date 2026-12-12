@@ -1,0 +1,23 @@
+{
+  "name": "{{name}}",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A Kvesto survey inside a site",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "validate": "kvesto validate surveys/{{surveyFile}}"
+  },
+  "dependencies": {
+    "@kvesto/core": "^{{version}}",
+    "@kvesto/vue": "^{{version}}",
+    "kvesto": "^{{version}}",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.0",
+    "vite": "^7.3.8"
+  }
+}

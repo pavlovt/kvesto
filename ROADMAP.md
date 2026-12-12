@@ -4,10 +4,9 @@ This is the plan for growing Kvesto from today's skeleton into a full survey too
 Each milestone is meant to be one focused change on `main`: it builds, type-checks and passes tests on its own, and
 can ship in a patch or minor release without waiting for the next one.
 
-> **Where we are now:** M41 (security test suite) is the latest released milestone. M42–M52, M54, M56–M66, M69,
-> M71–M84 and M87 are done but not released, and M68, M85 and M86 are partly done. Next up: the rest of step 8 (M53,
-> M55, M67 and M70) of the [build order](#build-order-from-here) below, plus M88 and the unfinished parts of M68,
-> M85 and M86. The [Status](#status) table at the bottom lists every milestone.
+> **Where we are now:** M41 (security test suite) is the latest released milestone. M42–M66, M69–M84, M87 and M88 are
+> done but not released (M68, M85 and M86 are done except for the parts listed in the [Status](#status) table, such as
+> MySQL). Still planned: M67 (collaborative editing). The [Status](#status) table at the bottom lists every milestone.
 
 ## Build order from here
 
@@ -1553,5 +1552,5 @@ Decided:
 | M84 · BraceML 0.7 | Done (not released yet). Bumped to `^0.7.0`: the 24 templates compile the same as with 0.5.0, and build, typecheck and tests pass. The AGENTS.md quote rule is now a style rule. `scripts/svelte-check-braceml.mjs` uses a junction, so typecheck works on Windows without Developer Mode. Not done: trying `braceml check` (not run), and the visual check of the editor and dashboard in a browser |
 | M55 · Research question types | Done (not released yet). `constant-sum`, `hotspot`, `card-sort` and `maxdiff`, with validation in the runner and on the server, summaries, exports, test responses, editor settings and dashboard views. Answers reuse the existing shapes (the shares are numbers in text form, like a multi-text number input). The MaxDiff sets are made in the browser, so the server can't check that they follow a balanced design, only that each holds the question's options once. Not done: a hotspot editor that draws regions on the image, stratified MaxDiff designs (anchored, sparse), hierarchical Bayes scores (the dashboard shows the count-based best-worst score), open card sorts (respondents' own groups), translations of the new labels other than English, and checking in a real browser |
 | M70 · UI kits and a Svelte wrapper | Done (not released yet). A `classes` render option (by `kv-` class or CSS selector, following state changes), `@kvesto/ui-kits` with a Tailwind kit and a shadcn/ui kit, and `@kvesto/svelte` (an action and a store). No axe violations on a survey rendered with either kit (colour contrast isn't checked by axe in happy-dom, and the kits were not looked at in a real browser). Not done: a bundled shadcn stylesheet (it uses your own theme), kits for the editor and dashboard, and a `.svelte` component (the action does the same) |
-| M88 · create-kvesto | Planned |
+| M88 · create-kvesto | Done (not released yet). `npm create kvesto@latest` with the `app`, `embed` (plain, React, Vue, Svelte; with or without a `server/` folder) and `library` templates, the extras `docker`, `postgres`, `oidc`, `editor`, `dashboard` and `types`, the example survey, a `.env` with generated secrets (mode `0600`), install, `validate`, a first git commit, and `--yes` or no terminal as "ask nothing". It needed `KVESTO_SURVEYS_DIR` on the server to load the example. Scaffolded projects are checked by tests (file lists, no leftover placeholders, valid surveys, package versions) and the generated `.env` was used to start the server from this checkout. Not done: running a scaffolded project against the published packages (they are not on npm yet; the manual `create-smoke` workflow does it after a release), building the generated React, Vue and Svelte sites, the `docker` and Postgres files (not built or run here), a `lint` extra as a flag (every project with a survey gets a `lint` script), and prompts through a prompt library (plain `readline`) |
 Update this table as milestones land, with the release they shipped in.

@@ -1,7 +1,8 @@
 # Self-hosting
 
 One process gives a team a working survey tool: the API, the survey pages (`/s/{id}`, `/l/{id}`), and an app at
-`/app` with the survey list, the editor and the results, all on one origin. There is no code to write.
+`/app` with the survey list, the editor and the results, all on one origin. There is no code to write. To start a project that has this set up, with the settings and secrets written for you, run
+`npm create kvesto@latest` (see [`create-kvesto`](https://github.com/pavlovt/kvesto/tree/main/packages/create)).
 
 ```powershell
 docker compose up
@@ -75,6 +76,7 @@ Everything is configured with environment variables.
 | `PORT` | `3000` | Port to listen on |
 | `KVESTO_DB` | `kvesto.db` (`/data/kvesto.db` in the image) | The SQLite file |
 | `KVESTO_DATABASE_URL` | none | `postgres://user:password@host/db` keeps the data in Postgres instead (the `KVESTO_DB` file is not used). See [Postgres](#postgres) |
+| `KVESTO_SURVEYS_DIR` | none | A folder of survey JSON files. Each one the database doesn't have yet is added at start, and none is ever changed after that |
 | `KVESTO_API_KEYS` | none | Comma-separated admin keys. With neither this nor sign-in, **anyone can edit surveys**: only for localhost |
 | `KVESTO_SECRET` | random per start | Signs sessions, start tokens and respondent ids. Set it so they survive a restart |
 | `KVESTO_PUBLIC_URL` | the request's address | The address people open it at: used in emails and links, and for the sign-in callback |

@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
 import { apiKeyAuth, type Authorize } from "./auth.js";
@@ -10,6 +12,7 @@ import { s3FileStore } from "./file-store.js";
 import { newSetupCode } from "./local-accounts.js";
 import { oidcLogin, anyAuthorize } from "./oidc.js";
 import { drizzleRepository, type DrizzleRepository } from "./repository.js";
+import { seedSurveys } from "./seed.js";
 import { ROLES, tokenAuth, type Role } from "./tokens.js";
 import { userAuth } from "./workspaces.js";
 
@@ -61,9 +64,23 @@ if (databaseUrl) {
     process.exit(1);
   }
 } else {
+  mkdirSync(dirname(dbFile), { recursive: true }); // a fresh checkout has no data/ folder yet
   const db = createSqliteDb(dbFile);
   repository = drizzleRepository(db, repositoryOptions);
   closeDatabase = () => void db.$client.close();
+}
+
+// KVESTO_SURVEYS_DIR: the surveys in this folder (*.json) are added when they aren't in the database yet, and never
+// changed after that, so a new project starts with its example survey and keeps what you edit in the app.
+const surveysDir = process.env.KVESTO_SURVEYS_DIR;
+if (surveysDir) {
+  try {
+    const seeded = await seedSurveys(repository, surveysDir);
+    for (const id of seeded.created) console.log(`Added the survey "${id}" from ${surveysDir}`);
+    for (const bad of seeded.invalid) console.error(`Skipped ${bad.file} in ${surveysDir}: ${bad.problem}`);
+  } catch (e) {
+    console.error(`Could not read KVESTO_SURVEYS_DIR (${surveysDir}): ${e instanceof Error ? e.message : e}`);
+  }
 }
 
 // `kvesto-server reencrypt`: encrypt everything with the current key, then exit.
