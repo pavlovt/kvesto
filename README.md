@@ -56,6 +56,8 @@ and the [Server](docs/guide/server.md).
 | [`packages/mcp`](packages/mcp) | `@kvesto/mcp`: a Model Context Protocol server, so AI agents can edit surveys and read results through a scoped token. |
 | [`packages/intercept`](packages/intercept) | `@kvesto/intercept`: show a survey in your app on an event, a URL or a segment, with sampling and frequency caps. |
 | [`packages/vue`](packages/vue) | `@kvesto/vue`: a `useSurvey` composable and a `<Survey>` component. |
+| [`packages/svelte`](packages/svelte) | `@kvesto/svelte`: a `survey` action and a `surveyStore` store. |
+| [`packages/ui-kits`](packages/ui-kits) | `@kvesto/ui-kits`: class maps that style the survey form with Tailwind CSS or shadcn/ui. |
 | [`apps/editor`](apps/editor) | SvelteKit demo app around `@kvesto/editor`. |
 | [`apps/dashboard`](apps/dashboard) | SvelteKit demo app around `@kvesto/dashboard`. |
 | [`apps/docs`](apps/docs) | The documentation site. It renders [`docs/guide`](docs/guide) and the package READMEs, and is deployed to GitHub Pages with the editor demo. |

@@ -16,7 +16,7 @@ data, and only test against your own installation.
 ## Supported versions
 
 Kvesto is before 1.0. Security fixes go into the latest minor release of every package (`@kvesto/schema`,
-`@kvesto/core`, `@kvesto/server`, `@kvesto/editor`, `@kvesto/dashboard`, `@kvesto/react`, `@kvesto/vue`,
+`@kvesto/core`, `@kvesto/server`, `@kvesto/editor`, `@kvesto/dashboard`, `@kvesto/react`, `@kvesto/vue`, `@kvesto/svelte`, `@kvesto/ui-kits`,
 `@kvesto/export` and `kvesto`):
 
 | Version | Supported |

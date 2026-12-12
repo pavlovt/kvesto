@@ -29,6 +29,7 @@ import { formatBytes, itemKey, type ItemPath } from "./validate.js";
 import { formatAnswer, formatComputed, pipeText } from "./piping.js";
 import { isRtlLocale, labelsFor, type Labels } from "./i18n.js";
 import { applyTheme, type Theme } from "./theme.js";
+import { applyClassMap, type ClassMap } from "./classes.js";
 import { renderBarcode, renderLocation } from "./render-location.js";
 import { renderRecording, type RecorderHooks } from "./render-recording.js";
 import type { MapAdapter, ScanResult } from "./location.js";
@@ -79,6 +80,11 @@ export interface RenderOptions {
   autoAdvance?: boolean;
   /** A preset ("dark", "auto", …) or theme variables. Default: the survey's `settings.theme`, else the light look. */
   theme?: Theme;
+  /**
+   * Extra classes by `kv-` class name, to style the form with a UI kit (see `@kvesto/ui-kits`) instead of, or on top of,
+   * `@kvesto/core/styles.css`: `{ "kv-title": "text-2xl font-semibold" }`. They follow the markup as it changes.
+   */
+  classes?: ClassMap;
 }
 
 /** Question types answered with one click, which auto-advance and take number keys. */
@@ -1767,9 +1773,11 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     };
   }
 
+  const stopClasses = options.classes ? applyClassMap(root, options.classes) : undefined;
   return {
     model,
     destroy() {
+      stopClasses?.();
       unsubscribe();
       root.removeEventListener("submit", onSubmit);
       root.removeEventListener("keydown", onKeydown);
@@ -1783,9 +1791,9 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
 
 /** One-call embed: create the model and render it into `target`. */
 export function mountSurvey(target: El, options: CreateSurveyOptions & RenderOptions): RenderedSurvey {
-  const { labels, sanitizeHtml, layout, progressBar, autoAdvance, theme, onRedirect, mode, kiosk, mapAdapter, scanBarcode, geolocation, recorder, ...modelOptions } = options;
+  const { labels, sanitizeHtml, layout, progressBar, autoAdvance, theme, classes, onRedirect, mode, kiosk, mapAdapter, scanBarcode, geolocation, recorder, ...modelOptions } = options;
   if (mode === "kiosk") return mountKiosk(target, options);
-  const render: RenderOptions = { labels, sanitizeHtml, layout, progressBar, autoAdvance, theme, onRedirect, mode, mapAdapter, scanBarcode, geolocation, recorder };
+  const render: RenderOptions = { labels, sanitizeHtml, layout, progressBar, autoAdvance, theme, classes, onRedirect, mode, mapAdapter, scanBarcode, geolocation, recorder };
   // Leave unset options out, so the survey's own settings apply.
   for (const k of Object.keys(render) as (keyof RenderOptions)[]) if (render[k] === undefined) delete render[k];
   const view = renderSurvey(target, createSurvey(modelOptions), render);
@@ -1804,7 +1812,7 @@ export function mountSurvey(target: El, options: CreateSurveyOptions & RenderOpt
  * new form, so nothing of the one before is left; saved progress is never offered.
  */
 function mountKiosk(target: El, options: CreateSurveyOptions & RenderOptions): RenderedSurvey {
-  const { kiosk, mode: _mode, resume: _resume, autoSaveProgress: _auto, mapAdapter: _m, scanBarcode: _s, geolocation: _g, recorder: _r, labels: _l, sanitizeHtml: _h, layout: _y, progressBar: _p, autoAdvance: _a, theme: _t, onRedirect: _o, ...rest } = options;
+  const { kiosk, mode: _mode, resume: _resume, autoSaveProgress: _auto, mapAdapter: _m, scanBarcode: _s, geolocation: _g, recorder: _r, labels: _l, sanitizeHtml: _h, layout: _y, progressBar: _p, autoAdvance: _a, theme: _t, classes: _c, onRedirect: _o, ...rest } = options;
   const idle = (kiosk?.idleSeconds ?? 90) * 1000;
   const warn = Math.min(kiosk?.warningSeconds ?? 15, kiosk?.idleSeconds ?? 90) * 1000;
   const restartAfter = (kiosk?.restartSeconds ?? 5) * 1000;
@@ -1848,8 +1856,8 @@ function mountKiosk(target: El, options: CreateSurveyOptions & RenderOptions): R
     view?.destroy();
     view?.model.dispose();
     touched = false;
-    const { locale, labels: given, sanitizeHtml, layout, progressBar, autoAdvance, theme, onRedirect, mapAdapter, scanBarcode, geolocation, recorder } = options;
-    const render: RenderOptions = { labels: given, sanitizeHtml, layout, progressBar, autoAdvance, theme, onRedirect, mapAdapter, scanBarcode, geolocation, recorder };
+    const { locale, labels: given, sanitizeHtml, layout, progressBar, autoAdvance, theme, classes, onRedirect, mapAdapter, scanBarcode, geolocation, recorder } = options;
+    const render: RenderOptions = { labels: given, sanitizeHtml, layout, progressBar, autoAdvance, theme, classes, onRedirect, mapAdapter, scanBarcode, geolocation, recorder };
     for (const k of Object.keys(render) as (keyof RenderOptions)[]) if (render[k] === undefined) delete render[k];
     view = renderSurvey(target, createSurvey({ ...rest, locale, answered: false }), render);
     unsubscribe = view.model.subscribe((state) => {

@@ -9,6 +9,11 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Added
 
+- UI kits and a Svelte wrapper (M70): the renderer's new `classes` option adds classes to its `kv-` elements (by class
+  name, or by CSS selector for form controls), and keeps them right as the markup changes (`applyClassMap` is exported).
+  `@kvesto/ui-kits` has `tailwindKit` (Tailwind utilities with `dark:` variants) and `shadcnKit` (shadcn/ui tokens) to use
+  instead of `@kvesto/core/styles.css`, plus `extendKit`; tests render a survey with each and find no axe violations.
+  `@kvesto/svelte` has a `survey` action and a `surveyStore`, as plain functions for Svelte 4 and 5.
 - `kvesto-server` settings for sign-in with email and password (M85, M86): `KVESTO_LOCAL_ACCOUNTS=on` (with
   `KVESTO_SECRET`) turns on accounts kept by the server, with `KVESTO_SETUP_CODE` (or a code printed at start while
   there are no accounts) for the app's first-run screen, `KVESTO_MIN_PASSWORD_LENGTH` and `KVESTO_SESSION_HOURS`. It

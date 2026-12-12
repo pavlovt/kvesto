@@ -143,6 +143,44 @@ const { model, state } = useSurvey({ survey });
 
 `options` takes any `createSurvey` option and `render` any render option.
 
+### Svelte
+
+```sh
+npm install @kvesto/svelte @kvesto/core svelte
+```
+
+```svelte
+<script lang="ts">
+  import { survey, surveyStore } from "@kvesto/svelte";
+  import "@kvesto/core/styles.css";
+
+  // Or a custom UI: `$store` is the survey's state, `store.model` the headless model.
+  const store = surveyStore({ survey: definition });
+</script>
+
+<div use:survey={{ survey: definition, render: { theme: "auto" }, oncomplete: save }}></div>
+```
+
+The action and the store are plain functions, so they work in Svelte 4 and 5.
+
+### Tailwind and shadcn/ui
+
+Instead of `@kvesto/core/styles.css`, the form can be styled with Tailwind utilities or shadcn/ui's tokens. The
+`classes` render option adds classes to the renderer's `kv-` elements, and `@kvesto/ui-kits` has a map for each:
+
+```sh
+npm install @kvesto/ui-kits
+```
+
+```ts
+import { shadcnKit } from "@kvesto/ui-kits"; // or tailwindKit
+mountSurvey(el, { survey, classes: shadcnKit });
+```
+
+Tailwind only builds classes it finds in your sources, so add `@source "../node_modules/@kvesto/ui-kits/dist";` to your
+CSS (Tailwind v4). `extendKit(shadcnKit, { "kv-title": "text-4xl" })` changes single entries, and a key that isn't a
+class name is a CSS selector (the kits use them for inputs, which have no class).
+
 ## Architecture
 
 ```
@@ -169,6 +207,8 @@ const { model, state } = useSurvey({ survey });
 | `@kvesto/export` | Excel export of responses, with no dependencies. |
 | `@kvesto/react` | A `useSurvey` hook and a `<Survey>` component. |
 | `@kvesto/vue` | A `useSurvey` composable and a `<Survey>` component. |
+| `@kvesto/svelte` | A `survey` action and a `surveyStore` store. |
+| `@kvesto/ui-kits` | Class maps that style the form with Tailwind or shadcn/ui, through the `classes` render option. |
 
 ## Storage is configuration
 
