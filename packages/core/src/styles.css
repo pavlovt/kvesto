@@ -240,6 +240,30 @@ audio.kv-recording-player { @apply w-[min(100%,24rem)]; }
 .kv-survey .kv-choices-failed select { @apply border-red-600; }
 .kv-survey .kv-hp { @apply absolute -start-[10000px] w-px h-px overflow-hidden; }
 
+/* Research questions: constant sum, hotspot, card sort and MaxDiff. */
+.kv-constant-sum { @apply grid gap-2; }
+.kv-constant-sum-item { @apply flex items-center gap-2; }
+.kv-constant-sum-item > span:first-child { @apply flex-1; }
+.kv-constant-sum-item input { @apply w-24; }
+.kv-constant-sum-status { @apply m-0 text-[0.9rem] font-semibold; }
+.kv-constant-sum-over { @apply text-error; }
+.kv-hotspot-hint { @apply m-0 text-[0.9rem] text-muted; }
+.kv-hotspot { @apply relative inline-block max-w-full; }
+.kv-hotspot img { @apply block max-w-full h-auto; }
+.kv-hotspot-region { @apply p-0 cursor-pointer border-2 border-primary rounded-kv; background: var(--kv-color-tint); }
+.kv-hotspot-region.kv-hotspot-picked { background: color-mix(in srgb, var(--kv-color-primary) 45%, transparent); }
+.kv-card-sort { @apply grid gap-4; }
+.kv-card-groups { @apply grid gap-3; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }
+.kv-card-pool, .kv-card-group { @apply p-2 border border-dashed border-outline rounded-kv; }
+.kv-card-group-title { @apply m-0 mb-2 text-[0.95rem] font-semibold; }
+.kv-card-list { @apply list-none m-0 p-0 grid gap-2 min-h-8; }
+.kv-card { @apply flex items-center justify-between gap-2 py-[0.4rem] px-[0.6rem] border border-outline rounded-kv cursor-grab; background: var(--kv-color-surface); }
+.kv-card-label { @apply flex-1; }
+.kv-maxdiff-set { @apply grid gap-2 border border-border rounded-kv-large p-3; }
+.kv-maxdiff-table { @apply w-full border-collapse; }
+.kv-maxdiff-table th, .kv-maxdiff-table td { @apply py-[0.35rem] px-2 text-center; }
+.kv-maxdiff-table tbody th { @apply text-start font-normal; }
+
 /* Printing a survey: the questions and answers, without buttons, timers or progress. */
 @media print {
   .kv-survey .kv-nav, .kv-survey .kv-progress, .kv-survey .kv-timer, .kv-survey .kv-error-summary,

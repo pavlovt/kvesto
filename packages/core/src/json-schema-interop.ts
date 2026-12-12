@@ -155,6 +155,34 @@ export function answerSchema(q: Question): Schema {
     }
     case "barcode":
       return { ...base, type: "object", properties: { text: { type: "string", minLength: 1, maxLength: 500 }, format: { type: "string" } }, required: ["text"], additionalProperties: false };
+    case "constant-sum":
+      return {
+        ...base,
+        type: "object",
+        // The shares are numbers in text form; they add up to `total` (which JSON Schema can't say).
+        properties: Object.fromEntries(q.choices.map((c) => [c.value, { title: textOf(c.label), type: "string", pattern: "^\\d+(\\.\\d+)?$" }])),
+        additionalProperties: false,
+      };
+    case "hotspot":
+      return q.multiple
+        ? { ...base, type: "array", items: { enum: values(q.regions) }, uniqueItems: true, ...fromValidators(q.validators, "array") }
+        : { ...base, enum: values(q.regions) };
+    case "card-sort":
+      return {
+        ...base,
+        type: "object",
+        properties: Object.fromEntries(q.cards.map((c) => [c.value, { title: textOf(c.label), enum: values(q.groups) }])),
+        additionalProperties: false,
+        ...(q.required ? { required: values(q.cards) } : {}),
+      };
+    case "maxdiff":
+      return {
+        ...base,
+        type: "object",
+        // Set number → [best, worst, ...the others shown].
+        patternProperties: { "^[1-9]\\d?$": { type: "array", items: { enum: values(q.choices) }, uniqueItems: true, minItems: q.perSet, maxItems: q.perSet } },
+        additionalProperties: false,
+      };
     case "computed":
       return { ...base, type: ["string", "number", "boolean", "array", "null"], readOnly: true };
   }

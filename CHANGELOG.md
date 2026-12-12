@@ -9,6 +9,13 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Added
 
+- Research question types (M55): `constant-sum` (share a total between options, with what is left shown while typing),
+  `hotspot` (click regions of an image; rectangles and circles in percent, each a button named by its label),
+  `card-sort` (sort cards into groups with a select per card or by dragging) and `maxdiff` (best and worst in each of
+  several balanced sets, stored with the options shown). They take the usual question settings and are checked by the
+  runner and the server (shares add up, regions, cards and groups exist, each set has its options once), summarized in
+  the dashboard (average shares, region counts, card placement, best-worst scores), exported (CSV and SPSS, Stata and R
+  files), made as test responses, and have palette entries and settings in the editor. Format stays at version 1.
 - UI kits and a Svelte wrapper (M70): the renderer's new `classes` option adds classes to its `kv-` elements (by class
   name, or by CSS selector for form controls), and keeps them right as the markup changes (`applyClassMap` is exported).
   `@kvesto/ui-kits` has `tailwindKit` (Tailwind utilities with `dark:` variants) and `shadcnKit` (shadcn/ui tokens) to use

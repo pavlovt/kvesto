@@ -40,6 +40,11 @@ export function formatAnswer(question: Question | undefined, value: unknown, pat
       const label = (c: unknown) => textOf(question.columns.find((x) => x.value === c)?.label) || String(c);
       return Array.isArray(v) ? v.map(label).join(", ") : label(v);
     }
+    if (question?.type === "card-sort") return textOf(question.groups.find((g) => g.value === v)?.label) || String(v);
+    if (question?.type === "maxdiff" && Array.isArray(v)) {
+      const label = (c: unknown) => textOf(question.choices.find((x) => x.value === c)?.label) || String(c);
+      return `${label(v[0])} / ${label(v[1])}`;
+    }
     if (typeof v === "boolean") return yesNo(v);
     if (question?.type === "grid" && path.length === 2) {
       const column = question.columns.find((c) => c.value === path[1]);
@@ -50,6 +55,10 @@ export function formatAnswer(question: Question | undefined, value: unknown, pat
   if (question?.type === "computed") return formatComputed(question, value);
   if (question?.type === "location") return formatLocation(value);
   if (question?.type === "barcode") return isRecord(value) && typeof value.text === "string" ? value.text : "";
+  if (question?.type === "hotspot") {
+    const label = (c: unknown) => textOf(question.regions.find((x) => x.value === c)?.label) || String(c);
+    return Array.isArray(value) ? value.map(label).join(", ") : label(value);
+  }
   if (question && !isCustomQuestion(question) && "choices" in question) {
     const other = "other" in question ? question.other : undefined;
     const label = (c: unknown) =>

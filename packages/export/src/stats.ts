@@ -107,6 +107,20 @@ export function statTable(survey: Survey, responses: SurveyResponse[], options: 
         if (path.length >= 2 && Array.isArray(q.columns)) coded(key, label, texts, q.columns.map((c) => ({ value: c.value, label: textOf(c.label as never) })));
         else add(key, label, "string", texts);
         break;
+      case "constant-sum":
+        add(key, label, "number", texts.map((t) => (t === "" || Number.isNaN(Number(t)) ? null : Number(t))));
+        break;
+      case "card-sort":
+        if (path.length >= 2) coded(key, label, texts, q.groups.map((g) => ({ value: g.value, label: textOf(g.label as never) })));
+        else add(key, label, "string", texts);
+        break;
+      case "hotspot": {
+        const regions = q.regions.map((r) => ({ value: r.value, label: textOf(r.label as never) }));
+        // The values are kept: the labels are the regions' own, so a respondent's picks stay what they clicked.
+        if (!q.multiple) coded(key, label, texts, regions);
+        else for (const region of regions) add(`${key}_${region.value}`, `${label}: ${region.label}`, "number", texts.map((t) => (t === "" ? null : t.split(", ").includes(region.value) ? 1 : 0)), YES_NO);
+        break;
+      }
       case "text":
         if (q.inputType === "number" && texts.every((t) => t === "" || !Number.isNaN(Number(t)))) {
           add(key, label, "number", texts.map((t) => (t === "" ? null : Number(t))));

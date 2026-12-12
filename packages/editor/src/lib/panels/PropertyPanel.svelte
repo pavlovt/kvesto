@@ -143,6 +143,22 @@
     });
     set("columns", columns);
   };
+  const editRegion = (i: number, patch: Loose) => {
+    if (!el) return;
+    set("regions", (el.regions as Loose[]).map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  };
+  function addRegion() {
+    if (!el) return;
+    const regions = el.regions as Loose[];
+    set("regions", [...regions, { shape: "rect", value: `area${regions.length + 1}`, label: `Area ${regions.length + 1}`, x: 10, y: 10, width: 20, height: 20 }]);
+  }
+  /** Changing a region's shape swaps the fields that go with it. */
+  function setShape(i: number, shape: string) {
+    if (!el) return;
+    const r = (el.regions as Loose[])[i]!;
+    const base = { value: r.value, label: r.label, x: r.x, y: r.y };
+    set("regions", (el.regions as Loose[]).map((x, j) => (j === i ? (shape === "circle" ? { shape, ...base, radius: 10 } : { shape, ...base, width: 20, height: 20 }) : x)));
+  }
   function addColumn() {
     if (!el) return;
     const cols = el.columns as Loose[];
@@ -868,7 +884,7 @@
           ChoiceList(
             defaultLocale={dl}
             items={el.choices as Choice[]}
-            min={el.type === "ranking" ? 2 : 1}
+            min={el.type === "ranking" || el.type === "constant-sum" ? 2 : el.type === "maxdiff" ? 3 : 1}
             images={el.type === "image-choice"}
             exclusive={el.type === "multiple-choice"}
             pinned={Boolean(el.choicesOrder)}
@@ -947,6 +963,99 @@
       if el.type === "multi-text" {
         h4 class={h4Class} 'Fields'
         ChoiceList defaultLocale={dl} items={el.items as Choice[]} noun="field" onchange={(items) => set("items", items)}
+      }
+      if el.type === "constant-sum" {
+        label class={labelClass} {
+          span 'Total to share'
+          input.kv-props-total class={fieldClass} type=number min=1 value={el.total ?? 100} oninput={(e) => set("total", num(e.currentTarget.value))}
+        }
+        label class={labelClass} {
+          span 'Unit'
+          input class={fieldClass} value={tx(el.unit)} placeholder="%" oninput={(e) => set("unit", e.currentTarget.value)}
+        }
+      }
+      if el.type === "maxdiff" {
+        label class={labelClass} {
+          span 'Sets'
+          input.kv-props-sets class={fieldClass} type=number min=1 max=30 value={el.sets ?? 8} oninput={(e) => set("sets", num(e.currentTarget.value))}
+        }
+        label class={labelClass} {
+          span 'Options in each set'
+          input.kv-props-per-set class={fieldClass} type=number min=3 max=7 value={el.perSet ?? 4} oninput={(e) => set("perSet", num(e.currentTarget.value))}
+        }
+        label class={labelClass} {
+          span 'Best label'
+          input class={fieldClass} value={tx(el.bestLabel)} placeholder="Best" oninput={(e) => set("bestLabel", e.currentTarget.value || undefined)}
+        }
+        label class={labelClass} {
+          span 'Worst label'
+          input class={fieldClass} value={tx(el.worstLabel)} placeholder="Worst" oninput={(e) => set("worstLabel", e.currentTarget.value || undefined)}
+        }
+      }
+      if el.type === "card-sort" {
+        h4 class={h4Class} 'Cards'
+        ChoiceList defaultLocale={dl} items={el.cards as Choice[]} min={2} noun="card" onchange={(items) => set("cards", items)}
+        h4 class={h4Class} 'Groups'
+        ChoiceList defaultLocale={dl} items={el.groups as Choice[]} min={2} noun="group" onchange={(items) => set("groups", items)}
+      }
+      if el.type === "hotspot" {
+        label class={labelClass} {
+          span 'Image address'
+          input.kv-props-image class={fieldClass} value={el.image ?? ""} oninput={(e) => set("image", e.currentTarget.value)}
+        }
+        label class={labelClass} {
+          span 'Describe the image'
+          input class={fieldClass} value={tx(el.alt)} oninput={(e) => set("alt", e.currentTarget.value)}
+        }
+        label.kv-props-check class={checkClass} {
+          input type=checkbox checked={Boolean(el.multiple)} onchange={(e) => set("multiple", e.currentTarget.checked || undefined)}
+          span 'Several areas'
+        }
+        h4 class={h4Class} 'Areas (in percent of the image)'
+        each el.regions as region, ri (ri) {
+          .kv-props-region class="kv:border kv:border-ui-border kv:rounded-md kv:p-[0.4rem] kv:grid kv:gap-[0.3rem]" {
+            label class={labelClass} {
+              span 'Label'
+              input class={fieldClass} value={tx(region.label)} oninput={(e) => editRegion(ri, { label: e.currentTarget.value })}
+            }
+            label class={labelClass} {
+              span 'Value'
+              input class={fieldClass} value={region.value} oninput={(e) => editRegion(ri, { value: e.currentTarget.value })}
+            }
+            label class={labelClass} {
+              span 'Shape'
+              select.kv-props-shape class={fieldClass} value={region.shape} onchange={(e) => setShape(ri, e.currentTarget.value)} {
+                option value=rect 'Rectangle'
+                option value=circle 'Circle'
+              }
+            }
+            label class={labelClass} {
+              span 'Left (or centre)'
+              input class={fieldClass} type=number min=0 max=100 value={region.x} oninput={(e) => editRegion(ri, { x: num(e.currentTarget.value) })}
+            }
+            label class={labelClass} {
+              span 'Top (or centre)'
+              input class={fieldClass} type=number min=0 max=100 value={region.y} oninput={(e) => editRegion(ri, { y: num(e.currentTarget.value) })}
+            }
+            if region.shape === "circle" {
+              label class={labelClass} {
+                span 'Radius'
+                input class={fieldClass} type=number min=1 max=100 value={region.radius} oninput={(e) => editRegion(ri, { radius: num(e.currentTarget.value) })}
+              }
+            } else {
+              label class={labelClass} {
+                span 'Width'
+                input class={fieldClass} type=number min=1 max=100 value={region.width} oninput={(e) => editRegion(ri, { width: num(e.currentTarget.value) })}
+              }
+              label class={labelClass} {
+                span 'Height'
+                input class={fieldClass} type=number min=1 max=100 value={region.height} oninput={(e) => editRegion(ri, { height: num(e.currentTarget.value) })}
+              }
+            }
+            button class={buttonClass} type=button disabled={el.regions.length <= 1} onclick={() => set("regions", (el!.regions as Loose[]).filter((_, j) => j !== ri))} 'Remove area'
+          }
+        }
+        button.kv-props-add-region class={buttonClass} type=button onclick={addRegion} 'Add area'
       }
       if el.type === "slider" {
         label class={labelClass} {

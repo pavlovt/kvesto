@@ -97,6 +97,20 @@ export const ENGLISH_LABELS = {
   gridRow: "Row {n}",
   addRow: "Add row",
   removeRow: "Remove row",
+  /** A constant-sum question: how much is left to share (`{n}`), and that it is all shared. */
+  sumLeft: "Left to share: {n}",
+  sumDone: "All shared",
+  sumOver: "Over by {n}",
+  /** A card sort: the cards not in a group yet, the control that moves a card, and its first option. */
+  cardsToSort: "Cards to sort",
+  cardMoveTo: "Group for {card}",
+  cardNoGroup: "Not sorted yet",
+  /** A MaxDiff question: the heading of a set (`{n}` of `{total}`) and the two picks' default names. */
+  maxdiffSet: "Set {n} of {total}",
+  maxdiffBest: "Best",
+  maxdiffWorst: "Worst",
+  /** A hotspot question: tells the respondent what to do. */
+  hotspotHint: "Click the areas that apply.",
 };
 export type Labels = typeof ENGLISH_LABELS;
 
@@ -175,6 +189,14 @@ export const ENGLISH_MESSAGES = {
   otherRequired: "Type your answer for “Other”.",
   exclusiveOnly: "“{choice}” can't be combined with other options.",
   choiceUnavailable: "“{choice}” isn't available.",
+  sumShare: "{label}: enter a number of 0 or more.",
+  sumTotal: "The shares must add up to {total} (they add up to {sum}).",
+  hotspotOne: "Click one of the areas.",
+  hotspotMany: "Click the areas that apply.",
+  cardSort: "Put each card in one of the groups.",
+  cardsMissing: "Put every card in a group (missing: {cards}).",
+  maxdiffSets: "Pick the best and the worst in each set.",
+  maxdiffMissing: "Answer every set.",
 };
 export type Messages = typeof ENGLISH_MESSAGES;
 export type MessageKey = keyof Messages;

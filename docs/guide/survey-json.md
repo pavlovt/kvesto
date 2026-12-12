@@ -44,6 +44,10 @@ A survey is a JSON document in a versioned format (`schemaVersion: 1`). The form
 | `image-choice` | choice value(s) | `choices` with `imageUrl`; `multiple` for several |
 | `signature` | `[{ name, type, size, url }]` | drawn with a mouse, pen or finger and uploaded as one PNG like a file; `width`, `height`, `penColor`, `maxSize` (default 512 KB) |
 | `recording` | `[{ name, type, size, url }]` | recorded in the browser and uploaded as one file; `media` (`"audio"`, the default, or `"video"`), `maxDuration` in seconds (default 120, recording stops there), `maxSize` (default 10 MB for audio, 50 MB for video). Where the browser can't record, a file can be chosen instead. The server checks the type and size, not the length |
+| `constant-sum` | `{ [choice]: "share" }` | share `total` (default 100) between `choices`: the shares, kept as numbers in text form, must add up to the total. `unit` (such as `"%"`) is shown after each share, with what is left to share. The dashboard shows the average share of each option |
+| `hotspot` | region value, or a list with `multiple` | click areas of an `image` (`alt` describes it). Each region is `{ shape: "rect", value, label, x, y, width, height }` or `{ shape: "circle", value, label, x, y, radius }`, in percent of the image. Regions are buttons named by their label, so it works with a keyboard and a screen reader |
+| `card-sort` | `{ [card]: group }` | sort `cards` into `groups`; with `required`, every card has to be in a group. Each card has a select to move it, and can also be dragged onto a group. The dashboard shows how often each card went into each group |
+| `maxdiff` | `{ "1": [best, worst, ...others shown], … }` | `sets` (default 8) sets of `perSet` (default 4) of the `choices`; in each, pick the best and the worst (`bestLabel` and `worstLabel` rename them). The runner makes the sets (each option about equally often, never twice in a set) and stores what was shown with what was picked. The dashboard shows each option's best-worst score |
 | `location` | `{ type, coordinates, accuracy? }` (a GeoJSON `Point`, `LineString` or `Polygon`) | `mode`: `point` (default), `path` or `area`; `minAccuracy` in metres for a point from the device. A point comes from the device's position or a pin on the host's map (`mapAdapter`); paths and areas need the map. `pii` is on by default |
 | `barcode` | `{ text, format? }` | scanned with the host's `scanBarcode` or the browser's BarcodeDetector, or typed; `formats` limits the types, `allowTyped: false` requires a scan |
 
@@ -490,7 +494,7 @@ webhooks, and answers are cached for `cacheSeconds` (300 by default). The server
 
 `generateResponses(survey, { count: 50, seed: "demo" })` returns random answers that follow the survey's logic (hidden
 questions stay empty, repeating panels get items) and its rules (lengths, ranges, masks, exclusive choices). The same
-seed gives the same answers. Files, signatures, recordings and custom question types are not generated (locations and barcodes are).
+seed gives the same answers. Files, signatures, recordings and custom question types are not generated (locations, barcodes and the research types are).
 
 On the server, `POST /surveys/{id}/test-responses` with `{ count, seed? }` stores them marked `meta.test: true`.
 Lists, exports, summaries and `maxResponses` leave them out; add `test=include` (or `test=only`) to a list or export to

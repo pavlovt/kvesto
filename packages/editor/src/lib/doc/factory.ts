@@ -25,6 +25,10 @@ export const QUESTION_TYPES: readonly QuestionType[] = [
   "location",
   "barcode",
   "recording",
+  "constant-sum",
+  "hotspot",
+  "card-sort",
+  "maxdiff",
 ];
 
 export const PALETTE: readonly { kind: PaletteKind; label: string }[] = [
@@ -155,6 +159,43 @@ export function newElement(kind: PaletteKind, survey: SurveyInput): ElementInput
       };
     case "location":
       return { ...base, type: kind, mode: "point" };
+    case "constant-sum":
+      return { ...base, type: kind, choices: twoChoices(), total: 100, unit: "%" };
+    case "hotspot":
+      return {
+        ...base,
+        type: kind,
+        image: "https://example.com/image.png",
+        alt: "Describe the image",
+        regions: [{ shape: "rect", value: "area1", label: "Area 1", x: 10, y: 10, width: 30, height: 30 }],
+      };
+    case "card-sort":
+      return {
+        ...base,
+        type: kind,
+        cards: [
+          { value: "card1", label: "Card 1" },
+          { value: "card2", label: "Card 2" },
+          { value: "card3", label: "Card 3" },
+        ],
+        groups: [
+          { value: "group1", label: "Group 1" },
+          { value: "group2", label: "Group 2" },
+        ],
+      };
+    case "maxdiff":
+      return {
+        ...base,
+        type: kind,
+        choices: [
+          { value: "a", label: "Option A" },
+          { value: "b", label: "Option B" },
+          { value: "c", label: "Option C" },
+          { value: "d", label: "Option D" },
+        ],
+        sets: 5,
+        perSet: 3,
+      };
     case "slider":
       return { ...base, type: kind, min: 0, max: 100, step: 1 };
     case "tags":

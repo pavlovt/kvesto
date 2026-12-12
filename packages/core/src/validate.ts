@@ -305,6 +305,55 @@ function checkShape(question: Question, value: AnswerValue, required: boolean, o
       if (question.multiple) return Array.isArray(value) && value.every(known) ? null : message(L, "pictureMany");
       return known(value) ? null : message(L, "pictureOne");
     }
+    case "constant-sum": {
+      if (!isRecord(value)) return "Expected one share per option.";
+      const known = new Map(question.choices.map((c) => [c.value, c]));
+      let sum = 0;
+      for (const [key, share] of Object.entries(value)) {
+        const choice = known.get(key);
+        if (!choice) return `Unknown option "${key.slice(0, 40)}".`;
+        const n = typeof share === "string" ? toNumber(share) : null;
+        if (n === null || n < 0) return message(L, "sumShare", { label: textOf(choice.label, L) });
+        sum += n;
+      }
+      sum = Math.round(sum * 1e6) / 1e6;
+      return Math.abs(sum - question.total) < 1e-6 ? null : message(L, "sumTotal", { total: question.total, sum });
+    }
+    case "hotspot": {
+      const known = (v: unknown) => typeof v === "string" && question.regions.some((r) => r.value === v);
+      if (question.multiple) return Array.isArray(value) && value.every(known) && new Set(value as string[]).size === value.length ? null : message(L, "hotspotMany");
+      return known(value) ? null : message(L, "hotspotOne");
+    }
+    case "card-sort": {
+      if (!isRecord(value)) return message(L, "cardSort");
+      const cards = new Set(question.cards.map((c) => c.value));
+      const groups = new Set(question.groups.map((g) => g.value));
+      for (const [card, group] of Object.entries(value)) {
+        if (!cards.has(card) || typeof group !== "string" || !groups.has(group)) return message(L, "cardSort");
+      }
+      if (required) {
+        const missing = question.cards.filter((c) => !(c.value in value));
+        if (missing.length) return message(L, "cardsMissing", { cards: missing.map((c) => textOf(c.label, L)).join(", ") });
+      }
+      return null;
+    }
+    case "maxdiff": {
+      if (!isRecord(value)) return message(L, "maxdiffSets");
+      const known = new Set(question.choices.map((c) => c.value));
+      for (const [set, picks] of Object.entries(value)) {
+        const n = Number(set);
+        if (!Number.isInteger(n) || n < 1 || n > question.sets || String(n) !== set) return message(L, "maxdiffSets");
+        // [best, worst, ...the others that were shown]: all different, all this question's choices.
+        const ok =
+          Array.isArray(picks) &&
+          picks.length === question.perSet &&
+          picks.every((p) => typeof p === "string" && known.has(p)) &&
+          new Set(picks as string[]).size === picks.length;
+        if (!ok) return message(L, "maxdiffSets");
+      }
+      if (required && Object.keys(value).length < question.sets) return message(L, "maxdiffMissing");
+      return null;
+    }
     default: {
       // A registered custom type (`x-…`).
       const def = questionType(question.type);

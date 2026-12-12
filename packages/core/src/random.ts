@@ -147,3 +147,8 @@ export function randomizeSurvey(survey: Survey, seed: string, locale?: string): 
   }
   return { ...survey, pages };
 }
+
+/** The items in an order that depends only on `seed` (and not on the other shuffles of a survey). */
+export function seededOrder<T>(items: readonly T[], seed: string): T[] {
+  return shuffled(items, stream(seed));
+}

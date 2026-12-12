@@ -79,9 +79,19 @@ type Answer<Q, S> = Q extends { readonly type: "text"; readonly mask: { readonly
                                 ? LocationAnswer
                                 : Q extends { readonly type: "barcode" }
                                   ? { text: string; format?: string }
-                                  : Q extends { readonly type: "panel"; readonly elements: readonly unknown[] }
-                                ? Shape<Q["elements"][number], S>[]
-                                : unknown;
+                                  : Q extends { readonly type: "constant-sum"; readonly choices: infer C }
+                                    ? { [K in Values<C> & string]?: string }
+                                    : Q extends { readonly type: "hotspot"; readonly multiple: true; readonly regions: infer R }
+                                      ? Values<R>[]
+                                      : Q extends { readonly type: "hotspot"; readonly regions: infer R }
+                                        ? Values<R>
+                                        : Q extends { readonly type: "card-sort"; readonly cards: infer C; readonly groups: infer G }
+                                          ? { [K in Values<C> & string]?: Values<G> }
+                                          : Q extends { readonly type: "maxdiff" }
+                                            ? Record<string, ChoiceValue<Q, S>[]>
+                                            : Q extends { readonly type: "panel"; readonly elements: readonly unknown[] }
+                                              ? Shape<Q["elements"][number], S>[]
+                                              : unknown;
 
 /** The questions of some elements: panels that don't repeat are looked through, and blocks and computed values have no answer. */
 type Flat<E> = E extends { readonly type: "panel"; readonly repeat: object }

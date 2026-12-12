@@ -38,6 +38,27 @@ export interface RankingSummary {
   firstPlace: number;
 }
 
+/** The average share of a constant-sum question's total that an option got. */
+export interface ShareSummary {
+  value: string;
+  label: string;
+  /** Mean share over the answers (options left out count as 0). */
+  average: number;
+  /** The mean share as a percentage of the question's total. */
+  percent: number;
+}
+
+/** A MaxDiff option's score: how often it was picked best and worst, out of the times it was shown. */
+export interface MaxDiffSummary {
+  value: string;
+  label: string;
+  shown: number;
+  best: number;
+  worst: number;
+  /** `(best - worst) / shown`, from -1 to 1: the usual best-worst score. 0 when never shown. */
+  score: number;
+}
+
 /** A panel around a summarized question. */
 export interface PanelHeading {
   id: string;
@@ -77,6 +98,10 @@ export interface QuestionSummary {
   grid?: GridRowSummary[];
   /** For ranking questions: items ordered by average rank, best first. */
   ranking?: RankingSummary[];
+  /** For constant-sum questions: the average share of each option, largest first. */
+  shares?: ShareSummary[];
+  /** For MaxDiff questions: each option's best-worst score, highest first. */
+  maxdiff?: MaxDiffSummary[];
   /** For file questions: the most recent files, and how many were uploaded in total. */
   files?: FileAnswer[];
   fileCount?: number;
@@ -283,6 +308,54 @@ export function summarizeResponses(survey: Survey, responses: SurveyResponse[], 
         case "image-choice":
           summary.counts = tally(question.choices, (v) => (Array.isArray(v) ? v.map(String) : [String(v)]));
           break;
+        case "constant-sum": {
+          const records = values.filter((v): v is Record<string, string> => typeof v === "object" && v !== null && !Array.isArray(v));
+          summary.shares = question.choices
+            .map((c) => {
+              const average = records.length ? records.reduce((sum, r) => sum + (Number(r[c.value]) || 0), 0) / records.length : 0;
+              return { value: c.value, label: textOf(c.label), average, percent: (average / question.total) * 100 };
+            })
+            .sort((a, b) => b.average - a.average);
+          break;
+        }
+        case "hotspot":
+          summary.counts = tally(question.regions, (v) => (Array.isArray(v) ? v.map(String) : [String(v)]));
+          break;
+        case "card-sort":
+          // Cards are the rows and groups the columns: how often each card went into each group.
+          summary.matrix = question.cards.map((card) => {
+            const cells = values.map((v) => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as MatrixAnswer)[card.value] : undefined)).filter((c): c is string => typeof c === "string");
+            return {
+              value: card.value,
+              label: textOf(card.label),
+              answered: cells.length,
+              counts: question.groups.map((g) => ({ value: g.value, label: textOf(g.label), count: cells.filter((c) => c === g.value).length })),
+            };
+          });
+          break;
+        case "maxdiff": {
+          const tallies = new Map(question.choices.map((c) => [c.value, { shown: 0, best: 0, worst: 0 }]));
+          for (const v of values) {
+            if (typeof v !== "object" || v === null || Array.isArray(v)) continue;
+            for (const picks of Object.values(v as MatrixAnswer)) {
+              if (!Array.isArray(picks)) continue;
+              picks.forEach((p, i) => {
+                const t = tallies.get(p);
+                if (!t) return;
+                t.shown++;
+                if (i === 0) t.best++;
+                else if (i === 1) t.worst++;
+              });
+            }
+          }
+          summary.maxdiff = question.choices
+            .map((c) => {
+              const t = tallies.get(c.value)!;
+              return { value: c.value, label: textOf(c.label), ...t, score: t.shown ? (t.best - t.worst) / t.shown : 0 };
+            })
+            .sort((a, b) => b.score - a.score);
+          break;
+        }
         default: {
           // A registered custom type: its own summary, or the latest answers.
           const def = questionType(question.type);

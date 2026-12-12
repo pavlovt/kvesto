@@ -133,6 +133,7 @@ export function operatorsFor(source: ConditionSource): ConditionOperator[] {
     case "tags":
       return ["contains", "notContains", "in", "notIn", ...presence];
     case "image-choice":
+    case "hotspot":
       return q.multiple ? ["contains", "notContains", "in", "notIn", ...presence] : ["eq", "neq", "in", "notIn", ...presence];
     case "slider":
       return ["eq", "neq", ...ORDER, ...presence];
@@ -164,6 +165,7 @@ export function valueKind(source: ConditionSource, op: ConditionOperator): Value
     case "matrix":
     case "tags":
     case "image-choice":
+    case "hotspot":
       return many ? "choices" : "choice";
     case "slider":
       return many ? "numbers" : "number";
@@ -184,7 +186,7 @@ export function valueKind(source: ConditionSource, op: ConditionOperator): Value
 /** The values a choice-like question offers: choices, or a matrix's columns. */
 export function choicesOf(source: ConditionSource): { value: string; label: string }[] {
   const q = source.question;
-  const list = source.type === "matrix" ? q.columns : q.choices;
+  const list = source.type === "matrix" ? q.columns : source.type === "hotspot" ? q.regions : q.choices;
   return Array.isArray(list) ? list : [];
 }
 

@@ -326,6 +326,39 @@ describe("input question types in the editor", () => {
   });
 });
 
+describe("research question types in the editor", () => {
+  it("adds each and edits its settings", () => {
+    const ui = setup(false);
+    const add = (label: string) => {
+      ui.$$<HTMLButtonElement>(".kv-editor-palette button").find((b) => b.textContent?.trim() === label)!.click();
+      flushSync();
+    };
+    const last = () => ui.last().pages[0]!.elements.at(-1) as Record<string, unknown>;
+    add("constant-sum");
+    ui.type(ui.$<HTMLInputElement>(".kv-props .kv-props-total"), "10");
+    expect(last()).toMatchObject({ type: "constant-sum", total: 10 });
+    add("maxdiff");
+    ui.type(ui.$<HTMLInputElement>(".kv-props .kv-props-sets"), "6");
+    ui.type(ui.$<HTMLInputElement>(".kv-props .kv-props-per-set"), "4");
+    expect(last()).toMatchObject({ type: "maxdiff", sets: 6, perSet: 4 });
+    add("card-sort");
+    expect((last().cards as unknown[]).length).toBe(3);
+    expect((last().groups as unknown[]).length).toBe(2);
+    add("hotspot");
+    ui.type(ui.$<HTMLInputElement>(".kv-props .kv-props-image"), "/plan.png");
+    ui.$<HTMLButtonElement>(".kv-props .kv-props-add-region").click();
+    flushSync();
+    expect(last()).toMatchObject({ type: "hotspot", image: "/plan.png" });
+    expect((last().regions as unknown[]).length).toBe(2);
+    const shape = ui.$$<HTMLSelectElement>(".kv-props .kv-props-shape")[1]!;
+    shape.value = "circle";
+    shape.dispatchEvent(new Event("change", { bubbles: true }));
+    flushSync();
+    expect((last().regions as { shape: string; radius?: number }[])[1]).toMatchObject({ shape: "circle", radius: 10 });
+    ui.editor.destroy();
+  });
+});
+
 describe("preview layout", () => {
   it("switches the preview to one question at a time", async () => {
     const ui = setup(true);

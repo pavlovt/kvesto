@@ -82,7 +82,7 @@ export {
   type QuestionTypeView,
   type CustomSummary,
 } from "./question-types.js";
-export { completionStats, type CompletionStats, summarizeResponses, type QuestionSummary, type MetricSummary, ratingMetric, type PanelHeading, type MatrixRowSummary, type GridRowSummary, type GridCellSummary, type RankingSummary } from "./summary.js";
+export { completionStats, type CompletionStats, summarizeResponses, type QuestionSummary, type MetricSummary, ratingMetric, type PanelHeading, type MatrixRowSummary, type GridRowSummary, type GridCellSummary, type RankingSummary, type ShareSummary, type MaxDiffSummary } from "./summary.js";
 export type { ProgressDraft, SurveyStorage, SurveySummary } from "./storage.js";
 export { memoryStorage } from "./adapters/memory.js";
 export { localStorageStorage, type LocalStorageOptions } from "./adapters/local-storage.js";
@@ -90,6 +90,7 @@ export { offlineQueue, type OfflineQueue, type OfflineQueueOptions, type QueuedR
 export { httpChoiceSource, httpStorage, HttpStorageError, type HttpStorageOptions } from "./adapters/http.js";
 export { renderSurvey, mountSurvey, type RenderOptions, type RenderedSurvey } from "./render.js";
 export { applyClassMap, type ClassMap } from "./classes.js";
+export { maxdiffDesign } from "./maxdiff.js";
 export type { RecorderHooks } from "./render-recording.js";
 export { defineSurveyElement, type SurveyElementOptions } from "./element.js";
 export { filterResponses, responseColumns, responseRow, type ResponseColumn, type ResponseFilter } from "./table.js";

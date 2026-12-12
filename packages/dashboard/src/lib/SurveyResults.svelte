@@ -372,7 +372,7 @@
             .kv-dash-matrix-scroll class="kv:overflow-x-auto" > table.kv-dash-matrix class="kv:border-collapse" {
               thead > tr {
                 th class={matrixCell} ''
-                each item.question.type === "matrix" ? item.question.columns : [] as col (col.value) {
+                each item.matrix[0]?.counts ?? [] as col (col.value) {
                   th.kv-dash-num class="{matrixCell} {num}" '{col.label}'
                 }
               }
@@ -415,6 +415,26 @@
                 span.kv-dash-bar-label '{option.label}'
                 .kv-dash-bar class={bar} > .kv-dash-bar-fill class="kv:bg-ui-accent kv:h-full" style="width: {rankScore(option.averageRank, item.ranking.length)}%"
                 span.kv-dash-num class={num} title="Ranked first {option.firstPlace}×" '{option.averageRank ? option.averageRank.toFixed(1) : "–"}'
+              }
+            }
+          }
+          if item.shares {
+            p.kv-dash-muted class={mutedClass} 'Average share of the total, largest first'
+            each item.shares as option (option.value) {
+              .kv-dash-bar-row class={barRow} {
+                span.kv-dash-bar-label '{option.label}'
+                .kv-dash-bar class={bar} > .kv-dash-bar-fill class="kv:bg-ui-accent kv:h-full" style="width: {Math.min(100, Math.round(option.percent))}%"
+                span.kv-dash-num class={num} '{Math.round(option.average * 10) / 10}'
+              }
+            }
+          }
+          if item.maxdiff {
+            p.kv-dash-muted class={mutedClass} 'Best-worst score (best minus worst, over the times shown), highest first'
+            each item.maxdiff as option (option.value) {
+              .kv-dash-bar-row class={barRow} {
+                span.kv-dash-bar-label '{option.label}'
+                .kv-dash-bar class={bar} > .kv-dash-bar-fill class="kv:bg-ui-accent kv:h-full" style="width: {Math.round((option.score + 1) * 50)}%"
+                span.kv-dash-num class={num} title="Best {option.best}×, worst {option.worst}×, shown {option.shown}×" '{option.shown ? option.score.toFixed(2) : "–"}'
               }
             }
           }

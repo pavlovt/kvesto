@@ -48,6 +48,13 @@ export function responseColumns(survey: Survey, responses: SurveyResponse[] = []
       }
       case "multi-text":
         return q.items.map((i) => ({ key: i.value, label: `${title}: ${textOf(i.label)}` }));
+      case "constant-sum":
+        return q.choices.map((c) => ({ key: c.value, label: `${title}: ${textOf(c.label)}` }));
+      case "card-sort":
+        return q.cards.map((c) => ({ key: c.value, label: `${title}: ${textOf(c.label)}` }));
+      case "maxdiff":
+        // One column a set: the best and the worst pick, in that order.
+        return Array.from({ length: q.sets }, (_, i) => ({ key: String(i + 1), label: `${title}: set ${i + 1} (best / worst)` }));
       case "single-choice":
       case "multiple-choice":
       case "dropdown":

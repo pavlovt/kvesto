@@ -32,6 +32,7 @@ import { applyTheme, type Theme } from "./theme.js";
 import { applyClassMap, type ClassMap } from "./classes.js";
 import { renderBarcode, renderLocation } from "./render-location.js";
 import { renderRecording, type RecorderHooks } from "./render-recording.js";
+import { renderCardSort, renderConstantSum, renderHotspot, renderMaxDiff, type ResearchContext } from "./render-research.js";
 import type { MapAdapter, ScanResult } from "./location.js";
 import { downsizeImage } from "./files.js";
 import { questionType } from "./question-types.js";
@@ -184,6 +185,8 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
   const isLastStep = (s: SurveyState) => s.stepIndex >= s.steps.length - 1;
   /** Refreshers for display text with answer placeholders, on the current page (or the repeat item being built). */
   let texts: ((state: SurveyState) => void)[] = [];
+  /** The sets of each MaxDiff question, kept while the form is shown so they don't change when a page is shown again. */
+  const maxdiffDesigns = new Map<string, string[][]>();
 
   const pipeOptions = { yes: labels.yes, no: labels.no };
   /**
@@ -819,6 +822,10 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     };
   }
 
+  function researchContext(b: Binding): ResearchContext {
+    return { doc, labels, text: (t) => txt(t, b.item), designs: maxdiffDesigns };
+  }
+
   function renderQuestion(q: Question, state: SurveyState, b: Binding): QuestionView {
     const value = b.get(state);
     const qid = `kv-${model.survey.id}-${b.key}`;
@@ -1091,6 +1098,18 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
         };
         break;
       }
+      case "constant-sum":
+        refresh = renderConstantSum(researchContext(b), q, qid, wrap, b);
+        break;
+      case "hotspot":
+        refresh = renderHotspot(researchContext(b), q, qid, wrap, b);
+        break;
+      case "card-sort":
+        refresh = renderCardSort(researchContext(b), q, qid, wrap, b);
+        break;
+      case "maxdiff":
+        refresh = renderMaxDiff(researchContext(b), q, qid, wrap, b, state);
+        break;
       default: {
         // A registered custom type draws itself; without a renderer it gets a plain text input.
         const def = questionType(q.type);

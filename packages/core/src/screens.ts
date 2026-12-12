@@ -21,6 +21,10 @@ const SECONDS: Partial<Record<Question["type"], number>> = {
   signature: 20,
   matrix: 20,
   grid: 30,
+  "constant-sum": 30,
+  hotspot: 10,
+  "card-sort": 45,
+  maxdiff: 60,
 };
 
 /** About how long the questions this respondent will see take, in seconds. Repeating panels count their minimum. */

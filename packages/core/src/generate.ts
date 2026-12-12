@@ -8,6 +8,7 @@ import { ITEM_CHOICE, isQuestion, type Answers, type AnswerValue, type Choice, t
 import { resolveChoiceLists } from "@kvesto/schema";
 import { resolveLogic } from "./logic.js";
 import { validateAnswers } from "./validate.js";
+import { maxdiffDesign } from "./maxdiff.js";
 import type { ExpressionFunctions } from "./expression.js";
 
 export interface GenerateOptions {
@@ -186,6 +187,28 @@ function answerFor(q: Question, r: Rng): AnswerValue | undefined {
     }
     case "barcode":
       return { text: String(int(r, 100000000, 999999999)) } as AnswerValue;
+    case "constant-sum": {
+      // Random weights, shared out so that the shares add up to the total exactly.
+      const weights = q.choices.map(() => int(r, 1, 10));
+      const all = weights.reduce((a, b) => a + b, 0);
+      const shares = weights.map((w) => Math.round(((q.total * w) / all) * 100) / 100);
+      shares[shares.length - 1] = Math.round((q.total - shares.slice(0, -1).reduce((a, b) => a + b, 0)) * 100) / 100;
+      return Object.fromEntries(q.choices.map((c, i) => [c.value, String(shares[i])])) as AnswerValue;
+    }
+    case "hotspot":
+      return q.multiple ? [pick(r, q.regions).value] : pick(r, q.regions).value;
+    case "card-sort":
+      return Object.fromEntries(q.cards.map((c) => [c.value, pick(r, q.groups).value])) as AnswerValue;
+    case "maxdiff": {
+      const design = maxdiffDesign(q.choices.map((c) => c.value), q.sets, q.perSet, String(int(r, 0, 1_000_000_000)));
+      const out: Record<string, string[]> = {};
+      design.forEach((set, i) => {
+        const best = pick(r, set);
+        const worst = pick(r, set.filter((v) => v !== best));
+        out[String(i + 1)] = [best, worst, ...set.filter((v) => v !== best && v !== worst)];
+      });
+      return out as AnswerValue;
+    }
     default:
       // Files, signatures, computed values and custom types.
       return undefined;

@@ -76,6 +76,42 @@ describe("mountDashboard", () => {
     dash.destroy();
   });
 
+  it("shows the research questions: shares, hotspots, card placement and MaxDiff scores", async () => {
+    const storage = memoryStorage();
+    const abc = [{ value: "a", label: "Apple" }, { value: "b", label: "Banana" }, { value: "c", label: "Cherry" }];
+    const research: SurveyInput = {
+      schemaVersion: 1,
+      id: "research",
+      title: "Research",
+      pages: [
+        {
+          id: "p",
+          elements: [
+            { id: "split", type: "constant-sum", title: "Split", choices: abc, total: 100 },
+            { id: "spot", type: "hotspot", title: "Spot", image: "/p.png", alt: "Plan", regions: [{ shape: "rect", value: "room", label: "Room", x: 0, y: 0, width: 50, height: 50 }] },
+            { id: "sort", type: "card-sort", title: "Sort", cards: abc, groups: [{ value: "g1", label: "Group one" }, { value: "g2", label: "Group two" }] },
+            { id: "md", type: "maxdiff", title: "Best and worst", choices: abc, sets: 1, perSet: 3 },
+          ],
+        },
+      ],
+    };
+    const saved = await storage.saveSurvey(research as never);
+    await storage.saveResponse(saved.id, { answers: { split: { a: "60", b: "40" }, spot: "room", sort: { a: "g1", b: "g2" }, md: { "1": ["b", "c", "a"] } } });
+    const target = document.createElement("div");
+    const dash = mountDashboard(target, { storage });
+    await settle();
+    [...target.querySelectorAll("button")].find((b) => b.textContent === "Research")!.click();
+    await settle();
+    const text = target.textContent ?? "";
+    expect(text).toContain("Average share of the total");
+    expect(text).toContain("Best-worst score");
+    // Banana was best (1.00), Apple was shown but not picked (0), Cherry was worst (-1.00).
+    expect(text).toMatch(/Banana\s*1\.00/);
+    expect(text).toMatch(/Cherry\s*-1\.00/);
+    expect([...target.querySelectorAll(".kv-dash-matrix thead th")].map((th) => th.textContent)).toEqual(expect.arrayContaining(["Group one", "Group two"]));
+    dash.destroy();
+  });
+
   it("shows location answers on the host's map and offers them as GeoJSON", async () => {
     const storage = memoryStorage();
     const field: SurveyInput = {

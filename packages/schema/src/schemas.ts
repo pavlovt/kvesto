@@ -616,6 +616,90 @@ export const RankingQuestionSchema = z.object({
 });
 
 /**
+ * Share a fixed number of points between options (a constant sum): the shares must add up to `total`.
+ * Answer: `{ [choiceValue]: share }`, the shares as numbers in text form, like a number input of a multi-text question.
+ */
+export const ConstantSumQuestionSchema = z.object({
+  ...questionBase,
+  type: z.literal("constant-sum"),
+  choices: z.array(ChoiceSchema).min(2),
+  /** What the shares add up to. Default 100. */
+  total: z.number().positive().default(100),
+  /** Shown after each share, such as "%" or "points". */
+  unit: DisplayTextSchema.optional(),
+});
+
+const percent = z.number().min(0).max(100);
+
+/** A clickable area of a hotspot image, in percent of the image's width and height. */
+export const HotspotRegionSchema = z.discriminatedUnion("shape", [
+  z.object({
+    shape: z.literal("rect"),
+    value: z.string().min(1),
+    label: RequiredDisplayTextSchema,
+    /** The top-left corner. */
+    x: percent,
+    y: percent,
+    width: percent.refine((n) => n > 0, "width must be above 0"),
+    height: percent.refine((n) => n > 0, "height must be above 0"),
+  }),
+  z.object({
+    shape: z.literal("circle"),
+    value: z.string().min(1),
+    label: RequiredDisplayTextSchema,
+    /** The centre, and the radius in percent of the image's width. */
+    x: percent,
+    y: percent,
+    radius: percent.refine((n) => n > 0, "radius must be above 0"),
+  }),
+]);
+export type HotspotRegion = z.infer<typeof HotspotRegionSchema>;
+
+/**
+ * Click the parts of an image that apply (a hotspot): a body diagram, a floor plan, a screenshot. Each region has a
+ * label, which is also its text alternative, so the question works with a keyboard and a screen reader.
+ * Answer: a region value, or a list of them with `multiple`.
+ */
+export const HotspotQuestionSchema = z.object({
+  ...questionBase,
+  type: z.literal("hotspot"),
+  image: ImageSourceSchema,
+  /** Describes the image for screen readers. */
+  alt: DisplayTextSchema,
+  regions: z.array(HotspotRegionSchema).min(1),
+  multiple: z.boolean().optional(),
+});
+
+/**
+ * Sort cards into groups (a closed card sort). Answer: `{ [cardValue]: groupValue }`. With `required`, every card has
+ * to be in a group.
+ */
+export const CardSortQuestionSchema = z.object({
+  ...questionBase,
+  type: z.literal("card-sort"),
+  cards: z.array(ChoiceSchema).min(2),
+  groups: z.array(ChoiceSchema).min(2),
+});
+
+/**
+ * MaxDiff: in each of several sets of a few options, pick the best and the worst. The runner makes the sets (each option
+ * appears about equally often, never twice in a set). Answer: `{ [setNumber]: [best, worst, ...the others shown] }`, with
+ * the sets numbered from 1, so what each person saw is kept with what they chose.
+ */
+export const MaxDiffQuestionSchema = z.object({
+  ...questionBase,
+  type: z.literal("maxdiff"),
+  choices: z.array(ChoiceSchema).min(3),
+  /** How many sets a respondent answers. Default 8. */
+  sets: z.number().int().min(1).max(30).default(8),
+  /** How many options each set shows. Default 4. */
+  perSet: z.number().int().min(3).max(7).default(4),
+  /** Labels for the two picks. Default "Best" and "Worst". */
+  bestLabel: DisplayTextSchema.optional(),
+  worstLabel: DisplayTextSchema.optional(),
+});
+
+/**
  * File upload. Files go through the storage adapter's `uploadFile`; without one
  * they are embedded in the answer as data URLs.
  */
@@ -770,6 +854,10 @@ export const BuiltinQuestionSchema = z.discriminatedUnion("type", [
   LocationQuestionSchema,
   RecordingQuestionSchema,
   BarcodeQuestionSchema,
+  ConstantSumQuestionSchema,
+  HotspotQuestionSchema,
+  CardSortQuestionSchema,
+  MaxDiffQuestionSchema,
 ]);
 
 export const QuestionSchema = z.union([BuiltinQuestionSchema, CustomQuestionSchema]);
@@ -1939,6 +2027,19 @@ export const SurveySchema = z
       if (q.type === "multi-text" && !uniqueValues(q.items)) {
         ctx.addIssue({ code: "custom", path: [...path, "items"], message: "Item values must be unique" });
       }
+      if ((q.type === "constant-sum" || q.type === "maxdiff") && !uniqueValues(q.choices)) {
+        ctx.addIssue({ code: "custom", path: [...path, "choices"], message: "Choice values must be unique" });
+      }
+      if (q.type === "hotspot" && !uniqueValues(q.regions)) {
+        ctx.addIssue({ code: "custom", path: [...path, "regions"], message: "Region values must be unique" });
+      }
+      if (q.type === "card-sort") {
+        if (!uniqueValues(q.cards)) ctx.addIssue({ code: "custom", path: [...path, "cards"], message: "Card values must be unique" });
+        if (!uniqueValues(q.groups)) ctx.addIssue({ code: "custom", path: [...path, "groups"], message: "Group values must be unique" });
+      }
+      if (q.type === "maxdiff" && q.perSet > q.choices.length) {
+        ctx.addIssue({ code: "custom", path: [...path, "perSet"], message: "perSet can't be more than the number of choices" });
+      }
       // Known from here on: the question's own expression rules may use its answer.
       seen.set(q.id, { question: q, repeat });
       q.validators?.forEach((v, vi) => {
@@ -2204,6 +2305,10 @@ export const SurveyResponseSchema = ResponseInputSchema.extend({
 export type Choice = z.infer<typeof ChoiceSchema>;
 export type MatrixQuestion = z.infer<typeof MatrixQuestionSchema>;
 export type RankingQuestion = z.infer<typeof RankingQuestionSchema>;
+export type ConstantSumQuestion = z.infer<typeof ConstantSumQuestionSchema>;
+export type HotspotQuestion = z.infer<typeof HotspotQuestionSchema>;
+export type CardSortQuestion = z.infer<typeof CardSortQuestionSchema>;
+export type MaxDiffQuestion = z.infer<typeof MaxDiffQuestionSchema>;
 export type FileQuestion = z.infer<typeof FileQuestionSchema>;
 export type SignatureQuestion = z.infer<typeof SignatureQuestionSchema>;
 export type RecordingQuestion = z.infer<typeof RecordingQuestionSchema>;

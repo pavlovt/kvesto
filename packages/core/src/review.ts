@@ -61,6 +61,12 @@ export function answerLines(q: Question, value: unknown, answers: Answers, label
       return isRecord(value) ? q.items.flatMap((item) => (typeof value[item.value] === "string" && value[item.value] !== "" ? [`${textOf(item.label)}: ${String(value[item.value])}`] : [])) : [];
     case "ranking":
       return Array.isArray(value) ? value.map((v, i) => `${i + 1}. ${formatAnswer(q, v, [], pipe)}`) : [];
+    case "constant-sum":
+      return isRecord(value) ? q.choices.flatMap((c) => (value[c.value] === undefined || value[c.value] === "" ? [] : [`${textOf(c.label)}: ${String(value[c.value])}`])) : [];
+    case "card-sort":
+      return isRecord(value) ? q.cards.flatMap((c) => (value[c.value] === undefined ? [] : [`${textOf(c.label)}: ${formatAnswer(q, value, [c.value], pipe)}`])) : [];
+    case "maxdiff":
+      return isRecord(value) ? Object.keys(value).sort((a, b) => Number(a) - Number(b)).map((set) => `${set}. ${formatAnswer(q, value, [set], pipe)}`) : [];
     case "file":
     case "signature":
     case "recording":
