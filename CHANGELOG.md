@@ -14,8 +14,8 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   `drizzle-mysql`, a locks table in place of advisory locks, transactions at READ COMMITTED with the survey row locked),
   and `KVESTO_DATABASE_URL=mysql://…` selects it for `kvesto-server`. `mysql2` is an optional peer dependency.
   `docker-compose.mysql.yml` runs it with a MySQL container. CI runs the repository and API tests on a MySQL service
-  container; there is no in-process MySQL, so they have not been run against a MySQL server yet. MariaDB is not
-  supported.
+  container. Run against a MySQL 8.4 server, all of them pass. MariaDB is not supported. `createMysqlDb` holds a named
+  lock while it migrates, so servers starting together don't both create the tables.
 - `create-kvesto` (M88): `npm create kvesto@latest` writes a project: a self-hosted `app`, an `embed` survey in a Vite
   site (plain, React, Vue or Svelte, with or without a server folder) or a `library` page, with an example survey, a
   `.env` holding a generated secret and admin key (mode `0600`, kept out of git), and the extras `docker`, `postgres`,

@@ -246,7 +246,7 @@ the responses (CSV or the API) and import them, or start a new database.
 
 The repository tests (`test/repository.test.ts`) run on SQLite, on Postgres in PGlite and through the `pg` driver, and,
 with `KVESTO_TEST_POSTGRES_URL` or `KVESTO_TEST_MYSQL_URL` set, on a Postgres or MySQL server (CI starts each in a
-container). There is no in-process MySQL, so without that variable they do not run on MySQL.
+container). There is no in-process MySQL, so without those variables they do not run on MySQL. Run the two files with `--no-file-parallelism` when a server is set: they share its database.
 
 ## Mount it in your own Hono app
 

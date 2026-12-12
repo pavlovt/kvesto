@@ -23,6 +23,15 @@ export async function createMysqlDb(connection: string | PoolOptions | Pool): Pr
   const { migrate } = await import("drizzle-orm/mysql2/migrator");
   const pool = typeof connection === "string" ? mysql.createPool({ uri: connection }) : "getConnection" in connection ? connection : mysql.createPool(connection);
   const db = drizzle(pool, { schema, mode: "default" });
-  await migrate(db, { migrationsFolder: mysqlMigrationsFolder });
+  // MySQL can't undo a migration's DDL and has no migration lock of its own: two servers starting together would both
+  // create the tables. A named lock, held on its own connection, makes the second wait and find nothing left to do.
+  const lock = await pool.getConnection();
+  try {
+    await lock.query("select get_lock('kvesto-migrate', 120)");
+    await migrate(db, { migrationsFolder: mysqlMigrationsFolder });
+  } finally {
+    await lock.query("select release_lock('kvesto-migrate')").catch(() => undefined);
+    lock.release();
+  }
   return db;
 }

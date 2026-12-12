@@ -25,7 +25,7 @@ async function emptyMysql(db: Awaited<ReturnType<typeof createMysqlDb>>) {
   try {
     const [tables] = await conn.query("select table_name as name from information_schema.tables where table_schema = database() and table_name <> '__drizzle_migrations'");
     await conn.query("set foreign_key_checks = 0");
-    for (const t of tables as { name: string }[]) await conn.query(`truncate table \`${t.name}\``);
+    for (const t of tables as { name: string }[]) await conn.query(`delete from \`${t.name}\``);
     await conn.query("set foreign_key_checks = 1");
   } finally {
     conn.release();

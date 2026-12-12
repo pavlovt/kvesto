@@ -56,7 +56,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - run: pnpm --filter @kvesto/server exec vitest run test/repository.test.ts test/database-api.test.ts
+      - run: pnpm --filter @kvesto/server exec vitest run --no-file-parallelism test/repository.test.ts test/database-api.test.ts
   mysql:
     runs-on: ubuntu-latest
     services:
@@ -83,4 +83,4 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - run: pnpm --filter @kvesto/server exec vitest run test/repository.test.ts test/database-api.test.ts
+      - run: pnpm --filter @kvesto/server exec vitest run --no-file-parallelism test/repository.test.ts test/database-api.test.ts
