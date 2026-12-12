@@ -5,6 +5,7 @@ import { apiKeyAuth, type Authorize } from "./auth.js";
 import { createSqliteDb } from "./db/sqlite.js";
 import { encryptionFromEnv } from "./encryption.js";
 import { s3FileStore } from "./file-store.js";
+import { newSetupCode } from "./local-accounts.js";
 import { oidcLogin, anyAuthorize } from "./oidc.js";
 import { drizzleRepository } from "./repository.js";
 import { ROLES, tokenAuth, type Role } from "./tokens.js";
@@ -54,42 +55,56 @@ if (process.argv[2] === "reencrypt") {
 // who may sign in by email domain.
 const oidcIssuer = process.env.KVESTO_OIDC_ISSUER;
 const list = (v: string | undefined) => (v ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+const secret = process.env.KVESTO_SECRET;
+const publicUrl = process.env.KVESTO_PUBLIC_URL;
+// Sign-in with an email and password kept by this server, for a team with no identity provider. The first owner is
+// created on the app's first-run screen with a setup code, which is KVESTO_SETUP_CODE or one made at each start
+// (and printed) while there are no accounts.
+const localAccounts = ["on", "true", "1"].includes((process.env.KVESTO_LOCAL_ACCOUNTS ?? "").toLowerCase());
 let login: ReturnType<typeof oidcLogin> | undefined;
 let authorize: Authorize | undefined = keys.length ? apiKeyAuth({ keys }) : undefined;
-if (oidcIssuer) {
-  const secret = process.env.KVESTO_SECRET;
-  const clientId = process.env.KVESTO_OIDC_CLIENT_ID;
-  const publicUrl = process.env.KVESTO_PUBLIC_URL;
-  if (!secret || !clientId || !publicUrl) {
-    console.error("Sign-in needs KVESTO_SECRET, KVESTO_OIDC_CLIENT_ID and KVESTO_PUBLIC_URL as well as KVESTO_OIDC_ISSUER");
+if (oidcIssuer || localAccounts) {
+  if (!secret || (oidcIssuer && (!process.env.KVESTO_OIDC_CLIENT_ID || !publicUrl))) {
+    console.error(
+      oidcIssuer
+        ? "Sign-in needs KVESTO_SECRET, KVESTO_OIDC_CLIENT_ID and KVESTO_PUBLIC_URL as well as KVESTO_OIDC_ISSUER"
+        : "Sign-in with accounts needs KVESTO_SECRET (a long random string that signs the session)",
+    );
     process.exit(1);
   }
-  const admins = list(process.env.KVESTO_OIDC_ADMINS);
-  const domains = list(process.env.KVESTO_OIDC_ALLOWED_DOMAINS);
-  const fallback = process.env.KVESTO_OIDC_DEFAULT_ROLE ?? "viewer";
-  if (fallback !== "none" && !ROLES.includes(fallback as Role)) {
-    console.error(`KVESTO_OIDC_DEFAULT_ROLE must be none, ${ROLES.join(", ")}`);
-    process.exit(1);
+  if (oidcIssuer) {
+    const admins = list(process.env.KVESTO_OIDC_ADMINS);
+    const domains = list(process.env.KVESTO_OIDC_ALLOWED_DOMAINS);
+    const fallback = process.env.KVESTO_OIDC_DEFAULT_ROLE ?? "viewer";
+    if (fallback !== "none" && !ROLES.includes(fallback as Role)) {
+      console.error(`KVESTO_OIDC_DEFAULT_ROLE must be none, ${ROLES.join(", ")}`);
+      process.exit(1);
+    }
+    login = oidcLogin({
+      issuer: oidcIssuer,
+      clientId: process.env.KVESTO_OIDC_CLIENT_ID!,
+      ...(process.env.KVESTO_OIDC_CLIENT_SECRET ? { clientSecret: process.env.KVESTO_OIDC_CLIENT_SECRET } : {}),
+      redirectUri: `${publicUrl!.replace(/\/$/, "")}/auth/callback`,
+      sessionSecret: secret,
+      afterLogin: "/app",
+      role: (claims) => {
+        const email = typeof claims.email === "string" ? claims.email.toLowerCase() : "";
+        if (domains.length && !domains.includes(email.split("@")[1] ?? "")) return null;
+        if (admins.includes(email)) return "owner";
+        return fallback === "none" ? null : (fallback as Role);
+      },
+    });
   }
-  login = oidcLogin({
-    issuer: oidcIssuer,
-    clientId,
-    ...(process.env.KVESTO_OIDC_CLIENT_SECRET ? { clientSecret: process.env.KVESTO_OIDC_CLIENT_SECRET } : {}),
-    redirectUri: `${publicUrl.replace(/\/$/, "")}/auth/callback`,
-    sessionSecret: secret,
-    afterLogin: "/app",
-    role: (claims) => {
-      const email = typeof claims.email === "string" ? claims.email.toLowerCase() : "";
-      if (domains.length && !domains.includes(email.split("@")[1] ?? "")) return null;
-      if (admins.includes(email)) return "owner";
-      return fallback === "none" ? null : (fallback as Role);
-    },
-  });
   authorize = anyAuthorize(
     // Behind a proxy that ends HTTPS the server sees http, so the public origin is named.
-    userAuth({ store: repository, sessionSecret: secret, trustedOrigins: [new URL(publicUrl).origin] }),
+    userAuth({ store: repository, sessionSecret: secret, ...(publicUrl ? { trustedOrigins: [new URL(publicUrl).origin] } : {}) }),
     tokenAuth({ store: repository, workspaces: repository, adminKeys: keys }),
   );
+}
+let setupCode: string | undefined;
+if (localAccounts && (await repository.countUsers()) === 0) {
+  setupCode = process.env.KVESTO_SETUP_CODE || newSetupCode();
+  console.log(`First run: open /app and create the first account with the setup code ${setupCode}`);
 }
 
 const app = createApp({
@@ -97,7 +112,18 @@ const app = createApp({
   ...(authorize ? { authorize } : {}),
   // The editor, dashboard and survey list in one page at /app, on this origin. KVESTO_APP=off turns it off.
   app: process.env.KVESTO_APP !== "off",
-  ...(process.env.KVESTO_PUBLIC_URL ? { publicUrl: process.env.KVESTO_PUBLIC_URL } : {}),
+  ...(publicUrl ? { publicUrl } : {}),
+  ...(localAccounts
+    ? {
+        localAccounts: {
+          sessionSecret: secret!,
+          ...(setupCode ? { setupCode } : {}),
+          externalSignIn: !!login,
+          ...(process.env.KVESTO_MIN_PASSWORD_LENGTH ? { minPasswordLength: Number(process.env.KVESTO_MIN_PASSWORD_LENGTH) } : {}),
+          ...(process.env.KVESTO_SESSION_HOURS ? { sessionSeconds: Number(process.env.KVESTO_SESSION_HOURS) * 3600 } : {}),
+        },
+      }
+    : {}),
   adminCors: adminOrigins.length ? adminOrigins : false,
   // Rate limits are on unless KVESTO_RATE_LIMIT=off. Behind a proxy, set KVESTO_TRUST_PROXY to the number of proxies.
   rateLimit: process.env.KVESTO_RATE_LIMIT !== "off",

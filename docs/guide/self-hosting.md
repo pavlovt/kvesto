@@ -19,8 +19,11 @@ link shown in the list, and open **Results**. Without Docker: `pnpm install && p
 `node packages/server/dist/serve.js` (the app needs `@kvesto/editor` and `@kvesto/dashboard` built next to the server,
 which a checkout has).
 
-> The image has not been built in CI yet on a registry: `.github/workflows/docker.yml` builds it, starts it and checks
-> `/health`, `/app` and the key on each change to the server or apps. Publishing, signing and scanning it are still to do.
+> `.github/workflows/docker.yml` builds the image, starts it, checks `/health`, `/app` and the key, and scans it with
+> Trivy on each change to the server or apps. A version tag (`v0.4.0`) also pushes it to
+> `ghcr.io/pavlovt/kvesto` with provenance and an SBOM, and signs it with cosign (keyless). Check a signature with
+> `cosign verify ghcr.io/pavlovt/kvesto:0.4.0 --certificate-identity-regexp "https://github.com/pavlovt/kvesto/" --certificate-oidc-issuer https://token.actions.githubusercontent.com`.
+> The workflow has only run on the main branch's checks so far: the first tag is its first real run.
 
 ## Signing in your team
 
@@ -43,6 +46,26 @@ app does not serve the page behind the invitation link yet: until it does, the i
 `#token=` in the link) has to be sent to
 [`POST /invitations/accept`](../../packages/server/README.md#users-and-workspaces) by your own page or script.
 
+## Signing in with email and password
+
+With no identity provider, the server can keep the accounts itself:
+
+```
+KVESTO_SECRET=<a long random string>
+KVESTO_LOCAL_ACCOUNTS=on
+```
+
+On first start with no accounts, the log prints a **setup code** (or set `KVESTO_SETUP_CODE`). Open `/app`: the
+first-run screen asks for the code, an email address, a name and a password, and makes the first owner. After that
+there is no setup screen and the code stops working. Owners invite colleagues from **Team**; the link in the
+invitation email opens `/accept-invitation`, where the person chooses a password and joins the workspace, or, when
+they already have an account, signs in and accepts. Passwords are stored as scrypt hashes, are at least 12 characters
+(`KVESTO_MIN_PASSWORD_LENGTH`), guessing is rate limited per address and per account, and changing or resetting a
+password ends the account's other sessions. A lost password is reset by an owner, who sends a reset link from
+**Team**. Local accounts and OpenID Connect can be used together; the sign-in screen then offers both. Invitation and
+reset links are sent through the server's `sendMail` hook, so set it up in your own `serve` script, or pass them on
+yourself: the owner sees the link when no mail hook is set.
+
 ## Settings
 
 Everything is configured with environment variables.
@@ -59,6 +82,9 @@ Everything is configured with environment variables.
 | `KVESTO_OIDC_ADMINS` | none | Emails that are owners everywhere |
 | `KVESTO_OIDC_DEFAULT_ROLE` | `viewer` | The role of everyone else for surveys with no workspace: `owner`, `editor`, `analyst`, `viewer` or `none` (refuse them) |
 | `KVESTO_OIDC_ALLOWED_DOMAINS` | any | Only these email domains may sign in |
+| `KVESTO_LOCAL_ACCOUNTS` | off | `on` keeps accounts (email and password) in this server's database (needs `KVESTO_SECRET`) |
+| `KVESTO_SETUP_CODE` | made at each start while there are no accounts | The code for the first-run screen |
+| `KVESTO_MIN_PASSWORD_LENGTH`, `KVESTO_SESSION_HOURS` | `12`, `8` | Shortest password, and how long a sign-in lasts |
 | `KVESTO_ENCRYPTION_KEYS` | none | `id:base64key,…` encrypts `pii` answers and files at rest |
 | `KVESTO_S3_BUCKET`, `KVESTO_S3_REGION`, `KVESTO_S3_ACCESS_KEY_ID`, `KVESTO_S3_SECRET_ACCESS_KEY`, `KVESTO_S3_ENDPOINT`, `KVESTO_S3_PREFIX` | none | Keep uploaded files in an S3-compatible bucket instead of the database |
 | `KVESTO_ADMIN_ORIGINS` | none with keys | Other origins allowed to call the admin routes from a browser (not needed for `/app`). Sign-in doesn't work from them: they need a token |
@@ -83,5 +109,4 @@ without the keys.
 
 ## Not there yet
 
-Postgres for larger installs, sign-in with an email and password when there is no identity provider, a first-run
-screen, the page behind an invitation link, and a signed, scanned image on a registry.
+Postgres for larger installs is described in [Databases](../../packages/server/README.md#databases).

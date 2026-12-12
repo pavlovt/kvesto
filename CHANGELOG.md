@@ -9,6 +9,10 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Added
 
+- `kvesto-server` settings for sign-in with email and password (M85, M86): `KVESTO_LOCAL_ACCOUNTS=on` (with
+  `KVESTO_SECRET`) turns on accounts kept by the server, with `KVESTO_SETUP_CODE` (or a code printed at start while
+  there are no accounts) for the app's first-run screen, `KVESTO_MIN_PASSWORD_LENGTH` and `KVESTO_SESSION_HOURS`. It
+  works next to OpenID Connect sign-in.
 - `@kvesto/integrations` (M69): `createRelay` receives Kvesto's signed webhooks (checked with WebCrypto) and passes
   each response on to Google Sheets (a row per response, columns matched by title, values never run as formulas),
   Slack (an incoming-webhook message) or an automation tool's webhook (Zapier, Make, n8n: flat JSON), with plain
@@ -362,6 +366,9 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   and may contain `_` itself.
 
 ### Infrastructure
+
+- The Docker workflow scans the image with Trivy (a fixable high or critical vulnerability fails the run), and on a
+  version tag pushes it to `ghcr.io/pavlovt/kvesto` with provenance and an SBOM and signs it with cosign (M86).
 
 - `scripts/svelte-check-braceml.mjs` links `node_modules` with a junction instead of a directory symlink, so
   `pnpm typecheck` runs on Windows without Developer Mode (M84).
