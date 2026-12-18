@@ -16,7 +16,9 @@ export interface CliIo {
 const USAGE = `Usage: kvesto <command>
 
   validate <survey.json>                 check the survey against the schema
-  lint <survey.json> [--json] [--strict] find mistakes the schema allows (warnings fail; --strict fails on hints too)
+  lint <survey.json> [--json] [--strict] [--actions a,b]
+                                         find mistakes the schema allows (warnings fail; --strict fails on hints too).
+                                         --actions lists the host functions your page registers, to check triggers that call them
   export <survey.json> <responses.json> [--out file.csv]
                                          write the responses as CSV (to stdout without --out)
   serve                                  start the server (needs @kvesto/server; see its README for the settings)
@@ -39,10 +41,12 @@ function loadSurvey(path: string, io: CliIo): Survey | null {
 /** Runs a command and returns the exit code: 0 for success, 1 for problems found, 2 for wrong usage. */
 export async function run(argv: string[], io: CliIo): Promise<number> {
   const [command, ...rest] = argv;
-  const flags = new Set(rest.filter((a) => a.startsWith("--") && a !== "--out"));
+  const flags = new Set(rest.filter((a) => a.startsWith("--") && a !== "--out" && a !== "--actions"));
   const outAt = rest.indexOf("--out");
   const out = outAt >= 0 ? rest[outAt + 1] : undefined;
-  const files = rest.filter((a, i) => !a.startsWith("--") && !(outAt >= 0 && i === outAt + 1));
+  const actionsAt = rest.indexOf("--actions");
+  const actions = actionsAt >= 0 ? (rest[actionsAt + 1] ?? "").split(",").map((n) => n.trim()).filter(Boolean) : undefined;
+  const files = rest.filter((a, i) => !a.startsWith("--") && !(outAt >= 0 && i === outAt + 1) && !(actionsAt >= 0 && i === actionsAt + 1));
 
   switch (command) {
     case "validate": {
@@ -53,10 +57,10 @@ export async function run(argv: string[], io: CliIo): Promise<number> {
       return 0;
     }
     case "lint": {
-      if (files.length !== 1) return usage(io);
+      if (files.length !== 1 || (actionsAt >= 0 && !rest[actionsAt + 1])) return usage(io);
       const survey = loadSurvey(files[0]!, io);
       if (!survey) return 1;
-      const issues = lintSurvey(survey);
+      const issues = lintSurvey(survey, actions ? { actions } : {});
       if (flags.has("--json")) io.out(JSON.stringify(issues, null, 2));
       else {
         for (const i of issues) io.out(`${files[0]}: ${i.severity} ${i.rule}: ${i.message}`);

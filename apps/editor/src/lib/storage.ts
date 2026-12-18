@@ -11,7 +11,8 @@ const api = import.meta.env.VITE_KVESTO_API as string | undefined;
  */
 const apiKey = import.meta.env.DEV ? (import.meta.env.VITE_KVESTO_API_KEY as string | undefined) : undefined;
 
-export const storage = api
-  ? httpStorage({ baseUrl: api, ...(apiKey ? { headers: { authorization: `Bearer ${apiKey}` } } : {}) })
-  : localStorageStorage();
+const http = api ? httpStorage({ baseUrl: api, ...(apiKey ? { headers: { authorization: `Bearer ${apiKey}` } } : {}) }) : undefined;
+export const storage = http ?? localStorageStorage();
+/** Survey versions live on the server, so the editor's Versions tab shows only with an API. */
+export const versions = http;
 export const storageLabel = api ? `API at ${api}` : "this browser (localStorage)";

@@ -67,6 +67,36 @@ describe("httpStorage", () => {
   });
 });
 
+describe("httpStorage versions", () => {
+  it("maps publish, list, load and rollback to the version routes", async () => {
+    const calls: string[] = [];
+    const fakeFetch = (async (url: string, init: RequestInit) => {
+      calls.push(`${init.method} ${url}${init.body ? " " + init.body : ""}`);
+      if (url.endsWith("/versions") && init.method === "GET") return Response.json([{ version: 1, createdAt: "now" }]);
+      if (url.endsWith("/versions/1")) return Response.json(survey);
+      return Response.json({ version: 2, createdAt: "now" }, { status: 201 });
+    }) as typeof fetch;
+    const storage = httpStorage({ baseUrl: "https://api.test", fetch: fakeFetch });
+    expect(await storage.publishSurvey("a b", "launch")).toMatchObject({ version: 2 });
+    await storage.publishSurvey("a b");
+    expect(await storage.listVersions("a b")).toEqual([{ version: 1, createdAt: "now" }]);
+    expect((await storage.loadVersion("a b", 1)).id).toBe(survey.id);
+    await storage.rollbackVersion("a b", 1);
+    expect(calls).toEqual([
+      'POST https://api.test/surveys/a%20b/publish {"note":"launch"}',
+      "POST https://api.test/surveys/a%20b/publish {}",
+      "GET https://api.test/surveys/a%20b/versions",
+      "GET https://api.test/surveys/a%20b/versions/1",
+      "POST https://api.test/surveys/a%20b/versions/1/rollback",
+    ]);
+  });
+
+  it("memoryStorage and localStorageStorage keep no versions", () => {
+    expect("publishSurvey" in memoryStorage()).toBe(false);
+    expect("publishSurvey" in localStorageStorage({ storage: new MemoryWebStorage() })).toBe(false);
+  });
+});
+
 describe("file uploads through adapters", () => {
   const file = new File(["hi"], "note.txt", { type: "text/plain" });
 

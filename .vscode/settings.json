@@ -1,5 +1,12 @@
 {
   // The Svelte extension can't parse <template lang="braceml"> and reports false errors
   // (Expected token }, ';' expected). Type-check with `pnpm typecheck` instead.
-  "svelte.plugin.typescript.diagnostics.enable": false
+  "svelte.plugin.typescript.diagnostics.enable": false,
+
+  // The Vitest extension watches **/* by default, which includes dist/ and .svelte-kit/, so a build
+  // sends it thousands of events. Watch source and tests only.
+  "vitest.filesWatcherInclude": "**/{src,test}/**/*.{ts,js,svelte}",
+  // Leave out the scaffold templates (their vite.config.js has {{#if}} and can't load) and the
+  // apps, which have no tests.
+  "vitest.configSearchPatternExclude": "{**/node_modules/**,**/vendor/**,**/.*/**,**/*.d.ts,**/templates/**,apps/**}"
 }

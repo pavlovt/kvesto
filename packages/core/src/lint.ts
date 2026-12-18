@@ -7,7 +7,7 @@ import { isQuestion, textOf, type Condition, type Page, type Survey } from "@kve
 import { resolveChoiceLists } from "@kvesto/schema";
 
 export interface LintIssue {
-  /** The rule that found it: `image-alt`, `unreachable`, `never-true`, `required-hidden`, `long-survey`, `unbalanced-rating`, `no-none-option`, `wide-matrix`. */
+  /** The rule that found it: `image-alt`, `unreachable`, `never-true`, `required-hidden`, `long-survey`, `unbalanced-rating`, `no-none-option`, `wide-matrix`, `unknown-action`. */
   rule: LintRule;
   severity: "warning" | "hint";
   message: string;
@@ -18,13 +18,18 @@ export interface LintIssue {
   path: (string | number)[];
 }
 
-export type LintRule = "image-alt" | "unreachable" | "never-true" | "required-hidden" | "long-survey" | "unbalanced-rating" | "no-none-option" | "wide-matrix";
+export type LintRule = "image-alt" | "unreachable" | "never-true" | "required-hidden" | "long-survey" | "unbalanced-rating" | "no-none-option" | "wide-matrix" | "unknown-action";
 
 export interface LintOptions {
   /** A survey with more questions than this is "very long". Default 50. */
   maxQuestions?: number;
   /** A matrix with more columns than this is too wide for a phone. Default 5. */
   maxMatrixColumns?: number;
+  /**
+   * The host functions the page registers (`createSurvey({ actions })`). With it, a trigger that calls another name
+   * is reported (the runner refuses to start such a survey). Without it nothing is known, so no name is checked.
+   */
+  actions?: readonly string[];
 }
 
 type Loose = Record<string, unknown>;
@@ -156,6 +161,15 @@ export function lintSurvey(source: Survey, options: LintOptions = {}): LintIssue
   (survey.triggers ?? []).forEach((t, i) => {
     if (never(t.when)) add({ rule: "never-true", severity: "warning", path: ["triggers", i, "when"], message: `Trigger ${i + 1} can never run: its condition can never be true.` });
   });
+  if (options.actions) {
+    const known = new Set(options.actions);
+    (survey.triggers ?? []).forEach((t, i) => {
+      if (t.action.type === "call" && !known.has(t.action.name)) {
+        const names = options.actions!.length ? `Registered: ${options.actions!.join(", ")}.` : "No actions are registered.";
+        add({ rule: "unknown-action", severity: "warning", path: ["triggers", i, "action", "name"], message: `Trigger ${i + 1} calls "${t.action.name}", which the page doesn't register. ${names}` });
+      }
+    });
+  }
   (survey.endScreens ?? []).forEach((s, i) => {
     if (s.when && never(s.when)) add({ rule: "never-true", severity: "warning", path: ["endScreens", i, "when"], message: `End screen "${s.id}" can never be shown: its condition can never be true.` });
   });

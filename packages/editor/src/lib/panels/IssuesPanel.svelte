@@ -1,10 +1,10 @@
 <script lang="ts">
   import { lintSurvey, type LintIssue, type Survey } from "@kvesto/core";
 
-  let { survey, onpick }: { survey: Survey | null; onpick: (issue: LintIssue) => void } = $props();
+  let { survey, onpick, actions }: { survey: Survey | null; onpick: (issue: LintIssue) => void; actions?: string[] } = $props();
 
   // The same rules as `kvesto lint`.
-  const issues = $derived(survey ? lintSurvey(survey) : []);
+  const issues = $derived(survey ? lintSurvey(survey, actions ? { actions } : {}) : []);
   const label = { warning: "Warning", hint: "Hint" } as const;
 </script>
 

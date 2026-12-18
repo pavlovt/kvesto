@@ -58,6 +58,12 @@ and "Audit log" sections and a Delete button on each response. A dashboard on an
 `adminCors` (or `KVESTO_ADMIN_ORIGINS`) and a token in `headers`: the server's sign-in cookie works only on its own
 origin. Answers masked for the viewer's role (`pii` questions) show as "redacted".
 
+With `api`, a survey's results also have controls for **test responses**: "Fill with test data" asks the server for
+that many random, valid responses (marked as tests, and left out of every list, export and limit), "Show test
+responses" includes them in the results, and "Delete test responses" removes them and leaves the real ones alone. A
+**review filter** (status, assigned to, tag) narrows the results to the responses whose review matches; the server
+looks them up, since reviews are not part of a response.
+
 When `api` calls the server as a signed-in user ([users and workspaces](../server/README.md#users-and-workspaces)),
 `Dashboard` also has a workspace switcher and "Workspaces" and "Members" sections. In a chosen workspace it reads
 surveys and results through `api` (naming the workspace in `X-Kvesto-Workspace`) instead of `storage`. With an API

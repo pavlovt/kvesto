@@ -9,8 +9,11 @@
     survey,
     triggers,
     onchange,
+    actions,
   }: {
     survey: SurveyInput;
+    /** The host functions that can be called (`createSurvey({ actions })`). With them, the name is picked from a list. */
+    actions?: string[];
     triggers: Trigger[];
     /** Called with the new list (undefined when empty). `typing` is true for keystrokes. */
     onchange: (triggers: Trigger[] | undefined, typing: boolean) => void;
@@ -46,7 +49,7 @@
       case "complete":
         return { type };
       case "call":
-        return { type, name: "action" };
+        return { type, name: actions?.[0] ?? "action" };
     }
   }
 
@@ -127,7 +130,15 @@
             }
           } else if t.action.type === "call" {
             @const a = t.action
-            input class={controlClass} aria-label="Function name" value={a.name} onchange={(e) => edit(i, { action: { ...a, name: e.currentTarget.value } })}
+            if actions?.length {
+              select class={controlClass} aria-label="Function name" value={a.name} onchange={(e) => edit(i, { action: { ...a, name: e.currentTarget.value } })} {
+                each (actions.includes(a.name) ? actions : [a.name, ...actions]) as name (name) {
+                  option value={name} '{actions.includes(name) ? name : `${name} (not registered)`}'
+                }
+              }
+            } else {
+              input class={controlClass} aria-label="Function name" value={a.name} onchange={(e) => edit(i, { action: { ...a, name: e.currentTarget.value } })}
+            }
             label class="kv:inline-flex kv:items-center kv:gap-1" {
               input type=checkbox checked={a.wait === true} onchange={(e) => edit(i, { action: { ...a, wait: e.currentTarget.checked || undefined } })}
               span 'wait for it'

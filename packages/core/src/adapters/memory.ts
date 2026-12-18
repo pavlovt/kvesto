@@ -2,10 +2,10 @@ import { textOf, type ResponseInput, type Survey, type SurveyResponse } from "@k
 import { fileToDataUrl } from "../files.js";
 import type { LibraryItem } from "../library.js";
 import { fullQuotas } from "../quotas.js";
-import { newId, type ProgressDraft, type SurveyStorage, type SurveySummary } from "../storage.js";
+import { newId, type LocalSurveyStorage, type ProgressDraft, type SurveySummary } from "../storage.js";
 
 /** Keeps everything in memory. Handy for tests, demos and previews. */
-export function memoryStorage(seed: Survey[] = []): Required<SurveyStorage> {
+export function memoryStorage(seed: Survey[] = []): LocalSurveyStorage {
   const surveys = new Map<string, Survey>(seed.map((s) => [s.id, structuredClone(s)]));
   const responses = new Map<string, SurveyResponse[]>();
   /** Unfinished answers by `surveyId/token`. */

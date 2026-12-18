@@ -2,7 +2,7 @@ import { textOf, type Survey, type SurveyResponse } from "@kvesto/schema";
 import { fileToDataUrl } from "../files.js";
 import type { LibraryItem } from "../library.js";
 import { fullQuotas } from "../quotas.js";
-import { newId, type ProgressDraft, type SurveyStorage } from "../storage.js";
+import { newId, type LocalSurveyStorage, type ProgressDraft } from "../storage.js";
 
 export interface LocalStorageOptions {
   /** Key prefix. Default "kvesto". */
@@ -12,7 +12,7 @@ export interface LocalStorageOptions {
 }
 
 /** Persists surveys and responses in the browser. No server needed. */
-export function localStorageStorage(options: LocalStorageOptions = {}): Required<SurveyStorage> {
+export function localStorageStorage(options: LocalStorageOptions = {}): LocalSurveyStorage {
   const prefix = options.prefix ?? "kvesto";
   const store = () => {
     const s = options.storage ?? globalThis.localStorage;

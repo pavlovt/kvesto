@@ -92,3 +92,30 @@ describe("image-alt with localized text", () => {
     expect(lintSurvey(survey as never).filter((i) => i.rule === "image-alt")).toEqual([]);
   });
 });
+
+describe("unknown-action", () => {
+  const calling = (name: string) =>
+    make([page([{ id: "t", type: "text", title: "T" }])], { triggers: [{ when: { question: "t", op: "notEmpty" }, action: { type: "call", name } }] });
+
+  it("flags a trigger that calls a function the page doesn't register", () => {
+    const issues = lintSurvey(calling("notify"), { actions: ["track"] });
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({ rule: "unknown-action", severity: "warning", path: ["triggers", 0, "action", "name"] });
+    expect(issues[0]!.message).toContain('"notify"');
+    expect(issues[0]!.message).toContain("Registered: track");
+  });
+
+  it("accepts a registered name, and says so when none are registered", () => {
+    expect(lintSurvey(calling("track"), { actions: ["track"] })).toEqual([]);
+    expect(lintSurvey(calling("track"), { actions: [] })[0]!.message).toContain("No actions are registered");
+  });
+
+  it("checks nothing without a list of names, since none is known", () => {
+    expect(lintSurvey(calling("anything"))).toEqual([]);
+  });
+
+  it("ignores the other trigger actions", () => {
+    const s = make([page([{ id: "t", type: "text", title: "T" }])], { triggers: [{ when: { question: "t", op: "notEmpty" }, action: { type: "complete" } }] });
+    expect(lintSurvey(s, { actions: [] })).toEqual([]);
+  });
+});

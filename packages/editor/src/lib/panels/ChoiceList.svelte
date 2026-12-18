@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { textOf, withText, type Choice } from "@kvesto/core";
+  import { textOf, withText, type Choice, type Condition, type SurveyInput } from "@kvesto/core";
+  import type { ConditionOwner } from "../doc/conditions.js";
+  import ConditionBuilder from "./ConditionBuilder.svelte";
 
   let {
     items,
@@ -10,6 +12,9 @@
     exclusive = false,
     pinned = false,
     defaultLocale = "en",
+    scores = false,
+    survey,
+    owner,
   }: {
     items: (Choice & { imageUrl?: string })[];
     onchange: (items: (Choice & { imageUrl?: string })[]) => void;
@@ -19,6 +24,14 @@
     pinned?: boolean;
     /** Also edit an image URL per entry (image choices). */
     images?: boolean;
+    /** Also edit what picking an entry scores (a quiz). */
+    scores?: boolean;
+    /**
+     * With both, each entry can be offered (`visibleIf`) or made selectable (`enableIf`) only while a condition holds.
+     * `owner` is what the condition may refer to: the question the entries belong to.
+     */
+    survey?: SurveyInput;
+    owner?: ConditionOwner;
     /** Labels may be translated: the field edits this locale's text and keeps the others. */
     defaultLocale?: string;
     /** What one entry is called, for button labels ("option", "row", "column"). */
@@ -27,7 +40,14 @@
     min?: number;
   } = $props();
 
-  const edit = (i: number, patch: Partial<Choice & { imageUrl: string }>) => onchange(items.map((c, j) => (j === i ? { ...c, ...patch } : c)));
+  /** A snapshot of the entry with the patch applied; a key patched to undefined is removed. */
+  function patched(c: Choice & { imageUrl?: string }, patch: Partial<Choice & { imageUrl: string }>) {
+    const next: Record<string, unknown> = { ...$state.snapshot(c), ...patch };
+    for (const k of Object.keys(next)) if (next[k] === undefined) delete next[k];
+    return next as Choice & { imageUrl?: string };
+  }
+  const edit = (i: number, patch: Partial<Choice & { imageUrl: string }>) => onchange(items.map((c, j) => (j === i ? patched(c, patch) : c)));
+  const num = (s: string) => (s.trim() === "" || Number.isNaN(Number(s)) ? undefined : Number(s));
   const remove = (i: number) => onchange(items.filter((_, j) => j !== i));
   const move = (i: number, d: number) => {
     const next = [...items];
@@ -84,6 +104,33 @@
           label.kv-choice-pinned class="kv:col-span-full kv:flex kv:items-center kv:gap-[0.4rem] kv:text-[0.8rem]" {
             input type=checkbox checked={Boolean(item.pinned)} aria-label="{noun} {i + 1} keeps its place" onchange={(e) => edit(i, { pinned: e.currentTarget.checked || undefined })}
             span 'Keep this choice in place when the order changes'
+          }
+        }
+        if scores {
+          label.kv-choice-score class="kv:col-span-full kv:flex kv:items-center kv:gap-[0.4rem] kv:text-[0.8rem]" {
+            span 'Score'
+            input class={field} type=number value={item.score ?? ""} aria-label="{noun} {i + 1} score" oninput={(e) => edit(i, { score: num(e.currentTarget.value) })}
+          }
+        }
+        if survey && owner {
+          details.kv-choice-conditions class="kv:col-span-full kv:text-[0.8rem]" open={Boolean(item.visibleIf || item.enableIf)} {
+            summary 'Conditions'
+            ConditionBuilder(
+              survey={survey}
+              owner={owner}
+              condition={item.visibleIf as Condition | undefined}
+              prefix="Offered when"
+              addLabel="Offer only when…"
+              onchange={(c) => edit(i, { visibleIf: c })}
+            )
+            ConditionBuilder(
+              survey={survey}
+              owner={owner}
+              condition={item.enableIf as Condition | undefined}
+              prefix="Selectable when"
+              addLabel="Make selectable only when…"
+              onchange={(c) => edit(i, { enableIf: c })}
+            )
           }
         }
         if images {

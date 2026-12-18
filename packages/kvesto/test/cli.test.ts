@@ -64,6 +64,25 @@ describe("kvesto CLI", () => {
     expect(await run(["lint", "h.json", "--strict"], io)).toBe(1);
   });
 
+  it("lint --actions checks the host functions that triggers call", async () => {
+    const calling = {
+      schemaVersion: 1,
+      id: "c",
+      title: "C",
+      pages: [{ id: "p", elements: [{ type: "text", id: "t", title: "T" }] }],
+      triggers: [{ when: { question: "t", op: "notEmpty" }, action: { type: "call", name: "notify" } }],
+    };
+    const { io, out } = setup({ "c.json": JSON.stringify(calling) });
+    // Without a list nothing is known, so nothing is flagged.
+    expect(await run(["lint", "c.json"], io)).toBe(0);
+    expect(await run(["lint", "c.json", "--actions", "track, ping"], io)).toBe(1);
+    expect(out.at(-1)).toContain("unknown-action");
+    expect(out.at(-1)).toContain('"notify"');
+    expect(await run(["lint", "c.json", "--actions", "track,notify"], io)).toBe(0);
+    // The flag needs its list.
+    expect(await run(["lint", "c.json", "--actions"], io)).toBe(2);
+  });
+
   it("export writes CSV to a file or stdout", async () => {
     const responses = [{ id: "r1", surveyId: "s", createdAt: "2026-01-01T00:00:00.000Z", answers: { q: "a" } }];
     const { io, out, written } = setup({ "s.json": JSON.stringify(survey), "r.json": JSON.stringify({ items: responses }) });
