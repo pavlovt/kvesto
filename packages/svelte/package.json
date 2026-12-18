@@ -54,7 +54,7 @@
   "devDependencies": {
     "happy-dom": "21.0.4",
     "svelte": "^5.59.2",
-    "typescript": "5.9.3",
+    "typescript": "7.0.2",
     "vitest": "3.2.7"
   },
   "peerDependenciesMeta": {
