@@ -103,8 +103,30 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   (`KVESTO_OIDC_ADMINS`, `KVESTO_OIDC_DEFAULT_ROLE`, `KVESTO_OIDC_ALLOWED_DOMAINS`) with the session's email every
   time, so someone taken off the admin list loses the role at once instead of at their next sign-in. New options
   for the same in your own server: `userAuth({ role })` and `oidcLogin({ recheckRole: true })`.
+- A survey with `settings.antiSpam.challenge` is refused when it is saved on a server that has no
+  `verifyChallenge` (M91, audit T1): 400 with the setting named, on `POST /surveys`, `PUT /surveys/{id}` and live
+  changes. It used to be saved, and every response to it then failed with a 500. The stock `kvesto-server` has no
+  verifier, so the editor's challenge box could make a survey unanswerable.
+- The embed script gives its frame `allow="geolocation; camera; microphone"` (M91, audit T2), so location and
+  recording questions work in a survey embedded on another site; before, the browser refused them inside the frame.
+  `data-allow` (or `allow` in `KvestoEmbed`'s options) replaces the list, and `""` gives none.
+- The hosted page says "This survey could not be loaded." with a "Try again" button when the survey request fails
+  (M91, audit T5), in the browser's language (new labels `loadFailed` and `retry`, in all 12 languages). It used to
+  stay blank. `/app` shows "Could not reach the server." with "Try again" instead of an empty page or a form that
+  does nothing.
+- `/openapi.json` gives the server package's version in `info.version` instead of `0.0.1` (M91, audit T12).
+- In a browser `@kvesto/schema` no longer lets Zod test for `new Function` (M91): on the hosted page and `/app`
+  the Content Security Policy refused it, and Firefox reported a violation on every load. Validation is the same;
+  on the server the compiled parsers are still used.
 
 ### Infrastructure
+
+- The server warns once when a request has `X-Forwarded-For` and no proxy is trusted (M91, audit T7): everyone
+  behind the proxy then shares one rate-limit budget. The message names `clientAddress.trustProxy` and
+  `KVESTO_TRUST_PROXY`.
+- A browser test fails when a page had an uncaught error or wrote an error to the console, which is where a
+  Content Security Policy violation shows (M91; `scripts/e2e-watch.mjs`, used by all seven suites). The Firefox
+  and WebKit job in CI now has to pass: the two tests that reload while offline are skipped in WebKit by name.
 
 - The editor's property panel is split into section components under `packages/editor/src/lib/panels/property/` (survey targeting, availability, screens, quotas, approvals, lists, variables, and the grid, hotspot, media, repeat and quiz fields); the markup and behaviour are unchanged (M90, audit F18).
 - The Docker image (M90) holds only the `pnpm deploy --prod` output of `@kvesto/server` (plus the `pg` and `mysql2` drivers and the editor and dashboard bundles for `/app`), not the whole built workspace; it runs from `/app` with `node dist/serve.js`.
@@ -125,12 +147,16 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - Encryption at rest is described as it is (M90): `KVESTO_ENCRYPTION_KEYS` covers `pii` answers and files, not
   contact lists, users' emails, webhook secrets or the kept secret (SECURITY.md, threat model, self-hosting guide, server
   README). The three audits are closed, and ROADMAP.md lists what is still open.
+- `docs/audit-2026-12-18-third.md`: a third audit (the stock server as a product, the hosted page and embed in a
+  real browser, `/app`, the M90 code), with 14 findings and the gaps of the browser tests by priority.
 - `docs/audit-2026-12-18.md`: a second audit of the code as of 0.4.0, with 19 findings and the order to fix them
   in. ROADMAP.md no longer calls Kvesto a skeleton or M42–M89 unreleased.
 - RELEASING.md: a release with more than a few milestones goes out first as `x.y.0-rc.1` on the `next` dist-tag, with about a week of real use before the final `x.y.0` (M90).
 
 ### Tests
 
+- Browser tests (M91) for a location question inside an embed on another origin, the hosted page and `/app` when
+  the server does not answer.
 - A smoke test for each app (M90): the editor and dashboard apps render their first screen (shell and editor or survey list), and the docs site's build has its first page.
 - `test/mysql-sql.test.ts` (M90, audit F18) records every statement the MySQL repository sends, with a fake client and no server, and compares it with `test/__snapshots__/mysql-sql.txt`; a deliberate change of a MySQL query updates the snapshot (`vitest -u`) after a review of its diff.
 

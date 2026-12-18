@@ -23,6 +23,9 @@ export const ENGLISH_LABELS = {
   unsubscribed: "You won't get these messages any more.",
   unsubscribeInvalid: "This link doesn't work any more.",
   unsubscribeFailed: "Something went wrong. Please try again.",
+  /** The hosted page when the survey can't be loaded, and its button. */
+  loadFailed: "This survey could not be loaded.",
+  retry: "Try again",
   /** The button on a start screen. */
   start: "Start",
   /** The time estimate on a start screen; `{n}` is the number of minutes. */

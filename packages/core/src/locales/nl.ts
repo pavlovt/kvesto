@@ -2,6 +2,7 @@ import type { LocalePack } from "../i18n.js";
 
 const nl: LocalePack = {
   labels: {
+    loadFailed: "De enquête kon niet worden geladen.", retry: "Opnieuw proberen",
     unsubscribe: "Stop uitnodigingen en herinneringen voor deze enquête", unsubscribed: "U ontvangt deze berichten niet meer.", unsubscribeInvalid: "Deze link werkt niet meer.", unsubscribeFailed: "Er ging iets mis. Probeer het opnieuw.",
     next: "Volgende", prev: "Terug", complete: "Versturen", completed: "Bedankt! Je antwoord is opgeslagen.", yes: "Ja", no: "Nee",
     moveUp: "Omhoog", moveDown: "Omlaag", keepOrder: "Deze volgorde houden", rankingHint: "Sleep de items, of gebruik de pijlen, om ze te ordenen.",

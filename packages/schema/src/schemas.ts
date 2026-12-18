@@ -19,6 +19,11 @@ import { resolvedChoices } from "./choices.js";
 import { LOCALE_PATTERN, type LocalizedText } from "./i18n.js";
 import { ExpressionError, MAX_EXPRESSION_LENGTH, expressionRefs, parseExpression, type ExpressionRef } from "./expression.js";
 
+// In a browser Zod would test whether it may build its parsers with `new Function`. A page with a Content Security
+// Policy (the hosted page, `/app`) refuses that, and the browser reports it as a violation on every load. So in a
+// browser the parsers are never compiled; elsewhere (the server) they still are.
+if (typeof document !== "undefined") z.config({ jitless: true });
+
 export const SURVEY_SCHEMA_VERSION = 1 as const;
 
 /** Text per locale: `{ "en": "Your name", "bg": "Вашето име" }`. */

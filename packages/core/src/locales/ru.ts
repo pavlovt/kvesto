@@ -2,6 +2,7 @@ import type { LocalePack } from "../i18n.js";
 
 const ru: LocalePack = {
   labels: {
+    loadFailed: "Не удалось загрузить опрос.", retry: "Повторить",
     unsubscribe: "Прекратить приглашения и напоминания по этому опросу", unsubscribed: "Вы больше не будете получать эти сообщения.", unsubscribeInvalid: "Эта ссылка больше не действует.", unsubscribeFailed: "Что-то пошло не так. Попробуйте ещё раз.",
     next: "Далее", prev: "Назад", complete: "Отправить", completed: "Спасибо! Ваш ответ сохранён.", yes: "Да", no: "Нет",
     moveUp: "Вверх", moveDown: "Вниз", keepOrder: "Оставить этот порядок", rankingHint: "Перетащите элементы или используйте стрелки, чтобы упорядочить их.",

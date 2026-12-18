@@ -145,7 +145,7 @@ function form(fields, button, send, done) {
     send(values).then(function (r) {
       if (r.ok) return done(r);
       return r.json().then(function (e) { error.textContent = e.error || "HTTP " + r.status; });
-    });
+    }).catch(function () { error.textContent = UNREACHABLE; });
   } }, rows.concat([el("p", {}, [el("button", { class: "primary", type: "submit", text: button })]), error]));
 }
 
@@ -153,6 +153,12 @@ function form(fields, button, send, done) {
 function enter() {
   history.replaceState(null, "", "app");
   start();
+}
+
+// A request that got no answer at all (no connection, the server is down).
+var UNREACHABLE = "Could not reach the server.";
+function unreachable() {
+  card([el("p", { class: "app-error", role: "alert", text: UNREACHABLE }), el("p", {}, [el("button", { text: "Try again", onclick: start })])]);
 }
 
 var EMAIL = ["email", "Email", "email", "username"];
@@ -292,7 +298,7 @@ function list() {
         data.items.length ? table : el("p", { class: "app-muted", text: "No surveys yet." }),
       ]));
     });
-  });
+  }).catch(unreachable);
 }
 
 function publish(id) {
@@ -375,7 +381,7 @@ function start() {
     state.options = options;
     if (options.setupNeeded && !sessionStorage.getItem(KEY)) return setupScreen();
     return who();
-  });
+  }).catch(unreachable);
 }
 
 function who() {

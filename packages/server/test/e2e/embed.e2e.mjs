@@ -1,10 +1,11 @@
 // A survey embedded with the embed script in a page on another origin, completed in a real browser.
 // Run with `pnpm test:e2e` after `pnpm build` (it uses the built server). Needs Playwright's Chromium.
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { serve } from "@hono/node-server";
 import * as playwright from "playwright";
+import { noPageErrors, watched } from "../../../../scripts/e2e-watch.mjs";
 import { createApp, createSqliteDb, drizzleRepository, openAccess } from "../../dist/index.js";
 
 const survey = {
@@ -13,6 +14,13 @@ const survey = {
   title: "Embedded",
   hiddenFields: ["source"],
   pages: [{ id: "p", elements: [{ id: "name", type: "text", title: "Your name", required: true }] }],
+};
+
+const located = {
+  schemaVersion: 1,
+  id: "located",
+  title: "Located",
+  pages: [{ id: "p", elements: [{ id: "place", type: "location", mode: "point", title: "Where are you?" }] }],
 };
 
 let api;
@@ -25,6 +33,7 @@ let app;
 before(async () => {
   app = createApp({ repository: drizzleRepository(createSqliteDb(":memory:")), authorize: openAccess });
   await app.request("/surveys", { method: "POST", body: JSON.stringify(survey), headers: { "content-type": "application/json" } });
+  await app.request("/surveys", { method: "POST", body: JSON.stringify(located), headers: { "content-type": "application/json" } });
   api = await new Promise((resolve) => {
     const s = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" }, () => resolve(s));
   });
@@ -35,11 +44,15 @@ before(async () => {
 <script src="${apiBase}/s/embed.js"></script>`;
   const popup = `<!doctype html><meta charset="utf-8"><body><div data-kvesto-survey="embedded" data-mode="popup" data-label="Give feedback"></div>
 <script src="${apiBase}/s/embed.js"></script>`;
-  host = createServer((req, res) => res.writeHead(200, { "content-type": "text/html" }).end(req.url === "/popup" ? popup : page));
+  const where = `<!doctype html><meta charset="utf-8"><body><div data-kvesto-survey="located"></div>
+<script src="${apiBase}/s/embed.js"></script>`;
+  host = createServer((req, res) => res.writeHead(200, { "content-type": "text/html" }).end(req.url === "/popup" ? popup : req.url === "/where" ? where : page));
   await new Promise((resolve) => host.listen(0, "127.0.0.1", resolve));
   hostBase = `http://127.0.0.1:${host.address().port}/`;
-  browser = await playwright[process.env.KVESTO_E2E_BROWSER ?? "chromium"].launch();
+  browser = watched(await playwright[process.env.KVESTO_E2E_BROWSER ?? "chromium"].launch());
 });
+
+afterEach(noPageErrors);
 
 after(async () => {
   await browser?.close();
@@ -101,4 +114,17 @@ test("the popup mode opens the survey in a modal dialog that Escape closes", asy
   // Focus is back on the button that opened it.
   assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Give feedback");
   await page.close();
+});
+
+test("a location question gets the device's position inside the embed on another origin", async () => {
+  const context = await browser.newContext({ permissions: ["geolocation"], geolocation: { latitude: 42.7, longitude: 23.3 } });
+  const page = await context.newPage();
+  await page.goto(`${hostBase}where`);
+  const frame = page.frameLocator("iframe");
+  await frame.getByRole("button", { name: "Use my location" }).click();
+  await frame.getByRole("button", { name: "Submit" }).click();
+  await frame.getByText("Thank you!").waitFor();
+  const list = await (await app.request("/surveys/located/responses")).json();
+  assert.deepEqual(list.items[0].answers.place.coordinates, [23.3, 42.7]);
+  await context.close();
 });

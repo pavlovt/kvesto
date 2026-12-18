@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import type { Context } from "hono";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { Scalar } from "@scalar/hono-api-reference";
@@ -710,7 +711,7 @@ export function createApp(options: CreateAppOptions) {
       openapi: "3.1.0",
       info: {
         title: "Kvesto API",
-        version: "0.0.1",
+        version: (createRequire(import.meta.url)("../package.json") as { version: string }).version,
         description: "REST API for storing Kvesto surveys and responses.",
         license: { name: "MIT", url: "https://opensource.org/licenses/MIT" },
       },

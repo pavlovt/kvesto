@@ -50,10 +50,9 @@ jobs:
         if: matrix.node == 22
 
   # The browser tests again in Firefox and WebKit (the main job runs them in Chromium). KVESTO_E2E_BROWSER picks the
-  # engine. The two offline tests fail in WebKit (the reload while offline), so this job reports without blocking.
+  # engine. The two tests that reload while offline are skipped in WebKit (see offline.e2e.mjs); everything else must pass.
   browsers:
     runs-on: ubuntu-latest
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:

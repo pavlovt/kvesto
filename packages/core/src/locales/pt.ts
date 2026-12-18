@@ -2,6 +2,7 @@ import type { LocalePack } from "../i18n.js";
 
 const pt: LocalePack = {
   labels: {
+    loadFailed: "Não foi possível carregar a pesquisa.", retry: "Tentar novamente",
     unsubscribe: "Parar os convites e lembretes desta pesquisa", unsubscribed: "Você não receberá mais estas mensagens.", unsubscribeInvalid: "Este link não funciona mais.", unsubscribeFailed: "Algo deu errado. Tente novamente.",
     next: "Seguinte", prev: "Voltar", complete: "Enviar", completed: "Obrigado! A sua resposta foi registada.", yes: "Sim", no: "Não",
     moveUp: "Mover para cima", moveDown: "Mover para baixo", keepOrder: "Manter esta ordem", rankingHint: "Arraste os itens, ou use as setas, para os ordenar.",

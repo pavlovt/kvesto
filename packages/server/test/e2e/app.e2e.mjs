@@ -1,9 +1,10 @@
 // The self-hosted app at /app in a real browser. Run with `pnpm test:e2e` after `pnpm build`.
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { serve } from "@hono/node-server";
 import * as playwright from "playwright";
+import { noPageErrors, watched } from "../../../../scripts/e2e-watch.mjs";
 import { createApp, createSqliteDb, drizzleRepository, openAccess, userAuth } from "../../dist/index.js";
 
 let api;
@@ -17,8 +18,10 @@ before(async () => {
     const s = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" }, () => resolve(s));
   });
   base = `http://127.0.0.1:${api.address().port}`;
-  browser = await playwright[process.env.KVESTO_E2E_BROWSER ?? "chromium"].launch();
+  browser = watched(await playwright[process.env.KVESTO_E2E_BROWSER ?? "chromium"].launch());
 });
+
+afterEach(noPageErrors);
 
 after(async () => {
   await browser?.close();
@@ -42,6 +45,17 @@ test("New survey offers a blank one and the templates, and never overwrites an e
   assert.equal(saved.length, 3);
   assert.equal(new Set(saved.map((s) => s.id)).size, 3);
   assert.deepEqual(saved.map((s) => s.title).sort(), ["How are we doing?", "How are we doing?", "Untitled survey"]);
+  await page.close();
+});
+
+test("the app says when the server can't be reached, and Try again carries on", async () => {
+  const page = await browser.newPage();
+  await page.route("**/auth/options", (route) => route.abort());
+  await page.goto(`${base}/app`);
+  await page.getByText("Could not reach the server.").waitFor();
+  await page.unroute("**/auth/options");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("button", { name: "New survey" }).waitFor();
   await page.close();
 });
 

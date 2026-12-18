@@ -71,6 +71,23 @@ describe("rate limits", () => {
     expect(clientAddress(c("6.6.6.6, 3.3.3.3"), { trustProxy: 2 })).toBe("6.6.6.6");
   });
 
+  it("warns once when a request has X-Forwarded-For and no proxy is trusted", async () => {
+    const logger = { log: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const { answer, ready } = setup({ rateLimit: true, logger });
+    await ready;
+    expect(logger.warn).not.toHaveBeenCalled();
+    await answer(undefined, { "x-forwarded-for": "1.1.1.1" });
+    await answer(undefined, { "x-forwarded-for": "2.2.2.2" });
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn.mock.calls[0]![0]).toMatch(/X-Forwarded-For.*trustProxy.*KVESTO_TRUST_PROXY/);
+    // With a trusted proxy there is nothing to say.
+    const quiet = vi.fn();
+    const trusted = setup({ rateLimit: true, logger: { ...logger, warn: quiet }, clientAddress: { trustProxy: 1 } });
+    await trusted.ready;
+    await trusted.answer(undefined, { "x-forwarded-for": "1.1.1.1" });
+    expect(quiet).not.toHaveBeenCalled();
+  });
+
   it("uses the store it is given", async () => {
     const store = memoryRateLimitStore();
     const hit = vi.spyOn(store, "hit");
@@ -140,6 +157,19 @@ describe("bot friction", () => {
     expect((await answer({ challenge: "good" })).status).toBe(201);
     expect(fetch.mock.calls[0]![0]).toBe("https://challenges.cloudflare.com/turnstile/v0/siteverify");
     expect(new URLSearchParams(String(fetch.mock.calls[0]![1]!.body)).get("secret")).toBe("secret");
+  });
+
+  it("refuses to save a survey that needs a challenge when the server has no verifyChallenge", async () => {
+    const { ready, send } = setup({}, { antiSpam: { challenge: true } });
+    const created = await ready;
+    expect(created.status).toBe(400);
+    expect((await created.json()).issues).toEqual([
+      { path: ["settings", "antiSpam", "challenge"], message: "This server can't check a challenge: pass verifyChallenge to createApp" },
+    ]);
+    // Turning it on in a survey that is already there is refused too, and the survey stays answerable.
+    expect((await send("POST", "/surveys", survey())).status).toBe(201);
+    expect((await send("PUT", "/surveys/spam", survey({ antiSpam: { challenge: true } }))).status).toBe(400);
+    expect((await send("POST", "/surveys/spam/responses", { answers: { name: "Ana" } })).status).toBe(201);
   });
 
   it("refuses the same answers from the same browser within the duplicate window", async () => {

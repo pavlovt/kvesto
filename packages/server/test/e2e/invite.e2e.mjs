@@ -1,9 +1,10 @@
 // A personal invitation link opened in a real browser: the response counts for that person, the link works once,
 // and the unsubscribe link stops further messages. Run with `pnpm test:e2e` after `pnpm build`.
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { serve } from "@hono/node-server";
 import * as playwright from "playwright";
+import { noPageErrors, watched } from "../../../../scripts/e2e-watch.mjs";
 import { createApp, createSqliteDb, drizzleRepository, openAccess } from "../../dist/index.js";
 
 const survey = {
@@ -25,8 +26,10 @@ before(async () => {
     const s = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" }, () => resolve(s));
   });
   base = `http://127.0.0.1:${api.address().port}`;
-  browser = await playwright[process.env.KVESTO_E2E_BROWSER ?? "chromium"].launch();
+  browser = watched(await playwright[process.env.KVESTO_E2E_BROWSER ?? "chromium"].launch());
 });
+
+afterEach(noPageErrors);
 
 after(async () => {
   await browser?.close();

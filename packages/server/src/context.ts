@@ -25,7 +25,19 @@ export function createContext(app: OpenAPIHono, options: CreateAppOptions) {
   const dispatcher = createWebhookDispatcher(repo, options.webhooks, log);
   const maxFileSize = options.maxFileSize ?? 10 * 1024 * 1024;
   const auditStore = options.audit !== false && "appendAudit" in repo ? (repo as unknown as AuditStore) : null;
-  const ipOf = (c: Context) => clientAddress(c, options.clientAddress);
+  // Behind a proxy that isn't trusted every visitor has the proxy's address, so they share one rate-limit budget:
+  // said once, the first time such a request is counted (audit T7).
+  let forwardedSeen = false;
+  const ipOf = (c: Context) => {
+    if (!forwardedSeen && !options.clientAddress?.trustProxy && !options.clientAddress?.clientIp && c.req.header("x-forwarded-for")) {
+      forwardedSeen = true;
+      log.warn(
+        "[kvesto] a request has X-Forwarded-For but no proxy is trusted, so everyone behind the proxy shares one rate-limit budget. " +
+          "Set clientAddress.trustProxy to the number of proxies in front (KVESTO_TRUST_PROXY for kvesto-server).",
+      );
+    }
+    return clientAddress(c, options.clientAddress);
+  };
   const limiter = options.rateLimit
     ? {
         store: (typeof options.rateLimit === "object" && options.rateLimit.store) || memoryRateLimitStore(),
@@ -142,9 +154,12 @@ export function createContext(app: OpenAPIHono, options: CreateAppOptions) {
       ...unknownFunctions(survey, options.functions).map((name) => `Unknown expression function "${name}"`),
       ...checkQuestionTypes(survey),
     ];
-    return messages.length
-      ? { error: "Invalid survey JSON", issues: messages.map((message) => ({ path: [] as (string | number)[], message })) }
-      : null;
+    const issues = messages.map((message) => ({ path: [] as (string | number)[], message }));
+    // The same for a challenge nobody can check: every submission would fail (audit T1).
+    if (survey.settings?.antiSpam?.challenge && !options.verifyChallenge) {
+      issues.push({ path: ["settings", "antiSpam", "challenge"], message: "This server can't check a challenge: pass verifyChallenge to createApp" });
+    }
+    return issues.length ? { error: "Invalid survey JSON", issues } : null;
   };
 
   const inviteStore = "invitable" in repo ? (repo as unknown as InvitationStore) : null;

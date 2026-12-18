@@ -10,6 +10,8 @@ services:
       KVESTO_DATABASE_URL: postgres://kvesto:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/kvesto
       KVESTO_SECRET: ${KVESTO_SECRET:-}
       KVESTO_PUBLIC_URL: ${KVESTO_PUBLIC_URL:-}
+      # Behind a reverse proxy: how many proxies are in front, so rate limits count each visitor and not the proxy.
+      KVESTO_TRUST_PROXY: ${KVESTO_TRUST_PROXY:-0}
     depends_on:
       postgres:
         condition: service_healthy

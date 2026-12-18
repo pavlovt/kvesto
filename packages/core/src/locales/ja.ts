@@ -2,6 +2,7 @@ import type { LocalePack } from "../i18n.js";
 
 const ja: LocalePack = {
   labels: {
+    loadFailed: "アンケートを読み込めませんでした。", retry: "再試行",
     unsubscribe: "このアンケートの招待とリマインダーを停止する", unsubscribed: "今後これらのメッセージは届きません。", unsubscribeInvalid: "このリンクは無効になりました。", unsubscribeFailed: "問題が発生しました。もう一度お試しください。",
     next: "次へ", prev: "戻る", complete: "送信", completed: "ありがとうございました。回答を記録しました。", yes: "はい", no: "いいえ",
     moveUp: "上へ", moveDown: "下へ", keepOrder: "この順番のままにする", rankingHint: "項目をドラッグするか、矢印ボタンで並べ替えてください。",

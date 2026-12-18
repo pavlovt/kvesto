@@ -87,7 +87,9 @@ hidden fields as URL parameters), and an embed script for any website:
 The page runs with a strict Content Security Policy and no inline script; the frame only ever tells the page around
 it its height and that it is done, never the answers, and the embed script only listens to frames it made on the
 server's origin. `window.KvestoEmbed.inline(el, id)`, `.popup(id)` and `.slideIn(id)` do the same from script, and
-the editor's Theme tab shows the snippets when you pass it `publicUrl`.
+the editor's Theme tab shows the snippets when you pass it `publicUrl`. The frame may ask for the location, the
+camera and the microphone (location and recording questions need them, and the browser still asks the respondent);
+`data-allow="geolocation"` narrows that, and `data-allow=""` gives the frame none.
 
 ### With the core in your own code
 

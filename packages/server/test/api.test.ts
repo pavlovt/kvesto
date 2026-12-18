@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { anyAuthorize, apiKeyAuth, createApp, createSqliteDb, drizzleRepository, oidcLogin, openAccess, tokenAuth, userAuth, type KvestoAction, type Role } from "../src/index.js";
 import { liveHub } from "../src/live.js";
@@ -676,6 +677,11 @@ describe("metrics (M90)", () => {
 });
 
 describe("documentation", () => {
+  it("gives the package's version in the OpenAPI document", async () => {
+    const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
+    expect((await (await send("GET", "/openapi.json")).json()).info.version).toBe(version);
+  });
+
   it("serves an OpenAPI 3.1 document covering every route", async () => {
     const res = await send("GET", "/openapi.json");
     expect(res.status).toBe(200);

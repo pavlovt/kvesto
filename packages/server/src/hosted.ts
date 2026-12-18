@@ -141,11 +141,31 @@ export const RUN_JS = `(function () {
   }
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(function () {});
   var post = function (message) { if (window.parent !== window) window.parent.postMessage(message, "*"); };
-  storage.loadSurvey(id).then(function (survey) {
-    if (!survey) return;
-    var locale = pick(survey);
-    withPack(locale, function () { start(survey, locale); });
-  });
+  function load() {
+    storage.loadSurvey(id).then(function (survey) {
+      if (!survey) return;
+      var locale = pick(survey);
+      withPack(locale, function () { start(survey, locale); });
+    }, failed);
+  }
+  // The survey can't be loaded (a first visit with no connection, a server error): the page says so, in the
+  // browser's language since the survey's isn't known, and offers to try again.
+  function failed() {
+    var locale = params.get("lang") || navigator.language || "en";
+    withPack(locale, function () {
+      var t = K.labelsFor(locale);
+      var box = document.getElementById("kvesto");
+      var note = document.createElement("p");
+      var again = document.createElement("button");
+      note.setAttribute("role", "alert");
+      note.textContent = t.loadFailed;
+      again.type = "button";
+      again.textContent = t.retry;
+      again.addEventListener("click", function () { box.replaceChildren(); load(); });
+      box.replaceChildren(note, again);
+    });
+  }
+  load();
   function start(survey, locale) {
     document.title = typeof survey.title === "string" ? survey.title : document.title;
     var layout = params.get("layout");
@@ -213,7 +233,8 @@ self.addEventListener("fetch", function (e) {
  * The embed script. Put \`<div data-kvesto-survey="feedback"></div>\` and
  * \`<script src="https://your-server/api/s/embed.js" async></script>\` on any page;
  * \`data-mode\` is "inline" (default), "popup" (a button that opens it) or
- * "slide-in" (a panel in the corner). \`window.KvestoEmbed\` does the same from script.
+ * "slide-in" (a panel in the corner). \`data-allow\` replaces what the frame may use of the device (default
+ * "geolocation; camera; microphone"). \`window.KvestoEmbed\` does the same from script.
  */
 export const EMBED_JS = `(function () {
   var script = document.currentScript;
@@ -229,6 +250,9 @@ export const EMBED_JS = `(function () {
     f.src = base + "/s/" + encodeURIComponent(id) + (q.toString() ? "?" + q : "");
     f.title = opts.title || "Survey";
     if (opts.lazy) f.loading = "lazy";
+    // A frame on another site gets no device access unless the page around it allows it: location and recording
+    // questions need these. The browser still asks the respondent. opts.allow ("" for none) replaces the list.
+    f.allow = opts.allow !== undefined ? opts.allow : "geolocation; camera; microphone";
     f.style.cssText = "width:100%;border:0;height:" + (opts.height || 480) + "px;display:block";
     frames.push({ el: f, id: id, opts: opts });
     return f;
@@ -315,7 +339,7 @@ export const EMBED_JS = `(function () {
   document.querySelectorAll("[data-kvesto-survey]").forEach(function (el) {
     var id = el.getAttribute("data-kvesto-survey");
     var d = el.dataset;
-    var opts = { lang: d.lang, layout: d.layout, theme: d.theme, title: d.title, label: d.label, height: d.height ? Number(d.height) : undefined };
+    var opts = { lang: d.lang, layout: d.layout, theme: d.theme, title: d.title, label: d.label, allow: d.allow, height: d.height ? Number(d.height) : undefined };
     if (d.mode === "popup") popupButton(el, id, opts);
     else if (d.mode === "slide-in") window.KvestoEmbed.slideIn(id, opts);
     else inline(el, id, opts);

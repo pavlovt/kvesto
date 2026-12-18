@@ -1,12 +1,13 @@
 // The editor's Tailwind CSS in a real browser: it must stay inside the editor, and a host page's own
 // reset (Tailwind's Preflight, or plain element rules) must not override it. Run with `pnpm test:e2e`
 // after `pnpm build` (it loads the prebuilt standalone bundle). Needs Playwright's Chromium.
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import * as playwright from "playwright";
+import { noPageErrors, watched } from "../../../../scripts/e2e-watch.mjs";
 
 const bundle = new URL("../../dist/standalone/index.js", import.meta.url);
 const preflight = createRequire(import.meta.url).resolve("tailwindcss/preflight.css");
@@ -41,8 +42,10 @@ before(async () => {
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   base = `http://127.0.0.1:${server.address().port}`;
-  browser = await playwright[process.env.KVESTO_E2E_BROWSER ?? "chromium"].launch();
+  browser = watched(await playwright[process.env.KVESTO_E2E_BROWSER ?? "chromium"].launch());
 });
+
+afterEach(noPageErrors);
 
 after(async () => {
   await browser?.close();

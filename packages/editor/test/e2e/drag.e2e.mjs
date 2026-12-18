@@ -1,10 +1,11 @@
 // Pointer drag and drop in a real browser. Run with `pnpm test:e2e` after `pnpm build`
 // (it loads the prebuilt standalone bundle). Needs Playwright's Chromium.
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import * as playwright from "playwright";
+import { noPageErrors, watched } from "../../../../scripts/e2e-watch.mjs";
 
 const bundle = new URL("../../dist/standalone/index.js", import.meta.url);
 
@@ -47,8 +48,10 @@ before(async () => {
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   base = `http://127.0.0.1:${server.address().port}/`;
-  browser = await playwright[process.env.KVESTO_E2E_BROWSER ?? "chromium"].launch();
+  browser = watched(await playwright[process.env.KVESTO_E2E_BROWSER ?? "chromium"].launch());
 });
+
+afterEach(noPageErrors);
 
 after(async () => {
   await browser?.close();
