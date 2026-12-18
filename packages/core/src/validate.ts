@@ -3,6 +3,7 @@ import {
   OTHER_CHOICE,
   otherKey,
   resolveChoiceLists,
+  resolvedChoices,
   textOf,
   signatureFileRules,
   recordingFileRules,
@@ -38,6 +39,11 @@ export interface ValidateOptions {
   expression?: EvaluateOptions;
   /** Locale of the messages (and of the labels inside them). Default English. */
   locale?: string;
+  /**
+   * The survey's `choiceLists`, for a question whose choices are still a `{ list }` reference (one taken from
+   * `SurveySchema.parse` output rather than a resolved survey). Without them such a question has no choices.
+   */
+  choiceLists?: Survey["choiceLists"];
 }
 
 const cellTypeHint = {
@@ -99,6 +105,10 @@ export function validateFile(question: FileQuestion, file: { name: string; type:
  * question's `validators` in order.
  */
 export function validateAnswer(question: Question, value: AnswerValue | undefined, options: ValidateOptions = {}): string | null {
+  // The type says choices are a list, but a question from an unresolved survey may still hold `{ list }`.
+  if ("choices" in question && !Array.isArray(question.choices)) {
+    question = { ...question, choices: resolvedChoices(question.choices, options.choiceLists) } as Question;
+  }
   const required = options.required ?? question.required ?? false;
   // A consent checkbox counts only when it is ticked.
   if (question.type === "boolean" && question.consent && required && value !== true) return message(options.locale, "consent");
@@ -180,7 +190,7 @@ function checkShape(question: Question, value: AnswerValue, required: boolean, o
       if (!(typeof value === "string" && isChoice(question, value))) return message(L, "chooseOne");
       return checkOther(question, [value], options);
     case "multiple-choice": {
-      if (!(Array.isArray(value) && value.every((v) => isChoice(question, v)))) return message(L, "chooseMany");
+      if (!(Array.isArray(value) && value.every((v) => isChoice(question, v)) && new Set(value as string[]).size === value.length)) return message(L, "chooseMany");
       const exclusive = question.choices.find((c) => c.exclusive && (value as string[]).includes(c.value));
       if (exclusive && value.length > 1) return message(L, "exclusiveOnly", { choice: textOf(exclusive.label, L) });
       return checkOther(question, value, options);
@@ -198,7 +208,7 @@ function checkShape(question: Question, value: AnswerValue, required: boolean, o
       for (const [row, cell] of Object.entries(value)) {
         if (!rows.has(row)) return `Unknown row "${row}".`;
         const picked = question.multiple ? cell : [cell];
-        if (!Array.isArray(picked) || !picked.every((c) => typeof c === "string" && columns.has(c))) {
+        if (!Array.isArray(picked) || !picked.every((c) => typeof c === "string" && columns.has(c)) || (question.multiple && new Set(picked as string[]).size !== picked.length)) {
           return message(L, question.multiple ? "matrixMany" : "matrixOne");
         }
       }
@@ -302,7 +312,7 @@ function checkShape(question: Question, value: AnswerValue, required: boolean, o
     }
     case "image-choice": {
       const known = (v: unknown) => typeof v === "string" && question.choices.some((c) => c.value === v);
-      if (question.multiple) return Array.isArray(value) && value.every(known) ? null : message(L, "pictureMany");
+      if (question.multiple) return Array.isArray(value) && value.every(known) && new Set(value as string[]).size === value.length ? null : message(L, "pictureMany");
       return known(value) ? null : message(L, "pictureOne");
     }
     case "constant-sum": {
@@ -332,7 +342,7 @@ function checkShape(question: Question, value: AnswerValue, required: boolean, o
         if (!cards.has(card) || typeof group !== "string" || !groups.has(group)) return message(L, "cardSort");
       }
       if (required) {
-        const missing = question.cards.filter((c) => !(c.value in value));
+        const missing = question.cards.filter((c) => !Object.hasOwn(value, c.value));
         if (missing.length) return message(L, "cardsMissing", { cards: missing.map((c) => textOf(c.label, L)).join(", ") });
       }
       return null;

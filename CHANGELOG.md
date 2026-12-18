@@ -2,12 +2,41 @@
 
 All notable changes to Kvesto. Dates are release dates.
 
-All packages (`kvesto`, `@kvesto/schema`, `core`, `server`, `editor`, `dashboard`, `react`, `vue`, `export`) share one version.
+All packages (`kvesto`, `create-kvesto`, and `@kvesto/` `core`, `dashboard`, `editor`, `export`, `import`, `integrations`,
+`intercept`, `mcp`, `payments`, `react`, `scheduling`, `schema`, `server`, `svelte`, `ui-kits`, `vue`) share one version.
 Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ## Unreleased
 
 ### Added
+
+- Live co-editing (M67): `diffSurvey` and `applyOps` in core describe survey edits as operations by page and element
+  id, which still apply to a survey that changed since. The editor's `collaborate(doc, adapter)` and `live` option
+  keep several editors in step: the server orders the changes, every editor ends with the same survey, other
+  editors' changes are no undo step, and undo reverts only your own edits. Each editor has one change in flight
+  (edits typed meanwhile are merged), network errors are retried (the toolbar shows "Reconnecting…"), and after a
+  reset the editor stops sharing until the host reloads it. `liveSync` is the sync adapter for the server's
+  `POST /surveys/{id}/live`, which orders editors' changes and applies them to the draft (422 if the survey would
+  become invalid, a retried change applied once), and `GET /surveys/{id}/live`, which streams them as server-sent
+  events. `PUT /surveys/{id}` and rollback are ordered with the live changes and sent to the editors too. The order
+  is kept per server process, so several instances need sticky sessions per survey. Both routes need
+  `survey:write`. `GET /surveys/{id}?draft=true` returns `X-Kvesto-Live-Seq: <epoch>:<seq>`, the last live change
+  the draft holds, and `httpStorage().loadDraft(id)` remembers it, so `liveSync` given no `since` listens from
+  there; a restarted or forgotten channel has a new epoch, so a stale position gets `event: reset` instead of
+  missing changes. Live editing is audited per session: the first accepted change per person and survey, then at
+  most one every 10 minutes; refused changes and stream openings are always audited.
+- Server comments (M67): `GET`/`POST /surveys/{id}/comments` and `PATCH`/`DELETE /surveys/{id}/comments/{commentId}`,
+  stored on SQLite, Postgres and MySQL (a new `comments` table and migrations). They need `survey:write`; only the
+  author or a workspace owner may edit or delete a comment, and deleting a survey deletes its comments.
+- Smaller runner bundle (M89): the new `@kvesto/core/runner` and `kvesto/runner` entries, and
+  `dist/kvesto.runner.min.js` (about 304 KB, 95 KB gzipped, against 785 KB and 196 KB for `kvesto.min.js`), leave
+  out the survey JSON Schema, `z`, the analytics and authoring code and the 11 non-English locale packs. Add a
+  language with `addLocalePack` and `@kvesto/core/locales/<l>`, or with the script `dist/locales/<l>.min.js`.
+  `@kvesto/schema/runtime` and `@kvesto/schema/json-schema` split the schema the same way. Every existing import
+  path and `window.Kvesto` member keeps working.
+- Comments (M67): the editor's Comments tab (`comments` option) holds comments on an element or the survey, with
+  replies, resolve and reopen, and delete, and the property panel shows the selected element's open comments.
+  `httpStorage` gets `listComments`, `addComment`, `updateComment` and `removeComment`.
 
 - MySQL (M68): `createMysqlDb` and `mysqlRepository` keep everything the SQLite and Postgres repositories do in MySQL
   8.0.13 or newer (JSON as `json`, files as `longblob`, case-sensitive `utf8mb4_bin` tables, migrations in
@@ -279,9 +308,32 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   are open. Core has the pure helpers `matchesTrigger`, `inSample` (seeded hash) and `canShow`. The editor sets the
   rules in the property panel. Not yet: shows stored on the server (so caps don't follow a user across devices), a
   dashboard view, and React and Vue wrappers. Format stays at version 1.
+- Editor and dashboard gaps (M24, M46, M63, M74, M77, M78, M87): the editor's survey properties have a **Quotas**
+  panel (name, limit, a condition, and ending or skipping to a page when full) and a **Shared choice lists** editor
+  (a list in use by a question can't be removed); each choice can be given a score in a quiz and a "Offered when" and
+  "Selectable when" condition (single choice, multiple choice, dropdown and matrix rows and columns); a new
+  `actions: string[]` editor option turns a trigger's host function name into a list. A **Versions** tab (the
+  `versions` editor option, which `httpStorage` satisfies) publishes the saved draft with a note, lists the versions,
+  compares one with the survey as edited and goes back to one (one undo brings the edits back). `httpStorage` gets
+  `publishSurvey`, `listVersions`, `loadVersion` and `rollbackVersion` for the server's `/versions` routes, as the new
+  `VersionStorage` interface. With the `api` option, the dashboard's results can **fill the survey with test data**,
+  show and delete the test responses, and filter by review status, assignee and tag (looked up on the server).
+- Lint, uploads and approvals (M54, M72, M76, M78, M87): `lintSurvey(survey, { actions })`, `kvesto lint --actions a,b`
+  and the editor's `actions` option report a trigger that calls a host function the page doesn't register (rule
+  `unknown-action`). The server refuses a PNG, JPEG, GIF, WebP or BMP wider than the file question's `maxImageWidth`
+  (`imageSize` reads the header) and a recording longer than the question's `maxDuration` plus 5% (at least 2
+  seconds), reading the length from WebM, Ogg, MP4 and WAV (`mediaDuration`); a container that states no length, such
+  as a fragmented MP4, is not checked. Correcting a response's answers (`PUT …/answers`) scores a quiz response again,
+  and a released score stays released. The editor's survey properties have an **Approval steps** section for
+  `settings.workflow`, and a `members` option to pick approvers from a workspace's members.
 
 ### Breaking changes
 
+- `@kvesto/scheduling`: `calendly()` without a `token` now refuses every booking on the server; pass
+  `trustUnverifiedBookings: true` to accept unchecked booking ids (unsafe). `BookingProvider.origin` is deprecated
+  and unused (M89).
+- `SurveySchema` and `AnswersSchema` are Zod preprocess pipes (they check the nesting depth first), so object
+  methods such as `.shape` and `.extend` are gone; parsing, `toJSONSchema` and the inferred types are unchanged (M89).
 - `@kvesto/server` runs on Hono 5 (`hono` 5.0, `@hono/node-server` 2.1, `@hono/zod-openapi` 1.6.4) and needs
   Node.js 22.12 or later (`engines` was `>=20`; Node 20 is past its end of life). The other packages still run on
   Node 20. Code that adds its own Hono routes or middleware to the app should check the
@@ -289,6 +341,14 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Changed
 
+- Indexes on `surveys.workspace_id`, `api_tokens.workspace_id`, `webhook_deliveries (status, next_attempt_at)` and
+  `response_revisions.survey_id`, with migrations for all three databases (M89).
+- The OpenID Connect routes (`/auth/login`, `/auth/callback`, `/auth/me`, `/auth/logout`) are declared with
+  `createRoute`, so they appear in `/openapi.json` when `login.routes` is mounted; `oidcLogin().routes` is an
+  `OpenAPIHono` (M89).
+- `@kvesto/integrations` targets give up a request after 10 seconds; the new `timeoutMs` option changes that (M89).
+- Dashboard: responses are kept in `$state.raw`, sorting reuses one `Intl.Collator`, and sorting by date formats
+  only the rows of the page shown, so large result sets stay responsive (M89).
 - The editor package styles its components with `kv:`-prefixed Tailwind utilities instead of scoped `<style>` blocks
   (M80). `src/lib/editor.css` is the Tailwind source (inline theme, no Preflight, unlayered utilities); the build
   compiles it to `dist/editor.css`, which the package entry imports (now listed in `sideEffects`) and the standalone
@@ -305,9 +365,79 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - The editor, dashboard and apps compile their templates with BraceML 0.7.0 instead of 0.4.0 (M84). A selector
   class combined with `class={…}` now compiles to a Svelte class array, so falsy values are dropped instead of being
   printed. The classes the components use render the same.
+- `memoryStorage` and `localStorageStorage` are typed `LocalSurveyStorage` (every `SurveyStorage` method but the
+  version ones) instead of `Required<SurveyStorage>`, since only a server keeps versions. `httpStorage` still returns
+  every method.
 
 ### Fixed
 
+- The editor no longer stops taking edits after one end screen, the quiz settings or the start screen was edited
+  while the survey had others: the panels' copies of the survey went back into it as Svelte proxies, which the next
+  edit couldn't copy (`DataCloneError`) (M89).
+- The Tailwind and shadcn/ui kits hide hidden questions, panels, content blocks, repeats and buttons again (their
+  `grid` and `inline-flex` utilities beat the `hidden` attribute), keep the honeypot field off screen, give the
+  location map a height and style the hotspot regions (M89).
+- Several servers sharing one database now write one audit chain: the tail is read, hashed and stored in one
+  locked transaction (`BEGIN IMMEDIATE` on SQLite, an advisory lock on Postgres, a `locks` row on MySQL), so
+  concurrent appends no longer collide on `seq` and get dropped. A custom store can do the same with the new optional
+  `AuditStore.appendNextAudit` (M89).
+- A payment or booking is no longer used up when its response can't be stored (a quota or the survey is full, a
+  database error) or another verifier refuses it, and a payment that is no longer paid (refunded) can't be claimed.
+  `verifyAnswers` verifiers can have an optional `release`, and payment and booking stores an optional `release`
+  (M89).
+- `SurveySchema` and `AnswersSchema` refuse JSON nested too deep with a normal issue before parsing, instead of
+  throwing `RangeError` on a deeply nested condition or repeat item (M89).
+- `validateAnswer`, `pipeText`, `formatAnswer`, `reviewPages` and `answerLines` no longer throw on a question whose
+  choices are still a `{ list }` reference; `validateAnswer` takes a `choiceLists` option to resolve it (M89).
+- `@kvesto/scheduling` takes the widget's messages from the origin of the question's own frame, so `*.calendly.com`
+  widgets work (M89).
+- Expressions no longer count operator precedence as nesting, so `((((1))))` and four nested `iif` calls are
+  accepted; the depth limit still guards against deep nesting (M89).
+- Adding or removing a grid row no longer wipes what was typed, and matrix and rating inputs follow the answer when
+  it is set or cleared from code (M89).
+- Destroying a rendered survey destroys the host's map, and `<kvesto-survey>` disposes its model when removed or
+  rendered again (M89).
+- A quiz time limit no longer starts a timer on a model made without a DOM (server rendering) (M89).
+- The editor no longer parses, lints or fires `onchange` again when only the selection changes (M89).
+- Importing a spreadsheet stops unpacking at the 20 MB limit, counts all files in it together, and refuses cell
+  references beyond Excel's own limits (M89).
+- A time-out claim (`meta.timedOut`, `meta.quiz.timedOut`) lets required questions go unanswered only when the
+  signed start time shows the time limit has passed, and never skips a consent box; `GET /surveys/{id}` sends
+  `X-Kvesto-Start` for timed surveys (M89).
+- Approval decisions, answer corrections, new workspaces and first sign-ins are made in locked transactions: two at
+  once no longer lose one or end in a 500, and a duplicate key on Postgres or MySQL is answered with 409 (M89).
+- With `allowEdit`, editing a completed response keeps the payment or booking each question already holds instead
+  of failing with "already used"; one moved to or copied into another question is checked again. `verifyAnswers`
+  verifiers get the stored answers as an optional third argument (M89).
+- Webhook deliveries are claimed with a lease, so several servers on one database never send the same delivery, and
+  a stopped server's deliveries go out once the lease runs out (M89).
+- A draft started with a personal invitation link and finished without the `X-Kvesto-Invite` header marks the
+  invitation completed, so the response rate is right and reminders stop (M89).
+- Changing a review's status, assignee, tags or notes no longer overwrites an approval decision made at the same
+  moment (M89).
+- `reencrypt` also moves the revisions of edited answers to the current key, and reads the rows a page at a time
+  (M89).
+- `resetIf` and `defaultExpr` also work for questions inside repeating panels, per item (M89).
+- Two Postgres servers starting at once no longer fail on "schema drizzle already exists" (a migration lock, whose
+  connection is discarded if unlocking fails), and errors of the pools Kvesto creates are logged instead of
+  crashing the process (M89).
+- `quota-check` and `choice-sources` have a body limit, and `GET /reports/shared` a rate-limit budget (M89).
+- Deleting a survey also deletes its contact lists, contacts and invitations, on SQLite, Postgres and MySQL (M89).
+- A respondent's file URL on another host is no longer signed again or counted as one of this server's files (M89).
+- `?answer=question:true` and `:false` match boolean answers on SQLite too (M89).
+- `migrateSurvey` refuses a `NaN`, zero, negative or fractional `schemaVersion` (M89).
+- The editor shows translated grid column labels and validator messages instead of `[object Object]` (M89).
+- Dashboard: a table header cell no longer carries both `text-end` and `text-start`; the dashboard app's survey page
+  passes `api`, so test responses work there; each reminder control has its own label (M89).
+- The recording question announces only start, stop and errors to screen readers; the running timer is no longer
+  in the live region (M89).
+- `@kvesto/intercept` works in sandboxed frames and with blocked storage, and `page()` and `identify()` cancel a
+  survey waiting on `delaySeconds` (M89).
+- `create-kvesto` no longer loses the quoting of `git commit -m` on Windows (M89).
+- The R export reads its CSV with `fileEncoding = "UTF-8-BOM"`, so the first column's name no longer starts with the
+  byte order mark (M89).
+- MySQL: a webhook delivery's `payload` is `LONGTEXT`, so a large response no longer fails to log (migration
+  `0001`) (M89).
 - Disabling an account, changing its password or resetting it now also ends a session signed in during that same
   millisecond, which used to stay valid; the session the change itself starts still works (M85).
 - Uploads in a media container that holds audio or video are accepted under either type: an `audio/mp4` (`.m4a`)
@@ -349,6 +479,27 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Security
 
+- A token made in a workspace is refused on another workspace's members and invitations routes. Before, a workspace
+  owner's token (and anyone can make a workspace) could list, add or change the members of any workspace (M89).
+- Reading the audit log (`GET /audit`, `/audit.csv`) is for site administrators, like managing users: a role in a
+  workspace, through a session or a token, no longer allows it, since the log covers every workspace (M89).
+- OIDC sign-in no longer trusts an email the provider marks `email_verified: false` (or `"false"`): it is dropped
+  from the claims and the session, so it can't accept an invitation or match `KVESTO_OIDC_ADMINS` or
+  `KVESTO_OIDC_ALLOWED_DOMAINS`. `oidcLogin({ requireVerifiedEmail: true })` (`KVESTO_OIDC_REQUIRE_VERIFIED_EMAIL=on`)
+  also drops an email that comes without the claim. A `role` hook no longer sees an unverified email (M89).
+- Remote choice lists are fetched through the same pinned-DNS check as webhooks (no redirects), and an answer over
+  2 MB is cut off while it is read, not after it is loaded (M89).
+- Without `response:read-pii`, an `answer=` filter on a `pii` question is refused (403) instead of revealing the
+  value through the match count (M89).
+- A personal invitation link is used up when a draft is started with it, so finishing the draft without the
+  `X-Kvesto-Invite` header no longer leaves the link open for a second response (M89).
+- OpenID Connect sign-in refuses an ID token without a usable `sub`, instead of giving it the shared subject
+  `"undefined"` (M89).
+- The "Other" text of a choice question marked `pii` is masked along with its answer (M89).
+- Markdown links: a control character or line break before the scheme (`"\u0001javascript:"`) no longer gets past
+  the safe-link check (M89).
+- `pattern` validators also refuse a repeated group with an optional part (`(?:a?a?)+`) and adjacent unbounded
+  quantifiers that can match the same text (`\d*\d*x`), which take superlinear time (M89).
 - A webhook's name can't resolve to a public address for the check and a private one for the request (DNS
   rebinding): deliveries are now sent with `node:https`, which checks the address it connects to. They no longer go
   through `globalThis.fetch`, so pass `webhooks: { fetch }` if you relied on a proxy set up there (M83).
@@ -382,6 +533,9 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Docs
 
+- `docs/audit-fix-plan.md` lists the fixes for the checked findings of the code audit, in phases, with the model and
+  effort each step needs (M89).
+- The README's status and the package list at the top of the changelog are current (M89).
 - The quiz guide says who can see scores and answer keys, and that time limits are a guide, not a control (M83).
 - The server, dashboard and self-hosting docs say that a page on another origin can't use the sign-in session and
   needs a token (M83).
@@ -404,6 +558,11 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   Preflight or element reset doesn't override their utilities. ([20d0054], [2823611])
 - The API token test no longer fails at random: it split the token on `_` to find the secret, which is base64url
   and may contain `_` itself.
+- Tests for the editor's quotas, versions, choice scores and conditions, shared lists, host actions and table layout
+  preview, and for the dashboard's test-response controls and review filter. The table layout was already previewed:
+  the editor's preview is the real renderer, and a test now says so.
+- Tests for the `unknown-action` lint (core, CLI and the editor's Issues tab), image sizes from PNG, JPEG, GIF, WebP
+  and BMP headers, recording lengths in each container, quiz rescoring after an edit, and the approval steps editor.
 
 ### Infrastructure
 

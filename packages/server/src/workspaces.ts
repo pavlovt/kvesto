@@ -11,7 +11,17 @@ import { RESPONDENT_ACTIONS, type Authorize } from "./auth.js";
 import { LOCAL_SUBJECT, sameOriginWrite, sessionOf } from "./oidc.js";
 import type { KvestoDb } from "./db/sqlite.js";
 import { apiTokens, invitations, memberships, surveyShares, surveys, users, workspaces } from "./db/schema.js";
-import { ROLE_ACTIONS, ROLES, type Role } from "./tokens.js";
+import { ROLE_ACTIONS, ROLES, SITE_ACTIONS, type Role } from "./tokens.js";
+
+/** Whether a database error is a unique index refusing a second row with the same key (SQLite, Postgres or MySQL). */
+export function isUniqueViolation(e: unknown): boolean {
+  // Drizzle wraps the driver's error: look at the causes too.
+  for (let err = e as { code?: unknown; errno?: unknown; message?: unknown; cause?: unknown } | undefined, depth = 0; err && depth < 4; err = err.cause as typeof err, depth++) {
+    if (err.code === "23505" || err.code === "ER_DUP_ENTRY" || err.errno === 1062 || err.code === "SQLITE_CONSTRAINT_UNIQUE" || err.code === "SQLITE_CONSTRAINT_PRIMARYKEY") return true;
+    if (/UNIQUE constraint failed|duplicate key value|Duplicate entry/i.test(String(err.message ?? ""))) return true;
+  }
+  return false;
+}
 
 export interface User {
   id: string;
@@ -184,7 +194,14 @@ export function workspaceStore(db: KvestoDb): WorkspaceStore & LocalAccountStore
         return rowUser({ ...found, ...patch });
       }
       const row = { ...noAccount, id: `usr_${randomUUID()}`, subject, email: email ?? null, name: name ?? null, createdAt: at, lastSeenAt: at, disabled: false };
-      await db.insert(users).values(row).run();
+      try {
+        await db.insert(users).values(row).run();
+      } catch (e) {
+        // A first sign-in on two requests at once: the other one made the user.
+        const made = isUniqueViolation(e) ? await db.select().from(users).where(eq(users.subject, subject)).get() : undefined;
+        if (!made) throw e;
+        return rowUser(made);
+      }
       return rowUser(row);
     },
     async getUser(id) {
@@ -202,11 +219,17 @@ export function workspaceStore(db: KvestoDb): WorkspaceStore & LocalAccountStore
       return changed;
     },
     async createWorkspace({ name, slug }, ownerId, at) {
-      if (await db.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.slug, slug)).get()) return null;
       const workspace = { id: `ws_${randomUUID()}`, name, slug, createdAt: at };
-      await db.insert(workspaces).values(workspace).run();
-      await db.insert(memberships).values({ userId: ownerId, workspaceId: workspace.id, role: "owner", createdAt: at }).run();
-      return workspace;
+      // The workspace and its owner in one immediate transaction: the slug check can't race another server's.
+      return db.transaction(
+        (tx) => {
+          if (tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.slug, slug)).get()) return null;
+          tx.insert(workspaces).values(workspace).run();
+          tx.insert(memberships).values({ userId: ownerId, workspaceId: workspace.id, role: "owner", createdAt: at }).run();
+          return workspace;
+        },
+        { behavior: "immediate" },
+      );
     },
     async getWorkspace(id) {
       return (await db.select().from(workspaces).where(eq(workspaces.id, id)).get()) ?? null;
@@ -475,8 +498,9 @@ export function userAuth(options: UserAuthOptions): Authorize {
       joined.add(user.id);
     }
     if (SIGNED_IN_ACTIONS.has(action)) return true;
-    // Listing and disabling users is for site administrators: the global role, never a workspace role.
-    if (action === "user:manage") return !!siteRole && ROLE_ACTIONS[siteRole].includes(action);
+    // Managing users and reading the server's audit log are for site administrators: the global role, never a
+    // workspace role.
+    if (SITE_ACTIONS.has(action)) return !!siteRole && ROLE_ACTIONS[siteRole].includes(action);
 
     const hint = c.req.param("workspaceId") ?? c.req.header("x-kvesto-workspace") ?? c.req.query("workspace");
     let role: Role | null;

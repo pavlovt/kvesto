@@ -8,7 +8,7 @@
  * while someone is mid-edit: the editor validates the result with
  * `SurveySchema` and shows the issues, it never blocks an edit.
  */
-import type { ElementInput, PanelInput, SurveyInput } from "@kvesto/core";
+import { applyOps, diffSurvey, type ElementInput, type PanelInput, type SurveyInput } from "@kvesto/core";
 
 type PageInput = SurveyInput["pages"][number];
 
@@ -33,6 +33,9 @@ export interface DocumentState {
 
 export type DocumentListener = (state: DocumentState) => void;
 
+/** Called after every local edit (a command, undo or redo) with the survey before and after it. */
+export type EditListener = (before: SurveyInput, after: SurveyInput) => void;
+
 export interface RunOptions {
   /**
    * Consecutive commands with the same merge key become one undo step, so
@@ -46,6 +49,11 @@ interface Entry {
   selected: string | null;
   label: string;
   mergeKey?: string;
+  /**
+   * The command that led to this step: the survey it was applied to and the one it made. When other editors'
+   * changes arrived since (`receive`), undo and redo apply only this difference, so they don't wipe those changes.
+   */
+  step?: { before: SurveyInput; after: SurveyInput };
 }
 
 const HISTORY_LIMIT = 200;
@@ -152,6 +160,7 @@ export class SurveyDocument {
   private future: Entry[] = [];
   private current: Entry;
   private listeners = new Set<DocumentListener>();
+  private editListeners = new Set<EditListener>();
 
   constructor(survey: SurveyInput) {
     this.current = { survey: clone(survey), selected: null, label: "Open" };
@@ -188,6 +197,37 @@ export class SurveyDocument {
     for (const l of this.listeners) l(state);
   }
 
+  /** Listen to local edits (not to `receive`), e.g. to send them to other editors. */
+  onEdit(listener: EditListener): () => void {
+    this.editListeners.add(listener);
+    return () => this.editListeners.delete(listener);
+  }
+
+  private edited(before: SurveyInput) {
+    for (const l of this.editListeners) l(before, this.current.survey);
+  }
+
+  /**
+   * Show a survey changed elsewhere (another editor's changes): no undo step, the selection is kept while the
+   * element still exists, and edit listeners aren't told. Undo and redo keep working on this editor's own edits.
+   */
+  receive(survey: SurveyInput): void {
+    const selected = this.current.selected && findElementIn(survey, this.current.selected) ? this.current.selected : null;
+    this.current = { ...this.current, survey, selected, mergeKey: undefined } as Entry;
+    this.emit();
+  }
+
+  /** The survey after going from `from` to `to`: `to` itself, or, when other editors' changes arrived, only the difference applied. */
+  private travel(from: SurveyInput, to: SurveyInput): SurveyInput {
+    return this.current.survey === from ? to : applyOps(this.current.survey, diffSurvey(from, to));
+  }
+
+  /** A history step showing `survey`, keeping its selection while the element still exists. */
+  private showing(entry: Entry, survey: SurveyInput): Entry {
+    const selected = entry.selected && findElementIn(survey, entry.selected) ? entry.selected : null;
+    return { ...entry, survey, selected, mergeKey: undefined } as Entry;
+  }
+
   /**
    * Run an edit. `edit` gets a copy of the survey to change in place (or
    * returns a replacement); returning `false` cancels the edit.
@@ -205,32 +245,43 @@ export class SurveyDocument {
     if (options.renamed && selected === options.renamed[0]) selected = options.renamed[1];
     if (selected && !findElementIn(survey, selected)) selected = null;
     const merge = options.mergeKey !== undefined && this.current.mergeKey === options.mergeKey && this.past.length > 0;
+    const before = this.current.survey;
     if (!merge) {
       this.past.push(this.current);
       if (this.past.length > HISTORY_LIMIT) this.past.shift();
     }
-    this.current = { survey, selected, label, ...(options.mergeKey !== undefined ? { mergeKey: options.mergeKey } : {}) };
+    const step = { before: merge ? (this.current.step?.before ?? before) : before, after: survey };
+    this.current = { survey, selected, label, step, ...(options.mergeKey !== undefined ? { mergeKey: options.mergeKey } : {}) };
     this.future = [];
     this.emit();
+    this.edited(before);
     return true;
   }
 
   undo(): boolean {
     const prev = this.past.pop();
     if (!prev) return false;
+    const before = this.current.survey;
+    const step = this.current.step!;
+    const survey = this.travel(step.after, step.before);
     // The undone entry keeps its own label, so redo can name it.
     this.future.push({ ...this.current, mergeKey: undefined } as Entry);
-    this.current = { ...prev, mergeKey: undefined } as Entry;
+    this.current = survey === prev.survey ? ({ ...prev, mergeKey: undefined } as Entry) : this.showing(prev, survey);
     this.emit();
+    this.edited(before);
     return true;
   }
 
   redo(): boolean {
     const next = this.future.pop();
     if (!next) return false;
+    const before = this.current.survey;
+    const step = next.step!;
+    const survey = this.travel(step.before, step.after);
     this.past.push(this.current);
-    this.current = next;
+    this.current = survey === next.survey ? next : this.showing(next, survey);
     this.emit();
+    this.edited(before);
     return true;
   }
 

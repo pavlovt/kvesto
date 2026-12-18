@@ -165,6 +165,90 @@ describe("response review (M78)", () => {
     expect(masked).not.toContain("BG80");
   });
 
+  it("loses no correction and no decision when two arrive at once", async () => {
+    const { send, respond, answersOf } = await setup();
+    const id = await respond({ name: "Ann", amount: 5000, iban: "BG80" });
+    const answers = `/surveys/app/responses/${id}/answers`;
+    const edits = await Promise.all([send("PUT", answers, { answers: { name: "Anna" } }), send("PUT", answers, { answers: { amount: 6000 } })]);
+    expect(edits.map((r) => r.status)).toEqual([200, 200]);
+    expect((await answersOf(id)).answers).toMatchObject({ name: "Anna", amount: 6000 });
+    await send("PATCH", `/surveys/app/responses/${id}/review`, { status: "in-review" });
+    const decide = () => send("POST", `/surveys/app/responses/${id}/decisions`, { decision: "approve" });
+    const decided = await Promise.all([decide(), decide()]);
+    expect(decided.map((r) => r.status)).toEqual([200, 200]);
+    const review = await (await send("GET", `/surveys/app/responses/${id}/review`)).json();
+    expect(review.decisions.map((d: { step: string }) => d.step)).toEqual(["Team lead", "Finance"]);
+    expect(review.status).toBe("approved");
+  });
+
+  it("keeps a decision made while a review change is being saved", async () => {
+    const repository = drizzleRepository(createSqliteDb(":memory:"));
+    let race = false;
+    const decide = async (surveyId: string, responseId: string) => {
+      race = false;
+      const at = new Date().toISOString();
+      await repository.changeReview(surveyId, responseId, (r) => ({ ...r!, decisions: [...r!.decisions, { step: "Team lead", by: "lead", decision: "approve", at }], updatedAt: at }));
+    };
+    // A decision lands between a read of the review and the write that follows it, as one from another request can.
+    const getReview: typeof repository.getReview = async (surveyId, responseId) => {
+      const read = await repository.getReview(surveyId, responseId);
+      if (race) await decide(surveyId, responseId);
+      return read;
+    };
+    const app = createApp({ repository: { ...repository, getReview }, authorize: tokenAuth({ store: repository, adminKeys: [ADMIN] }) });
+    const send = (method: string, path: string, body?: unknown) =>
+      app.request(path, { method, ...(body !== undefined ? { body: JSON.stringify(body) } : {}), headers: { "content-type": "application/json", authorization: `Bearer ${ADMIN}` } });
+    await send("POST", "/surveys", survey);
+    const { id } = (await (await send("POST", "/surveys/app/responses", { answers: { name: "Ann", amount: 5000 } })).json()) as { id: string };
+    const review = `/surveys/app/responses/${id}/review`;
+    await send("PATCH", review, { status: "in-review" });
+    race = true;
+    expect((await send("PATCH", review, { note: "checked the papers" })).status).toBe(200);
+    if (race) await decide("app", id); // the change read nothing outside its lock: the decision comes after it
+    const stored = await repository.getReview("app", id);
+    expect(stored!.notes.map((n) => n.text)).toEqual(["checked the papers"]);
+    expect(stored!.decisions.map((d) => d.step)).toEqual(["Team lead"]);
+  });
+
+  it("scores a quiz response again after its answers are corrected", async () => {
+    const quiz = {
+      schemaVersion: 1,
+      id: "app",
+      title: "Quiz",
+      settings: { responseEdits: true, quiz: { passMark: 0.5, releaseScores: "manual" } },
+      pages: [
+        {
+          id: "p",
+          elements: [
+            { id: "q1", type: "single-choice", title: "Q1", choices: [{ value: "a", label: "A" }, { value: "b", label: "B" }], correctAnswer: "b" },
+            { id: "q2", type: "text", title: "Q2", correctAnswer: "yes" },
+          ],
+        },
+      ],
+    };
+    const { send, respond, answersOf } = await setup({ survey: quiz });
+    const id = await respond({ q1: "a", q2: "no" });
+    const scoreOf = async () => ((await answersOf(id)).meta as { quiz: Record<string, unknown> }).quiz;
+    expect(await scoreOf()).toEqual({ score: 0, max: 2, passed: false, released: false });
+
+    // Correcting one answer scores it again; it is still waiting for release.
+    expect((await send("PUT", `/surveys/app/responses/${id}/answers`, { answers: { q1: "b" } })).status).toBe(200);
+    expect(await scoreOf()).toEqual({ score: 1, max: 2, passed: true, released: false });
+    expect((await answersOf(id)).answers).toEqual({ q1: "b", q2: "no" });
+
+    // After release, another correction changes the score and the response stays released.
+    expect((await send("POST", `/surveys/app/responses/${id}/release`)).status).toBe(200);
+    expect((await send("PUT", `/surveys/app/responses/${id}/answers`, { answers: { q2: "yes" } })).status).toBe(200);
+    expect(await scoreOf()).toEqual({ score: 2, max: 2, passed: true, released: true });
+  });
+
+  it("leaves the meta of a response in a survey without a quiz alone", async () => {
+    const { send, respond, answersOf } = await setup();
+    const id = await respond({ name: "Ann" });
+    await send("PUT", `/surveys/app/responses/${id}/answers`, { answers: { name: "Anna" } });
+    expect((await answersOf(id)).meta).toBeUndefined();
+  });
+
   it("does not allow edits unless the survey turns them on, and removes the history with the response", async () => {
     const off = await setup({ survey: { ...survey, settings: {} } });
     const id = await off.respond({ name: "Ann" });

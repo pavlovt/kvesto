@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createSurvey, migrateSurvey, mountSurvey, renderSurvey, resolveLogic, scoreQuestion, scoreSurvey } from "../src/index.js";
+import { createSurvey, migrateSurvey, mountSurvey, renderSurvey, resolveLogic, scoreQuestion, scoreSurvey, validateAnswers } from "../src/index.js";
 
 const abc = [{ value: "a", label: "A" }, { value: "b", label: "B" }, { value: "c", label: "C" }];
 const quiz = migrateSurvey({
@@ -109,6 +109,19 @@ describe("quiz runner", () => {
     vi.useRealTimers();
   });
 
+  it("arms no timer without a DOM (a model made while rendering on the server)", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("document", undefined);
+    try {
+      const timed = { schemaVersion: 1, id: "t", title: "T", settings: { quiz: { timeLimit: 60 } }, pages: [{ id: "p", elements: [{ id: "a", type: "text", title: "A" }] }] };
+      createSurvey({ survey: migrateSurvey(timed) });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
   it("moves on when a page's time runs out, and submits when the survey's does", async () => {
     vi.useFakeTimers();
     const onComplete = vi.fn();
@@ -134,5 +147,64 @@ describe("quiz runner", () => {
     await vi.advanceTimersByTimeAsync(50_000);
     expect(onComplete).toHaveBeenCalledOnce();
     expect(onComplete.mock.calls[0]![0].response.meta.quiz).toMatchObject({ timedOut: true });
+  });
+
+  it("refuses duplicate choices in multi-select questions and never lets duplicates inflate scores", () => {
+    const qSurvey = migrateSurvey({
+      schemaVersion: 1,
+      id: "dup-quiz",
+      title: "Dup Quiz",
+      pages: [
+        {
+          id: "p",
+          elements: [
+            {
+              id: "mc",
+              type: "multiple-choice",
+              title: "Pick both",
+              choices: [
+                { value: "a", label: "A", score: 2 },
+                { value: "b", label: "B", score: 3 },
+              ],
+              correctAnswer: ["a", "b"],
+              points: 10,
+            },
+            {
+              id: "assess",
+              type: "multiple-choice",
+              title: "Assess",
+              choices: [
+                { value: "a", label: "A", score: 2 },
+                { value: "b", label: "B", score: 3 },
+              ],
+            },
+            {
+              id: "img",
+              type: "image-choice",
+              title: "Images",
+              multiple: true,
+              choices: [
+                { value: "a", label: "A", imageUrl: "https://example.com/a.png" },
+                { value: "b", label: "B", imageUrl: "https://example.com/b.png" },
+              ],
+            },
+            {
+              id: "mat",
+              type: "matrix",
+              title: "Matrix",
+              multiple: true,
+              rows: [{ value: "r1", label: "R1" }],
+              columns: [{ value: "a", label: "A" }, { value: "b", label: "B" }],
+            },
+          ],
+        },
+      ],
+    });
+    expect(validateAnswers(qSurvey, { mc: ["a", "a"] }).issues.map((i) => i.questionId)).toContain("mc");
+    expect(validateAnswers(qSurvey, { img: ["a", "a"] }).issues.map((i) => i.questionId)).toContain("img");
+    expect(validateAnswers(qSurvey, { mat: { r1: ["a", "a"] } }).issues.map((i) => i.questionId)).toContain("mat");
+    const scored = scoreSurvey(qSurvey, { mc: ["a", "a"], assess: ["a", "a", "a"] });
+    expect(scored.questions.find((q) => q.questionId === "mc")).toMatchObject({ correct: false, score: 0 });
+    expect(scored.questions.find((q) => q.questionId === "assess")).toMatchObject({ score: 2, max: 5 });
   });
 });

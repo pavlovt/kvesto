@@ -48,6 +48,12 @@ const editor = mountEditor(document.getElementById("editor")!, {
 | `preview` | `boolean` | Show the live preview. Default `true`. |
 | `view` | `"design" \| "json"` | Which tab opens first. Default `"design"`. |
 | `generate` | `GenerateFn` | AI-assisted authoring: adds the **Generate** tab. See [Generate with AI](#generate-with-ai). |
+| `versions` | `VersionStorage` | Adds the **Versions** tab: publish the saved draft with a note, list the versions, compare one with the survey as edited and go back to one (one undo brings your edits back). `httpStorage` has the four methods; the in-browser storages keep no versions. |
+| `comments` | `CommentStorage` | Adds the **Comments** tab: comments on the survey or on an element, listed by element (a click selects it), with replies, resolve and reopen, and delete. The properties of the selected element show how many open comments it has. `httpStorage` has the four methods. |
+| `live` | `SyncAdapter` | Live co-editing with the other editors of the survey, e.g. `liveSync({ baseUrl, surveyId })` from `@kvesto/core`. The toolbar shows **Live**. See [Editing together](#editing-together). |
+| `actions` | `string[]` | The names of the host functions triggers can call (the keys of `createSurvey({ actions })`). A trigger's "Call a host function" then offers a list instead of a text box. |
+| `members` | `{ id, email?, name? }[]` | The people who can approve responses, usually a workspace's members. The survey properties' **Approval steps** then offer them as a list. |
+| `library` | `LibraryStorage` | Adds the **Library** tab: questions and panels saved to reuse. |
 
 The editor's styles are Tailwind CSS, compiled into the package: you don't need Tailwind yourself. The Svelte
 component imports `@kvesto/editor`'s own CSS file, and the `standalone` build adds it to the page when it loads.
@@ -121,6 +127,31 @@ doc.moveElement(id!, { panel: "details" }, 0);
 doc.updateElement(id!, { title: "How likely?" }, { mergeKey: `${id}.title` }); // typing merges into one step
 doc.undo();
 doc.subscribe((state) => console.log(state.survey, state.canUndo, state.undoLabel));
+```
+
+## Editing together
+
+`collaborate(doc, adapter, { clientId?, onReset?, onStatus?, onRefused? })` keeps a `SurveyDocument` in step with other editors through a
+`SyncAdapter` (`liveSync` in `@kvesto/core` talks to the server; the `live` prop calls it for you). Every local edit
+is sent as operations by element id (`diffSurvey`), the server puts every editor's changes in one order, and each
+editor applies them in that order on top of what it last confirmed, with its own unconfirmed edits replayed on top.
+So editors that change different things, or different fields of one question, keep both changes and end up with
+the same survey. Other editors' changes are no undo step and keep the selection. Undo history is local: undo and
+redo revert or repeat only this editor's own edits, as the difference they make, so they never wipe what others did.
+One change is on its way at a time: edits made while the server hasn't answered yet go together as the next change,
+so the server stores them in the order they were made. A change that can't reach the server (no network, a 5xx) is
+kept and sent again with growing waits, and `onStatus` gets `"reconnecting"` (then `"live"`); one the server refuses
+(a 4xx such as 422) is dropped and goes to `onRefused`. `onReset` runs (and `onStatus` gets `"out-of-sync"`) when the
+server says this editor fell too far behind or restarted: collaboration stops there and later edits stay local. Load
+the draft again (`loadDraft`) and call `collaborate` anew with a fresh adapter. It returns a function that stops.
+
+```ts
+import { httpStorage, liveSync } from "@kvesto/core";
+import { collaborate, SurveyDocument } from "@kvesto/editor";
+
+const storage = httpStorage({ baseUrl });
+const doc = new SurveyDocument(await storage.loadDraft(id));
+const stop = collaborate(doc, liveSync({ baseUrl, surveyId: id }), { onReset: () => location.reload() });
 ```
 
 ## License

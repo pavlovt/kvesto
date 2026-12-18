@@ -60,6 +60,9 @@ app.route("/", login.routes); // /auth/login, /auth/callback, /auth/me, /auth/lo
 - **Sign-in:** the authorization code flow with PKCE, state and nonce; the ID token's signature (RS256 or ES256,
   from the provider's JWKS), issuer, audience and expiry are checked. The session is a signed `HttpOnly`, `Secure`,
   `SameSite=Lax` cookie; there is no user table.
+- **Verified email:** an email the provider marks `email_verified: false` (or `"false"`) is left out of the claims
+  `role` sees and of the session, so it can't match an admin list or accept an invitation sent to that address.
+  Some providers never send the claim, so its absence is accepted; `requireVerifiedEmail: true` refuses that too.
 - **CSRF:** a write with the session cookie is refused unless its `Origin` is the server's own or in
   `trustedOrigins` (or, without `Origin`, `Sec-Fetch-Site` is `same-origin`). Token requests don't send cookies and
   aren't affected.
@@ -105,9 +108,19 @@ client address and the request id. `GET /audit` lists them oldest first (filters
 `createApp({ audit: { onAudit: (entry) => siem.send(entry) } })` forwards each entry, and `audit: false` turns the
 log off.
 
+Live co-editing sends a change per keystroke, so its accepted changes (`POST /surveys/{id}/live`) are recorded as a
+session: the first per person and survey, then at most one every 10 minutes for that pair (counted in the server's
+memory, so a restart records the next one again). Refused live changes are always recorded, and so is every opening
+of the live event stream (`GET /surveys/{id}/live`).
+
 Each entry's `hash` covers the entry and the previous hash, so changing or deleting one breaks the chain from there
 on: `await app.audit.verify()` returns `{ ok: true }` or the `seq` where it breaks. Keep a copy of the latest hash
 elsewhere (`onAudit` is a good place) if you need to detect the end of the log being cut off too.
+
+Several servers can share one database and still write one chain: each entry is chained to the tail and stored in a
+transaction that keeps other writers out (an immediate transaction on SQLite, an advisory lock on Postgres, a row
+lock on MySQL). A store of your own that implements `AuditStore` does the same with `appendNextAudit`; without it,
+entries are only kept in order within one process.
 
 ## Encryption at rest
 
@@ -360,7 +373,9 @@ if (!verifyWebhook(secret, req.headers["kvesto-signature"], rawBody)) return res
 A delivery that doesn't get a 2xx is retried after 10 s, 1 min, 5 min, 30 min and 2 h, then marked failed;
 `GET /surveys/{id}/webhooks/{webhookId}/deliveries` shows the log. A restart loses the retry timers: waiting
 deliveries then go out on the next request, or on a timer with `webhooks: { pollEverySeconds: 60 }` (on in
-`kvesto-server`). Managing webhooks is the `webhook:manage` action
+`kvesto-server`). Several servers on one database share the work: a delivery being sent is claimed for the attempt's
+timeout plus a minute, so only one server sends it, and if that server stops, another sends it once the claim runs
+out. Managing webhooks is the `webhook:manage` action
 (admin-only with `apiKeyAuth`). For in-process integrations, `createApp({ onResponse: (event, response, survey) => … })`.
 [`@kvesto/integrations`](../integrations) is a ready-made receiver that passes responses on to Google Sheets, Slack
 and automation tools.
@@ -371,6 +386,39 @@ pointing inside your network is caught), the connection itself checks the addres
 redirects are never followed. A `webhooks: { fetch }` of your own, say for a proxy, resolves names itself without
 that last check. For local development pass
 `webhooks: { outbound: { allowHttp: true, allowPrivate: true } }`. The same check is exported as `guardOutboundUrl`.
+
+## Comments and live co-editing
+
+Editors can comment on a survey's elements: `GET` and `POST /surveys/{id}/comments`,
+`PATCH /surveys/{id}/comments/{commentId}` (text, or `resolved: true | false`) and `DELETE`, all with `survey:write`
+like the draft they are about (`survey:read` is public, for respondents).
+The signed-in user is the author; only the author or a workspace owner may change a comment's text or delete it
+(deleting takes its replies along). `httpStorage` in `@kvesto/core` has the matching methods.
+
+For live co-editing, `liveSync({ baseUrl, surveyId })` from `@kvesto/core` connects the editor (`collaborate` in
+`@kvesto/editor`) to `POST /surveys/{id}/live` (send a change, needs `survey:write`) and the server-sent events of
+`GET /surveys/{id}/live?since=<epoch>:<seq>` (also `survey:write`; a browser's `EventSource` sends the session cookie, other
+clients an `Authorization` header). The server applies each change to the draft and saves it, one at a time per
+survey, numbers it, and sends it to every editor of that survey. A change that would leave the survey invalid is
+refused (422) and reaches nobody; a retried change (same `clientId` and `changeId`) is applied once. Saving the whole
+survey (`PUT /surveys/{id}`) and a rollback take their turn between the live changes too, and reach the editors as one
+change of `clientId` `kvesto-server` with what they changed in the draft, so every editor ends with what was saved
+and later live changes apply to it.
+`GET /surveys/{id}?draft=true` answers with `X-Kvesto-Live-Seq`, `<epoch>:<seq>`: the survey's live channel and the
+number of the last change the draft it returns holds (read between changes, so it is exact; seq `0` before the
+first). A client that loads the draft and then listens should pass it as `?since=`, so it gets every change made in
+between and none twice (`liveSync` does, after `httpStorage(...).loadDraft(id)`). Event ids are `<epoch>:<seq>` too,
+so a reconnecting `EventSource` sends where it is in `Last-Event-ID` (which wins over `since`); the `seq` inside each
+change stays a number.
+
+**The order of changes is kept in the server's memory**, with the last 500 changes per survey for editors that
+reconnect (an editor further behind gets `event: reset`, data `{ "seq": n, "epoch": "…" }`). A restart starts it
+again with a new random epoch, as does a survey nobody edited for an hour, so an editor that comes back with a
+position from another epoch (or a bare seq above 0) gets a reset instead of silently missing changes. After a reset
+the editor stops sharing its edits and shows "Out of sync": reload the draft and mount the editor again with a fresh
+`liveSync`. Several instances don't share it: behind a load balancer, send all `/surveys/{id}/live` requests for one survey to
+the same instance (sticky sessions, for example by hashing the path), or run one instance for editing. Proxies
+must not buffer the event stream (it carries `X-Accel-Buffering: no` for nginx).
 
 ## License
 

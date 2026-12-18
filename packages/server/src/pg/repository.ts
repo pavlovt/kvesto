@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { and, count, desc, eq, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, exists, gt, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { LibraryItem, SurveySummary } from "@kvesto/core";
 import { isFileLike, textOf, walkElements, type Answers, type ResponseInput, type Survey, type SurveyResponse } from "@kvesto/schema";
-import { createEncryption, mapAnswerValues, openAnswers } from "../encryption.js";
+import { createEncryption, mapAnswerValues, openAnswers, REENCRYPT_PAGE, rekeyAnswers } from "../encryption.js";
 import type { KvestoAction } from "../auth.js";
 import {
   QuotaFullError,
@@ -16,9 +16,10 @@ import {
   type ResponseRevision,
   type StoredFile,
   type SurveyScope,
+  commentThread,
 } from "../repository.js";
 import type { StoredToken } from "../tokens.js";
-import { apiTokens, auditLog, files, libraryItems, quotaHits, reports, responseReviews, responseRevisions, responses, surveys, surveyVersions, webhookDeliveries, webhooks } from "./schema.js";
+import { apiTokens, auditLog, comments, contactLists, contacts, files, libraryItems, quotaHits, reports, responseReviews, responseRevisions, responses, surveyInvites, surveys, surveyVersions, webhookDeliveries, webhooks } from "./schema.js";
 import { workspaceStore } from "./workspaces.js";
 import { invitationStore } from "./invitations.js";
 import type { PgDb } from "./db.js";
@@ -199,13 +200,34 @@ export function postgresRepository(db: PgDb, options: DrizzleRepositoryOptions =
       const rows = await db.select().from(responseReviews).where(eq(responseReviews.surveyId, surveyId));
       return rows.map(({ surveyId: _s, ...review }) => review);
     },
+    async changeReview(surveyId, responseId, change) {
+      return db.transaction(async (tx) => {
+        // The response's row stays locked until the transaction ends: the next change of its review waits here.
+        await tx.select({ id: responses.id }).from(responses).where(and(eq(responses.surveyId, surveyId), eq(responses.id, responseId))).for("update");
+        const row = (await tx.select().from(responseReviews).where(and(eq(responseReviews.surveyId, surveyId), eq(responseReviews.responseId, responseId))))[0];
+        const next = change(row ? { responseId: row.responseId, status: row.status, assignee: row.assignee, tags: row.tags, notes: row.notes, decisions: row.decisions, updatedAt: row.updatedAt } : null);
+        if (!next) return null;
+        const saved = { ...next, surveyId };
+        await tx.insert(responseReviews).values(saved).onConflictDoUpdate({ target: responseReviews.responseId, set: saved });
+        return next;
+      });
+    },
     async editAnswers(surveyId, responseId, answers, by, reason) {
-      const found = await this.loadResponse(surveyId, responseId);
-      if (!found) return null;
-      const revision: ResponseRevision = { id: randomUUID(), responseId, at: now(), by, reason, before: found.response.answers, after: answers };
-      await db.update(responses).set({ answers: await seal(surveyId, answers), updatedAt: revision.at }).where(and(eq(responses.surveyId, surveyId), eq(responses.id, responseId)));
-      await db.insert(responseRevisions).values({ ...revision, surveyId, before: await seal(surveyId, revision.before), after: await seal(surveyId, revision.after) });
-      return revision;
+      // Read before the transaction, so it needs no second connection.
+      const open = await opener(surveyId);
+      const pii = enc ? await sealedQuestions(surveyId) : null;
+      const sealed = (a: Answers) => (enc && pii ? (mapAnswerValues(a, pii, (v) => enc.sealValue(v)) as Answers) : a);
+      const where = and(eq(responses.surveyId, surveyId), eq(responses.id, responseId));
+      return db.transaction(async (tx) => {
+        // The row stays locked until the transaction ends: another correction waits, then reads this one's answers.
+        const row = (await tx.select({ answers: responses.answers }).from(responses).where(where).for("update"))[0];
+        if (!row) return null;
+        const before = open(row.answers);
+        const revision: ResponseRevision = { id: randomUUID(), responseId, at: now(), by, reason, before, after: typeof answers === "function" ? answers(before) : answers };
+        await tx.update(responses).set({ answers: sealed(revision.after), updatedAt: revision.at }).where(where);
+        await tx.insert(responseRevisions).values({ ...revision, surveyId, before: sealed(before), after: sealed(revision.after) });
+        return revision;
+      });
     },
     async listRevisions(surveyId, responseId) {
       const rows = await db.select().from(responseRevisions).where(and(eq(responseRevisions.surveyId, surveyId), eq(responseRevisions.responseId, responseId))).orderBy(responseRevisions.at);
@@ -232,6 +254,41 @@ export function postgresRepository(db: PgDb, options: DrizzleRepositoryOptions =
     async revokeReport(surveyId, id, at) {
       return (await db.update(reports).set({ revokedAt: at }).where(and(eq(reports.id, id), eq(reports.surveyId, surveyId), isNull(reports.revokedAt))).returning({ id: reports.id })).length > 0;
     },
+    async listComments(surveyId) {
+      return db.select().from(comments).where(eq(comments.surveyId, surveyId)).orderBy(comments.createdAt, comments.id);
+    },
+    async getComment(surveyId, commentId) {
+      return ((await db.select().from(comments).where(and(eq(comments.surveyId, surveyId), eq(comments.id, commentId))))[0]) ?? null;
+    },
+    async addComment(surveyId, input, author) {
+      const row = {
+        id: randomUUID(),
+        surveyId,
+        elementId: input.elementId ?? null,
+        parentId: input.parentId ?? null,
+        text: input.text,
+        authorId: author?.id ?? null,
+        authorName: author?.name ?? null,
+        createdAt: now(),
+        resolvedAt: null,
+      };
+      await db.insert(comments).values(row);
+      return row;
+    },
+    async updateComment(surveyId, commentId, patch) {
+      const found = await repo.getComment(surveyId, commentId);
+      if (!found) throw new Error(`No comment "${commentId}"`);
+      const set = {
+        ...(patch.text !== undefined ? { text: patch.text } : {}),
+        ...(patch.resolved !== undefined ? { resolvedAt: patch.resolved ? (found.resolvedAt ?? now()) : null } : {}),
+      };
+      if (Object.keys(set).length) await db.update(comments).set(set).where(and(eq(comments.surveyId, surveyId), eq(comments.id, commentId)));
+      return { ...found, ...set };
+    },
+    async removeComment(surveyId, commentId) {
+      const all = await db.select({ id: comments.id, parentId: comments.parentId }).from(comments).where(eq(comments.surveyId, surveyId));
+      await db.delete(comments).where(and(eq(comments.surveyId, surveyId), inArray(comments.id, commentThread(all, commentId))));
+    },
     listSurveysScoped: listSurveys,
     async auditTail() {
       const row = (await db.select({ seq: auditLog.seq, hash: auditLog.hash }).from(auditLog).orderBy(desc(auditLog.seq)).limit(1))[0];
@@ -239,6 +296,16 @@ export function postgresRepository(db: PgDb, options: DrizzleRepositoryOptions =
     },
     async appendAudit(entry) {
       await db.insert(auditLog).values(entry);
+    },
+    async appendNextAudit(next) {
+      return db.transaction(async (tx) => {
+        // Held until the transaction ends, so another server's append waits here, then reads the tail this one wrote.
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext('audit-log'))`);
+        const row = (await tx.select({ seq: auditLog.seq, hash: auditLog.hash }).from(auditLog).orderBy(desc(auditLog.seq)).limit(1))[0];
+        const entry = next({ hash: row?.hash ?? null, seq: (row?.seq ?? 0) + 1 });
+        await tx.insert(auditLog).values(entry);
+        return entry;
+      });
     },
     async listAudit({ actor, action, surveyId, from, to, after, limit = 100 }) {
       return db
@@ -286,38 +353,30 @@ export function postgresRepository(db: PgDb, options: DrizzleRepositoryOptions =
     async reencrypt() {
       if (!enc) throw new Error("reencrypt needs the encryption option");
       let changedResponses = 0;
-      for (const row of await db.select().from(responses)) {
-        let changed = false;
-        const pii = await sealedQuestions(row.surveyId);
-        // Values under an older key move to the current one; values under the current key stay as they are. Text
-        // that only looks encrypted is left alone, as when reading.
-        const rekey = (v: unknown, strict: boolean): unknown => {
-          if (typeof v === "string") {
-            const id = enc.keyOf(v);
-            if (id === null || id === enc.current) return v;
-            let plain: unknown;
-            try {
-              plain = enc.openValue(v);
-            } catch (e) {
-              if (strict) throw e;
-              return v;
-            }
-            changed = true;
-            return enc.sealValue(plain);
-          }
-          if (Array.isArray(v)) return v.map((x) => rekey(x, strict));
-          if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, rekey(x, strict || pii.has(k))]));
-          return v;
-        };
-        // Then plaintext answers of `pii` questions (stored before encryption, or before the question was marked).
-        const answers = mapAnswerValues(rekey(row.answers, false) as Answers, pii, (v) => {
-          if (enc.keyOf(v) !== null) return v;
-          changed = true;
-          return enc.sealValue(v);
-        }) as Answers;
-        if (!changed) continue;
-        await db.update(responses).set({ answers }).where(eq(responses.id, row.id));
-        changedResponses++;
+      // A page at a time by primary key, so a large table is never in memory whole.
+      for (let after = ""; ; ) {
+        const page = await db.select({ id: responses.id, surveyId: responses.surveyId, answers: responses.answers }).from(responses).where(gt(responses.id, after)).orderBy(responses.id).limit(REENCRYPT_PAGE);
+        if (!page.length) break;
+        after = page[page.length - 1]!.id;
+        for (const row of page) {
+          const answers = rekeyAnswers(enc, row.answers, await sealedQuestions(row.surveyId)) as Answers | null;
+          if (!answers) continue;
+          await db.update(responses).set({ answers }).where(eq(responses.id, row.id));
+          changedResponses++;
+        }
+      }
+      // The revisions of edited answers hold sealed copies too (`before` and `after`).
+      for (let after = ""; ; ) {
+        const page = await db.select({ id: responseRevisions.id, surveyId: responseRevisions.surveyId, before: responseRevisions.before, after: responseRevisions.after }).from(responseRevisions).where(gt(responseRevisions.id, after)).orderBy(responseRevisions.id).limit(REENCRYPT_PAGE);
+        if (!page.length) break;
+        after = page[page.length - 1]!.id;
+        for (const row of page) {
+          const pii = await sealedQuestions(row.surveyId);
+          const before = rekeyAnswers(enc, row.before, pii) as Answers | null;
+          const afterAnswers = rekeyAnswers(enc, row.after, pii) as Answers | null;
+          if (!before && !afterAnswers) continue;
+          await db.update(responseRevisions).set({ before: before ?? row.before, after: afterAnswers ?? row.after }).where(eq(responseRevisions.id, row.id));
+        }
       }
       let changedFiles = 0;
       for (const { id, surveyId } of await db.select({ id: files.id, surveyId: files.surveyId }).from(files)) {
@@ -388,9 +447,14 @@ export function postgresRepository(db: PgDb, options: DrizzleRepositoryOptions =
     async deleteSurvey(id) {
       const stored = store ? await db.select({ id: files.id, surveyId: files.surveyId }).from(files).where(and(eq(files.surveyId, id), inStore)) : [];
       await db.delete(reports).where(eq(reports.surveyId, id));
+      await db.delete(comments).where(eq(comments.surveyId, id));
       await db.delete(responseReviews).where(eq(responseReviews.surveyId, id));
       await db.delete(responseRevisions).where(eq(responseRevisions.surveyId, id));
       await db.delete(quotaHits).where(eq(quotaHits.surveyId, id));
+      // No foreign keys: the people invited, with their addresses, would stay behind.
+      await db.delete(surveyInvites).where(eq(surveyInvites.surveyId, id));
+      await db.delete(contacts).where(eq(contacts.surveyId, id));
+      await db.delete(contactLists).where(eq(contactLists.surveyId, id));
       await db.delete(surveys).where(eq(surveys.id, id));
       await dropObjects(stored);
     },
@@ -579,16 +643,27 @@ export function postgresRepository(db: PgDb, options: DrizzleRepositoryOptions =
         .limit(limit)
         ;
     },
-    async dueDeliveries(at, limit) {
-      const rows = await db
-        .select({ d: webhookDeliveries, url: webhooks.url, secret: webhooks.secret })
-        .from(webhookDeliveries)
-        .innerJoin(webhooks, eq(webhooks.id, webhookDeliveries.webhookId))
-        .where(and(eq(webhookDeliveries.status, "pending"), lte(webhookDeliveries.nextAttemptAt, at)))
-        .orderBy(webhookDeliveries.nextAttemptAt)
-        .limit(limit)
-        ;
-      return rows.map((r) => ({ ...r.d, url: r.url, secret: r.secret }));
+    async dueDeliveries(at, limit, leaseUntil) {
+      const due = and(eq(webhookDeliveries.status, "pending"), lte(webhookDeliveries.nextAttemptAt, at));
+      const withHook = (tx: Pick<typeof db, "select">, where: typeof due) =>
+        tx
+          .select({ d: webhookDeliveries, url: webhooks.url, secret: webhooks.secret })
+          .from(webhookDeliveries)
+          .innerJoin(webhooks, eq(webhooks.id, webhookDeliveries.webhookId))
+          .where(where)
+          .orderBy(webhookDeliveries.nextAttemptAt, webhookDeliveries.createdAt);
+      if (leaseUntil === undefined) return (await withHook(db, due).limit(limit)).map((r) => ({ ...r.d, url: r.url, secret: r.secret }));
+      // Claimed in one transaction: rows another server has locked are skipped (only the deliveries are locked, not
+      // their webhooks), and the ones taken move to the lease before the locks go.
+      return db.transaction(async (tx) => {
+        const hooked = exists(tx.select({ id: webhooks.id }).from(webhooks).where(eq(webhooks.id, webhookDeliveries.webhookId)));
+        const ids = (
+          await tx.select({ id: webhookDeliveries.id }).from(webhookDeliveries).where(and(due, hooked)).orderBy(webhookDeliveries.nextAttemptAt).limit(limit).for("update", { skipLocked: true })
+        ).map((r) => r.id);
+        if (!ids.length) return [];
+        await tx.update(webhookDeliveries).set({ nextAttemptAt: leaseUntil }).where(inArray(webhookDeliveries.id, ids));
+        return (await withHook(tx, inArray(webhookDeliveries.id, ids))).map((r) => ({ ...r.d, url: r.url, secret: r.secret }));
+      });
     },
     async saveFile(input, data) {
       const file: StoredFile = { ...input, id: randomUUID(), createdAt: now() };

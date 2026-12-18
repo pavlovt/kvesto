@@ -60,6 +60,32 @@ describe("design view", () => {
     ui.editor.destroy();
   });
 
+  it("does not report a change when only the selection moves", () => {
+    const ui = setup(false);
+    const before = ui.changes.length;
+    select(ui, "role");
+    select(ui, "box");
+    expect(ui.changes).toHaveLength(before);
+    ui.type(field(ui, "Title"), "Panel title");
+    expect(ui.changes).toHaveLength(before + 1);
+    ui.editor.destroy();
+  });
+
+  it("edits one end screen after another (the panel's copies of the survey go back into the document)", () => {
+    const ui = setup(false);
+    const add = ui.$$("button").find((b) => b.textContent === "Add an end screen")!;
+    add.click();
+    flushSync();
+    add.click();
+    flushSync();
+    const titles = () => ui.$$(".kv-props-end").map((box) => box.querySelectorAll("input")[1] as HTMLInputElement);
+    // Editing the second copies the first back as it is; the next edit copies the whole survey again.
+    ui.type(titles()[1]!, "Second");
+    ui.type(titles()[0]!, "First");
+    expect(ui.last().endScreens?.map((e) => e.title)).toEqual(["First", "Second"]);
+    ui.editor.destroy();
+  });
+
   it("edits the selected question through the property panel", () => {
     const ui = setup(false);
     select(ui, "name");
@@ -565,6 +591,41 @@ describe("availability settings in the editor", () => {
   });
 });
 
+describe("quotas in the editor", () => {
+  it("adds, edits and removes a quota", () => {
+    const ui = setup(false);
+    const click = (label: string) => {
+      ui.$$<HTMLButtonElement>(".kv-props button").find((b) => b.textContent?.trim() === label)!.click();
+      flushSync();
+    };
+    expect(ui.last()?.quotas).toBeUndefined();
+    click("Add a quota");
+    expect(ui.last().quotas).toMatchObject([{ id: "quota1", name: "Quota 1", limit: 100, action: "end", when: { question: "inner" } }]);
+
+    const quota = () => ui.$(".kv-props-quota");
+    const labelled = (text: string) => [...quota().querySelectorAll("label")].find((l) => l.textContent?.trim().startsWith(text))!;
+    ui.type(labelled("Limit").querySelector("input")!, "40");
+    ui.type(labelled("Name").querySelector("input")!, "Developers");
+    ui.type(labelled("Message").querySelector("input")!, "We have enough developers");
+    expect(ui.last().quotas?.[0]).toMatchObject({ name: "Developers", limit: 40, message: "We have enough developers" });
+
+    // Skipping needs a page: the last one is picked, and `end` drops it again.
+    const action = labelled("When full").querySelector("select")!;
+    action.value = "skipToPage";
+    action.dispatchEvent(new Event("change", { bubbles: true }));
+    flushSync();
+    expect(ui.last().quotas?.[0]).toMatchObject({ action: "skipToPage", page: "p1" });
+    action.value = "end";
+    action.dispatchEvent(new Event("change", { bubbles: true }));
+    flushSync();
+    expect(ui.last().quotas?.[0]).not.toHaveProperty("page");
+
+    click("Remove this quota");
+    expect(ui.last().quotas).toBeUndefined();
+    ui.editor.destroy();
+  });
+});
+
 describe("privacy and spam settings in the editor", () => {
   it("sets retention, anti-spam and the hidden fields an anonymous survey keeps", () => {
     const ui = setup(false);
@@ -744,5 +805,385 @@ describe("field capture questions", () => {
     expect(ui.changes.at(-1)!.pages[0]!.elements[3]).toMatchObject({ type: "recording", media: "video", maxDuration: 45, maxSize: 2000000 });
     ui.set(ui.labelled<HTMLSelectElement>("Record"), "audio");
     expect(ui.changes.at(-1)!.pages[0]!.elements[3]).toMatchObject({ media: "audio" });
+  });
+});
+
+describe("choice scores, choice conditions and shared lists", () => {
+  const quizSurvey: SurveyInput = {
+    schemaVersion: 1,
+    id: "q",
+    title: "Q",
+    settings: { quiz: { showScore: true } },
+    choiceLists: { sizes: [{ value: "s", label: "Small" }] },
+    pages: [
+      {
+        id: "p1",
+        elements: [
+          { id: "name", type: "text", title: "Name" },
+          { id: "role", type: "single-choice", title: "Role", choices: [{ value: "dev", label: "Dev" }, { value: "ops", label: "Ops" }] },
+          { id: "size", type: "dropdown", title: "Size", choices: { list: "sizes" } },
+        ],
+      },
+    ],
+  };
+  function openQuiz() {
+    const target = document.createElement("div");
+    document.body.append(target);
+    const changes: Survey[] = [];
+    const editor = mountEditor(target, { survey: quizSurvey, preview: false, onchange: (s) => changes.push(s) });
+    flushSync();
+    const $ = <T extends Element = HTMLElement>(sel: string) => target.querySelector<T>(sel)!;
+    const $$ = <T extends Element = HTMLElement>(sel: string) => [...target.querySelectorAll<T>(sel)];
+    const type = (input: HTMLInputElement, value: string) => {
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      flushSync();
+    };
+    return { target, changes, editor, $, $$, type, last: () => changes.at(-1)! };
+  }
+
+  it("sets what a choice scores, only in a quiz", () => {
+    const ui = openQuiz();
+    ui.$('[data-outline="role"] .kv-outline-select').click();
+    flushSync();
+    ui.type(ui.$$<HTMLInputElement>('[aria-label="option 2 score"]')[0]!, "3");
+    expect(ui.last().pages[0]!.elements[1]).toMatchObject({ choices: [{ value: "dev" }, { value: "ops", score: 3 }] });
+    ui.type(ui.$<HTMLInputElement>('[aria-label="option 2 score"]'), "");
+    expect((ui.last().pages[0]!.elements[1] as { choices: object[] }).choices[1]).not.toHaveProperty("score");
+    ui.editor.destroy();
+
+    // Without quiz mode there is no score field.
+    const plain = setup(false);
+    plain.$('[data-outline="role"] .kv-outline-select').click();
+    flushSync();
+    expect(plain.$$('[aria-label="option 1 score"]')).toHaveLength(0);
+    plain.editor.destroy();
+  });
+
+  it("offers a choice only while a condition on an earlier question holds", () => {
+    const ui = openQuiz();
+    ui.$('[data-outline="role"] .kv-outline-select').click();
+    flushSync();
+    const first = ui.$$(".kv-choice-conditions")[0]!;
+    [...first.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === "Offer only when…")!.click();
+    flushSync();
+    expect(ui.last().pages[0]!.elements[1]).toMatchObject({ choices: [{ value: "dev", visibleIf: { question: "name" } }, { value: "ops" }] });
+    [...ui.$$(".kv-choice-conditions")[1]!.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === "Make selectable only when…")!.click();
+    flushSync();
+    expect(ui.last().pages[0]!.elements[1]).toMatchObject({ choices: [{ visibleIf: { question: "name" } }, { value: "ops", enableIf: { question: "name" } }] });
+    ui.editor.destroy();
+  });
+
+  it("adds, edits and removes shared lists, and keeps one a question uses", () => {
+    const ui = openQuiz();
+    const area = () => ui.$(".kv-props-list-add");
+    ui.type(area().querySelector("input")!, "bad name!");
+    [...area().querySelectorAll<HTMLButtonElement>("button")][0]!.click();
+    flushSync();
+    expect(ui.$(".kv-props-error").textContent).toContain("Use letters");
+    ui.type(area().querySelector("input")!, "colors");
+    [...area().querySelectorAll<HTMLButtonElement>("button")][0]!.click();
+    flushSync();
+    expect(Object.keys(ui.last().choiceLists!)).toEqual(["sizes", "colors"]);
+
+    const colors = ui.$('[data-list="colors"]');
+    ui.type(colors.querySelector<HTMLInputElement>(".kv-choice-label")!, "Red");
+    expect(ui.last().choiceLists!.colors).toEqual([{ value: "option1", label: "Red" }]);
+    ui.type(colors.querySelector<HTMLInputElement>('[aria-label="option 1 score"]')!, "2");
+    expect(ui.last().choiceLists!.colors![0]).toMatchObject({ score: 2 });
+
+    // "sizes" is used by the dropdown, so it stays; "colors" can go.
+    ui.$<HTMLButtonElement>('[aria-label="Remove the list sizes"]').click();
+    flushSync();
+    expect(ui.last().choiceLists!.sizes).toBeDefined();
+    expect(ui.$(".kv-props-error").textContent).toContain("used by a question");
+    ui.$<HTMLButtonElement>('[aria-label="Remove the list colors"]').click();
+    flushSync();
+    expect(Object.keys(ui.last().choiceLists!)).toEqual(["sizes"]);
+    ui.editor.destroy();
+  });
+});
+
+describe("approval steps in the editor", () => {
+  const people = [
+    { id: "u1", email: "lead@example.com", name: "Lena Lead" },
+    { id: "u2", email: null, name: "Ivo" },
+    { id: "u3", email: "money@example.com", name: null },
+  ];
+  function openSteps(members?: typeof people) {
+    const target = document.createElement("div");
+    document.body.append(target);
+    const changes: Survey[] = [];
+    const editor = mountEditor(target, { survey, preview: false, ...(members ? { members } : {}), onchange: (s) => changes.push(s) });
+    flushSync();
+    const buttons = () => [...target.querySelectorAll<HTMLButtonElement>(".kv-props button")];
+    const last = () => (changes.at(-1)!.settings as { workflow?: { name: string; approvers: string[]; when?: unknown }[] } | undefined)?.workflow;
+    const choose = (select: HTMLSelectElement, value: string) => {
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      flushSync();
+    };
+    return { target, editor, buttons, last, choose };
+  }
+
+  it("adds a step with an approver chosen from the members, by email when there is one", () => {
+    const ui = openSteps(people);
+    const add = () => ui.buttons().find((b) => b.textContent?.trim() === "Add a step")!;
+    expect(add().disabled).toBe(true);
+    const who = ui.target.querySelector<HTMLSelectElement>("select.kv-props-step-who")!;
+    expect([...who.options].map((o) => o.textContent)).toEqual(["Choose an approver", "Lena Lead", "Ivo", "money@example.com"]);
+    ui.choose(who, "lead@example.com");
+    add().click();
+    flushSync();
+    expect(ui.last()).toEqual([{ name: "Step 1", approvers: ["lead@example.com"] }]);
+
+    // More approvers from the list, by email or (without one) by user id; the only approver can't be unticked.
+    const boxes = () => [...ui.target.querySelectorAll<HTMLInputElement>(".kv-props-approvers input")];
+    expect(boxes().map((b) => [b.checked, b.disabled])).toEqual([[true, true], [false, false], [false, false]]);
+    boxes()[1]!.click();
+    flushSync();
+    boxes()[2]!.click();
+    flushSync();
+    expect(ui.last()![0]!.approvers).toEqual(["lead@example.com", "u2", "money@example.com"]);
+    boxes()[0]!.click();
+    flushSync();
+    expect(ui.last()![0]!.approvers).toEqual(["u2", "money@example.com"]);
+    ui.editor.destroy();
+  });
+
+  it("keeps approvers that are not members, and never leaves a step without one", () => {
+    const ui = openSteps(people);
+    ui.choose(ui.target.querySelector("select.kv-props-step-who")!, "u2");
+    ui.buttons().find((b) => b.textContent?.trim() === "Add a step")!.click();
+    flushSync();
+    const other = ui.target.querySelector<HTMLInputElement>(".kv-props-other-approvers")!;
+    other.value = "outside@example.com, auditor-id, outside@example.com";
+    other.dispatchEvent(new Event("change", { bubbles: true }));
+    flushSync();
+    expect(ui.last()![0]!.approvers).toEqual(["u2", "outside@example.com", "auditor-id"]);
+    expect(other.value).toBe("outside@example.com, auditor-id");
+    // Emptying the field leaves the member; with no member picked it would leave nobody, so it is refused.
+    other.value = "";
+    other.dispatchEvent(new Event("change", { bubbles: true }));
+    flushSync();
+    expect(ui.last()![0]!.approvers).toEqual(["u2"]);
+    ui.editor.destroy();
+  });
+
+  it("works without members: the approver is typed, and steps can be reordered, given a condition and removed", () => {
+    const ui = openSteps();
+    const typed = ui.target.querySelector<HTMLInputElement>("input.kv-props-step-who")!;
+    for (const who of ["a@example.com", "b@example.com"]) {
+      typed.value = who;
+      typed.dispatchEvent(new Event("input", { bubbles: true }));
+      flushSync();
+      ui.buttons().find((b) => b.textContent?.trim() === "Add a step")!.click();
+      flushSync();
+    }
+    expect(ui.last()!.map((s) => [s.name, s.approvers])).toEqual([["Step 1", ["a@example.com"]], ["Step 2", ["b@example.com"]]]);
+    expect(typed.value).toBe("");
+
+    ui.target.querySelector<HTMLButtonElement>('[aria-label="Move step 2 up"]')!.click();
+    flushSync();
+    expect(ui.last()!.map((s) => s.name)).toEqual(["Step 2", "Step 1"]);
+
+    const first = ui.target.querySelector(".kv-props-step")!;
+    [...first.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === "Apply only when…")!.click();
+    flushSync();
+    expect(ui.last()![0]!.when).toMatchObject({ question: "inner" });
+
+    ui.target.querySelector<HTMLButtonElement>('[aria-label="Remove step 1"]')!.click();
+    flushSync();
+    ui.target.querySelector<HTMLButtonElement>('[aria-label="Remove step 1"]')!.click();
+    flushSync();
+    expect(ui.last()).toBeUndefined();
+    ui.editor.destroy();
+  });
+});
+
+describe("host actions in the editor", () => {
+  const withActions = (actions?: string[]) => {
+    const target = document.createElement("div");
+    document.body.append(target);
+    const changes: Survey[] = [];
+    const editor = mountEditor(target, { survey, preview: false, ...(actions ? { actions } : {}), onchange: (s) => changes.push(s) });
+    flushSync();
+    const add = (text: string) => {
+      [...target.querySelectorAll<HTMLButtonElement>(".kv-props button")].find((b) => b.textContent?.trim() === text)!.click();
+      flushSync();
+    };
+    add("Add a trigger");
+    const action = target.querySelector<HTMLSelectElement>('.kv-trigger [aria-label="Action"]')!;
+    action.value = "call";
+    action.dispatchEvent(new Event("change", { bubbles: true }));
+    flushSync();
+    return { target, changes, editor };
+  };
+
+  it("picks the function name from the registered ones", () => {
+    const { target, changes, editor } = withActions(["notify", "track"]);
+    expect(changes.at(-1)!.triggers![0]!.action).toEqual({ type: "call", name: "notify" });
+    const name = target.querySelector<HTMLSelectElement>('.kv-trigger select[aria-label="Function name"]')!;
+    expect([...name.options].map((o) => o.value)).toEqual(["notify", "track"]);
+    name.value = "track";
+    name.dispatchEvent(new Event("change", { bubbles: true }));
+    flushSync();
+    expect(changes.at(-1)!.triggers![0]!.action).toEqual({ type: "call", name: "track" });
+    editor.destroy();
+  });
+
+  it("keeps a name that is not registered, marked as such", () => {
+    const { target, changes, editor } = withActions(["notify"]);
+    const name = target.querySelector<HTMLSelectElement>('.kv-trigger select[aria-label="Function name"]')!;
+    expect(name.options).toHaveLength(1);
+    editor.destroy();
+    // A trigger that already calls another name shows it first.
+    const other = document.createElement("div");
+    document.body.append(other);
+    const saved = { ...survey, triggers: [{ when: { question: "name", op: "notEmpty" }, action: { type: "call", name: "old" } }] } as SurveyInput;
+    const again = mountEditor(other, { survey: saved, preview: false, actions: ["notify"], onchange: (s) => changes.push(s) });
+    flushSync();
+    const shown = other.querySelector<HTMLSelectElement>('.kv-trigger select[aria-label="Function name"]')!;
+    expect([...shown.options].map((o) => o.textContent)).toEqual(["old (not registered)", "notify"]);
+    again.destroy();
+  });
+
+  it("reports a trigger that calls a name the host doesn't register, in the Issues tab", () => {
+    const target = document.createElement("div");
+    document.body.append(target);
+    const saved = { ...survey, triggers: [{ when: { question: "name", op: "notEmpty" }, action: { type: "call", name: "old" } }] } as SurveyInput;
+    const editor = mountEditor(target, { survey: saved, preview: false, actions: ["notify"] });
+    flushSync();
+    [...target.querySelectorAll<HTMLButtonElement>("[role=tab]")].find((b) => b.textContent?.startsWith("Issues"))!.click();
+    flushSync();
+    expect(target.querySelector('.kv-issue[data-rule="unknown-action"]')?.textContent).toContain('calls "old"');
+    editor.destroy();
+
+    // Without the list nothing is known, so nothing is reported.
+    const other = document.createElement("div");
+    document.body.append(other);
+    const plain = mountEditor(other, { survey: saved, preview: false });
+    flushSync();
+    [...other.querySelectorAll<HTMLButtonElement>("[role=tab]")].find((b) => b.textContent?.startsWith("Issues"))!.click();
+    flushSync();
+    expect(other.querySelector('.kv-issue[data-rule="unknown-action"]')).toBeNull();
+    plain.destroy();
+  });
+
+  it("is a text box when the host lists no actions", () => {
+    const { target, changes, editor } = withActions();
+    expect(target.querySelector('.kv-trigger select[aria-label="Function name"]')).toBeNull();
+    expect(changes.at(-1)!.triggers![0]!.action).toEqual({ type: "call", name: "action" });
+    const input = target.querySelector<HTMLInputElement>('.kv-trigger input[aria-label="Function name"]')!;
+    input.value = "ping";
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    flushSync();
+    expect(changes.at(-1)!.triggers![0]!.action).toEqual({ type: "call", name: "ping" });
+    editor.destroy();
+  });
+});
+
+describe("repeating panel layout in the editor", () => {
+  it("previews the table layout as soon as it is chosen", () => {
+    const target = document.createElement("div");
+    document.body.append(target);
+    const changes: Survey[] = [];
+    const repeating: SurveyInput = {
+      schemaVersion: 1,
+      id: "r",
+      title: "R",
+      pages: [{ id: "p1", elements: [{ id: "kids", type: "panel", title: "Kids", repeat: { min: 1 }, elements: [{ id: "kid", type: "text", title: "Name" }] }] }],
+    };
+    const editor = mountEditor(target, { survey: repeating, onchange: (s) => changes.push(s) });
+    flushSync();
+    target.querySelector<HTMLElement>('[data-outline="kids"] .kv-outline-select')!.click();
+    flushSync();
+    expect(target.querySelector(".kv-preview .kv-repeat")).not.toBeNull();
+    expect(target.querySelector(".kv-preview .kv-repeat--table")).toBeNull();
+
+    const layout = [...target.querySelectorAll<HTMLLabelElement>(".kv-props label")].find((l) => l.textContent?.trim().startsWith("Layout"))!.querySelector("select")!;
+    layout.value = "table";
+    layout.dispatchEvent(new Event("change", { bubbles: true }));
+    flushSync();
+    expect(changes.at(-1)!.pages[0]!.elements[0]).toMatchObject({ repeat: { layout: "table" } });
+    expect(target.querySelector(".kv-preview .kv-repeat--table")).not.toBeNull();
+    editor.destroy();
+  });
+});
+
+describe("survey versions in the editor", () => {
+  const versionStorage = () => {
+    const published: { version: number; createdAt: string; note?: string }[] = [{ version: 1, createdAt: "2026-01-01T10:00:00Z", note: "launch" }];
+    const calls: string[] = [];
+    const first = { ...survey, title: "First", pages: [{ id: "p1", elements: [{ id: "name", type: "text", title: "Name" }] }] } as Survey;
+    return {
+      calls,
+      storage: {
+        publishSurvey: async (_id: string, note?: string) => {
+          calls.push("publish:" + (note ?? ""));
+          const info = { version: published.length + 1, createdAt: "2026-02-01T10:00:00Z", ...(note ? { note } : {}) };
+          published.unshift(info);
+          return info;
+        },
+        listVersions: async () => [...published],
+        loadVersion: async () => first,
+        rollbackVersion: async (_id: string, version: number) => {
+          calls.push("rollback:" + version);
+          return { version: 9, createdAt: "2026-03-01T10:00:00Z" };
+        },
+      },
+    };
+  };
+
+  async function openVersions() {
+    const v = versionStorage();
+    const target = document.createElement("div");
+    document.body.append(target);
+    const changes: Survey[] = [];
+    const editor = mountEditor(target, { survey, preview: false, versions: v.storage, onchange: (s) => changes.push(s) });
+    flushSync();
+    [...target.querySelectorAll<HTMLButtonElement>("[role=tab]")].find((b) => b.textContent === "Versions")!.click();
+    await tick();
+    return { v, target, changes, editor };
+  }
+
+  it("has no Versions tab without version storage", () => {
+    const ui = setup(false);
+    expect(ui.$$("[role=tab]").some((b) => b.textContent === "Versions")).toBe(false);
+    ui.editor.destroy();
+  });
+
+  it("lists versions, publishes with a note and shows what differs from the draft", async () => {
+    const { v, target, editor } = await openVersions();
+    expect(target.querySelector("[data-version='1']")?.textContent).toContain("launch");
+    const note = target.querySelector<HTMLInputElement>(".kv-versions-note")!;
+    note.value = "second";
+    note.dispatchEvent(new Event("input", { bubbles: true }));
+    flushSync();
+    target.querySelector<HTMLButtonElement>(".kv-versions-publish-button")!.click();
+    await tick();
+    expect(v.calls).toEqual(["publish:second"]);
+    expect(target.querySelectorAll(".kv-versions-item")).toHaveLength(2);
+
+    target.querySelector<HTMLButtonElement>("[data-version='2'] .kv-versions-compare")!.click();
+    await tick();
+    const diff = target.querySelector("[data-version='2'] .kv-versions-diff")!.textContent!;
+    expect(diff).toContain("Survey: title changed");
+    expect(diff).toContain('"role" added');
+    expect(diff).toContain('"box" added');
+    editor.destroy();
+  });
+
+  it("goes back to a version only after a second click, and the editor shows it", async () => {
+    const { v, target, changes, editor } = await openVersions();
+    target.querySelector<HTMLButtonElement>(".kv-versions-restore")!.click();
+    flushSync();
+    expect(v.calls).toEqual([]);
+    target.querySelector<HTMLButtonElement>(".kv-versions-confirm")!.click();
+    await tick();
+    expect(v.calls).toEqual(["rollback:1"]);
+    expect(changes.at(-1)).toMatchObject({ title: "First" });
+    expect(target.querySelector("p.kv-editor-muted")?.textContent).toContain("Went back to version 1");
+    editor.destroy();
   });
 });

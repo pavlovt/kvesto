@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { checkUploadType, createApp, createSqliteDb, drizzleRepository, openAccess, safeFileName, sniffType, type UploadOptions } from "../src/index.js";
+import { checkUploadType, createApp, createSqliteDb, drizzleRepository, imageSize, openAccess, safeFileName, sniffType, type UploadOptions } from "../src/index.js";
 
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const png = (size = 16) => {
@@ -19,6 +19,7 @@ const survey = {
       elements: [
         { id: "shot", type: "file", title: "Screenshot", accept: ["image/*"], maxFiles: 3 },
         { id: "any", type: "file", title: "Anything", maxFiles: 3 },
+        { id: "photo", type: "file", title: "Photo", accept: ["image/*"], maxImageWidth: 1200 },
       ],
     },
   ],
@@ -34,7 +35,7 @@ function setup(uploads: UploadOptions = {}) {
     return app.request("http://kvesto.test/surveys/up/files", { method: "POST", body: form });
   };
   const answer = (answers: unknown) =>
-    app.request("/surveys/up/responses", { method: "POST", body: JSON.stringify({ answers }), headers: { "content-type": "application/json" } });
+    app.request("http://kvesto.test/surveys/up/responses", { method: "POST", body: JSON.stringify({ answers }), headers: { "content-type": "application/json" } });
   const ready = app.request("/surveys", { method: "POST", body: JSON.stringify(survey), headers: { "content-type": "application/json" } });
   return { app, db, upload, answer, ready };
 }
@@ -61,6 +62,87 @@ describe("file types from their bytes", () => {
     });
     expect(checkUploadType("text/csv", text("a,b\n"))).toEqual({ type: "text/csv" });
     expect(checkUploadType("application/x-custom", new Uint8Array([0, 1, 2]))).toEqual({ type: "application/x-custom" });
+  });
+});
+
+/** The start of an image with the given size, as far as its header goes. */
+const header = {
+  png: (w: number, h: number) => {
+    const b = new Uint8Array(33);
+    b.set(PNG);
+    b.set([0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52], 8);
+    new DataView(b.buffer).setUint32(16, w);
+    new DataView(b.buffer).setUint32(20, h);
+    return b;
+  },
+  gif: (w: number, h: number) => new Uint8Array([...text("GIF89a"), w & 255, w >> 8, h & 255, h >> 8, 0, 0, 0]),
+  bmp: (w: number, h: number) => {
+    const b = new Uint8Array(30);
+    b.set(text("BM"));
+    new DataView(b.buffer).setUint32(18, w, true);
+    new DataView(b.buffer).setInt32(22, h, true);
+    return b;
+  },
+  // A JPEG: the start of image, an APP0 segment, then the start of frame with the size.
+  jpeg: (w: number, h: number) => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 11, 8, h >> 8, h & 255, w >> 8, w & 255, 1, 1, 0x11, 0, 0]),
+  webpX: (w: number, h: number) => {
+    const b = new Uint8Array(32);
+    b.set([...text("RIFF"), 0, 0, 0, 0, ...text("WEBPVP8X"), 10, 0, 0, 0, 0, 0, 0, 0], 0);
+    b.set([(w - 1) & 255, ((w - 1) >> 8) & 255, (w - 1) >> 16, (h - 1) & 255, ((h - 1) >> 8) & 255, (h - 1) >> 16], 24);
+    return b;
+  },
+  webpL: (w: number, h: number) => {
+    const b = new Uint8Array(32);
+    b.set([...text("RIFF"), 0, 0, 0, 0, ...text("WEBPVP8L"), 5, 0, 0, 0, 0x2f], 0);
+    new DataView(b.buffer).setUint32(21, ((w - 1) & 0x3fff) | (((h - 1) & 0x3fff) << 14), true);
+    return b;
+  },
+  webpLossy: (w: number, h: number) => {
+    const b = new Uint8Array(32);
+    b.set([...text("RIFF"), 0, 0, 0, 0, ...text("WEBPVP8 "), 10, 0, 0, 0, 0, 0, 0, 0x9d, 0x01, 0x2a], 0);
+    new DataView(b.buffer).setUint16(26, w, true);
+    new DataView(b.buffer).setUint16(28, h, true);
+    return b;
+  },
+};
+
+describe("image sizes from their headers", () => {
+  it("reads PNG, GIF, BMP, JPEG and WebP", () => {
+    for (const [name, make] of Object.entries(header)) {
+      expect(imageSize(make(4000, 3000)), name).toEqual({ width: 4000, height: 3000 });
+      expect(imageSize(make(640, 480)), name).toEqual({ width: 640, height: 480 });
+    }
+  });
+
+  it("gives null for what it can't read: other files, a cut header, an empty size", () => {
+    expect(imageSize(text("%PDF-1.7"))).toBeNull();
+    expect(imageSize(new Uint8Array([0xff, 0xd8, 0xff]))).toBeNull();
+    expect(imageSize(header.png(10, 10).subarray(0, 20))).toBeNull();
+    expect(imageSize(header.png(0, 10))).toBeNull();
+    // Just the PNG signature and filler: far too short to hold a size.
+    expect(imageSize(png())).toBeNull();
+  });
+});
+
+describe("maximum image width", () => {
+  it("refuses a photo wider than maxImageWidth and stores one that fits", async () => {
+    const { upload, ready } = setup();
+    await ready;
+    const wide = await upload("photo", header.png(4000, 3000), "big.png", "image/png");
+    expect(wide.status).toBe(400);
+    expect((await wide.json()).error).toBe("The image is 4000 pixels wide; the most allowed is 1200");
+    expect((await upload("photo", header.jpeg(1201, 10), "big.jpg", "image/jpeg")).status).toBe(400);
+    expect((await upload("photo", header.png(1200, 900), "ok.png", "image/png")).status).toBe(201);
+    expect((await upload("photo", header.jpeg(800, 600), "ok.jpg", "image/jpeg")).status).toBe(201);
+  });
+
+  it("leaves other questions, and images with a header it can't read, alone", async () => {
+    const { upload, ready } = setup();
+    await ready;
+    // No limit on this question.
+    expect((await upload("shot", header.png(4000, 3000), "big.png", "image/png")).status).toBe(201);
+    // A PNG whose header is cut short has no readable width: the other checks decide.
+    expect((await upload("photo", header.png(4000, 3000).subarray(0, 12), "cut.png", "image/png")).status).toBe(201);
   });
 });
 
@@ -191,5 +273,23 @@ describe("upload hardening", () => {
     const fresh = list.items[0].answers.shot[0].url;
     expect(fresh).not.toBe(entry.url);
     expect((await app.request(fresh)).status).toBe(200);
+  });
+
+  it("takes only this server's own URLs for its files: not signed again, not counted", async () => {
+    const { app, upload, answer, ready } = setup({ signedUrls: { ttlSeconds: 60 }, responseQuota: 40 });
+    await ready;
+    const files = [];
+    for (const n of ["a", "b", "c"]) files.push(await (await upload("shot", png(16), `${n}.png`, "image/png")).json());
+    const path = (f: { url: string }) => new URL(f.url).pathname;
+    const foreign = files.map((f) => ({ ...f, url: `https://evil.test${path(f)}` }));
+    // Three files of 16 bytes are over the 40 byte quota when they are ours, and nothing when they are not.
+    expect((await answer({ shot: files })).status).toBe(413);
+    expect((await answer({ shot: foreign })).status).toBe(201);
+    const kept = (await (await app.request("http://kvesto.test/surveys/up/responses")).json()).items[0].answers.shot;
+    expect(kept.map((f: { url: string }) => f.url)).toEqual(foreign.map((f) => f.url));
+    // A path of this server is its own.
+    expect((await answer({ shot: files.slice(0, 2).map((f) => ({ ...f, url: path(f) })) })).status).toBe(201);
+    const [mine] = (await (await app.request("http://kvesto.test/surveys/up/responses")).json()).items.filter((r: { answers: { shot: { url: string }[] } }) => r.answers.shot[0]!.url.startsWith("/"));
+    expect(mine.answers.shot[0].url).toMatch(/\?expires=\d+&signature=/);
   });
 });

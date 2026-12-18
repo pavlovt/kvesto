@@ -1,6 +1,8 @@
 import type { Answers, FileAnswer, ResponseInput, Survey, SurveyResponse } from "@kvesto/schema";
 import type { LibraryStorage } from "./library.js";
 import type { QuotaRefusal } from "./quotas.js";
+import type { VersionStorage } from "./versions.js";
+import type { CommentStorage } from "./collab.js";
 
 export interface SurveySummary {
   id: string;
@@ -34,7 +36,7 @@ export interface ProgressDraft {
   meta?: Record<string, unknown>;
 }
 
-export interface SurveyStorage extends Partial<LibraryStorage> {
+export interface SurveyStorage extends Partial<LibraryStorage>, Partial<VersionStorage>, Partial<CommentStorage> {
   loadSurvey(id: string): Promise<Survey | null>;
   saveSurvey(survey: Survey): Promise<Survey>;
   /**
@@ -60,6 +62,9 @@ export interface SurveyStorage extends Partial<LibraryStorage> {
    */
   uploadFile?(surveyId: string, questionId: string, file: File): Promise<FileAnswer>;
 }
+
+/** A storage with every method but the version and comment ones, which only a server keeps (`httpStorage` has them too). */
+export type LocalSurveyStorage = Required<Omit<SurveyStorage, keyof VersionStorage | keyof CommentStorage>>;
 
 export function newId(): string {
   const c = globalThis.crypto as Crypto | undefined;

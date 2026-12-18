@@ -43,7 +43,7 @@ A survey is a JSON document in a versioned format (`schemaVersion: 1`). The form
 | `tags` | values (and typed entries) | searchable `choices`, `allowCustom`, `maxTags` |
 | `image-choice` | choice value(s) | `choices` with `imageUrl`; `multiple` for several |
 | `signature` | `[{ name, type, size, url }]` | drawn with a mouse, pen or finger and uploaded as one PNG like a file; `width`, `height`, `penColor`, `maxSize` (default 512 KB) |
-| `recording` | `[{ name, type, size, url }]` | recorded in the browser and uploaded as one file; `media` (`"audio"`, the default, or `"video"`), `maxDuration` in seconds (default 120, recording stops there), `maxSize` (default 10 MB for audio, 50 MB for video). Where the browser can't record, a file can be chosen instead. The server checks the type and size, not the length |
+| `recording` | `[{ name, type, size, url }]` | recorded in the browser and uploaded as one file; `media` (`"audio"`, the default, or `"video"`), `maxDuration` in seconds (default 120, recording stops there), `maxSize` (default 10 MB for audio, 50 MB for video). Where the browser can't record, a file can be chosen instead. The server checks the type and size, and the length where the container states one (WebM, Ogg, MP4, WAV): a recording more than 5% (at least 2 seconds) over `maxDuration` is refused |
 | `constant-sum` | `{ [choice]: "share" }` | share `total` (default 100) between `choices`: the shares, kept as numbers in text form, must add up to the total. `unit` (such as `"%"`) is shown after each share, with what is left to share. The dashboard shows the average share of each option |
 | `hotspot` | region value, or a list with `multiple` | click areas of an `image` (`alt` describes it). Each region is `{ shape: "rect", value, label, x, y, width, height }` or `{ shape: "circle", value, label, x, y, radius }`, in percent of the image. Regions are buttons named by their label, so it works with a keyboard and a screen reader |
 | `card-sort` | `{ [card]: group }` | sort `cards` into `groups`; with `required`, every card has to be in a group. Each card has a select to move it, and can also be dragged onto a group. The dashboard shows how often each card went into each group |
@@ -627,7 +627,7 @@ at other questions of the survey it came from.
 
 ## Lint and the command line
 
-`lintSurvey(survey)` finds things the schema allows but people regret. Each issue has a `rule`, a `severity`
+`lintSurvey(survey, options)` finds things the schema allows but people regret. Each issue has a `rule`, a `severity`
 (`warning` for a likely mistake, `hint` for a design suggestion), a message, the element or page it is about and its
 JSON `path`. The editor's Issues tab shows the same issues.
 
@@ -641,6 +641,7 @@ JSON `path`. The editor's Issues tab shows the same issues.
 | `unbalanced-rating` | hint | a rating with an even number of points |
 | `no-none-option` | hint | a multiple-choice with no "other" or exclusive choice |
 | `wide-matrix` | hint | a matrix with more than 5 columns (`maxMatrixColumns`) |
+| `unknown-action` | warning | a trigger that calls a host function the page doesn't register (only with `actions`) |
 
 The `kvesto` command does the same from a terminal:
 
@@ -652,6 +653,9 @@ npx kvesto serve
 ```
 
 `lint` exits with 1 when there is a warning (with `--strict`, a hint too), `--json` prints the issues as JSON.
+`lintSurvey(survey, { actions: ["notify"] })` and `kvesto lint survey.json --actions notify,track` list the host
+functions your page registers with `createSurvey({ actions })`, so a trigger that calls another name is reported
+(`createSurvey` refuses to start such a survey). The editor's `actions` option does the same in its Issues tab.
 `export` reads the responses as an array or as the `{ items }` the API returns. `serve` starts `@kvesto/server`, which
 you install separately.
 
@@ -728,7 +732,12 @@ answers is skipped. Every change is in the audit log and fires `response.reviewe
 
 With `"responseEdits": true`, `PUT …/answers` corrects answers. They are checked like a submission, the old answers are
 kept as a revision (`GET …/revisions`), and `responses.csv?answers_as=original` exports the answers as first submitted.
-The new actions are `response:review` and `response:edit`.
+A quiz response is scored again on the corrected answers (`meta.quiz`), and a score that was already released stays
+released. The new actions are `response:review` and `response:edit`.
+
+The editor's survey properties have an **Approval steps** section for `settings.workflow`. Pass its `members`
+option (a workspace's members from `GET /workspaces/{id}/members`) and approvers are picked from a list: a member is
+written by email when they have one, so they are mailed, and by user id otherwise.
 
 ## Response quality flags
 
@@ -770,7 +779,8 @@ Text is cut at 255 bytes in `.sav` and 2045 in `.dta`; the CSV that goes with th
 
 - Mark questions that collect personal data with `"pii": true`. The server masks those answers (`[redacted]`) in
   response lists, CSV exports and webhooks unless `authorize` allows the `response:read-pii` action (`apiKeyAuth`
-  allows it only with a key). `maskAnswers` in the core does the same for your own outputs.
+  allows it only with a key). Without that action, an `answer=` filter on such a question is refused (403), since
+  the number of matches would give the value away. `maskAnswers` in the core does the same for your own outputs.
 - `{ "type": "boolean", "consent": true, "title": "I agree to …" }` is a consent checkbox (the editor's "consent"
   preset): it has to be ticked before submitting, and the server records the text and the time in `meta.consent`.
 - `settings.anonymous` keeps no respondent id, no hidden fields except `settings.anonymousHidden`, and no client meta.
@@ -847,8 +857,13 @@ minus `penalty` per wrong pick), or through `score` on its choices for assessmen
 `settings.quiz` the completion screen shows the score, pass or fail against `passMark`, and with `showCorrect` the
 right answers and `feedback`. `releaseScores: "manual"` keeps the score back until someone calls
 `POST /surveys/{id}/responses/{responseId}/release`. `timeLimit` (whole survey, or per page) shows a countdown;
-when a page's time is up the survey moves on, and when the survey's is up it submits what was answered. The server
-always recalculates the score into `meta.quiz` and ignores one the client sent. The dashboard shows the average,
+when a page's time is up the survey moves on, and when the survey's is up it submits what was answered. Such a
+submission (`meta.quiz.timedOut` or `meta.timedOut`) may leave required questions unanswered, but only when the
+server can tell the time is up: `GET /surveys/{id}` sends a signed `X-Kvesto-Start` time with a timed survey,
+`httpStorage` sends it back as `meta.start`, and the claim counts once the survey's shortest time limit has passed
+since then (5 seconds of clock slack; for a draft finished later, since the start time it was created with, else
+since it was created). Otherwise the claim is dropped and the answers are checked in full. A consent box is never
+skipped. The server always recalculates the score into `meta.quiz` and ignores one the client sent. The dashboard shows the average,
 pass rate and score distribution.
 
 Who can see what: with `releaseScores: "manual"`, no reply to the respondent (submitting, completing a partial
@@ -904,8 +919,11 @@ dashboard lists the latest answers.
 
 `validate` sees only the answer. For a check that needs a provider or a database (a payment is paid, a booking exists),
 pass `createApp({ verifyAnswers })`: it is called for each completed response, after the other checks, and refuses it
-with problems at the right questions. It can be a list, and a verifier given as `{ verify, commit }` has `commit`
-called only when every verifier accepted, to use up what it checked. `@kvesto/payments` (`x-payment`, with the amount
+with problems at the right questions. It can be a list, and a verifier given as `{ verify, commit, release }` has
+`commit` called only when every verifier accepted and the response is about to be stored, to use up what it checked;
+the optional `release` gives that back when another commit refuses or the response can't be stored. When a completed
+response is edited (`settings.allowEdit`), all three get its stored answers as a third argument, so a verifier can
+skip what the response holds already instead of refusing it as used. `@kvesto/payments` (`x-payment`, with the amount
 fixed by the survey and the status taken only from the provider's signed webhook) and `@kvesto/scheduling`
 (`x-booking`, a Calendly widget whose booking the server looks up) are made this way.
 

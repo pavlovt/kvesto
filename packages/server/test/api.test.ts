@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { apiKeyAuth, createApp, createSqliteDb, drizzleRepository, openAccess, type KvestoAction } from "../src/index.js";
-import { unregisterQuestionType } from "@kvesto/core";
+import { createHmac } from "node:crypto";
+import { createServer as createHttpServer } from "node:http";
+import { anyAuthorize, apiKeyAuth, createApp, createSqliteDb, drizzleRepository, oidcLogin, openAccess, tokenAuth, userAuth, type KvestoAction, type Role } from "../src/index.js";
+import { liveHub } from "../src/live.js";
+import { applyOps, liveSync, unregisterQuestionType } from "@kvesto/core";
 
 /** `size` bytes that start with the PNG signature, so the server sees a real PNG. */
 const pngBytes = (size: number) => {
@@ -609,6 +612,9 @@ describe("documentation", () => {
         "/surveys/{id}/contact-lists/{listId}/send",
         "/surveys/{id}/reminders",
         "/surveys/{id}/unsubscribe",
+        "/surveys/{id}/comments",
+        "/surveys/{id}/comments/{commentId}",
+        "/surveys/{id}/live",
         "/surveys/{id}/publish",
         "/surveys/{id}/versions",
         "/surveys/{id}/versions/{version}",
@@ -831,6 +837,21 @@ describe("partial responses", () => {
     expect((await send("POST", `/surveys/feedback/responses/${id}/resume`, { token: resumeToken })).status).toBe(409);
   });
 
+  it("hides unreleased quiz scores when resuming an editable response", async () => {
+    await send("PUT", "/surveys/manual-quiz", {
+      schemaVersion: 1,
+      id: "manual-quiz",
+      title: "Manual Quiz",
+      settings: { allowEdit: true, quiz: { releaseScores: "manual", passMark: 0.5 } },
+      pages: [{ id: "p", elements: [{ id: "q", type: "single-choice", title: "Q", choices: [{ value: "a", label: "A" }, { value: "b", label: "B" }], correctAnswer: "a", points: 10 }] }],
+    });
+    const created = await (await send("POST", "/surveys/manual-quiz/responses", { answers: { q: "a" } })).json();
+    expect(created.meta?.quiz).toEqual({ released: false });
+    const resumed = await send("POST", `/surveys/manual-quiz/responses/${created.id}/resume`, { token: created.resumeToken });
+    expect(resumed.status).toBe(200);
+    expect((await resumed.json()).meta?.quiz).toEqual({ released: false });
+  });
+
   it("completes a partial response once when two requests arrive together", async () => {
     const completed = vi.fn();
     app = createApp({
@@ -992,14 +1013,33 @@ describe("quizzes", () => {
     });
   });
 
-  it("accepts a timed-out submission without required answers only when the survey has a time limit", async () => {
+  it("accepts a timed-out submission without required answers only when the signed start time shows the limit has passed", async () => {
+    const late = (answers: Record<string, unknown>, start?: string | null) => ({ answers, meta: { quiz: { timedOut: true }, ...(start ? { start } : {}) } });
     await send("POST", "/surveys", quiz);
-    const late = { answers: { q2: "yes" }, meta: { quiz: { timedOut: true } } };
-    expect((await send("POST", "/surveys/quiz/responses", late)).status).toBe(400);
-    await send("PUT", "/surveys/quiz", { ...quiz, settings: { quiz: { timeLimit: 60 } } });
-    const ok = await send("POST", "/surveys/quiz/responses", late);
-    expect(ok.status).toBe(201);
-    expect((await ok.json()).meta.quiz).toMatchObject({ score: 1, timedOut: true, released: true });
+    expect((await send("POST", "/surveys/quiz/responses", late({ q2: "yes" }))).status).toBe(400);
+    const consent = { id: "ok", type: "boolean", title: "I agree", consent: true };
+    await send("PUT", "/surveys/quiz", { ...quiz, settings: { quiz: { timeLimit: 60 } }, pages: [{ ...quiz.pages[0]!, elements: [...quiz.pages[0]!.elements, consent] }] });
+    const start = (await app.request("/surveys/quiz")).headers.get("x-kvesto-start");
+    expect(start).toBeTruthy();
+    // The claim alone, or a start time inside the limit, is not enough.
+    expect((await send("POST", "/surveys/quiz/responses", late({ q2: "yes", ok: true }))).status).toBe(400);
+    expect((await send("POST", "/surveys/quiz/responses", late({ q2: "yes", ok: true }, start))).status).toBe(400);
+    const draft = await (await send("POST", "/surveys/quiz/responses", { answers: { ok: true }, status: "partial", meta: { start } })).json();
+    const finish = (answers: Record<string, unknown>) => send("PATCH", `/surveys/quiz/responses/${draft.id}`, { token: draft.resumeToken, status: "complete", ...late(answers) });
+    expect((await finish({ q2: "yes", ok: true })).status).toBe(400);
+    vi.useFakeTimers({ now: Date.now() + 56_000, toFake: ["Date"] });
+    try {
+      // Consent is never skipped.
+      expect((await send("POST", "/surveys/quiz/responses", late({ q2: "yes" }, start))).status).toBe(400);
+      const ok = await send("POST", "/surveys/quiz/responses", late({ q2: "yes", ok: true }, start));
+      expect(ok.status).toBe(201);
+      expect((await ok.json()).meta.quiz).toMatchObject({ score: 1, timedOut: true, released: true });
+      // A draft counts from the start time it was created with.
+      expect((await finish({ q2: "yes" })).status).toBe(400);
+      expect((await finish({ q2: "yes", ok: true })).status).toBe(200);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -1271,6 +1311,55 @@ describe("remote choice sources", () => {
     await setup("http://localhost:9/cities?country={country}");
     expect((await ask("cities", { country: "bg" })).status).toBe(502);
   });
+
+  it("without a custom fetch, connects through the pinned lookup and refuses a name that starts resolving inside the network", async () => {
+    let asked = 0;
+    app = createApp({
+      repository: drizzleRepository(createSqliteDb(":memory:")),
+      authorize: openAccess,
+      choiceSources: { cities: { url: "https://rebind.example.com/cities?country={country}", items: "data" } },
+      webhooks: { outbound: { resolve: async () => (++asked <= 1 ? ["93.184.216.34"] : ["127.0.0.1"]) } },
+    });
+    expect((await send("POST", "/surveys", remote)).status).toBe(201);
+    const res = await ask("cities", { country: "bg" });
+    expect(res.status).toBe(502);
+    expect(JSON.stringify(await res.json())).toMatch(/private network/);
+    expect(asked).toBe(2);
+  });
+
+  it("refuses an answer over 2 MB and hangs up instead of reading it all", async () => {
+    let n = 0;
+    let hungUp = false;
+    const server = createHttpServer((_req, res) => {
+      res.writeHead(200);
+      res.on("close", () => (hungUp = n < 100));
+      const chunk = "x".repeat(100_000);
+      const push = () => {
+        while (n++ < 100) if (!res.write(chunk)) return void res.once("drain", push);
+        res.end();
+      };
+      push();
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const { port } = server.address() as { port: number };
+      app = createApp({
+        repository: drizzleRepository(createSqliteDb(":memory:")),
+        authorize: openAccess,
+        choiceSources: { cities: { url: `http://lists.example.com:${port}/c?country={country}`, items: "data" } },
+        webhooks: { outbound: { allowHttp: true, allowPrivate: true, resolve: async () => ["127.0.0.1"] } },
+      });
+      expect((await send("POST", "/surveys", remote)).status).toBe(201);
+      const res = await ask("cities", { country: "bg" });
+      expect(res.status).toBe(502);
+      expect(JSON.stringify(await res.json())).toMatch(/could not be read/);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(hungUp).toBe(true);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
 });
 
 describe("test responses", () => {
@@ -1422,5 +1511,389 @@ describe("survey versions", () => {
     expect((await send("GET", "/surveys/ver")).status).toBe(200);
     expect((await send("GET", "/surveys/ver?draft=true")).status).toBe(403);
     expect((await send("POST", "/surveys/ver/publish", {})).status).toBe(403);
+  });
+});
+// ── Collaborative editing (M67) ──
+
+/** The events of a server-sent event stream, until `n` of them came (comments are left out). */
+async function readEvents(res: Response, n: number): Promise<{ event: string; data: string; id?: string }[]> {
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  const events: { event: string; data: string; id?: string }[] = [];
+  let buffer = "";
+  while (events.length < n) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    for (let end = buffer.indexOf("\n\n"); end >= 0; end = buffer.indexOf("\n\n")) {
+      const block = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      const lines = block.split("\n").filter((l) => !l.startsWith(":"));
+      if (!lines.length) continue;
+      const field = (name: string) => lines.filter((l) => l.startsWith(`${name}: `)).map((l) => l.slice(name.length + 2));
+      events.push({ event: field("event")[0] ?? "message", data: field("data").join("\n"), ...(field("id").length ? { id: field("id")[0] } : {}) });
+    }
+  }
+  await reader.cancel();
+  return events;
+}
+
+/** A minimal `EventSource` over `fetch` streaming, for `liveSync` in tests. */
+function eventSourceOver(fetcher: (url: string) => Promise<Response>) {
+  return class {
+    private listeners = new Map<string, ((e: { data: string }) => void)[]>();
+    private reader?: ReadableStreamDefaultReader<Uint8Array>;
+    private closed = false;
+    constructor(url: string) {
+      void this.run(url);
+    }
+    addEventListener(type: string, fn: (e: { data: string }) => void) {
+      this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]);
+    }
+    close() {
+      this.closed = true;
+      void this.reader?.cancel();
+    }
+    private async run(url: string) {
+      const res = await fetcher(url);
+      this.reader = res.body!.getReader();
+      if (this.closed) return void this.reader.cancel();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { value, done } = await this.reader.read().catch(() => ({ value: undefined, done: true }));
+        if (done) return;
+        buffer += decoder.decode(value, { stream: true });
+        for (let end = buffer.indexOf("\n\n"); end >= 0; end = buffer.indexOf("\n\n")) {
+          const lines = buffer.slice(0, end).split("\n");
+          buffer = buffer.slice(end + 2);
+          const type = lines.find((l) => l.startsWith("event: "))?.slice(7) ?? "message";
+          const data = lines.filter((l) => l.startsWith("data: ")).map((l) => l.slice(6)).join("\n");
+          if (lines.some((l) => l.startsWith("data: "))) for (const fn of this.listeners.get(type) ?? []) fn({ data });
+        }
+      }
+    }
+  };
+}
+
+describe("comments on elements", () => {
+  it("lists, adds, replies to, resolves, edits and deletes comments", async () => {
+    await send("POST", "/surveys", survey);
+    expect(await (await send("GET", "/surveys/feedback/comments")).json()).toEqual({ comments: [] });
+    const added = await send("POST", "/surveys/feedback/comments", { elementId: "score", text: "  Use 1-5?  " });
+    expect(added.status).toBe(201);
+    const comment = await added.json();
+    expect(comment).toMatchObject({ surveyId: "feedback", elementId: "score", parentId: null, text: "Use 1-5?", authorId: null, resolvedAt: null });
+    const reply = await (await send("POST", "/surveys/feedback/comments", { elementId: "score", parentId: comment.id, text: "Yes" })).json();
+    expect(reply.parentId).toBe(comment.id);
+
+    const resolved = await send("PATCH", `/surveys/feedback/comments/${comment.id}`, { resolved: true });
+    expect(resolved.status).toBe(200);
+    expect((await resolved.json()).resolvedAt).toEqual(expect.any(String));
+    expect(await (await send("PATCH", `/surveys/feedback/comments/${comment.id}`, { text: "Use 1-7?", resolved: false })).json()).toMatchObject({ text: "Use 1-7?", resolvedAt: null });
+    expect((await (await send("GET", "/surveys/feedback/comments")).json()).comments).toHaveLength(2);
+
+    expect((await send("DELETE", `/surveys/feedback/comments/${comment.id}`)).status).toBe(204);
+    expect((await (await send("GET", "/surveys/feedback/comments")).json()).comments).toEqual([]); // the reply went with it
+    expect((await send("DELETE", `/surveys/feedback/comments/${comment.id}`)).status).toBe(404);
+    expect((await send("PATCH", `/surveys/feedback/comments/${comment.id}`, { resolved: true })).status).toBe(404);
+  });
+
+  it("refuses bad comments and unknown surveys", async () => {
+    await send("POST", "/surveys", survey);
+    expect((await send("POST", "/surveys/feedback/comments", { text: "   " })).status).toBe(400);
+    expect((await send("POST", "/surveys/feedback/comments", { text: "x".repeat(5001) })).status).toBe(400);
+    expect((await send("POST", "/surveys/feedback/comments", { text: "Hi", parentId: "nope" })).status).toBe(400);
+    expect((await send("POST", "/surveys/missing/comments", { text: "Hi" })).status).toBe(404);
+    expect((await send("GET", "/surveys/missing/comments")).status).toBe(404);
+    // A comment of one survey is not reachable through another.
+    await send("POST", "/surveys", { ...survey, id: "other" });
+    const { id } = await (await send("POST", "/surveys/feedback/comments", { text: "Hi" })).json();
+    expect((await send("PATCH", `/surveys/other/comments/${id}`, { resolved: true })).status).toBe(404);
+    expect((await send("DELETE", `/surveys/other/comments/${id}`)).status).toBe(404);
+  });
+
+  it("goes with the survey", async () => {
+    await send("POST", "/surveys", survey);
+    await send("POST", "/surveys/feedback/comments", { text: "Hi" });
+    await send("DELETE", "/surveys/feedback");
+    await send("POST", "/surveys", survey);
+    expect(await (await send("GET", "/surveys/feedback/comments")).json()).toEqual({ comments: [] });
+  });
+
+  it("is documented in the OpenAPI spec, with the live routes", async () => {
+    const spec = await (await send("GET", "/openapi.json")).json();
+    expect(Object.keys(spec.paths["/surveys/{id}/comments"])).toEqual(expect.arrayContaining(["get", "post"]));
+    expect(Object.keys(spec.paths["/surveys/{id}/comments/{commentId}"])).toEqual(expect.arrayContaining(["patch", "delete"]));
+    expect(spec.paths["/surveys/{id}/live"].get.responses["200"].content).toHaveProperty(["text/event-stream"]);
+    expect(spec.paths["/surveys/{id}/live"].post.requestBody.content["application/json"].schema).toEqual({ $ref: "#/components/schemas/LiveChange" });
+    expect(spec.components.schemas).toHaveProperty("SurveyOp");
+  });
+});
+
+describe("comments and live editing with users and workspaces", () => {
+  const SECRET = "session-secret-for-tests";
+  const ORIGIN = "http://kvesto.test";
+  const cookieFor = (sub: string, role: Role = "editor") => {
+    const body = Buffer.from(JSON.stringify({ sub, email: `${sub}@example.com`, name: sub, role, exp: Math.floor(Date.now() / 1000) + 86_400 })).toString("base64url");
+    return { cookie: `kvesto_session=${body}.${createHmac("sha256", SECRET).update(body).digest("base64url")}` };
+  };
+  const setup = () => {
+    const repository = drizzleRepository(createSqliteDb(":memory:"));
+    const app = createApp({ repository, publicUrl: ORIGIN, authorize: anyAuthorize(userAuth({ store: repository, sessionSecret: SECRET }), tokenAuth({ store: repository, workspaces: repository })) });
+    const as = (who: { cookie: string }) => (method: string, path: string, body?: unknown, workspace?: string) =>
+      app.request(`${ORIGIN}${path}`, {
+        method,
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        headers: { "content-type": "application/json", origin: ORIGIN, cookie: who.cookie, ...(workspace ? { "x-kvesto-workspace": workspace } : {}) },
+      });
+    /** `sub` makes a workspace with `surveyId` in it; the others join it with their roles. */
+    const team = async (sub: string, surveyId: string, members: Record<string, Role> = {}) => {
+      const owner = as(cookieFor(sub));
+      const ws = (await (await owner("POST", "/workspaces", { name: `${sub} team` })).json()) as { id: string };
+      expect((await owner("POST", "/surveys", { ...survey, id: surveyId }, ws.id)).status).toBe(201);
+      const people: Record<string, ReturnType<typeof as>> = {};
+      for (const [member, role] of Object.entries(members)) {
+        const { token } = await (await owner("POST", `/workspaces/${ws.id}/invitations`, { email: `${member}@example.com`, role })).json();
+        people[member] = as(cookieFor(member, "viewer"));
+        expect((await people[member]!("POST", "/invitations/accept", { token })).status).toBe(200);
+      }
+      return { owner, people, ws: ws.id };
+    };
+    return { app, repository, as, team };
+  };
+
+  it("lets editors comment, viewers read, only the author or an owner change or delete, and no one from another workspace in", async () => {
+    const { app, team } = setup();
+    const { owner, people } = await team("ann", "s", { bob: "editor", eve: "editor", vic: "viewer" });
+    const [bob, eve, vic] = [people.bob!, people.eve!, people.vic!];
+    const made = await bob("POST", "/surveys/s/comments", { elementId: "email", text: "Required?" });
+    expect(made.status).toBe(201);
+    const comment = await made.json();
+    expect(comment).toMatchObject({ authorName: "bob", authorId: expect.any(String) });
+
+    // Comments are about the draft: for editors, not viewers, and never public like the survey itself.
+    expect((await (await eve("GET", "/surveys/s/comments")).json()).comments).toHaveLength(1);
+    expect((await vic("GET", "/surveys/s/comments")).status).toBe(403);
+    expect((await app.request(`${ORIGIN}/surveys/s/comments`)).status).toBe(401);
+    expect((await vic("POST", "/surveys/s/comments", { text: "Me too" })).status).toBe(403);
+    expect((await vic("PATCH", `/surveys/s/comments/${comment.id}`, { resolved: true })).status).toBe(403);
+
+    // Another editor may resolve it, not reword or delete it.
+    expect((await eve("PATCH", `/surveys/s/comments/${comment.id}`, { resolved: true })).status).toBe(200);
+    expect((await eve("PATCH", `/surveys/s/comments/${comment.id}`, { text: "Changed" })).status).toBe(403);
+    expect((await eve("DELETE", `/surveys/s/comments/${comment.id}`)).status).toBe(403);
+    expect((await bob("PATCH", `/surveys/s/comments/${comment.id}`, { text: "Required, really?" })).status).toBe(200);
+    expect((await owner("PATCH", `/surveys/s/comments/${comment.id}`, { text: "Owner's edit" })).status).toBe(200);
+
+    const { owner: carl } = await team("carl", "c-survey");
+    expect((await carl("GET", "/surveys/s/comments")).status).toBe(403);
+    expect((await carl("POST", "/surveys/s/comments", { text: "Sneaky" })).status).toBe(403);
+    expect((await carl("DELETE", `/surveys/s/comments/${comment.id}`)).status).toBe(403);
+    expect((await carl("GET", "/surveys/s/live")).status).toBe(403);
+    expect((await carl("POST", "/surveys/s/live", { clientId: "c", changeId: "1", ops: [] })).status).toBe(403);
+
+    expect((await owner("DELETE", `/surveys/s/comments/${comment.id}`)).status).toBe(204);
+  });
+
+  it("streams live changes to an editor with only the session cookie, and refuses viewers", async () => {
+    const { app, team } = setup();
+    const { owner, people } = await team("ann", "s", { bob: "editor", vic: "viewer" });
+    const vic = people.vic!;
+    expect((await vic("POST", "/surveys/s/live", { clientId: "v", changeId: "1", ops: [{ op: "survey", key: "title", value: "Viewer's" }] })).status).toBe(403);
+    expect((await vic("GET", "/surveys/s/live")).status).toBe(403);
+    expect((await app.request(`${ORIGIN}/surveys/s/live`)).status).toBe(401);
+    // What an EventSource sends: the cookie, no other headers.
+    const stream = await app.request(`${ORIGIN}/surveys/s/live?since=0`, { headers: { cookie: cookieFor("bob").cookie } });
+    expect(stream.status).toBe(200);
+    expect(stream.headers.get("content-type")).toMatch(/^text\/event-stream/);
+    expect((await owner("POST", "/surveys/s/live", { clientId: "a", changeId: "1", ops: [{ op: "survey", key: "title", value: "Renamed" }] })).status).toBe(200);
+    const [event] = await readEvents(stream, 1);
+    expect(event).toMatchObject({ event: "change", id: expect.stringMatching(/^[\w-]+:1$/) });
+    expect(JSON.parse(event!.data)).toEqual({ clientId: "a", changeId: "1", ops: [{ op: "survey", key: "title", value: "Renamed" }], seq: 1 });
+  });
+});
+
+describe("live co-editing", () => {
+  const titleOf = (id: string, title: string) => ({ op: "element" as const, id, props: { title } });
+
+  it("orders concurrent changes, applies them all to the draft and streams them in order", async () => {
+    await send("POST", "/surveys", survey);
+    const [a, b] = await Promise.all([
+      send("POST", "/surveys/feedback/live", { clientId: "a", changeId: "1", ops: [titleOf("email", "Your email")] }),
+      send("POST", "/surveys/feedback/live", { clientId: "b", changeId: "1", ops: [titleOf("score", "Your score"), { op: "survey", key: "description", value: "New" }] }),
+    ]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect([(await a.json()).seq, (await b.json()).seq].sort()).toEqual([1, 2]);
+    const draft = await (await send("GET", "/surveys/feedback?draft=true")).json();
+    expect(draft.pages[0].elements.map((e: { title: string }) => e.title)).toEqual(["Your email", "Your score"]);
+    expect(draft.description).toBe("New");
+
+    const events = await readEvents(await send("GET", "/surveys/feedback/live?since=0"), 2);
+    // Event ids are `<epoch>:<seq>`; the seq in the change stays a number.
+    const epoch = (await send("GET", "/surveys/feedback?draft=true")).headers.get("x-kvesto-live-seq")!.split(":")[0]!;
+    expect(events.map((e) => [e.event, e.id])).toEqual([["change", `${epoch}:1`], ["change", `${epoch}:2`]]);
+    expect(events.map((e) => JSON.parse(e.data).seq)).toEqual([1, 2]);
+    // Only what came after `since`.
+    const later = await readEvents(await send("GET", `/surveys/feedback/live?since=${epoch}:1`), 1);
+    expect(JSON.parse(later[0]!.data).seq).toBe(2);
+  });
+
+  it("tells an editor loading the draft the seq it is at, so it can listen from there", async () => {
+    await send("POST", "/surveys", survey);
+    const first = (await send("GET", "/surveys/feedback?draft=true")).headers.get("x-kvesto-live-seq")!;
+    expect(first).toMatch(/^[\w-]+:0$/);
+    const epoch = first.split(":")[0];
+    // A draft loaded while a change is being stored comes with the seq that change gets.
+    const [, loaded] = await Promise.all([
+      send("POST", "/surveys/feedback/live", { clientId: "a", changeId: "1", ops: [titleOf("email", "Your email")] }),
+      send("GET", "/surveys/feedback?draft=true"),
+    ]);
+    const draft = await loaded.json();
+    expect(loaded.headers.get("x-kvesto-live-seq")).toBe(`${epoch}:${draft.pages[0].elements[0].title === "Your email" ? 1 : 0}`);
+    expect((await send("GET", "/surveys/feedback?draft=true")).headers.get("x-kvesto-live-seq")).toBe(`${epoch}:1`);
+    // Respondents' copy doesn't have it.
+    expect((await app.request("/surveys/feedback")).headers.get("x-kvesto-live-seq")).toBeNull();
+  });
+
+  it("applies a retried change once", async () => {
+    await send("POST", "/surveys", survey);
+    const change = { clientId: "a", changeId: "7", ops: [{ op: "add", id: "extra", value: { id: "extra", type: "text", title: "Extra" }, container: { page: "p1" }, after: null }] };
+    expect(await (await send("POST", "/surveys/feedback/live", change)).json()).toEqual({ seq: 1 });
+    expect(await (await send("POST", "/surveys/feedback/live", change)).json()).toEqual({ seq: 1 });
+    expect(await (await send("POST", "/surveys/feedback/live", { ...change, changeId: "8", ops: [] })).json()).toEqual({ seq: 2 });
+    const draft = await (await send("GET", "/surveys/feedback?draft=true")).json();
+    expect(draft.pages[0].elements.map((e: { id: string }) => e.id)).toEqual(["extra", "email", "score"]);
+  });
+
+  it("refuses a change that would make the survey invalid, without a sequence number", async () => {
+    await send("POST", "/surveys", survey);
+    const bad = await send("POST", "/surveys/feedback/live", { clientId: "a", changeId: "1", ops: [{ op: "survey", key: "schemaVersion", value: "one" }] });
+    expect(bad.status).toBe(422);
+    expect(await bad.json()).toMatchObject({ error: expect.any(String), issues: [expect.objectContaining({ path: ["schemaVersion"] })] });
+    expect((await send("POST", "/surveys/feedback/live", { clientId: "a", changeId: "2", ops: [{ op: "survey", key: "id", value: "stolen" }] })).status).toBe(422);
+    expect((await send("POST", "/surveys/feedback/live", { clientId: "a", changeId: "3", ops: [{ op: "element", id: "email", props: { title: "Mail" } }] })).status).toBe(200);
+    expect((await (await send("GET", "/surveys/feedback?draft=true")).json()).schemaVersion).toBe(1);
+    const [only] = await readEvents(await send("GET", "/surveys/feedback/live?since=0"), 1);
+    expect(JSON.parse(only!.data)).toMatchObject({ changeId: "3", seq: 1 });
+    // Not a valid change at all, and a key that would reach a prototype.
+    expect((await send("POST", "/surveys/feedback/live", { clientId: "a", changeId: "4", ops: [{ op: "explode" }] })).status).toBe(400);
+    const proto = await send("POST", "/surveys/feedback/live", { clientId: "a", changeId: "5", ops: [{ op: "element", id: "email", props: JSON.parse('{"__proto__":{"polluted":1}}') }] });
+    expect([200, 400]).toContain(proto.status);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    const email = (await (await send("GET", "/surveys/feedback?draft=true")).json()).pages[0].elements[0];
+    expect(Object.getPrototypeOf(email)).toBe(Object.prototype);
+    expect(email.polluted).toBeUndefined();
+    expect((await send("POST", "/surveys/missing/live", { clientId: "a", changeId: "6", ops: [] })).status).toBe(404);
+    expect((await send("GET", "/surveys/missing/live")).status).toBe(404);
+  });
+
+  it("tells a client to reload when it is too far behind or ahead", async () => {
+    await send("POST", "/surveys", survey);
+    await send("POST", "/surveys/feedback/live", { clientId: "a", changeId: "1", ops: [titleOf("email", "One")] });
+    const epoch = (await send("GET", "/surveys/feedback?draft=true")).headers.get("x-kvesto-live-seq")!.split(":")[0]!;
+    // A `since` ahead of this process gets a reset with where the server is.
+    const [reset] = await readEvents(await send("GET", `/surveys/feedback/live?since=${epoch}:40`), 1);
+    expect(reset).toMatchObject({ event: "reset" });
+    expect(JSON.parse(reset!.data)).toEqual({ seq: 1, epoch });
+    // So does one without an epoch, or from another one (before a restart): its seq numbers are not this process's.
+    expect((await readEvents(await send("GET", "/surveys/feedback/live?since=1"), 1))[0]).toMatchObject({ event: "reset" });
+    expect((await readEvents(await send("GET", "/surveys/feedback/live?since=old:1"), 1))[0]).toMatchObject({ event: "reset" });
+    expect((await readEvents(await send("GET", "/surveys/feedback/live?since=old:0"), 1))[0]).toMatchObject({ event: "reset" });
+    // A reconnecting EventSource's Last-Event-ID wins over the `since` in its URL.
+    await send("POST", "/surveys/feedback/live", { clientId: "a", changeId: "2", ops: [titleOf("email", "Two")] });
+    const resumed = await app.request("/surveys/feedback/live?since=0", { headers: { "last-event-id": `${epoch}:1` } });
+    expect(JSON.parse((await readEvents(resumed, 1))[0]!.data).seq).toBe(2);
+    const restarted = await app.request(`/surveys/feedback/live?since=${epoch}:0`, { headers: { "last-event-id": "old:2" } });
+    expect((await readEvents(restarted, 1))[0]).toMatchObject({ event: "reset" });
+    expect((await send("GET", "/surveys/feedback/live?since=nonsense")).status).toBe(400);
+    // Older than the changes kept.
+    const hub = liveHub({ buffer: 3 });
+    for (let i = 1; i <= 5; i++) await hub.submit("s", { clientId: "a", changeId: `${i}`, ops: [] }, async () => null);
+    const at = (seq: number) => ({ epoch: hub.epochOf("s"), seq });
+    expect(hub.listen("s", at(1), () => {})).toMatchObject({ reset: 5, backlog: [] });
+    expect(hub.listen("s", at(2), () => {}).backlog.map((c) => c.seq)).toEqual([3, 4, 5]);
+    // A new process (or a channel forgotten while idle) starts a new epoch, so the same seq is not taken for its own.
+    const next = liveHub({ buffer: 3 });
+    for (let i = 1; i <= 5; i++) await next.submit("s", { clientId: "a", changeId: `${i}`, ops: [] }, async () => null);
+    expect(next.epochOf("s")).not.toBe(hub.epochOf("s"));
+    expect(next.listen("s", at(4), () => {})).toMatchObject({ reset: 5, backlog: [] });
+  });
+
+  it("puts a saved survey and a rollback between the live changes, and streams what they changed", async () => {
+    await send("POST", "/surveys", survey);
+    const loaded = await send("GET", "/surveys/feedback?draft=true");
+    let state = (await loaded.json()) as Parameters<typeof applyOps>[0];
+    const stream = await send("GET", `/surveys/feedback/live?since=${loaded.headers.get("x-kvesto-live-seq")}`);
+    // A live change, then a save from an editor that didn't have it yet, then another live change.
+    expect((await send("POST", "/surveys/feedback/live", { clientId: "a", changeId: "1", ops: [titleOf("email", "Live")] })).status).toBe(200);
+    const saved = { ...survey, description: "Saved", pages: [{ ...survey.pages[0], elements: [survey.pages[0].elements[1]] }] };
+    expect((await send("PUT", "/surveys/feedback", saved)).status).toBe(200);
+    expect((await send("POST", "/surveys/feedback/live", { clientId: "a", changeId: "2", ops: [titleOf("score", "After")] })).status).toBe(200);
+    const events = await readEvents(stream, 3);
+    expect(events.map((e) => [JSON.parse(e.data).clientId, JSON.parse(e.data).seq])).toEqual([["a", 1], ["kvesto-server", 2], ["a", 3]]);
+    for (const e of events) state = applyOps(state, JSON.parse(e.data).ops);
+    const draft = await (await send("GET", "/surveys/feedback?draft=true")).json();
+    expect(state).toEqual(draft);
+    expect(draft).toMatchObject({ description: "Saved", pages: [{ elements: [{ id: "score", title: "After" }] }] });
+
+    // A rollback too.
+    expect((await send("POST", "/surveys/feedback/publish", {})).status).toBe(201);
+    expect((await send("POST", "/surveys/feedback/live", { clientId: "a", changeId: "3", ops: [{ op: "survey", key: "title", value: "Later" }] })).status).toBe(200);
+    const listening = await send("GET", `/surveys/feedback/live?since=${(await send("GET", "/surveys/feedback?draft=true")).headers.get("x-kvesto-live-seq")}`);
+    expect((await send("POST", "/surveys/feedback/versions/1/rollback")).status).toBe(201);
+    const [rollback] = await readEvents(listening, 1);
+    state = applyOps({ ...draft, title: "Later" }, JSON.parse(rollback!.data).ops);
+    expect(state).toEqual(await (await send("GET", "/surveys/feedback?draft=true")).json());
+    expect(state.title).toBe(survey.title);
+  });
+
+  it("keeps two editors in step through liveSync", async () => {
+    await send("POST", "/surveys", survey);
+    const fetcher = async (url: string | URL | Request, init?: RequestInit) => app.request(String(url), init);
+    const EventSource = eventSourceOver(async (url) => app.request(url)) as unknown as typeof globalThis.EventSource;
+    const editors = ["a", "b"].map((name) => {
+      let state = survey as unknown as Parameters<typeof applyOps>[0];
+      const got: number[] = [];
+      const sync = liveSync({ baseUrl: "http://localhost", surveyId: "feedback", since: 0, fetch: fetcher as typeof fetch, EventSource });
+      const stop = sync.subscribe((change) => {
+        state = applyOps(state, change.ops);
+        got.push(change.seq);
+      });
+      return { name, sync, stop, got, state: () => state };
+    });
+    const [a, b] = editors as [(typeof editors)[0], (typeof editors)[0]];
+    await Promise.all([
+      a.sync.send({ clientId: "a", changeId: "1", ops: [titleOf("email", "A's email")] }),
+      b.sync.send({ clientId: "b", changeId: "1", ops: [titleOf("score", "B's score")] }),
+      a.sync.send({ clientId: "a", changeId: "2", ops: [{ op: "remove", id: "score" }] }),
+    ]);
+    await vi.waitFor(() => expect([a.got.length, b.got.length]).toEqual([3, 3]));
+    expect(a.got).toEqual([1, 2, 3]);
+    expect(b.got).toEqual([1, 2, 3]);
+    expect(a.state()).toEqual(b.state());
+    const draft = await (await send("GET", "/surveys/feedback?draft=true")).json();
+    expect(a.state().pages[0]!.elements.map((e) => e.id)).toEqual(draft.pages[0].elements.map((e: { id: string }) => e.id));
+    expect(draft.pages[0].elements.map((e: { id: string; title: string }) => [e.id, e.title])).toEqual([["email", "A's email"]]);
+    // A refused change is an error for the sender.
+    await expect(a.sync.send({ clientId: "a", changeId: "3", ops: [{ op: "survey", key: "schemaVersion", value: "x" }] })).rejects.toMatchObject({ status: 422 });
+    for (const e of editors) e.stop();
+  });
+});
+
+describe("sign-in with OpenID Connect", () => {
+  it("is documented in the OpenAPI spec once its routes are mounted", async () => {
+    const login = oidcLogin({ issuer: "http://idp.test", clientId: "c", redirectUri: "http://kvesto.test/auth/callback", sessionSecret: "session-secret-for-tests", role: () => "viewer" });
+    const app = createApp({ repository: drizzleRepository(createSqliteDb(":memory:")), authorize: login.authorize });
+    app.route("/", login.routes);
+    const spec = await (await app.request("http://kvesto.test/openapi.json")).json();
+    expect(Object.keys(spec.paths["/auth/login"])).toEqual(["get"]);
+    expect(Object.keys(spec.paths["/auth/callback"])).toEqual(["get"]);
+    expect(Object.keys(spec.paths["/auth/me"])).toEqual(["get"]);
+    expect(Object.keys(spec.paths["/auth/logout"])).toEqual(["post"]);
+    expect(spec.paths["/auth/login"].get.responses).toHaveProperty("302");
+    expect(spec.components.schemas).toHaveProperty("OidcSession");
+    // Not on a server that does not mount them.
+    expect((await (await send("GET", "/openapi.json")).json()).paths).not.toHaveProperty(["/auth/login"]);
   });
 });

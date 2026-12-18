@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { and, count, desc, eq, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
-import type { LibraryItem, LibraryStorage, SurveyStorage, SurveySummary } from "@kvesto/core";
+import { and, count, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
+import type { CommentStorage, LibraryItem, LibraryStorage, SurveyComment, SurveyStorage, SurveySummary, VersionStorage } from "@kvesto/core";
 import { isFileLike, textOf, walkElements, type Answers, type ResponseInput, type Survey, type SurveyResponse } from "@kvesto/schema";
-import { createEncryption, mapAnswerValues, openAnswers, type EncryptionOptions } from "./encryption.js";
+import { createEncryption, mapAnswerValues, openAnswers, REENCRYPT_PAGE, rekeyAnswers, type EncryptionOptions } from "./encryption.js";
 
 /** The survey's title in its default locale, for listings. */
 const titleOf = (survey: Survey) => textOf(survey.title, survey.defaultLocale, survey.defaultLocale);
-import { apiTokens, auditLog, files, libraryItems, quotaHits, reports, responseReviews, responseRevisions, responses, surveys, surveyVersions, webhookDeliveries, webhooks } from "./db/schema.js";
+import { apiTokens, auditLog, comments, contactLists, contacts, files, libraryItems, quotaHits, reports, responseReviews, responseRevisions, responses, surveyInvites, surveys, surveyVersions, webhookDeliveries, webhooks } from "./db/schema.js";
 import type { StoredToken, TokenStore } from "./tokens.js";
 import type { AuditStore } from "./audit.js";
 import type { FileStore } from "./file-store.js";
@@ -127,7 +127,7 @@ export class ResponseCompleteError extends Error {
   }
 }
 
-export interface SurveyRepository extends Required<Omit<SurveyStorage, "uploadFile" | "saveProgress" | "loadProgress" | "checkQuotas" | keyof LibraryStorage>> {
+export interface SurveyRepository extends Required<Omit<SurveyStorage, "uploadFile" | "saveProgress" | "loadProgress" | "checkQuotas" | keyof LibraryStorage | keyof VersionStorage | keyof CommentStorage>> {
   saveResponse(
     surveyId: string,
     input: ResponseInput,
@@ -187,8 +187,12 @@ export interface SurveyRepository extends Required<Omit<SurveyStorage, "uploadFi
   updateDelivery(id: string, patch: Partial<Omit<StoredDelivery, "id" | "webhookId">>): Promise<void>;
   /** A webhook's deliveries, newest first. */
   listDeliveries(webhookId: string, limit: number): Promise<StoredDelivery[]>;
-  /** Deliveries still waiting, due at or before `now` (an ISO time), oldest first. */
-  dueDeliveries(now: string, limit: number): Promise<(StoredDelivery & { url: string; secret: string })[]>;
+  /**
+   * Deliveries still waiting, due at or before `now` (an ISO time), oldest first. With `leaseUntil`, they are claimed
+   * in the same step: their next attempt moves to that time, so another server asking meanwhile doesn't get them, and
+   * should the caller stop before it records the attempt, they are due again then.
+   */
+  dueDeliveries(now: string, limit: number, leaseUntil?: string): Promise<(StoredDelivery & { url: string; secret: string })[]>;
   /** Store an uploaded file's bytes (limits are already checked by the API). */
   saveFile(file: Omit<StoredFile, "id" | "createdAt">, data: Uint8Array): Promise<StoredFile>;
   loadFile(surveyId: string, fileId: string): Promise<{ file: StoredFile; data: Uint8Array } | null>;
@@ -198,6 +202,29 @@ export interface SurveyRepository extends Required<Omit<SurveyStorage, "uploadFi
   fileSizes(surveyId: string, fileIds: string[]): Promise<Record<string, number>>;
   /** Delete files uploaded before `before` (an ISO time) that no response refers to. Returns how many. */
   deleteOrphanFiles(before: string): Promise<number>;
+  // Comments (M67): a repository without them answers the comment routes with 501.
+  /** A comment, or null when the survey has no such comment. */
+  getComment?(surveyId: string, commentId: string): Promise<SurveyComment | null>;
+  /** Add a comment; `author` is who wrote it, when known. */
+  listComments?(surveyId: string): Promise<SurveyComment[]>;
+  addComment?(surveyId: string, input: { elementId?: string | null; parentId?: string | null; text: string }, author?: CommentAuthor): Promise<SurveyComment>;
+  /** Change a comment's text or resolve it (`resolved: false` reopens it). Throws when there is no such comment. */
+  updateComment?(surveyId: string, commentId: string, patch: { text?: string; resolved?: boolean }): Promise<SurveyComment>;
+  /** Delete a comment and the replies to it. */
+  removeComment?(surveyId: string, commentId: string): Promise<void>;
+}
+
+/** Who wrote a comment. */
+export interface CommentAuthor {
+  id: string | null;
+  name: string | null;
+}
+
+/** The ids of a comment and of every reply under it, from a survey's comments. */
+export function commentThread(all: { id: string; parentId: string | null }[], commentId: string): string[] {
+  const ids = [commentId];
+  for (let i = 0; i < ids.length; i++) for (const c of all) if (c.parentId === ids[i] && !ids.includes(c.id)) ids.push(c.id);
+  return ids;
 }
 
 function toResponse(row: typeof responses.$inferSelect): SurveyResponse {
@@ -220,8 +247,11 @@ const byFilter = (surveyId: string, { status = "complete", hidden = {}, answers 
     ...(status === "all" ? [] : [eq(responses.status, status)]),
     // Names are checked by the API (letters, digits, - and _), and values are bound parameters.
     ...Object.entries(hidden).map(([name, value]) => sql`json_extract(${responses.meta}, ${`$.hidden.${name}`}) = ${value}`),
-    // Numbers and booleans compare as their text, so `score:5` matches 5.
-    ...Object.entries(answers).map(([q, value]) => sql`CAST(json_extract(${responses.answers}, ${`$.${q}`}) AS TEXT) = ${value}`),
+    // Numbers and booleans compare as their text, so `score:5` matches 5 and `ok:true` matches true.
+    ...Object.entries(answers).map(([q, value]) => {
+      const path = `$.${q}`;
+      return sql`(CASE WHEN json_type(${responses.answers}, ${path}) IN ('true', 'false') THEN json_type(${responses.answers}, ${path}) ELSE CAST(json_extract(${responses.answers}, ${path}) AS TEXT) END) = ${value}`;
+    }),
     ...(test === "include" ? [] : [sql`json_extract(${responses.meta}, '$.test') ${test === "only" ? sql`=` : sql`IS NOT`} 1`]),
     ...(surveyVersion !== undefined ? [eq(responses.surveyVersion, surveyVersion)] : []),
     ...(reviewStatus
@@ -315,14 +345,23 @@ export interface ReviewStore {
   saveReview(surveyId: string, review: ResponseReview): Promise<void>;
   /** Every review of a survey that exists (a response nobody touched has none). */
   listReviews(surveyId: string): Promise<ResponseReview[]>;
-  /** Replace a response's answers and keep the old ones as a revision. Null when there is no such response. */
-  editAnswers(surveyId: string, responseId: string, answers: Answers, by: string, reason: string | null): Promise<ResponseRevision | null>;
+  /**
+   * Read, change and store a response's review as one step no other change of it can come between (two approvals at
+   * once both count). `change` gets the stored review (null when there is none) and returns the one to store, or null
+   * to store nothing. Returns what was stored.
+   */
+  changeReview(surveyId: string, responseId: string, change: (current: ResponseReview | null) => ResponseReview | null): Promise<ResponseReview | null>;
+  /**
+   * Replace a response's answers and keep the old ones as a revision. Null when there is no such response. Given a
+   * function, it gets the stored answers in the transaction that writes, so two corrections at once both count.
+   */
+  editAnswers(surveyId: string, responseId: string, answers: Answers | ((current: Answers) => Answers), by: string, reason: string | null): Promise<ResponseRevision | null>;
   listRevisions(surveyId: string, responseId: string): Promise<ResponseRevision[]>;
   /** The answers as first submitted, for the responses that were edited since. */
   originalAnswers(surveyId: string): Promise<Map<string, Answers>>;
 }
 
-export type DrizzleRepository = SurveyRepository & TokenStore & AuditStore & WorkspaceStore & LocalAccountStore & LibraryStore & ReportStore & ReviewStore & InvitationStore & {
+export type DrizzleRepository = SurveyRepository & Required<Pick<SurveyRepository, "listComments" | "getComment" | "addComment" | "updateComment" | "removeComment">> & TokenStore & AuditStore & WorkspaceStore & LocalAccountStore & LibraryStore & ReportStore & ReviewStore & InvitationStore & {
   listSurveysScoped(scope: SurveyScope): Promise<SurveySummary[]>;
   /**
    * Encrypt everything again with the current key (and encrypt what was stored before encryption was on, or
@@ -447,6 +486,20 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
       const row = await db.select().from(responseReviews).where(and(eq(responseReviews.surveyId, surveyId), eq(responseReviews.responseId, responseId))).get();
       return row ? { responseId: row.responseId, status: row.status, assignee: row.assignee, tags: row.tags, notes: row.notes, decisions: row.decisions, updatedAt: row.updatedAt } : null;
     },
+    async changeReview(surveyId, responseId, change) {
+      // One synchronous immediate transaction: it holds the write lock from the read to the write.
+      return db.transaction(
+        (tx) => {
+          const row = tx.select().from(responseReviews).where(and(eq(responseReviews.surveyId, surveyId), eq(responseReviews.responseId, responseId))).get();
+          const next = change(row ? { responseId: row.responseId, status: row.status, assignee: row.assignee, tags: row.tags, notes: row.notes, decisions: row.decisions, updatedAt: row.updatedAt } : null);
+          if (!next) return null;
+          const saved = { ...next, surveyId };
+          tx.insert(responseReviews).values(saved).onConflictDoUpdate({ target: responseReviews.responseId, set: saved }).run();
+          return next;
+        },
+        { behavior: "immediate" },
+      );
+    },
     async saveReview(surveyId, review) {
       const row = { ...review, surveyId };
       await db.insert(responseReviews).values(row).onConflictDoUpdate({ target: responseReviews.responseId, set: row }).run();
@@ -456,12 +509,24 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
       return rows.map(({ surveyId: _s, ...review }) => review);
     },
     async editAnswers(surveyId, responseId, answers, by, reason) {
-      const found = await this.loadResponse(surveyId, responseId);
-      if (!found) return null;
-      const revision: ResponseRevision = { id: randomUUID(), responseId, at: now(), by, reason, before: found.response.answers, after: answers };
-      await db.update(responses).set({ answers: await seal(surveyId, answers), updatedAt: revision.at }).where(and(eq(responses.surveyId, surveyId), eq(responses.id, responseId))).run();
-      await db.insert(responseRevisions).values({ ...revision, surveyId, before: await seal(surveyId, revision.before), after: await seal(surveyId, revision.after) }).run();
-      return revision;
+      // What sealing and opening need is read first, so the read, the change and the writes are one synchronous
+      // immediate transaction.
+      const open = await opener(surveyId);
+      const pii = enc ? await sealedQuestions(surveyId) : null;
+      const sealed = (a: Answers) => (enc && pii ? (mapAnswerValues(a, pii, (v) => enc.sealValue(v)) as Answers) : a);
+      const where = and(eq(responses.surveyId, surveyId), eq(responses.id, responseId));
+      return db.transaction(
+        (tx) => {
+          const row = tx.select({ answers: responses.answers }).from(responses).where(where).get();
+          if (!row) return null;
+          const before = open(row.answers);
+          const revision: ResponseRevision = { id: randomUUID(), responseId, at: now(), by, reason, before, after: typeof answers === "function" ? answers(before) : answers };
+          tx.update(responses).set({ answers: sealed(revision.after), updatedAt: revision.at }).where(where).run();
+          tx.insert(responseRevisions).values({ ...revision, surveyId, before: sealed(before), after: sealed(revision.after) }).run();
+          return revision;
+        },
+        { behavior: "immediate" },
+      );
     },
     async listRevisions(surveyId, responseId) {
       const rows = await db.select().from(responseRevisions).where(and(eq(responseRevisions.surveyId, surveyId), eq(responseRevisions.responseId, responseId))).orderBy(responseRevisions.at).all();
@@ -488,6 +553,41 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
     async revokeReport(surveyId, id, at) {
       return (await db.update(reports).set({ revokedAt: at }).where(and(eq(reports.id, id), eq(reports.surveyId, surveyId), isNull(reports.revokedAt))).run()).changes > 0;
     },
+    async listComments(surveyId) {
+      return db.select().from(comments).where(eq(comments.surveyId, surveyId)).orderBy(comments.createdAt, comments.id).all();
+    },
+    async getComment(surveyId, commentId) {
+      return (await db.select().from(comments).where(and(eq(comments.surveyId, surveyId), eq(comments.id, commentId))).get()) ?? null;
+    },
+    async addComment(surveyId, input, author) {
+      const row = {
+        id: randomUUID(),
+        surveyId,
+        elementId: input.elementId ?? null,
+        parentId: input.parentId ?? null,
+        text: input.text,
+        authorId: author?.id ?? null,
+        authorName: author?.name ?? null,
+        createdAt: now(),
+        resolvedAt: null,
+      };
+      await db.insert(comments).values(row).run();
+      return row;
+    },
+    async updateComment(surveyId, commentId, patch) {
+      const found = await repo.getComment(surveyId, commentId);
+      if (!found) throw new Error(`No comment "${commentId}"`);
+      const set = {
+        ...(patch.text !== undefined ? { text: patch.text } : {}),
+        ...(patch.resolved !== undefined ? { resolvedAt: patch.resolved ? (found.resolvedAt ?? now()) : null } : {}),
+      };
+      if (Object.keys(set).length) await db.update(comments).set(set).where(and(eq(comments.surveyId, surveyId), eq(comments.id, commentId))).run();
+      return { ...found, ...set };
+    },
+    async removeComment(surveyId, commentId) {
+      const all = await db.select({ id: comments.id, parentId: comments.parentId }).from(comments).where(eq(comments.surveyId, surveyId)).all();
+      await db.delete(comments).where(and(eq(comments.surveyId, surveyId), inArray(comments.id, commentThread(all, commentId)))).run();
+    },
     listSurveysScoped: listSurveys,
     async auditTail() {
       const row = await db.select({ seq: auditLog.seq, hash: auditLog.hash }).from(auditLog).orderBy(desc(auditLog.seq)).limit(1).get();
@@ -495,6 +595,16 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
     },
     async appendAudit(entry) {
       await db.insert(auditLog).values(entry).run();
+    },
+    async appendNextAudit(next) {
+      // One synchronous immediate transaction: it holds the write lock from the read of the tail to the insert, so
+      // another connection to the file (another server) waits for it instead of chaining from the same tail.
+      return db.transaction((tx) => {
+        const row = tx.select({ seq: auditLog.seq, hash: auditLog.hash }).from(auditLog).orderBy(desc(auditLog.seq)).limit(1).get();
+        const entry = next({ hash: row?.hash ?? null, seq: (row?.seq ?? 0) + 1 });
+        tx.insert(auditLog).values(entry).run();
+        return entry;
+      }, { behavior: "immediate" });
     },
     async listAudit({ actor, action, surveyId, from, to, after, limit = 100 }) {
       return db
@@ -542,38 +652,30 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
     async reencrypt() {
       if (!enc) throw new Error("reencrypt needs the encryption option");
       let changedResponses = 0;
-      for (const row of await db.select().from(responses).all()) {
-        let changed = false;
-        const pii = await sealedQuestions(row.surveyId);
-        // Values under an older key move to the current one; values under the current key stay as they are. Text
-        // that only looks encrypted is left alone, as when reading.
-        const rekey = (v: unknown, strict: boolean): unknown => {
-          if (typeof v === "string") {
-            const id = enc.keyOf(v);
-            if (id === null || id === enc.current) return v;
-            let plain: unknown;
-            try {
-              plain = enc.openValue(v);
-            } catch (e) {
-              if (strict) throw e;
-              return v;
-            }
-            changed = true;
-            return enc.sealValue(plain);
-          }
-          if (Array.isArray(v)) return v.map((x) => rekey(x, strict));
-          if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, rekey(x, strict || pii.has(k))]));
-          return v;
-        };
-        // Then plaintext answers of `pii` questions (stored before encryption, or before the question was marked).
-        const answers = mapAnswerValues(rekey(row.answers, false) as Answers, pii, (v) => {
-          if (enc.keyOf(v) !== null) return v;
-          changed = true;
-          return enc.sealValue(v);
-        }) as Answers;
-        if (!changed) continue;
-        await db.update(responses).set({ answers }).where(eq(responses.id, row.id)).run();
-        changedResponses++;
+      // A page at a time by primary key, so a large table is never in memory whole.
+      for (let after = ""; ; ) {
+        const page = await db.select({ id: responses.id, surveyId: responses.surveyId, answers: responses.answers }).from(responses).where(gt(responses.id, after)).orderBy(responses.id).limit(REENCRYPT_PAGE).all();
+        if (!page.length) break;
+        after = page[page.length - 1]!.id;
+        for (const row of page) {
+          const answers = rekeyAnswers(enc, row.answers, await sealedQuestions(row.surveyId)) as Answers | null;
+          if (!answers) continue;
+          await db.update(responses).set({ answers }).where(eq(responses.id, row.id)).run();
+          changedResponses++;
+        }
+      }
+      // The revisions of edited answers hold sealed copies too (`before` and `after`).
+      for (let after = ""; ; ) {
+        const page = await db.select({ id: responseRevisions.id, surveyId: responseRevisions.surveyId, before: responseRevisions.before, after: responseRevisions.after }).from(responseRevisions).where(gt(responseRevisions.id, after)).orderBy(responseRevisions.id).limit(REENCRYPT_PAGE).all();
+        if (!page.length) break;
+        after = page[page.length - 1]!.id;
+        for (const row of page) {
+          const pii = await sealedQuestions(row.surveyId);
+          const before = rekeyAnswers(enc, row.before, pii) as Answers | null;
+          const afterAnswers = rekeyAnswers(enc, row.after, pii) as Answers | null;
+          if (!before && !afterAnswers) continue;
+          await db.update(responseRevisions).set({ before: before ?? row.before, after: afterAnswers ?? row.after }).where(eq(responseRevisions.id, row.id)).run();
+        }
       }
       let changedFiles = 0;
       for (const { id, surveyId } of await db.select({ id: files.id, surveyId: files.surveyId }).from(files).all()) {
@@ -644,9 +746,14 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
     async deleteSurvey(id) {
       const stored = store ? await db.select({ id: files.id, surveyId: files.surveyId }).from(files).where(and(eq(files.surveyId, id), inStore)).all() : [];
       await db.delete(reports).where(eq(reports.surveyId, id)).run();
+      await db.delete(comments).where(eq(comments.surveyId, id)).run();
       await db.delete(responseReviews).where(eq(responseReviews.surveyId, id)).run();
       await db.delete(responseRevisions).where(eq(responseRevisions.surveyId, id)).run();
       await db.delete(quotaHits).where(eq(quotaHits.surveyId, id)).run();
+      // No foreign keys: the people invited, with their addresses, would stay behind.
+      await db.delete(surveyInvites).where(eq(surveyInvites.surveyId, id)).run();
+      await db.delete(contacts).where(eq(contacts.surveyId, id)).run();
+      await db.delete(contactLists).where(eq(contactLists.surveyId, id)).run();
       await db.delete(surveys).where(eq(surveys.id, id)).run();
       await dropObjects(stored);
     },
@@ -833,16 +940,26 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
         .limit(limit)
         .all();
     },
-    async dueDeliveries(at, limit) {
-      const rows = await db
-        .select({ d: webhookDeliveries, url: webhooks.url, secret: webhooks.secret })
-        .from(webhookDeliveries)
-        .innerJoin(webhooks, eq(webhooks.id, webhookDeliveries.webhookId))
-        .where(and(eq(webhookDeliveries.status, "pending"), lte(webhookDeliveries.nextAttemptAt, at)))
-        .orderBy(webhookDeliveries.nextAttemptAt)
-        .limit(limit)
-        .all();
-      return rows.map((r) => ({ ...r.d, url: r.url, secret: r.secret }));
+    async dueDeliveries(at, limit, leaseUntil) {
+      const due = (tx: Pick<KvestoDb, "select">) =>
+        tx
+          .select({ d: webhookDeliveries, url: webhooks.url, secret: webhooks.secret })
+          .from(webhookDeliveries)
+          .innerJoin(webhooks, eq(webhooks.id, webhookDeliveries.webhookId))
+          .where(and(eq(webhookDeliveries.status, "pending"), lte(webhookDeliveries.nextAttemptAt, at)))
+          .orderBy(webhookDeliveries.nextAttemptAt)
+          .limit(limit)
+          .all();
+      if (leaseUntil === undefined) return due(db).map((r) => ({ ...r.d, url: r.url, secret: r.secret }));
+      // Read and claimed in one immediate transaction, which holds the write lock: two servers can't take the same one.
+      return db.transaction(
+        (tx) => {
+          const rows = due(tx);
+          if (rows.length) tx.update(webhookDeliveries).set({ nextAttemptAt: leaseUntil }).where(inArray(webhookDeliveries.id, rows.map((r) => r.d.id))).run();
+          return rows.map((r) => ({ ...r.d, nextAttemptAt: leaseUntil, url: r.url, secret: r.secret }));
+        },
+        { behavior: "immediate" },
+      );
     },
     async saveFile(input, data) {
       const file: StoredFile = { ...input, id: randomUUID(), createdAt: now() };

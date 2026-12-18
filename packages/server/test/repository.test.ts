@@ -4,13 +4,16 @@
  */
 import { describe, expect, it } from "vitest";
 import type { Survey } from "@kvesto/schema";
+import { createAuditLog } from "../src/audit.js";
+import { createWebhookDispatcher } from "../src/webhooks.js";
 import { QuotaFullError, ResponseCompleteError, SurveyFullError } from "../src/repository.js";
 import { backends } from "./backends.js";
+import type { DrizzleRepository } from "../src/index.js";
 
 const survey = (id: string, title = "Survey"): Survey =>
   ({ schemaVersion: 1, id, title, pages: [{ id: "p", elements: [{ id: "q", type: "text", title: "Q" }] }] }) as unknown as Survey;
 
-describe.each(backends)("repository on $name", ({ make }) => {
+describe.each(backends)("repository on $name", ({ make, pair, share }) => {
   it("keeps surveys, drafts and published versions", async () => {
     const repo = await make();
     await repo.createSurvey(survey("a", "First"));
@@ -58,6 +61,8 @@ describe.each(backends)("repository on $name", ({ make }) => {
     expect(await ids({ hidden: { src: "mail" } })).toEqual([a.id]);
     expect(await ids({ answers: { n: "7" } })).toEqual([b.id]);
     expect(await ids({ answers: { q: "x", n: "5" } })).toEqual([a.id]);
+    expect(await ids({ answers: { ok: "true" } })).toEqual([a.id]);
+    expect(await ids({ answers: { ok: "false" } })).toEqual([]);
     expect(await ids({})).toEqual([a.id, b.id].sort()); // tests are left out
     expect(await ids({ test: "only" })).toEqual([t.id]);
     expect(await ids({ test: "include" })).toEqual([a.id, b.id, t.id].sort());
@@ -190,6 +195,18 @@ describe.each(backends)("repository on $name", ({ make }) => {
     expect(await repo.revokeReport("s", "r1", "2026-02-01T00:00:00.000Z")).toBe(false);
   });
 
+  it("keeps one audit chain when two servers on the database append at once", async () => {
+    // Each server has its own audit log (and in-process queue); only the database can order their entries.
+    const logs = (await pair()).map((repo) => createAuditLog(repo));
+    const input = (i: number) => ({ at: "2026-01-01T00:00:00.000Z", actor: "api-key", action: "survey:read", method: "GET", path: "/surveys", surveyId: null, status: 200, ip: "::1", requestId: `r${i}` });
+    const written = await Promise.allSettled(Array.from({ length: 20 }, (_, i) => logs[i % 2]!.write(input(i))));
+    expect(written.filter((w) => w.status === "rejected")).toEqual([]);
+    expect(await logs[0]!.verify()).toEqual({ ok: true });
+    expect(await logs[1]!.verify()).toEqual({ ok: true });
+    const seqs = written.map((w) => (w as PromiseFulfilledResult<{ seq: number }>).value.seq).sort((a, b) => a - b);
+    expect(seqs).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
+  });
+
   it("keeps reviews, and the revisions of edited answers", async () => {
     const repo = await make();
     await repo.createSurvey(survey("s"));
@@ -209,6 +226,149 @@ describe.each(backends)("repository on $name", ({ make }) => {
     await repo.deleteResponse("s", r.id);
     expect(await repo.getReview("s", r.id)).toBeNull(); // goes with the response
     expect(await repo.listRevisions("s", r.id)).toEqual([]);
+  });
+
+  it("hands each due webhook delivery to one server only, and again once that server's lease runs out", async () => {
+    const [a, b] = await pair();
+    await a.createSurvey(survey("s"));
+    const hook = await a.createWebhook({ surveyId: "s", url: "https://x.test/h", events: ["response.completed"], secret: "sec" });
+    const ids: string[] = [];
+    for (let i = 0; i < 12; i++) ids.push((await a.createDelivery({ webhookId: hook.id, event: "response.completed", payload: `{"n":${i}}` })).id);
+    const now = Date.now() + 1000;
+    const at = (ms: number) => new Date(now + ms).toISOString();
+    const [x, y] = await Promise.all([a.dueDeliveries(at(0), 8, at(60_000)), b.dueDeliveries(at(0), 8, at(60_000))]);
+    // What neither took (MySQL may lock more rows than it returns) is still there to take; nothing is taken twice.
+    const rest = await a.dueDeliveries(at(0), 20, at(60_000));
+    expect([...x, ...y, ...rest].map((d) => d.id).sort()).toEqual([...ids].sort());
+    expect([...x, ...y][0]).toMatchObject({ url: "https://x.test/h", secret: "sec" });
+    expect(await b.dueDeliveries(at(30_000), 20, at(90_000))).toEqual([]);
+    // The server holding them stopped: once the lease is over, another one gets them.
+    expect((await b.dueDeliveries(at(61_000), 20, at(120_000))).length).toBe(12);
+  });
+
+  it("sends each webhook delivery once when two servers deliver at the same time", async () => {
+    const [a, b] = await pair();
+    await a.createSurvey(survey("s"));
+    const hook = await a.createWebhook({ surveyId: "s", url: "https://x.test/h", events: ["response.completed"], secret: "sec" });
+    for (let i = 0; i < 30; i++) await a.createDelivery({ webhookId: hook.id, event: "response.completed", payload: `{"n":${i}}` });
+    const sent: string[] = [];
+    const fetch = (async (_url: string, init: RequestInit) => {
+      await new Promise((r) => setTimeout(r, 5));
+      sent.push(new Headers(init.headers).get("kvesto-delivery")!);
+      return new Response("ok");
+    }) as unknown as typeof globalThis.fetch;
+    const options = { fetch, outbound: { resolve: async () => ["93.184.216.34"] } };
+    const workers = [createWebhookDispatcher(a, options), createWebhookDispatcher(b, options)];
+    await Promise.all(workers.map((w) => w.flush()));
+    workers.forEach((w) => w.stop());
+    expect(sent).toHaveLength(30);
+    expect(new Set(sent).size).toBe(30);
+  });
+
+  it("changes a review and edits answers one at a time, even from two servers at once", async () => {
+    const [a, b] = await pair();
+    await a.createSurvey(survey("s"));
+    const r = await a.saveResponse("s", { answers: { k0: "0" } });
+    const empty = { responseId: r.id, status: "new", assignee: null, tags: [], notes: [], decisions: [], updatedAt: "" };
+    // Each change starts from what the one before it stored.
+    const decide = (i: number) =>
+      (i % 2 ? b : a).changeReview("s", r.id, (before) => {
+        const base = before ?? empty;
+        return { ...base, decisions: [...base.decisions, { step: `s${i}`, by: "u", decision: "approve" as const, at: "t" }], updatedAt: "2026-01-01T00:00:00.000Z" };
+      });
+    const saved = await Promise.all(Array.from({ length: 6 }, (_, i) => decide(i)));
+    expect(saved.every((x) => x !== null)).toBe(true);
+    expect((await a.getReview("s", r.id))!.decisions).toHaveLength(6);
+    // A change that gives nothing back stores nothing.
+    expect(await b.changeReview("s", r.id, () => null)).toBeNull();
+    expect((await a.getReview("s", r.id))!.decisions).toHaveLength(6);
+
+    await Promise.all(Array.from({ length: 6 }, (_, i) => (i % 2 ? b : a).editAnswers("s", r.id, (now) => ({ ...now, [`k${i + 1}`]: String(i + 1) }), "u", null)));
+    expect(Object.keys((await a.loadResponse("s", r.id))!.response.answers).sort()).toEqual(["k0", "k1", "k2", "k3", "k4", "k5", "k6"]);
+    expect(await a.listRevisions("s", r.id)).toHaveLength(6);
+  });
+
+  it("makes a first-time user and a workspace once when two servers race", async () => {
+    const [a, b] = await pair();
+    const at = "2026-01-01T00:00:00.000Z";
+    const [one, two] = await Promise.all([a.signIn({ subject: "s|ann", email: "ann@x.test" }, at), b.signIn({ subject: "s|ann", email: "ann@x.test" }, at)]);
+    expect(one.id).toBe(two.id);
+    expect(await a.listUsers()).toHaveLength(1);
+    const made = await Promise.all([a.createWorkspace({ name: "Team", slug: "team" }, one.id, at), b.createWorkspace({ name: "Team", slug: "team" }, one.id, at)]);
+    expect(made.filter(Boolean)).toHaveLength(1);
+    expect(await a.listWorkspaces(one.id)).toHaveLength(1);
+  });
+
+  it("keeps comments and replies, resolves them, and deletes them with their replies and with the survey", async () => {
+    const repo = await make();
+    await repo.createSurvey(survey("s"));
+    await repo.createSurvey(survey("other"));
+    const tick = () => new Promise((r) => setTimeout(r, 2));
+    const first = await repo.addComment("s", { elementId: "q", text: "Shorter title?" }, { id: "u1", name: "Ann" });
+    expect(first).toMatchObject({ surveyId: "s", elementId: "q", parentId: null, text: "Shorter title?", authorId: "u1", authorName: "Ann", resolvedAt: null });
+    await tick();
+    const reply = await repo.addComment("s", { elementId: "q", parentId: first.id, text: "Agreed" });
+    expect(reply).toMatchObject({ parentId: first.id, authorId: null, authorName: null });
+    await tick();
+    const replyToReply = await repo.addComment("s", { parentId: reply.id, text: "Done" });
+    await tick();
+    const general = await repo.addComment("s", { text: "On the survey" });
+    await repo.addComment("other", { text: "Elsewhere" });
+    expect((await repo.listComments("s")).map((c) => c.text)).toEqual(["Shorter title?", "Agreed", "Done", "On the survey"]);
+    expect(await repo.getComment("s", first.id)).toEqual(first);
+    expect(await repo.getComment("other", first.id)).toBeNull();
+
+    const resolved = await repo.updateComment("s", first.id, { resolved: true });
+    expect(resolved.resolvedAt).toEqual(expect.any(String));
+    expect(await repo.updateComment("s", first.id, { text: "Shorter title, please" })).toMatchObject({ text: "Shorter title, please", resolvedAt: resolved.resolvedAt });
+    expect(await repo.getComment("s", first.id)).toMatchObject({ text: "Shorter title, please", resolvedAt: resolved.resolvedAt });
+    expect((await repo.updateComment("s", first.id, { resolved: false })).resolvedAt).toBeNull();
+    expect((await repo.getComment("s", first.id))!.resolvedAt).toBeNull();
+    await expect(repo.updateComment("other", first.id, { text: "x" })).rejects.toThrow();
+
+    await repo.removeComment("s", first.id);
+    expect((await repo.listComments("s")).map((c) => c.id)).toEqual([general.id]);
+    expect(await repo.getComment("s", replyToReply.id)).toBeNull();
+    await repo.removeComment("s", "missing");
+    await repo.deleteSurvey("s");
+    expect(await repo.listComments("s")).toEqual([]);
+    expect(await repo.listComments("other")).toHaveLength(1);
+  });
+
+  it("deletes a survey's contact lists, contacts and invitations with it", async () => {
+    const repo = await make();
+    const at = "2026-01-01T00:00:00.000Z";
+    await repo.createSurvey(survey("s"));
+    await repo.createSurvey(survey("other"));
+    for (const id of ["s", "other"]) {
+      await repo.createList(id, { id: `list-${id}`, name: "People", createdAt: at }, [{ email: "ann@x.test" }]);
+      const [contact] = await repo.invitable(id, `list-${id}`, "email");
+      await repo.addInvite({
+        id: `invite-${id}`,
+        surveyId: id,
+        listId: `list-${id}`,
+        contactId: contact!.id,
+        tokenHashes: ["h"],
+        channel: "email",
+        remindAfterDays: null,
+        maxReminders: null,
+        reminderSubject: null,
+        reminderMessage: null,
+        sentAt: at,
+        remindedAt: null,
+        reminders: 0,
+        startedAt: null,
+        completedAt: null,
+        responseId: null,
+      });
+    }
+    await repo.deleteSurvey("s");
+    expect(await repo.listLists("s")).toEqual([]);
+    expect(await repo.getList("s", "list-s")).toBeNull();
+    expect(await repo.findInvite("s", "invite-s")).toBeNull();
+    expect(await repo.unsubscribe("s", "invite-s", at)).toBe(false);
+    expect(await repo.listLists("other")).toHaveLength(1);
+    expect(await repo.findInvite("other", "invite-other")).not.toBeNull();
   });
 
   it("keeps users, workspaces, members, shares and invitations", async () => {
@@ -319,6 +479,29 @@ describe.each(backends)("repository on $name", ({ make }) => {
     expect(await repo.deleteList("s", "l1")).toBe(false);
   });
 
+  it("finds the unfinished invitation a draft was started with", async () => {
+    const repo = await make();
+    await repo.createSurvey(survey("s"));
+    const at = "2026-01-01T00:00:00.000Z";
+    await repo.createList("s", { id: "l1", name: "Customers", createdAt: at }, [{ email: "a@x.test" }, { email: "b@x.test" }]);
+    const people = await repo.invitable("s", "l1", "email");
+    const invite = (contactId: string, id: string) => ({ id, surveyId: "s", listId: "l1", contactId, tokenHashes: ["h"], channel: "email" as const, remindAfterDays: null, maxReminders: null, reminderSubject: null, reminderMessage: null, sentAt: at, remindedAt: null, reminders: 0, startedAt: null, completedAt: null, responseId: null });
+    await repo.addInvite(invite(people[0]!.id, "i1"));
+    await repo.addInvite(invite(people[1]!.id, "i2"));
+    await repo.markStarted("i1", at, "draft-1");
+    await repo.markStarted("i2", at);
+    expect((await repo.findInviteByResponse!("s", "draft-1"))?.id).toBe("i1");
+    expect(await repo.findInviteByResponse!("other", "draft-1")).toBeNull();
+    expect(await repo.findInviteByResponse!("s", "draft-2")).toBeNull();
+    // Started again (say after the draft was deleted): the new draft is the one that counts.
+    await repo.markStarted("i1", "2026-01-02T00:00:00.000Z", "draft-2");
+    expect((await repo.findInvite("s", "i1"))!.invite).toMatchObject({ startedAt: at, responseId: "draft-2" });
+    // A finished invitation is no longer found, and an anonymous survey's keeps no response id.
+    await repo.markCompleted("i1", null, "2026-01-03T00:00:00.000Z");
+    expect(await repo.findInviteByResponse!("s", "draft-2")).toBeNull();
+    expect((await repo.findInvite("s", "i1"))!.invite.responseId).toBeNull();
+  });
+
   it("encrypts personal answers at rest, and reads them back", async () => {
     const key = Buffer.alloc(32, 7).toString("base64");
     const repo = await make({ encryption: { keys: { k1: key }, current: "k1" } });
@@ -327,5 +510,39 @@ describe.each(backends)("repository on $name", ({ make }) => {
     const [read] = await repo.listResponses("s");
     expect(read).toMatchObject({ id: saved.id, answers: { name: "Ann", city: "Sofia" } });
     expect(await repo.reencrypt()).toEqual({ responses: 0, files: 0 });
+  });
+
+  describe("key rotation", () => {
+    const k1 = Buffer.alloc(32, 1).toString("base64");
+    const k2 = Buffer.alloc(32, 2).toString("base64");
+    const piiSurvey = { schemaVersion: 1, id: "s", title: "S", pages: [{ id: "p", elements: [{ id: "name", type: "text", title: "Name", pii: true }] }] } as unknown as Survey;
+    /** A server with the old key, one that has both, and one that has only the new key, on one database. */
+    const servers = () => share([{ encryption: { keys: { k1 }, current: "k1" } }, { encryption: { keys: { k1, k2 }, current: "k2" } }, { encryption: { keys: { k2 }, current: "k2" } }]);
+
+    it("re-keys the revisions of edited answers with the responses, so the old key can go", async () => {
+      const [old, both, onlyNew] = (await servers()) as [DrizzleRepository, DrizzleRepository, DrizzleRepository];
+      await old.createSurvey(piiSurvey);
+      const r = await old.saveResponse("s", { answers: { name: "Ann" } });
+      await old.editAnswers("s", r.id, { name: "Anna" }, "u", "typo");
+      // Before the move the new-key-only server can read neither the response nor its revision.
+      await expect(onlyNew.listRevisions("s", r.id)).rejects.toThrow('No encryption key "k1"');
+      expect((await both.reencrypt()).responses).toBe(1);
+      const [revision] = await onlyNew.listRevisions("s", r.id);
+      expect(revision).toMatchObject({ before: { name: "Ann" }, after: { name: "Anna" }, reason: "typo" });
+      expect((await onlyNew.originalAnswers("s")).get(r.id)).toEqual({ name: "Ann" });
+      expect((await onlyNew.loadResponse("s", r.id))!.response.answers).toEqual({ name: "Anna" });
+      expect(await both.reencrypt()).toEqual({ responses: 0, files: 0 });
+    });
+
+    it("re-keys every row when there are more than one page of them", async () => {
+      const [old, both, onlyNew] = (await servers()) as [DrizzleRepository, DrizzleRepository, DrizzleRepository];
+      await old.createSurvey(piiSurvey);
+      const ids: string[] = [];
+      for (let i = 0; i < 520; i++) ids.push((await old.saveResponse("s", { answers: { name: `n${i}` } })).id);
+      for (const id of ids.slice(0, 3)) await old.editAnswers("s", id, { name: "edited" }, "u", null);
+      expect((await both.reencrypt()).responses).toBe(520);
+      expect((await onlyNew.listResponses("s")).filter((r) => /^n\d+$/.test(String(r.answers.name))).length).toBe(517);
+      expect((await onlyNew.listRevisions("s", ids[2]!))).toHaveLength(1);
+    }, 60_000);
   });
 });

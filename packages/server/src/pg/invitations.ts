@@ -78,8 +78,14 @@ export interface InvitationStore {
   invitable(surveyId: string, listId: string, channel: Channel): Promise<Contact[]>;
   addInvite(invite: Invite): Promise<void>;
   findInvite(surveyId: string, inviteId: string): Promise<{ invite: Invite; contact: Contact } | null>;
-  markStarted(inviteId: string, at: string): Promise<void>;
-  markCompleted(inviteId: string, responseId: string, at: string): Promise<void>;
+  /**
+   * The invitation's first response has started. `responseId` is the draft it started, kept until the invitation is
+   * completed so that `findInviteByResponse` finds it (the invitation stays started at the first time).
+   */
+  markStarted(inviteId: string, at: string, responseId?: string): Promise<void>;
+  /** The unfinished invitation whose draft is `responseId` (see `markStarted`), or null. */
+  findInviteByResponse?(surveyId: string, responseId: string): Promise<Invite | null>;
+  markCompleted(inviteId: string, responseId: string | null, at: string): Promise<void>;
   /** Stop messages to this person from every list of the survey. False when there is no such invitation. */
   unsubscribe(surveyId: string, inviteId: string, at: string): Promise<boolean>;
   /** Invitations to remind now: unfinished, not unsubscribed, past their wait and under their limit. */
@@ -197,8 +203,15 @@ export function invitationStore(db: PgDb): InvitationStore {
       const contact = (await db.select().from(contacts).where(eq(contacts.id, invite.contactId)))[0];
       return contact ? { invite: rowInvite(invite), contact: rowContact(contact) } : null;
     },
-    async markStarted(inviteId, at) {
-      await db.update(surveyInvites).set({ startedAt: at }).where(and(eq(surveyInvites.id, inviteId), isNull(surveyInvites.startedAt)));
+    async markStarted(inviteId, at, responseId) {
+      await db
+        .update(surveyInvites)
+        .set({ startedAt: sql`coalesce(${surveyInvites.startedAt}, ${at})`, ...(responseId !== undefined ? { responseId } : {}) })
+        .where(and(eq(surveyInvites.id, inviteId), isNull(surveyInvites.completedAt)));
+    },
+    async findInviteByResponse(surveyId, responseId) {
+      const row = (await db.select().from(surveyInvites).where(and(eq(surveyInvites.surveyId, surveyId), eq(surveyInvites.responseId, responseId), isNull(surveyInvites.completedAt))))[0];
+      return row ? rowInvite(row) : null;
     },
     async markCompleted(inviteId, responseId, at) {
       await db.update(surveyInvites).set({ completedAt: at, responseId, startedAt: sql`coalesce(${surveyInvites.startedAt}, ${at})` }).where(eq(surveyInvites.id, inviteId));

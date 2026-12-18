@@ -1,0 +1,1 @@
+ALTER TABLE `webhook_deliveries` MODIFY COLUMN `payload` longtext NOT NULL;

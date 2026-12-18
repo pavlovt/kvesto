@@ -6,9 +6,25 @@
   import ConditionBuilder from "./ConditionBuilder.svelte";
   import ValidatorList from "./ValidatorList.svelte";
   import TriggerList from "./TriggerList.svelte";
-  import { conditionSources, expressionError } from "../doc/conditions.js";
+  import { comparisonFor, conditionSources, expressionError } from "../doc/conditions.js";
+  import type { ApproverCandidate } from "../doc/people.js";
 
-  let { doc, docState: view }: { doc: SurveyDocument; docState: DocumentState } = $props();
+  let {
+    doc,
+    docState: view,
+    actions,
+    members = [],
+    commentCount,
+    oncomments,
+  }: {
+    doc: SurveyDocument;
+    docState: DocumentState;
+    actions?: string[];
+    members?: ApproverCandidate[];
+    /** Open comments on the selected element; undefined hides the comments link (no comment storage). */
+    commentCount?: number;
+    oncomments?: () => void;
+  } = $props();
 
   // Editing works on survey JSON as authored, which may be mid-edit, so fields are read loosely.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -206,6 +222,102 @@
     while (endScreens.some((e) => e.id === `end${n}`)) n++;
     setEnds([...endScreens, { id: `end${n}`, title: "Thank you" }]);
   }
+  const quotas = $derived((((view.survey as Loose).quotas ?? []) as Loose[]));
+  // Documents can't clone state proxies, so edits start from a plain copy.
+  const surveyPages = $derived((((view.survey as Loose).pages ?? []) as Loose[]));
+  function setQuotas(next: Loose[]) {
+    doc.updateSurvey({ quotas: next.length ? next : undefined } as Loose, { mergeKey: "survey.quotas" });
+  }
+  function editQuota(i: number, patch: Loose) {
+    setQuotas(
+      $state.snapshot(quotas).map((q: Loose, j: number) => {
+        if (j !== i) return q;
+        const out: Loose = { ...q, ...patch };
+        for (const k of Object.keys(out)) if (out[k] === undefined || out[k] === "") delete out[k];
+        // A page only belongs to skipToPage, and that action needs one.
+        if (out.action === "end") delete out.page;
+        else if (out.action === "skipToPage" && !out.page) out.page = surveyPages.at(-1)?.id;
+        return out;
+      }),
+    );
+  }
+  function addQuota() {
+    // `when` is required, so a new quota starts on the last question's default comparison.
+    const source = conditionSources(view.survey, { survey: true }).at(-1);
+    if (!source) return;
+    let n = quotas.length + 1;
+    while (quotas.some((q) => q.id === `quota${n}`)) n++;
+    setQuotas([...$state.snapshot(quotas), { id: `quota${n}`, name: `Quota ${n}`, when: comparisonFor(source), limit: 100, action: "end" }]);
+  }
+  const quotaSources = $derived(conditionSources(view.survey, { survey: true }).length);
+  type Step = { name: string; approvers: string[]; when?: Condition };
+  /** How a member is written into a step: by email when they have one (the people mailed are the email addresses), else by id. */
+  const approverOf = (m: ApproverCandidate) => m.email || m.id;
+  const isMember = (who: string) => members.some((m) => [m.id, m.email].some((x) => x && x.toLowerCase() === who.toLowerCase()));
+  const picked = (step: Step, m: ApproverCandidate) => step.approvers.some((a) => [m.id, m.email].some((x) => x && x.toLowerCase() === a.toLowerCase()));
+  let newApprover = $state("");
+  const setWorkflow = (next: Step[]) => setSetting("workflow", next.length ? $state.snapshot(next) : undefined);
+  function editStep(i: number, patch: Partial<Step>) {
+    setWorkflow(
+      $state.snapshot(workflow).map((s, j) => {
+        if (j !== i) return s;
+        const out: Record<string, unknown> = { ...s, ...patch };
+        for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
+        return out as Step;
+      }),
+    );
+  }
+  function toggleApprover(i: number, m: ApproverCandidate, on: boolean) {
+    const step = workflow[i]!;
+    const rest = step.approvers.filter((a) => ![m.id, m.email].some((x) => x && x.toLowerCase() === a.toLowerCase()));
+    const next = on ? [...rest, approverOf(m)] : rest;
+    // A step needs someone to decide it.
+    if (next.length) editStep(i, { approvers: next });
+  }
+  /** The approvers who are not members, as typed: emails or user ids separated by commas. */
+  function setOtherApprovers(i: number, text: string) {
+    const step = workflow[i]!;
+    const others = [...new Set(text.split(",").map((s) => s.trim()).filter(Boolean))];
+    const next = [...step.approvers.filter(isMember), ...others];
+    if (next.length) editStep(i, { approvers: next });
+  }
+  function addStep() {
+    const who = newApprover.trim();
+    if (!who || workflow.length >= 10) return;
+    setWorkflow([...$state.snapshot(workflow), { name: `Step ${workflow.length + 1}`, approvers: [who] }]);
+    newApprover = "";
+  }
+  function moveStep(i: number, d: number) {
+    const next = $state.snapshot(workflow);
+    const [s] = next.splice(i, 1);
+    next.splice(i + d, 0, s!);
+    setWorkflow(next);
+  }
+  const choiceLists = $derived((((view.survey as Loose).choiceLists ?? {}) as Record<string, Choice[]>));
+  let listName = $state("");
+  let listError = $state("");
+  const setLists = (next: Record<string, Choice[]>) =>
+    doc.updateSurvey({ choiceLists: Object.keys(next).length ? next : undefined } as Loose, { mergeKey: "survey.choiceLists" });
+  function addList() {
+    const name = listName.trim();
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(name)) listError = "Use letters, digits, '-' or '_'.";
+    else if (name in choiceLists) listError = `There is a list called "${name}" already.`;
+    else {
+      listError = "";
+      listName = "";
+      setLists({ ...$state.snapshot(choiceLists), [name]: [{ value: "option1", label: "Option 1" }] });
+    }
+  }
+  function removeList(name: string) {
+    // Questions that use a list would lose their choices, so a list in use stays.
+    if (JSON.stringify(view.survey.pages).includes(`"list":${JSON.stringify(name)}`)) {
+      listError = `"${name}" is used by a question. Give that question its own choices first.`;
+      return;
+    }
+    listError = "";
+    const { [name]: _gone, ...rest } = $state.snapshot(choiceLists);
+    setLists(rest);
+  }
   function setRedirectHosts(text: string) {
     const hosts = text.split(",").map((h) => h.trim().toLowerCase()).filter(Boolean);
     setSetting("redirectHosts", hosts.length ? hosts : undefined);
@@ -218,6 +330,7 @@
     doc.updateSurvey({ settings: Object.keys(settings).length ? settings : undefined } as Loose, { mergeKey: `survey.settings.${key}` });
   }
   const surveySettings = $derived(((view.survey as Loose).settings ?? {}) as Loose);
+  const workflow = $derived(((surveySettings.workflow ?? []) as Step[]));
   /** The in-app targeting rules (M57): one trigger per line as `event:name`, `url:/pricing*` or `segment:name`. */
   const targeting = $derived((surveySettings.targeting ?? {}) as Loose);
   const triggerLines = $derived(
@@ -578,6 +691,56 @@
         span 'Redirect hosts'
         input class={fieldClass} placeholder="example.com, *.partner.org" value={(surveySettings.redirectHosts ?? []).join(", ")} onchange={(e) => setRedirectHosts(e.currentTarget.value)}
       }
+      h3 class={h3Class} 'Quotas'
+      p.kv-props-hint class={hintClass} 'Stop a group of respondents once enough of them have completed the survey. The server counts and enforces it.'
+      each quotas as quota, qi (qi) {
+        .kv-props-quota class="kv:border kv:border-ui-border kv:rounded-md kv:p-[0.4rem] kv:grid kv:gap-[0.3rem]" {
+          label class={labelClass} {
+            span 'Id'
+            input class={fieldClass} value={quota.id} onchange={(e) => editQuota(qi, { id: e.currentTarget.value })}
+          }
+          label class={labelClass} {
+            span 'Name'
+            input class={fieldClass} value={quota.name} oninput={(e) => editQuota(qi, { name: e.currentTarget.value })}
+          }
+          label class={labelClass} {
+            span 'Limit'
+            input class={fieldClass} type=number min=1 value={quota.limit} oninput={(e) => editQuota(qi, { limit: num(e.currentTarget.value) ?? 1 })}
+          }
+          label class={labelClass} {
+            span 'When full'
+            select class={fieldClass} value={quota.action} onchange={(e) => editQuota(qi, { action: e.currentTarget.value })} {
+              option value=end 'End the survey'
+              option value=skipToPage 'Skip to a page'
+            }
+          }
+          if quota.action === "skipToPage" {
+            label class={labelClass} {
+              span 'Page'
+              select class={fieldClass} value={quota.page ?? ""} onchange={(e) => editQuota(qi, { page: e.currentTarget.value })} {
+                each surveyPages as page (page.id) {
+                  option value={page.id} '{page.title ? tx(page.title) : page.id}'
+                }
+              }
+            }
+          } else {
+            label class={labelClass} {
+              span 'Message'
+              input class={fieldClass} value={tx(quota.message)} placeholder="The survey's closed message" oninput={(e) => editQuota(qi, { message: e.currentTarget.value ? textValue(quota.message, e.currentTarget.value) : undefined })}
+            }
+          }
+          ConditionBuilder(
+            survey={view.survey}
+            owner={{ survey: true }}
+            condition={quota.when as Condition | undefined}
+            prefix="Counts responses where"
+            addLabel="Count only when…"
+            onchange={(c) => c && editQuota(qi, { when: c })}
+          )
+          button class={buttonClass} type=button aria-label="Remove quota {quota.id}" onclick={() => setQuotas($state.snapshot(quotas).filter((_: Loose, j: number) => j !== qi))} 'Remove this quota'
+        }
+      }
+      button class={buttonClass} type=button disabled={quotaSources === 0} onclick={addQuota} 'Add a quota'
       h3 class={h3Class} 'Hidden fields'
       p.kv-props-hint class={hintClass} 'Values your site passes in (a campaign, a user id), usable in conditions and text. Separate them with commas.'
       input.kv-props-hidden(
@@ -587,6 +750,83 @@
         value={((view.survey as Loose).hiddenFields ?? []).join(", ")}
         onchange={(e) => setHiddenFields(e.currentTarget.value)}
       )
+      h3 class={h3Class} 'Approval steps'
+      p.kv-props-hint class={hintClass} 'A response goes through these steps in order once someone puts it in review. Approvers who are email addresses are mailed when it is their turn.'
+      each workflow as step, si (si) {
+        .kv-props-step class="kv:border kv:border-ui-border kv:rounded-md kv:p-[0.4rem] kv:grid kv:gap-[0.3rem]" {
+          label class={labelClass} {
+            span 'Step name'
+            input class={fieldClass} value={step.name} oninput={(e) => editStep(si, { name: e.currentTarget.value })}
+          }
+          if members.length {
+            fieldset.kv-props-approvers class="kv:border-0 kv:p-0 kv:m-0 kv:grid kv:gap-[0.15rem]" {
+              legend class="kv:text-[0.9rem]" 'Approvers'
+              each members as m (m.id) {
+                label.kv-props-check class={checkClass} {
+                  input type=checkbox checked={picked(step, m)} disabled={picked(step, m) && step.approvers.length === 1} onchange={(e) => toggleApprover(si, m, e.currentTarget.checked)}
+                  span '{m.name || m.email || m.id}{m.name && m.email ? ` (${m.email})` : ""}'
+                }
+              }
+            }
+          }
+          label class={labelClass} {
+            span '{members.length ? "Others" : "Approvers"}'
+            input.kv-props-other-approvers(
+              class={fieldClass}
+              placeholder="ana@example.com, user-id"
+              value={step.approvers.filter((a) => !isMember(a)).join(", ")}
+              onchange={(e) => setOtherApprovers(si, e.currentTarget.value)}
+            )
+          }
+          ConditionBuilder(
+            survey={view.survey}
+            owner={{ survey: true }}
+            condition={step.when as Condition | undefined}
+            prefix="Applies when"
+            addLabel="Apply only when…"
+            onchange={(c) => editStep(si, { when: c })}
+          )
+          .kv-props-step-buttons class="kv:flex kv:gap-1" {
+            button class={buttonClass} type=button aria-label="Move step {si + 1} up" disabled={si === 0} onclick={() => moveStep(si, -1)} '↑'
+            button class={buttonClass} type=button aria-label="Move step {si + 1} down" disabled={si === workflow.length - 1} onclick={() => moveStep(si, 1)} '↓'
+            button class={buttonClass} type=button aria-label="Remove step {si + 1}" onclick={() => setWorkflow($state.snapshot(workflow).filter((_, j) => j !== si))} 'Remove this step'
+          }
+        }
+      }
+      .kv-props-step-add class="kv:flex kv:gap-1" {
+        if members.length {
+          select.kv-props-step-who class={fieldClass} aria-label="First approver of the new step" value={newApprover} onchange={(e) => (newApprover = e.currentTarget.value)} {
+            option value="" 'Choose an approver'
+            each members as m (m.id) {
+              option value={approverOf(m)} '{m.name || m.email || m.id}'
+            }
+          }
+        } else {
+          input.kv-props-step-who class={fieldClass} aria-label="First approver of the new step" placeholder="email or user id" value={newApprover} oninput={(e) => (newApprover = e.currentTarget.value)}
+        }
+        button class={buttonClass} type=button disabled={!newApprover.trim() || workflow.length >= 10} onclick={addStep} 'Add a step'
+      }
+      h3 class={h3Class} 'Shared choice lists'
+      p.kv-props-hint class={hintClass} 'Lists of choices several questions can use (countries, a scale). Pick one on a question with "Use a shared list".'
+      each Object.entries(choiceLists) as [name, list] (name) {
+        .kv-props-list class="kv:border kv:border-ui-border kv:rounded-md kv:p-[0.4rem] kv:grid kv:gap-[0.3rem]" data-list={name} {
+          strong '{name}'
+          ChoiceList(
+            defaultLocale={dl}
+            items={list}
+            scores={Boolean(surveySettings.quiz)}
+            onchange={(items) => setLists({ ...$state.snapshot(choiceLists), [name]: items })}
+          )
+          button class={buttonClass} type=button aria-label="Remove the list {name}" onclick={() => removeList(name)} 'Remove this list'
+        }
+      }
+      .kv-props-list-add class="kv:flex kv:gap-1" {
+        input class={fieldClass} aria-label="Name of the new list" placeholder="countries" value={listName} oninput={(e) => (listName = e.currentTarget.value)}
+        button class={buttonClass} type=button onclick={addList} 'Add a list'
+      }
+      if listError {
+        p.kv-props-error class={errorClass} '{listError}'
+      }
       h3 class={h3Class} 'Variables'
       p.kv-props-hint class={hintClass} 'Named values worked out from answers. Use them in expressions and text as {"{name}"}.'
       each variables as v, vi (vi) {
@@ -605,11 +845,19 @@
       TriggerList(
         survey={view.survey}
         triggers={((view.survey as Loose).triggers ?? []) as Trigger[]}
+        actions={actions}
         onchange={(next, typing) => doc.updateSurvey({ triggers: next } as Loose, typing ? { mergeKey: "survey.triggers" } : {})}
       )
       p.kv-props-hint class={hintClass} 'Select a question or panel in the outline or the preview to edit it.'
     } else {
       h3 class={h3Class} '{el.type === "panel" ? (el.repeat ? "Repeating panel" : "Panel") : el.type === "content" ? "Content" : el.type === "image" ? "Image" : `Question · ${el.type}`}'
+      if commentCount !== undefined {
+        button.kv-props-comments(
+          type=button
+          class="kv:justify-self-start kv:font-inherit kv:text-[0.8rem] kv:cursor-pointer"
+          onclick={() => oncomments?.()}
+        ) '{commentCount === 0 ? "Comment" : commentCount === 1 ? "1 open comment" : `${commentCount} open comments`}'
+      }
       label class={labelClass} {
         span 'Id'
         input.kv-props-id class={fieldClass} value={idDraft} oninput={(e) => (idDraft = e.currentTarget.value)} onchange={rename}
@@ -888,6 +1136,9 @@
             images={el.type === "image-choice"}
             exclusive={el.type === "multiple-choice"}
             pinned={Boolean(el.choicesOrder)}
+            scores={choiceTypes.includes(el.type) && Boolean(surveySettings.quiz)}
+            survey={choiceTypes.includes(el.type) ? view.survey : undefined}
+            owner={choiceTypes.includes(el.type) ? { element: el.id } : undefined}
             onchange={(items) => set("choices", items)}
           )
           if carrySources.length {
@@ -1077,7 +1328,7 @@
       }
       if el.type === "matrix" || el.type === "grid" {
         h4 class={h4Class} 'Rows'
-        ChoiceList defaultLocale={dl} items={(el.rows ?? []) as Choice[]} noun="row" onchange={(items) => set("rows", items.length ? items : undefined)}
+        ChoiceList defaultLocale={dl} items={(el.rows ?? []) as Choice[]} noun="row" survey={el.type === "matrix" ? view.survey : undefined} owner={el.type === "matrix" ? { element: el.id } : undefined} onchange={(items) => set("rows", items.length ? items : undefined)}
       }
       if el.type === "grid" {
         label.kv-props-check class={checkClass} {
@@ -1097,7 +1348,7 @@
       }
       if el.type === "matrix" {
         h4 class={h4Class} 'Columns'
-        ChoiceList defaultLocale={dl} items={el.columns as Choice[]} noun="column" onchange={(items) => set("columns", items)}
+        ChoiceList defaultLocale={dl} items={el.columns as Choice[]} noun="column" survey={view.survey} owner={{ element: el.id }} onchange={(items) => set("columns", items)}
         label.kv-props-check class={checkClass} {
           input type=checkbox checked={Boolean(el.multiple)} onchange={(e) => set("multiple", e.currentTarget.checked || undefined)}
           span 'Several answers per row'
@@ -1109,7 +1360,7 @@
           .kv-props-column class="kv:border kv:border-ui-border kv:rounded-md kv:p-[0.4rem] kv:grid kv:gap-[0.3rem]" {
             label class={labelClass} {
               span 'Label'
-              input class={fieldClass} value={col.label} oninput={(e) => editColumn(ci, { label: e.currentTarget.value })}
+              input class={fieldClass} value={tx(col.label)} oninput={(e) => editColumn(ci, { label: textValue(col.label, e.currentTarget.value) })}
             }
             label class={labelClass} {
               span 'Value'
@@ -1132,6 +1383,7 @@
             }
             if col.cellType === "text" || col.cellType === "number" {
               ValidatorList(
+                defaultLocale={dl}
                 question={gridCellQuestion(el as Question, col as GridColumn)}
                 items={(col.validators ?? []) as Validator[]}
                 onchange={(items) => editColumn(ci, { validators: items })}
@@ -1305,7 +1557,7 @@
       }
       if el.type !== "panel" {
         h4 class={h4Class} 'Rules'
-        ValidatorList question={el as Question} items={(el.validators ?? []) as Validator[]} onchange={(items) => set("validators", items)}
+        ValidatorList defaultLocale={dl} question={el as Question} items={(el.validators ?? []) as Validator[]} onchange={(items) => set("validators", items)}
       }
       }
     }

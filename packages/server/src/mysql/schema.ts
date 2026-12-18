@@ -1,6 +1,6 @@
 /** The MySQL schema: the same tables and columns as `../db/schema.ts` (SQLite), with JSON as `json` and files as `longblob`. */
 import { sql } from "drizzle-orm";
-import { bigint, boolean, customType, index, int, json, mysqlTable, text, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
+import { bigint, boolean, customType, index, int, json, longtext, mysqlTable, text, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
 import type { Answers, Survey } from "@kvesto/schema";
 
 /** `longblob`, read as a `Uint8Array` (mysql2 gives a Buffer). */
@@ -29,7 +29,7 @@ export const surveys = mysqlTable("surveys", {
   workspaceId: key("workspace_id"),
   /** The user who created it. */
   createdBy: key("created_by"),
-});
+}, (t) => [index("surveys_workspace_idx").on(t.workspaceId)]);
 
 /** Every publish of a survey, as it was. Never changed after it is written. */
 export const surveyVersions = mysqlTable(
@@ -130,7 +130,7 @@ export const apiTokens = mysqlTable("api_tokens", {
   /** The user who created the token (M85), and the workspace it works in. Neither: a token from an admin key. */
   userId: key("user_id"),
   workspaceId: key("workspace_id"),
-});
+}, (t) => [index("api_tokens_workspace_idx").on(t.workspaceId)]);
 
 /** Where to send events about a survey's responses. */
 export const webhooks = mysqlTable(
@@ -160,7 +160,7 @@ export const webhookDeliveries = mysqlTable(
       .references(() => webhooks.id, { onDelete: "cascade" }),
     event: text("event").notNull(),
     /** The exact body sent, so retries send the same bytes and signature input. */
-    payload: text("payload").notNull(),
+    payload: longtext("payload").notNull(),
     status: varchar("status", { length: 20, enum: ["pending", "succeeded", "failed"] }).notNull(),
     attempts: int("attempts").notNull().default(0),
     lastStatusCode: int("last_status_code"),
@@ -169,7 +169,7 @@ export const webhookDeliveries = mysqlTable(
     createdAt: stamp("created_at").notNull(),
     updatedAt: stamp("updated_at").notNull(),
   },
-  (t) => [index("webhook_deliveries_webhook_id_idx").on(t.webhookId, t.createdAt)],
+  (t) => [index("webhook_deliveries_webhook_id_idx").on(t.webhookId, t.createdAt), index("webhook_deliveries_due_idx").on(t.status, t.nextAttemptAt)],
 );
 
 /** People who signed in (M85). */
@@ -282,6 +282,24 @@ export const reports = mysqlTable(
   (t) => [index("reports_survey_idx").on(t.surveyId)],
 );
 
+/** Comments on a survey's elements (M67), or on the survey itself when `element_id` is null. */
+export const comments = mysqlTable(
+  "comments",
+  {
+    id: key("id").primaryKey(),
+    surveyId: key("survey_id").notNull(),
+    elementId: key("element_id"),
+    /** The comment this one replies to. */
+    parentId: key("parent_id"),
+    text: text("text").notNull(),
+    authorId: key("author_id"),
+    authorName: text("author_name"),
+    createdAt: stamp("created_at").notNull(),
+    resolvedAt: stamp("resolved_at"),
+  },
+  (t) => [index("comments_survey_idx").on(t.surveyId, t.createdAt)],
+);
+
 /** Which quota each completed response counts towards (M46), so a quota can be counted and kept from overfilling. */
 export const quotaHits = mysqlTable(
   "quota_hits",
@@ -323,7 +341,7 @@ export const responseRevisions = mysqlTable(
     before: json("before").$type<Answers>().notNull(),
     after: json("after").$type<Answers>().notNull(),
   },
-  (t) => [index("response_revisions_response_idx").on(t.responseId, t.at)],
+  (t) => [index("response_revisions_response_idx").on(t.responseId, t.at), index("response_revisions_survey_idx").on(t.surveyId)],
 );
 
 /** Lists of people to invite to a survey (M56), with the reminder rule used when they are invited. */

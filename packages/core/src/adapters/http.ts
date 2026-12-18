@@ -3,6 +3,8 @@ import type { ChoiceSource } from "../model.js";
 import type { LibraryItem } from "../library.js";
 import type { QuotaRefusal } from "../quotas.js";
 import type { SurveyStorage, SurveySummary } from "../storage.js";
+import type { SurveyVersionInfo } from "../versions.js";
+import type { LiveChange, SequencedChange, SurveyComment, SyncAdapter } from "../collab.js";
 
 export interface HttpStorageOptions {
   /** Base URL of a Kvesto-compatible REST API, e.g. "https://example.com/api". */
@@ -23,8 +25,23 @@ export class HttpStorageError extends Error {
   }
 }
 
+/**
+ * The live change each draft loaded with `loadDraft` holds (its `X-Kvesto-Live-Seq`, `<epoch>:<seq>`), by API and
+ * survey: `liveSync` starts after it when it is given no `since`.
+ */
+const draftSeqs = new Map<string, string>();
+/** A live channel position: `<epoch>:<seq>` (as the server names them) or a bare seq. */
+const LIVE_POSITION = /^(?:[A-Za-z0-9_-]{1,64}:)?\d{1,15}$/;
+const seqKey = (baseUrl: string, surveyId: string) => `${baseUrl.replace(/\/+$/, "")}\n${surveyId}`;
+
 /** Talks to the Kvesto REST API (see packages/server and its OpenAPI spec). */
-export function httpStorage(options: HttpStorageOptions): Required<SurveyStorage> {
+export function httpStorage(options: HttpStorageOptions): Required<SurveyStorage> & {
+  /**
+   * The survey as it is being edited (`GET /surveys/{id}?draft=true`, for editors), where `loadSurvey` gives what
+   * respondents see. A `liveSync` for the same API and survey then starts right after the changes it holds.
+   */
+  loadDraft(id: string): Promise<Survey | null>;
+} {
   const base = options.baseUrl.replace(/\/+$/, "");
   const doFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
 
@@ -73,6 +90,15 @@ export function httpStorage(options: HttpStorageOptions): Required<SurveyStorage
       if (!res.ok) throw new HttpStorageError(res.status, await res.json().catch(() => undefined));
       const start = res.headers.get("x-kvesto-start");
       if (start) started.set(id, start);
+      return (await res.json()) as Survey;
+    },
+    loadDraft: async (id) => {
+      const extra = typeof options.headers === "function" ? await options.headers() : (options.headers ?? {});
+      const res = await doFetch(`${base}/surveys/${enc(id)}?draft=true`, { method: "GET", headers: { accept: "application/json", ...extra } });
+      if (res.status === 404) return null;
+      if (!res.ok) throw new HttpStorageError(res.status, await res.json().catch(() => undefined));
+      const at = res.headers.get("x-kvesto-live-seq");
+      if (at && LIVE_POSITION.test(at)) draftSeqs.set(seqKey(base, id), at);
       return (await res.json()) as Survey;
     },
     saveSurvey: async (survey) => (await request<Survey>("PUT", `/surveys/${enc(survey.id)}`, survey))!,
@@ -126,6 +152,17 @@ export function httpStorage(options: HttpStorageOptions): Required<SurveyStorage
     deleteLibraryItem: async (id) => {
       await request<void>("DELETE", `/library/${enc(id)}`);
     },
+    publishSurvey: async (surveyId, note) => (await request<SurveyVersionInfo>("POST", `/surveys/${enc(surveyId)}/publish`, note ? { note } : {}))!,
+    listVersions: async (surveyId) => (await request<SurveyVersionInfo[]>("GET", `/surveys/${enc(surveyId)}/versions`))!,
+    loadVersion: async (surveyId, version) => (await request<Survey>("GET", `/surveys/${enc(surveyId)}/versions/${version}`))!,
+    rollbackVersion: async (surveyId, version) => (await request<SurveyVersionInfo>("POST", `/surveys/${enc(surveyId)}/versions/${version}/rollback`))!,
+    listComments: async (surveyId) => (await request<{ comments: SurveyComment[] }>("GET", `/surveys/${enc(surveyId)}/comments`))!.comments,
+    addComment: async (surveyId, input) => (await request<SurveyComment>("POST", `/surveys/${enc(surveyId)}/comments`, input))!,
+    updateComment: async (surveyId, commentId, patch) =>
+      (await request<SurveyComment>("PATCH", `/surveys/${enc(surveyId)}/comments/${enc(commentId)}`, patch))!,
+    removeComment: async (surveyId, commentId) => {
+      await request<void>("DELETE", `/surveys/${enc(surveyId)}/comments/${enc(commentId)}`);
+    },
     uploadFile: async (surveyId, questionId, file) => {
       const form = new FormData();
       form.set("questionId", questionId);
@@ -151,5 +188,69 @@ export function httpChoiceSource(options: HttpStorageOptions & { surveyId: strin
     });
     if (!res.ok) throw new HttpStorageError(res.status, await res.json().catch(() => undefined));
     return (await res.json()) as Choice[];
+  };
+}
+
+export interface LiveSyncOptions extends HttpStorageOptions {
+  surveyId: string;
+  /**
+   * Where the loaded survey is in the live channel, `<epoch>:<seq>` as the server's `X-Kvesto-Live-Seq` gives it: the
+   * stream starts after it. Default: the one of the draft last loaded with `httpStorage({ baseUrl }).loadDraft(surveyId)`,
+   * or from now on when none was. A bare number has no epoch: the server only accepts 0 that way (anything else gets a
+   * reset).
+   */
+  since?: string | number;
+  /** `EventSource` to listen with (for tests or a polyfill that sends headers). Default `globalThis.EventSource`. */
+  EventSource?: typeof EventSource;
+}
+
+/**
+ * The live sync channel of one survey (M67), for `collaborate` in `@kvesto/editor`: changes are POSTed to
+ * `/surveys/{id}/live` and every editor's changes, in order, arrive from the event stream at the same URL
+ * (`event: change` with a `SequencedChange`; `event: reset` when this editor fell too far behind, or the server
+ * restarted, and has to reload). Positions are `<epoch>:<seq>`, so a seq from before a restart is never mistaken for
+ * one of the new process: a reconnecting `EventSource` sends the last event id, and the server answers with a reset.
+ *
+ * A browser's `EventSource` can't send headers, so `headers` only go with the POSTs: the stream relies on the
+ * session cookie (it is opened with credentials), or pass an `EventSource` polyfill that sends them.
+ */
+export function liveSync(options: LiveSyncOptions): SyncAdapter {
+  const base = options.baseUrl.replace(/\/+$/, "");
+  const doFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
+  const url = `${base}/surveys/${encodeURIComponent(options.surveyId)}/live`;
+  let since = options.since === undefined ? undefined : String(options.since);
+  /** The seq part of a position. */
+  const seqOf = (at: string) => Number(at.slice(at.lastIndexOf(":") + 1));
+  return {
+    async send(change: LiveChange) {
+      const extra = typeof options.headers === "function" ? await options.headers() : (options.headers ?? {});
+      const res = await doFetch(url, {
+        method: "POST",
+        headers: { accept: "application/json", "content-type": "application/json", ...extra },
+        body: JSON.stringify(change),
+      });
+      if (!res.ok) throw new HttpStorageError(res.status, await res.json().catch(() => undefined));
+      return (await res.json()) as { seq: number };
+    },
+    subscribe(listener, onReset) {
+      since ??= draftSeqs.get(seqKey(base, options.surveyId));
+      const Source = options.EventSource ?? globalThis.EventSource;
+      const source = new Source(since === undefined ? url : `${url}?since=${encodeURIComponent(since)}`, { withCredentials: true });
+      source.addEventListener("change", (e) => {
+        const event = e as MessageEvent<string>;
+        const change = JSON.parse(event.data) as SequencedChange;
+        // A reconnecting EventSource can repeat what it already delivered.
+        if (since !== undefined && change.seq <= seqOf(since)) return;
+        // The event id names the epoch too.
+        since = event.lastEventId && LIVE_POSITION.test(event.lastEventId) ? event.lastEventId : String(change.seq);
+        listener(change);
+      });
+      source.addEventListener("reset", (e) => {
+        const at = JSON.parse((e as MessageEvent<string>).data) as { seq: number; epoch?: string };
+        since = at.epoch ? `${at.epoch}:${at.seq}` : String(at.seq);
+        onReset?.();
+      });
+      return () => source.close();
+    },
   };
 }

@@ -7,7 +7,12 @@ import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
 import { secureHeaders } from "hono/secure-headers";
+import { streamSSE } from "hono/streaming";
 import {
+  applyOps,
+  diffSurvey,
+  type LiveChange,
+  type SequencedChange,
   answerLimitIssues,
   checkQuestionTypes,
   collectHidden,
@@ -71,12 +76,12 @@ import {
 } from "./abuse.js";
 import { QuotaFullError, ResponseCompleteError, SurveyFullError, type QuotaLimit, type RespondentRecord, type SurveyRepository } from "./repository.js";
 import * as routes from "./routes.js";
-import { guardOutboundUrl, OutboundUrlError } from "./outbound.js";
+import { getGuarded, guardOutboundUrl, OutboundUrlError, readCapped } from "./outbound.js";
 import { APP_CSP, APP_CSS, APP_JS, appBundles, appPage } from "./selfhosted.js";
 import { EMBED_JS, HOSTED_CSP, hostedAssets, hostedPage, PAGE_CSS, RUN_JS, SW_JS } from "./hosted.js";
-import { checkUploadType, fileUrlValid, safeFileName, signFileUrl } from "./uploads.js";
+import { checkUploadType, fileUrlValid, imageSize, mediaDuration, safeFileName, signFileUrl } from "./uploads.js";
 import { ROLE_ACTIONS, newToken, type TokenStore } from "./tokens.js";
-import { roleCovers, roleOf, slugOf, userOf, workspaceOf, type LocalAccountStore, type User, type WorkspaceStore } from "./workspaces.js";
+import { isUniqueViolation, roleCovers, roleOf, slugOf, userOf, workspaceOf, type LocalAccountStore, type User, type WorkspaceStore } from "./workspaces.js";
 import { clearSession, issueSession, LOCAL_SUBJECT, sameOriginWrite } from "./oidc.js";
 import { hashPassword, NO_ACCOUNT_HASH, sameSecret, verifyPassword } from "./local-accounts.js";
 import type { LibraryStore, ReportStore, ResponseReview, ReviewStore, SurveyScope } from "./repository.js";
@@ -86,6 +91,7 @@ import { fillMessage, newInviteToken, parseInviteToken, EMAIL, PHONE, type Chann
 import { actorOf, createAuditLog, setActor, type AuditEntry, type AuditStore } from "./audit.js";
 import { createWebhookDispatcher, newWebhookSecret, type WebhookEvent, type WebhookOptions } from "./webhooks.js";
 import { SEALED_PREFIX } from "./encryption.js";
+import { liveHub, parseLivePosition } from "./live.js";
 
 export interface UploadOptions {
   /** Bytes all of a survey's uploads may take. Default: no limit. */
@@ -193,8 +199,13 @@ export interface CreateAppOptions {
    * payment is paid, a booking exists. Called once for each completed response, after the other checks and before it
    * is stored, with every answer given; return the problems (an empty list accepts). Partial responses are not
    * checked. `@kvesto/payments` and `@kvesto/scheduling` make one each; pass a list to use several. A verifier given
-   * as `{ verify, commit }` has its `commit` called only once every verifier has accepted the answers, to use up what
-   * they checked (a payment can pay for one response), so one verifier's refusal never costs another's.
+   * as `{ verify, commit, release }` has its `commit` called only once every verifier has accepted the answers and the
+   * response is ready to be stored, to use up what they checked (a payment can pay for one response). Its optional
+   * `release` gives that back: it is called when a later verifier's `commit` refuses or the response can't be stored
+   * (a quota or the survey filled up, a database error), so neither costs the respondent their payment or booking.
+   * When a completed response is edited (`settings.allowEdit`), all three also get its stored answers as a third
+   * argument: what those hold was used up by this response already, so a verifier skips it (doesn't check it, use it
+   * up again or give it back).
    */
   verifyAnswers?: AnswerVerifier | AnswerVerifier[];
   /**
@@ -237,10 +248,13 @@ export interface CreateAppOptions {
   respondentSecret?: string;
 }
 
-type VerifyAnswers = (survey: Survey, answers: Answers) => AnswerProblem[] | Promise<AnswerProblem[]>;
+/** `stored`: the answers a completed response being edited has now (see `CreateAppOptions.verifyAnswers`). */
+type VerifyAnswers = (survey: Survey, answers: Answers, stored?: Answers) => AnswerProblem[] | Promise<AnswerProblem[]>;
 
 /** A check of a completed response's answers (see `CreateAppOptions.verifyAnswers`). */
-export type AnswerVerifier = VerifyAnswers | { verify: VerifyAnswers; commit?: VerifyAnswers };
+export type AnswerVerifier =
+  | VerifyAnswers
+  | { verify: VerifyAnswers; commit?: VerifyAnswers; release?: (survey: Survey, answers: Answers, stored?: Answers) => void | Promise<void> };
 
 /** One answer `verifyAnswers` refuses. */
 export interface AnswerProblem {
@@ -343,6 +357,8 @@ function budgetFor(method: string, path: string): BudgetName | null {
   if ((method === "PATCH" && /\/responses\/[^/]+$/.test(path)) || (method === "POST" && /\/responses\/[^/]+\/(?:resume|mine|forget)$/.test(path))) return "response:update";
   if (method === "POST" && /\/surveys\/[^/]+\/(?:files|quota-check|choice-sources\/[^/]+)$/.test(path)) return "file:upload";
   if (method === "POST" && /\/targeting$/.test(path)) return "file:upload";
+  // Reads every response of the survey on each call.
+  if (method === "GET" && /\/reports\/shared$/.test(path)) return "admin";
   return isRespondentRoute(method, path) ? null : "admin";
 }
 
@@ -378,11 +394,32 @@ function decodeCursor(cursor: string): { createdAt: string; id: string } | undef
   return createdAt && id && /^\d{4}-\d{2}-\d{2}T/.test(createdAt) ? { createdAt, id } : undefined;
 }
 
-/** A submission after a time limit ran out: accepted unchecked only when the survey has a time limit. */
+/** Whether the client says a time limit ran out. Only a claim: see `lateFor` in `createApp` for when it is believed. */
 function timedOut(survey: Survey, meta: Record<string, unknown> | undefined): boolean {
   const claimed = Boolean((meta?.quiz as { timedOut?: unknown } | undefined)?.timedOut ?? meta?.timedOut);
-  return claimed && Boolean(survey.settings?.quiz?.timeLimit || survey.pages.some((p) => p.timeLimit));
+  return claimed && timeLimitOf(survey) !== null;
 }
+
+/** The shortest time limit of the survey (its quiz's or a page's) in seconds: the soonest one can run out. */
+function timeLimitOf(survey: Survey): number | null {
+  const limits = [survey.settings?.quiz?.timeLimit, ...survey.pages.map((p) => p.timeLimit)].filter((t): t is number => typeof t === "number" && t > 0);
+  return limits.length ? Math.min(...limits) : null;
+}
+
+/** The meta without a claim that a time limit ran out. */
+function withoutTimeout(meta: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  if (!meta) return meta;
+  const { timedOut: _claim, ...rest } = meta;
+  const quiz = rest.quiz as Record<string, unknown> | undefined;
+  if (quiz && typeof quiz === "object" && "timedOut" in quiz) {
+    const { timedOut: _q, ...left } = quiz;
+    rest.quiz = left;
+  }
+  return rest;
+}
+
+/** Clock difference allowed between the server that signed the start time and the one checking a time-out. */
+const TIMEOUT_SLACK_MS = 5_000;
 
 /** The response with its quiz score worked out here, never taken from the client. */
 function withQuiz<T extends { meta?: Record<string, unknown> }>(
@@ -461,6 +498,7 @@ const INLINE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/web
  */
 export function createApp(options: CreateAppOptions) {
   const repo = options.repository;
+  const live = liveHub();
   const dispatcher = createWebhookDispatcher(repo, options.webhooks);
   /** Tell webhooks and `onResponse` about a stored response, without delaying the reply. */
   const notify = (survey: Survey, response: SurveyResponse) => {
@@ -521,8 +559,9 @@ export function createApp(options: CreateAppOptions) {
       }
       key = hash("browser", browser);
     }
-    // A personal link works once: a second completed response from it is refused by the unique key.
-    if (creating && completing && invite && !key) key = hash("invite", invite.id);
+    // A personal link works once: a second response from it (draft or not) is refused by the unique key. A draft gets
+    // the key when it starts, so finishing it without the header still uses the link up.
+    if (creating && invite && !key) key = hash("invite", invite.id);
     const counted = s.maxResponses !== undefined && (creating || completing);
     const available = surveyAvailability(survey, {
       ...(counted ? { completeResponses: await repo.countResponses(survey.id) } : {}),
@@ -536,7 +575,7 @@ export function createApp(options: CreateAppOptions) {
     return { respondent: { id: s.anonymous ? null : (id ?? (invite ? `contact:${invite.contactId}` : null)), key } };
   };
   /** A second response with the same respondent key, stored at the same moment, fails the unique index. */
-  const duplicate = (e: unknown) => /UNIQUE constraint failed/i.test(String((e as { message?: unknown })?.message ?? e));
+  const duplicate = isUniqueViolation;
   const maxFileSize = options.maxFileSize ?? 10 * 1024 * 1024;
   const app = new OpenAPIHono({
     defaultHook: (result, c) => {
@@ -591,7 +630,7 @@ export function createApp(options: CreateAppOptions) {
     app.use(
       "*",
       cors({
-        exposeHeaders: ["X-Kvesto-Start", "X-Request-Id", "Retry-After"],
+        exposeHeaders: ["X-Kvesto-Start", "X-Kvesto-Live-Seq", "X-Request-Id", "Retry-After"],
         origin: (origin, c) => {
           // A preflight asks for the method it is about to use.
           const method = c.req.method === "OPTIONS" ? (c.req.header("access-control-request-method") ?? "GET") : c.req.method;
@@ -604,19 +643,35 @@ export function createApp(options: CreateAppOptions) {
   // The audit log: after each admin request, one entry with who, what, the outcome and where from.
   const auditStore = options.audit !== false && "appendAudit" in repo ? (repo as unknown as AuditStore) : null;
   const auditLog = auditStore ? createAuditLog(auditStore, options.audit ? options.audit.onAudit : undefined) : null;
+  // Live co-editing sends a change per keystroke: its accepted changes are recorded as a session, the first one per
+  // person and survey and then at most one every 10 minutes (refused ones always). Kept in this process.
+  const LIVE_AUDIT_MS = 10 * 60 * 1000;
+  const liveAudited = new Map<string, number>();
+  const liveSessionSeen = (actor: string, surveyId: string | null): boolean => {
+    const now = Date.now();
+    const key = `${actor}\u0000${surveyId}`;
+    const last = liveAudited.get(key);
+    if (last !== undefined && now - last < LIVE_AUDIT_MS) return true;
+    if (liveAudited.size > 10_000) for (const [k, at] of liveAudited) if (now - at >= LIVE_AUDIT_MS) liveAudited.delete(k);
+    liveAudited.set(key, now);
+    return false;
+  };
   if (auditLog) {
     app.use("*", async (c, next) => {
       await next();
       const action = (c as unknown as { get(k: string): unknown }).get("kvestoAction") as string | undefined;
       if (!action || isRespondentRoute(c.req.method, c.req.path)) return;
+      const actor = actorOf(c) ?? "unknown";
+      const surveyId = c.req.path.match(/\/surveys\/([^/]+)/)?.[1]?.replace(/\.csv$/, "") ?? null;
+      if (c.req.method === "POST" && /^\/surveys\/[^/]+\/live$/.test(c.req.path) && c.res.ok && liveSessionSeen(actor, surveyId)) return;
       try {
         await auditLog.write({
           at: new Date().toISOString(),
-          actor: actorOf(c) ?? "unknown",
+          actor,
           action,
           method: c.req.method,
           path: c.req.path,
-          surveyId: c.req.path.match(/\/surveys\/([^/]+)/)?.[1]?.replace(/\.csv$/, "") ?? null,
+          surveyId,
           status: c.res.status,
           ip: clientAddress(c, options.clientAddress),
           requestId: c.get("requestId"),
@@ -652,6 +707,15 @@ export function createApp(options: CreateAppOptions) {
   // Duplicate detection counts in the same store (or its own one when rate limits are off).
   const spamStore = limiter?.store ?? memoryRateLimitStore();
   const signingSecret = options.signingSecret ?? randomBytes(32).toString("hex");
+  /**
+   * Whether a claimed time-out is believed: only when the signed start time (sent back as `meta.start`; for a draft,
+   * the one it was created with, else when it was created) shows that the survey's shortest time limit has passed.
+   */
+  const lateFor = (survey: Survey, meta: Record<string, unknown> | undefined, draft?: { meta?: Record<string, unknown>; createdAt: string }) => {
+    if (!timedOut(survey, meta)) return false;
+    const started = startTime(signingSecret, survey.id, meta?.start) ?? startTime(signingSecret, survey.id, draft?.meta?.start) ?? (draft ? Date.parse(draft.createdAt) : null);
+    return started !== null && Date.now() - started >= timeLimitOf(survey)! * 1000 - TIMEOUT_SLACK_MS;
+  };
 
   /**
    * Bot friction from `settings.antiSpam`: the honeypot on every save, and on submission the minimum time (from the
@@ -691,27 +755,47 @@ export function createApp(options: CreateAppOptions) {
   const DUPLICATE = { error: "The same answers were just submitted", reason: "duplicate" as const };
 
   // ── Uploads ──
-  const FILE_URL = /\/surveys\/([^/?]+)\/files\/([^/?]+)(?:\?[^#]*)?$/;
+  const FILE_PATH = /\/surveys\/([^/?]+)\/files\/([^/?]+)$/;
+  /**
+   * The survey and file ids of a URL that is one of this server's files: a path (`/surveys/S/files/F`), or an absolute
+   * URL on `publicUrl`'s origin or the request's. A respondent's URL to any other host is not ours. With neither origin
+   * known (the purge, without `publicUrl`) any host passes, so the files of a purged response are still removed.
+   */
+  const FILE_BASE = "http://file.invalid";
+  const ownFile = (url: string, origin?: string): RegExpExecArray | null => {
+    let u: URL;
+    try {
+      u = new URL(url, FILE_BASE);
+    } catch {
+      return null;
+    }
+    const relative = u.origin === FILE_BASE && /^\/(?![/\\])/.test(url);
+    const own = [origin, options.publicUrl ? new URL(options.publicUrl).origin : undefined].filter((o): o is string => !!o);
+    if (!relative && own.length && !own.includes(u.origin)) return null;
+    if (!relative && !/^https?:$/.test(u.protocol)) return null;
+    return FILE_PATH.exec(u.pathname);
+  };
+  const originOfRequest = (c: Context) => new URL(c.req.url).origin;
   /** A file's URL, signed for `uploads.signedUrls.ttlSeconds` when that is on. */
   const fileUrl = (url: string, surveyId: string, fileId: string) => {
     const ttl = options.uploads?.signedUrls?.ttlSeconds;
     return ttl ? `${url.split("?")[0]}?${signFileUrl(signingSecret, surveyId, fileId, Math.floor(Date.now() / 1000) + ttl)}` : url;
   };
   /** The same answers with every file URL of this server signed again, for admins reading them later. */
-  const resignFiles = <T extends SurveyResponse>(response: T): T => {
+  const resignFiles = <T extends SurveyResponse>(response: T, origin?: string): T => {
     if (!options.uploads?.signedUrls) return response;
     const visit = (v: unknown): unknown => {
       if (Array.isArray(v)) return v.map(visit);
       if (!v || typeof v !== "object") return v;
       const o = v as Record<string, unknown>;
-      const m = typeof o.url === "string" ? FILE_URL.exec(o.url) : null;
+      const m = typeof o.url === "string" ? ownFile(o.url, origin) : null;
       if (m && m[1] === response.surveyId) return { ...o, url: fileUrl(o.url as string, m[1]!, decodeURIComponent(m[2]!)) };
       return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, visit(x)]));
     };
     return { ...response, answers: visit(response.answers) as Answers };
   };
   /** Bytes the files in these answers take (this server's files by their stored size, data: URLs by length). */
-  const answerFileBytes = async (surveyId: string, answers: Answers) => {
+  const answerFileBytes = async (surveyId: string, answers: Answers, origin?: string) => {
     const ids: string[] = [];
     let inline = 0;
     const visit = (v: unknown) => {
@@ -719,7 +803,7 @@ export function createApp(options: CreateAppOptions) {
       if (!v || typeof v !== "object") return;
       const o = v as Record<string, unknown>;
       if (typeof o.url === "string") {
-        const m = FILE_URL.exec(o.url);
+        const m = ownFile(o.url, origin);
         if (m && m[1] === surveyId) ids.push(decodeURIComponent(m[2]!));
         else if (o.url.startsWith("data:")) inline += Math.floor(o.url.length * 0.75);
         return;
@@ -730,22 +814,22 @@ export function createApp(options: CreateAppOptions) {
     const sizes = await repo.fileSizes(surveyId, [...new Set(ids)]);
     return inline + Object.values(sizes).reduce((a, b) => a + b, 0);
   };
-  const overResponseQuota = async (surveyId: string, answers: Answers) => {
+  const overResponseQuota = async (surveyId: string, answers: Answers, origin?: string) => {
     const quota = options.uploads?.responseQuota;
-    return quota !== undefined && (await answerFileBytes(surveyId, answers)) > quota
+    return quota !== undefined && (await answerFileBytes(surveyId, answers, origin)) > quota
       ? { error: `The files of one response are limited to ${formatBytes(quota)}` }
       : null;
   };
   /** May this request see `pii` answers unmasked? */
   const canReadPii = async (c: Context, surveyId: string) => (await authorize(c, { action: "response:read-pii", surveyId })) === true;
   /** File ids of this server that the answers refer to. */
-  const fileIdsIn = (surveyId: string, answers: Answers) => {
+  const fileIdsIn = (surveyId: string, answers: Answers, origin?: string) => {
     const ids: string[] = [];
     const visit = (v: unknown) => {
       if (Array.isArray(v)) return v.forEach(visit);
       if (!v || typeof v !== "object") return;
       const o = v as Record<string, unknown>;
-      const m = typeof o.url === "string" ? FILE_URL.exec(o.url) : null;
+      const m = typeof o.url === "string" ? ownFile(o.url, origin) : null;
       if (m) {
         if (m[1] === surveyId) ids.push(decodeURIComponent(m[2]!));
         return;
@@ -756,8 +840,8 @@ export function createApp(options: CreateAppOptions) {
     return [...new Set(ids)];
   };
   /** Delete a response's files along with it. */
-  const deleteWithFiles = async (surveyId: string, deleted: SurveyResponse[]) => {
-    const ids = [...new Set(deleted.flatMap((r) => fileIdsIn(surveyId, r.answers)))];
+  const deleteWithFiles = async (surveyId: string, deleted: SurveyResponse[], origin?: string) => {
+    const ids = [...new Set(deleted.flatMap((r) => fileIdsIn(surveyId, r.answers, origin)))];
     if (ids.length) await repo.deleteFiles(surveyId, ids);
   };
   /**
@@ -842,6 +926,9 @@ export function createApp(options: CreateAppOptions) {
   app.on("PUT", "/surveys/:id", tooLarge(surveyBytes), checkSurveyLimits);
   app.on("POST", "/surveys/:id/responses", tooLarge(jsonBytes), checkAnswerLimits);
   app.on("PATCH", "/surveys/:id/responses/:responseId", tooLarge(jsonBytes), checkAnswerLimits);
+  // A live change can add a whole page.
+  app.on("POST", "/surveys/:id/live", tooLarge(surveyBytes));
+  app.on("PATCH", "/surveys/:id/comments/:commentId", tooLarge(jsonBytes));
   app.on(
     "POST",
     [
@@ -851,9 +938,12 @@ export function createApp(options: CreateAppOptions) {
       "/surveys/:id/responses/:responseId/forget",
       "/surveys/:id/webhooks",
       "/surveys/:id/unsubscribe",
+      "/surveys/:id/comments",
       "/targeting",
       "/surveys/:id/contact-lists/:listId/send",
       "/tokens",
+      "/surveys/:id/quota-check",
+      "/surveys/:id/choice-sources/:name",
     ],
     tooLarge(jsonBytes),
   );
@@ -1324,6 +1414,8 @@ export function createApp(options: CreateAppOptions) {
     acceptLanguage: string | undefined,
     hidden: Record<string, string> = {},
     meta?: Record<string, unknown>,
+    /** A time limit ran out (see `lateFor`): required answers may be missing, consent may not. */
+    late = false,
   ) => {
     // What this respondent was shown: A/B groups reduced to the member the seed picks (the order doesn't matter here).
     const seed = meta?.seed;
@@ -1335,13 +1427,14 @@ export function createApp(options: CreateAppOptions) {
     } else if (seed !== undefined && (typeof seed !== "string" || !SEED_PATTERN.test(seed))) {
       return { bad: { error: "meta.seed must be 1 to 64 letters, digits, _ or -" } };
     }
-    const result = validateAnswers(survey, answers, {
-      hidden,
-      validators: options.validators,
-      functions: options.functions,
-      locale: preferredLocale(acceptLanguage, survey),
-      partial,
-    });
+    const settings = { hidden, validators: options.validators, functions: options.functions, locale: preferredLocale(acceptLanguage, survey) };
+    const result = validateAnswers(survey, answers, { ...settings, partial: partial || late });
+    if (late && !partial) {
+      // Consent is never skipped: the full check's issues about consent boxes count.
+      const consent = new Set<string>();
+      walkElements(survey, (el) => void (el.type === "boolean" && el.consent && consent.add(el.id)));
+      if (consent.size) result.issues.push(...validateAnswers(survey, answers, { ...settings, partial: false }).issues.filter((i) => consent.has(String(i.path[0]))));
+    }
     if (!result.issues.length) return { answers: result.answers };
     return {
       bad: {
@@ -1351,16 +1444,57 @@ export function createApp(options: CreateAppOptions) {
     };
   };
 
-  /** The 400 body when `verifyAnswers` refuses a completed response's answers, or null. */
-  const verified = async (survey: Survey, answers: Answers, partial: boolean) => {
-    if (partial || !options.verifyAnswers) return null;
-    const verifiers = [options.verifyAnswers].flat().map((v) => (typeof v === "function" ? { verify: v, commit: undefined } : v));
-    const problems: AnswerProblem[] = [];
-    for (const v of verifiers) problems.push(...(await v.verify(survey, answers)));
-    for (const v of problems.length ? [] : verifiers) problems.push(...((await v.commit?.(survey, answers)) ?? []));
-    return problems.length
+  const verifiers = [options.verifyAnswers ?? []].flat().map((v): Exclude<AnswerVerifier, VerifyAnswers> => (typeof v === "function" ? { verify: v } : v));
+  const refusal = (problems: AnswerProblem[]) =>
+    problems.length
       ? { error: "Answers do not match the survey", issues: problems.map((p) => ({ path: ["answers", p.questionId], message: p.message })) }
       : null;
+
+  /** The 400 body when `verifyAnswers` refuses a completed response's answers, or null. `stored`: see `verifyAnswers`. */
+  const verified = async (survey: Survey, answers: Answers, partial: boolean, stored?: Answers) => {
+    if (partial) return null;
+    const problems: AnswerProblem[] = [];
+    for (const v of verifiers) problems.push(...(await v.verify(survey, answers, stored)));
+    return refusal(problems);
+  };
+
+  /**
+   * Stores a response with `store` once every verifier's `commit` has used up what it checked, and gives that back
+   * (`release`) when a later commit refuses or storing throws: a payment or booking is only used by a stored response.
+   * `refused` is the 400 body of a commit's refusal (nothing was stored); a partial response commits nothing.
+   * `stored`: the answers of the completed response being edited, see `verifyAnswers`.
+   */
+  const storeCommitted = async <T>(survey: Survey, answers: Answers, partial: boolean, store: () => Promise<T>, stored?: Answers) => {
+    const committed: typeof verifiers = [];
+    const release = async () => {
+      for (const v of committed) {
+        try {
+          await v.release?.(survey, answers, stored);
+        } catch (e) {
+          console.error("[kvesto] verifyAnswers release failed", e);
+        }
+      }
+    };
+    for (const v of partial ? [] : verifiers) {
+      let problems: AnswerProblem[];
+      try {
+        problems = (await v.commit?.(survey, answers, stored)) ?? [];
+      } catch (e) {
+        await release();
+        throw e;
+      }
+      if (problems.length) {
+        await release();
+        return { refused: refusal(problems)! };
+      }
+      committed.push(v);
+    }
+    try {
+      return { stored: await store() };
+    } catch (e) {
+      await release();
+      throw e;
+    }
   };
 
   /** Quality flags (M79): with `settings.quality`, a completed response gets `meta.quality` (the flags it triggers and how long it took). */
@@ -1419,20 +1553,28 @@ export function createApp(options: CreateAppOptions) {
     const { id, version } = c.req.valid("param");
     const old = await repo.loadVersion(id, version);
     if (!old) return c.json({ error: "Version not found" }, 404);
-    await repo.saveSurvey(old);
-    const info = await repo.publishSurvey(id, `Rolled back to version ${version}`);
+    // Between the live changes, and sent to the editors as one change, so every editor ends with the rolled-back draft.
+    const info = await live.write(id, async () => {
+      const before = await (repo.loadDraft ?? repo.loadSurvey)(id);
+      await repo.saveSurvey(old);
+      return { result: await repo.publishSurvey!(id, `Rolled back to version ${version}`), ops: before ? diffSurvey(before, old) : [] };
+    });
     return c.json(info!, 201);
   });
 
   app.openapi(routes.getSurvey, async (c) => {
     if (c.req.valid("query").draft) {
       if ((await authorize(c, { action: "survey:write", surveyId: c.req.valid("param").id })) !== true) return c.json({ error: "Drafts are for editors" }, 403);
-      const draft = await (repo.loadDraft ?? repo.loadSurvey)(c.req.valid("param").id);
-      return draft ? c.json(draft, 200) : c.json({ error: "Survey not found" }, 404);
+      // Read between live changes, so the seq it comes with is the last change it has: listen with `?since=` that.
+      const { value: draft, seq, epoch } = await live.read(c.req.valid("param").id, () => (repo.loadDraft ?? repo.loadSurvey)(c.req.valid("param").id));
+      if (!draft) return c.json({ error: "Survey not found" }, 404);
+      c.header("X-Kvesto-Live-Seq", `${epoch}:${seq}`);
+      return c.json(draft, 200);
     }
     const survey = await repo.loadSurvey(c.req.valid("param").id);
-    // A signed "loaded at" time, sent back with the response, for the minimum time to complete.
-    if (survey?.settings?.antiSpam?.minSeconds) c.header("X-Kvesto-Start", startToken(signingSecret, survey.id));
+    // A signed "loaded at" time, sent back with the response, for the minimum time to complete and to show that a
+    // time limit has really run out.
+    if (survey && (survey.settings?.antiSpam?.minSeconds || timeLimitOf(survey) !== null)) c.header("X-Kvesto-Start", startToken(signingSecret, survey.id));
     if (!survey) return c.json({ error: "Survey not found" }, 404);
     const stripped = withoutAnswerKeys(survey);
     // Editors get the whole survey, so that saving it back never loses the answer keys.
@@ -1449,7 +1591,13 @@ export function createApp(options: CreateAppOptions) {
     const bad = missingFunctions(survey);
     if (bad) return c.json(bad, 400);
     const existed = await repo.surveyExists(id);
-    const saved = await repo.saveSurvey(survey);
+    // Between the live changes, and sent to the editors as one change (what it changed in the draft): live changes
+    // after it apply to what was saved, and every editor ends with it.
+    const saved = await live.write(id, async () => {
+      const before = existed ? await (repo.loadDraft ?? repo.loadSurvey)(id) : null;
+      const result = await repo.saveSurvey(survey);
+      return { result, ops: before ? diffSurvey(before, result) : [] };
+    });
     if (!existed) await assignToCreator(c, id);
     return c.json(saved, 200);
   });
@@ -1525,10 +1673,13 @@ export function createApp(options: CreateAppOptions) {
 
   app.openapi(routes.submitResponse, async (c) => {
     const { id } = c.req.valid("param");
-    const input = c.req.valid("json");
+    const given = c.req.valid("json");
     const survey = await repo.loadSurvey(id);
     if (!survey) return c.json({ error: "Survey not found" }, 404);
-    const partial = input.status === "partial";
+    const partial = given.status === "partial";
+    // A time-out the start time doesn't bear out is dropped: it would let required answers be skipped.
+    const late = !partial && lateFor(survey, given.meta);
+    const input = late ? given : { ...given, meta: withoutTimeout(given.meta) };
     // A retry of a submission that was stored already (an offline queue sending twice) gets the stored response back.
     const rawKey = input.meta?.idempotencyKey;
     if (rawKey !== undefined && !(typeof rawKey === "string" && IDEMPOTENCY_KEY.test(rawKey))) return c.json({ error: "Invalid idempotency key" }, 400);
@@ -1545,16 +1696,17 @@ export function createApp(options: CreateAppOptions) {
     const hidden = hiddenOf(survey, input.meta);
     const spam = await spamCheck(c, survey, input.meta, { completing: !partial });
     if (spam) return c.json(spam.body, spam.status);
-    const checked = check(survey, input.answers, partial || timedOut(survey, input.meta), c.req.header("accept-language"), hidden, input.meta);
+    const checked = check(survey, input.answers, partial, c.req.header("accept-language"), hidden, input.meta, late);
     if ("bad" in checked) return c.json(checked.bad, 400);
     if (!partial && (await isDuplicate(c, survey, checked.answers))) return c.json(DUPLICATE, 409);
-    const overQuota = await overResponseQuota(id, checked.answers);
+    const overQuota = await overResponseQuota(id, checked.answers, originOfRequest(c));
     if (overQuota) return c.json(overQuota, 413);
     const refused = await verified(survey, checked.answers, partial);
     if (refused) return c.json(refused, 400);
-    // Answers to questions hidden by conditional logic are dropped, as the core runtime does.
-    const { status: _status, ...given } = withoutBrowserId(input);
-    const rest = withQuiz(survey, withHidden(given, hidden), checked.answers, hidden, partial);
+    // Answers to questions hidden by conditional logic are dropped, as the core runtime does. What the verifiers checked
+    // is used up (`commit`) only when the response is stored, below.
+    const { status: _status, ...kept } = withoutBrowserId(input);
+    const rest = withQuiz(survey, withHidden(kept, hidden), checked.answers, hidden, partial);
     const record = await withQuality(survey, finalize(survey, { ...rest, answers: checked.answers }, partial), partial);
     // Every response gets a token: it resumes a partial one, and lets the respondent download or delete theirs.
     const secret = randomBytes(32).toString("base64url");
@@ -1562,14 +1714,19 @@ export function createApp(options: CreateAppOptions) {
       if (!partial) {
         const quotas = quotasOf(survey, checked.answers, record.meta);
         const max = survey.settings?.maxResponses;
-        const saved = await repo.saveResponse(id, record, { respondent, tokenHash: hashSecret(secret), ...(quotas ? { quotas } : {}), ...(idempotencyKey ? { idempotencyKey } : {}), ...(max !== undefined ? { maxResponses: max } : {}) });
-        if (invited) await inviteStore!.markCompleted(invited.invite.id, saved.id, new Date().toISOString());
+        const result = await storeCommitted(survey, checked.answers, partial, () =>
+          repo.saveResponse(id, record, { respondent, tokenHash: hashSecret(secret), ...(quotas ? { quotas } : {}), ...(idempotencyKey ? { idempotencyKey } : {}), ...(max !== undefined ? { maxResponses: max } : {}) }),
+        );
+        if ("refused" in result) return c.json(result.refused, 400);
+        const saved = result.stored;
+        if (invited) await inviteStore!.markCompleted(invited.invite.id, survey.settings?.anonymous ? null : saved.id, new Date().toISOString());
         notify(survey, saved);
         mail(c, survey, saved);
         return c.json({ ...forRespondent(saved), resumeToken: `${saved.id}.${secret}` }, 201);
       }
       const saved = await repo.savePartialResponse(id, record, hashSecret(secret), respondent, idempotencyKey);
-      if (invited) await inviteStore!.markStarted(invited.invite.id, new Date().toISOString());
+      // The draft is kept with the invitation, so finishing it without the header still completes the invitation.
+      if (invited) await inviteStore!.markStarted(invited.invite.id, new Date().toISOString(), saved.id);
       notify(survey, saved);
       return c.json({ ...forRespondent(saved), resumeToken: `${saved.id}.${secret}` }, 201);
     } catch (e) {
@@ -1610,7 +1767,7 @@ export function createApp(options: CreateAppOptions) {
     const found = await ownedResponse(id, responseId, c.req.valid("json").token);
     if (!("response" in found)) return c.json({ error: found.error }, found.status);
     const deleted = await repo.deleteResponse(id, responseId);
-    if (deleted) await deleteWithFiles(id, [deleted]);
+    if (deleted) await deleteWithFiles(id, [deleted], originOfRequest(c));
     return c.body(null, 204);
   });
 
@@ -1618,7 +1775,7 @@ export function createApp(options: CreateAppOptions) {
     const { id, responseId } = c.req.valid("param");
     const deleted = await repo.deleteResponse(id, responseId);
     if (!deleted) return c.json({ error: "Response not found" }, 404);
-    await deleteWithFiles(id, [deleted]);
+    await deleteWithFiles(id, [deleted], originOfRequest(c));
     return c.body(null, 204);
   });
 
@@ -1652,14 +1809,19 @@ export function createApp(options: CreateAppOptions) {
     if (!("respondent" in admitted)) return c.json(admitted.body, admitted.status);
     const spam = await spamCheck(c, survey, input.meta, { completing: !partial, createdAt: found.response!.createdAt });
     if (spam) return c.json(spam.body, spam.status);
-    const meta = withoutBrowserId({ meta: input.meta ?? found.response!.meta }).meta;
+    const claimed = withoutBrowserId({ meta: input.meta ?? found.response!.meta }).meta;
+    // Only a draft can run out of time; an edit of a submitted response is checked in full.
+    const late = !partial && found.response!.status === "partial" && lateFor(survey, claimed, found.response!);
+    const meta = late ? claimed : withoutTimeout(claimed);
     const hidden = hiddenOf(survey, meta);
-    const checked = check(survey, input.answers, partial || timedOut(survey, meta), c.req.header("accept-language"), hidden, meta);
+    const checked = check(survey, input.answers, partial, c.req.header("accept-language"), hidden, meta, late);
     if ("bad" in checked) return c.json(checked.bad, 400);
     if (!partial && (await isDuplicate(c, survey, checked.answers))) return c.json(DUPLICATE, 409);
-    const overQuota = await overResponseQuota(id, checked.answers);
+    const overQuota = await overResponseQuota(id, checked.answers, originOfRequest(c));
     if (overQuota) return c.json(overQuota, 413);
-    const refused = await verified(survey, checked.answers, partial);
+    // An edit of a completed response: what its stored answers hold is its own already (see `verifyAnswers`).
+    const stored = found.response!.status === "partial" ? undefined : found.response!.answers;
+    const refused = await verified(survey, checked.answers, partial, stored);
     if (refused) return c.json(refused, 400);
     const record = await withQuality(
       survey,
@@ -1682,20 +1844,29 @@ export function createApp(options: CreateAppOptions) {
       // A draft is updated only while it is still one, so another request completing it at the same moment wins once.
       const draft = found.response!.status === "partial";
       const max = draft && !partial ? survey.settings?.maxResponses : undefined;
-      updated = await repo.updateResponse(id, responseId, record, {
-        ...(quotas ? { quotas } : {}),
-        ...(draft ? { onlyIfPartial: true } : {}),
-        ...(max !== undefined ? { maxResponses: max } : {}),
-      });
+      const result = await storeCommitted(survey, checked.answers, partial, () =>
+        repo.updateResponse(id, responseId, record, {
+          ...(quotas ? { quotas } : {}),
+          ...(draft ? { onlyIfPartial: true } : {}),
+          ...(max !== undefined ? { maxResponses: max } : {}),
+        }),
+        stored,
+      );
+      if ("refused" in result) return c.json(result.refused, 400);
+      updated = result.stored;
     } catch (e) {
       if (e instanceof QuotaFullError) return c.json(quotaFull(survey, e.quotaId), 409);
       if (e instanceof SurveyFullError) return c.json({ error: CLOSED.full[1], reason: "full" as const }, 409);
       if (e instanceof ResponseCompleteError) return c.json({ error: e.message }, 409);
       throw e;
     }
+    const at = new Date().toISOString();
     if (invited) {
-      const at = new Date().toISOString();
-      await (partial ? inviteStore!.markStarted(invited.invite.id, at) : inviteStore!.markCompleted(invited.invite.id, updated.id, at));
+      await (partial ? inviteStore!.markStarted(invited.invite.id, at, updated.id) : inviteStore!.markCompleted(invited.invite.id, survey.settings?.anonymous ? null : updated.id, at));
+    } else if (!partial && found.response!.status === "partial" && inviteStore?.findInviteByResponse) {
+      // A draft started with a personal link and finished without the header completes that invitation too.
+      const started = await inviteStore.findInviteByResponse(id, responseId);
+      if (started) await inviteStore.markCompleted(started.id, survey.settings?.anonymous ? null : updated.id, at);
     }
     notify(survey, updated);
     if (!partial && found.response!.status === "partial") mail(c, survey, updated);
@@ -1717,7 +1888,7 @@ export function createApp(options: CreateAppOptions) {
     const survey = await repo.loadSurvey(id);
     const found = await partialFor(id, responseId, c.req.valid("json").token, survey?.settings?.allowEdit);
     if (!("response" in found)) return c.json({ error: found.error }, found.status);
-    return c.json(found.response, 200);
+    return c.json(forRespondent(found.response!), 200);
   });
 
   app.use(
@@ -1751,15 +1922,21 @@ export function createApp(options: CreateAppOptions) {
     if (hit && hit.until > Date.now()) return c.json(hit.choices, 200);
     try {
       const guarded = await guardOutboundUrl(url, options.webhooks?.outbound);
-      const res = await (options.choiceFetch ?? fetch)(guarded, {
-        headers: { accept: "application/json", "user-agent": "Kvesto-Choices/1" },
-        // A redirect could point anywhere, so none are followed.
-        redirect: "manual",
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!res.ok) throw new Error(`The source answered ${res.status}`);
-      const text = await res.text();
-      if (text.length > 2_000_000) throw new Error("The source's answer is too large");
+      const headers = { accept: "application/json", "user-agent": "Kvesto-Choices/1" };
+      const signal = AbortSignal.timeout(10_000);
+      const maxBytes = 2_000_000;
+      let status: number;
+      let text: string;
+      if (options.choiceFetch) {
+        const res = await options.choiceFetch(guarded, { headers, redirect: "manual", signal });
+        status = res.status;
+        text = status >= 200 && status < 300 ? await readCapped(res, maxBytes) : "";
+      } else {
+        // The connection's own lookup is checked again (DNS rebinding), and reading stops at the limit. A redirect
+        // could point anywhere, so none are followed.
+        ({ status, body: text } = await getGuarded(guarded, { headers, signal, maxBytes }, options.webhooks?.outbound));
+      }
+      if (status < 200 || status >= 300) throw new Error(`The source answered ${status}`);
       let list: unknown = JSON.parse(text);
       for (const key of config.items?.split(".").filter(Boolean) ?? []) list = (list as Record<string, unknown> | null)?.[key];
       if (!Array.isArray(list)) throw new Error("The source's answer is not a list");
@@ -1802,6 +1979,22 @@ export function createApp(options: CreateAppOptions) {
     const checked = { name, type: sniffed.type, size: bytes.byteLength };
     const message = validateFile(fileRules(question), checked);
     if (message) return c.json({ error: message, issues: [{ path: ["file"], message }] }, 400);
+    // The browser shrinks wide photos before it uploads them; a client that skips that is refused here. Images the
+    // header of which can't be read (or that aren't images) are left to the other checks.
+    const widest = (question as { maxImageWidth?: number }).maxImageWidth;
+    const pixels = widest && checked.type.startsWith("image/") ? imageSize(bytes) : null;
+    if (widest && pixels && pixels.width > widest) {
+      const tooWide = `The image is ${pixels.width} pixels wide; the most allowed is ${widest}`;
+      return c.json({ error: tooWide, issues: [{ path: ["file"], message: tooWide }] }, 400);
+    }
+    // A recording stops by itself at `maxDuration`; one the container says is longer than that (and some slack for
+    // the stop) did not come from the runner. A container that states no length isn't checked.
+    const longest = question.type === "recording" ? (question as { maxDuration?: number }).maxDuration : undefined;
+    const seconds = longest ? mediaDuration(bytes) : null;
+    if (longest && seconds !== null && seconds > longest + Math.max(2, longest * 0.05)) {
+      const tooLong = `The recording is ${Math.round(seconds)} seconds long; the longest allowed is ${longest}`;
+      return c.json({ error: tooLong, issues: [{ path: ["file"], message: tooLong }] }, 400);
+    }
     const quota = options.uploads?.surveyQuota;
     if (quota !== undefined && (await repo.fileBytes(id)) + checked.size > quota) {
       return c.json({ error: `This survey's file storage is full (${formatBytes(quota)})` }, 413);
@@ -1861,6 +2054,17 @@ export function createApp(options: CreateAppOptions) {
       ...(until ? { to: until } : {}),
     };
   };
+  /**
+   * `?answer=` on a `pii` question (or its "other" text) for a caller who may not read those answers: refused, since
+   * the count of what matches would tell the masked value one guess at a time.
+   */
+  const piiFilterRefused = async (c: Context, survey: Survey, answers: Record<string, string> | undefined) => {
+    if (!answers) return false;
+    const pii = piiQuestions(survey);
+    const named = Object.keys(answers).some((k) => pii.has(k) || pii.has(k.replace(/\.other$/, "")));
+    return named && !(await canReadPii(c, survey.id));
+  };
+  const PII_FILTER = { error: "Filtering on a personal (pii) question needs response:read-pii" };
 
   app.openapi(routes.exportResponses, async (c) => {
     const { id } = c.req.valid("param");
@@ -1868,12 +2072,13 @@ export function createApp(options: CreateAppOptions) {
     const survey = await repo.loadSurvey(id);
     if (!survey) return c.json({ error: "Survey not found" }, 404);
     const filter = filterOf(c, query);
+    if (await piiFilterRefused(c, survey, filter.answers)) return c.json(PII_FILTER, 403);
     const pii = (await canReadPii(c, id)) ? new Set<string>() : piiQuestions(survey);
     const all = [];
     // A page at a time, so a large survey is never one huge query.
     for (let after: { createdAt: string; id: string } | undefined; ; ) {
       const page = await repo.listResponsesPage(id, { limit: 500, offset: 0, ...filter, ...(after ? { after } : {}) });
-      all.push(...page.map((r) => resignFiles(pii.size ? maskResponse(survey, r, pii) : r)));
+      all.push(...page.map((r) => resignFiles(pii.size ? maskResponse(survey, r, pii) : r, originOfRequest(c))));
       if (page.length < 500) break;
       after = page.at(-1)!;
     }
@@ -1950,20 +2155,27 @@ export function createApp(options: CreateAppOptions) {
     if (!hit) return c.json({ error: "No such response" }, 404);
     const { status, assignee, tags, note } = c.req.valid("json");
     const bad = (message: string) => c.json({ error: "Invalid review", issues: [{ path: [] as (string | number)[], message }] }, 400);
-    const before = (await reviewStore.getReview(id, responseId)) ?? emptyReview(responseId);
-    const next: ResponseReview = { ...before, tags: [...before.tags], notes: [...before.notes], decisions: [...before.decisions] };
     if (status !== undefined) {
       if (!reviewStatuses(hit.survey).includes(status)) return bad(`Unknown status "${status}"`);
       if ((status === "approved" || status === "rejected") && applicableSteps(hit.survey, hit.response).length) return bad("This survey has an approval workflow: use the decisions route");
-      // Going back to new or in review starts the approvals again.
-      if (status === "new" || status === "in-review") next.decisions = [];
-      next.status = status;
     }
-    if (assignee !== undefined) next.assignee = assignee;
-    if (tags) next.tags = [...new Set(tags)];
-    if (note) next.notes.push({ id: crypto.randomUUID(), at: new Date().toISOString(), by: whoIs(c), text: note });
-    next.updatedAt = new Date().toISOString();
-    await reviewStore.saveReview(id, next);
+    const by = whoIs(c);
+    // Read and written in one locked step, so a decision or another change made at the same moment isn't overwritten.
+    let before = emptyReview(responseId);
+    const next = (await reviewStore.changeReview(id, responseId, (stored) => {
+      before = stored ?? emptyReview(responseId);
+      const now = new Date().toISOString();
+      const changed: ResponseReview = { ...before, tags: [...before.tags], notes: [...before.notes], decisions: [...before.decisions], updatedAt: now };
+      if (status !== undefined) {
+        // Going back to new or in review starts the approvals again.
+        if (status === "new" || status === "in-review") changed.decisions = [];
+        changed.status = status;
+      }
+      if (assignee !== undefined) changed.assignee = assignee;
+      if (tags) changed.tags = [...new Set(tags)];
+      if (note) changed.notes.push({ id: crypto.randomUUID(), at: now, by, text: note });
+      return changed;
+    }))!;
     // A response entering review with a workflow waits for the first step's approvers.
     if (status === "in-review" && before.status !== "in-review") askApprovers(c, hit.survey, hit.response, pendingStep(hit.survey, hit.response, next));
     if (status !== undefined || assignee !== undefined || tags) reviewed(hit.survey, hit.response, next);
@@ -1974,25 +2186,39 @@ export function createApp(options: CreateAppOptions) {
     const { id, responseId } = c.req.valid("param");
     const hit = await found(id, responseId);
     if (!hit) return c.json({ error: "No such response" }, 404);
-    const before = (await reviewStore.getReview(id, responseId)) ?? emptyReview(responseId);
-    const step = pendingStep(hit.survey, hit.response, before);
-    if (!step) return c.json({ error: "No approval step is waiting for this response" }, 400);
-    // A signed-in user must be one of the step's approvers (or an owner); keys and tokens are administrators.
-    const user = userOf(c);
-    if (user && roleOf(c) !== "owner" && !step.approvers.some((a) => a.toLowerCase() === user.id.toLowerCase() || a.toLowerCase() === (user.email ?? "").toLowerCase())) {
-      return c.json({ error: "You are not an approver of this step" }, 403);
-    }
     const { decision, comment, reply } = c.req.valid("json");
-    const now = new Date().toISOString();
-    const next: ResponseReview = {
-      ...before,
-      decisions: [...before.decisions, { step: step.name, by: whoIs(c), decision, ...(comment ? { comment } : {}), at: now }],
-      updatedAt: now,
-    };
-    const after = pendingStep(hit.survey, hit.response, next);
-    next.status = decision === "reject" ? "rejected" : after ? "in-review" : "approved";
-    await reviewStore.saveReview(id, next);
-    if (decision === "approve") askApprovers(c, hit.survey, hit.response, after);
+    const user = userOf(c);
+    const by = whoIs(c);
+    const owner = roleOf(c) === "owner";
+    // The pending step is read and decided in one locked step, so two decisions at once can't both take the same step.
+    const outcome: { refused?: { status: 400 | 403; error: string }; after: WorkflowStep | null } = { after: null };
+    const next = await reviewStore.changeReview(id, responseId, (stored) => {
+      const before = stored ?? emptyReview(responseId);
+      const step = pendingStep(hit.survey, hit.response, before);
+      if (!step) {
+        outcome.refused = { status: 400, error: "No approval step is waiting for this response" };
+        return null;
+      }
+      // A signed-in user must be one of the step's approvers (or an owner); keys and tokens are administrators.
+      if (user && !owner && !step.approvers.some((a) => a.toLowerCase() === user.id.toLowerCase() || a.toLowerCase() === (user.email ?? "").toLowerCase())) {
+        outcome.refused = { status: 403, error: "You are not an approver of this step" };
+        return null;
+      }
+      const now = new Date().toISOString();
+      const changed: ResponseReview = {
+        ...before,
+        decisions: [...before.decisions, { step: step.name, by, decision, ...(comment ? { comment } : {}), at: now }],
+        updatedAt: now,
+      };
+      outcome.after = pendingStep(hit.survey, hit.response, changed);
+      changed.status = decision === "reject" ? "rejected" : outcome.after ? "in-review" : "approved";
+      return changed;
+    });
+    if (!next) {
+      const { status, error } = outcome.refused ?? { status: 400 as const, error: "No approval step is waiting for this response" };
+      return c.json({ error }, status);
+    }
+    if (decision === "approve") askApprovers(c, hit.survey, hit.response, outcome.after);
     if (reply && options.sendMail) {
       const send = options.sendMail;
       void Promise.resolve(send({ to: reply.to, subject: `About your response to ${textOf(hit.survey.title)}`.replace(/[\r\n]+/g, " ").slice(0, 200), text: reply.message })).catch((e) => console.error("[kvesto] sending an email failed", e));
@@ -2020,9 +2246,19 @@ export function createApp(options: CreateAppOptions) {
     });
     const mine = result.issues.filter((i) => i.path[0] !== undefined && String(i.path[0]) in given);
     if (mine.length) return c.json({ error: "Answers do not match the survey", issues: mine.map((i) => ({ path: ["answers", ...i.path], message: i.message })) }, 400);
-    const edited = { ...hit.response.answers, ...Object.fromEntries(Object.keys(given).map((k) => [k, result.answers[k]]).filter(([, v]) => v !== undefined)) } as Answers;
-    const revision = await reviewStore.editAnswers(id, responseId, edited, whoIs(c), reason ?? null);
+    const changes = Object.fromEntries(Object.keys(given).map((k) => [k, result.answers[k]]).filter(([, v]) => v !== undefined)) as Answers;
+    // Put on top of the answers as stored when the change is written, so a correction made at the same moment is kept.
+    const revision = await reviewStore.editAnswers(id, responseId, (current) => ({ ...current, ...changes }), whoIs(c), reason ?? null);
     if (!revision) return c.json({ error: "No such response" }, 404);
+    const edited = revision.after;
+    // A quiz response is scored again on the corrected answers. A score that was already released stays released.
+    if (hit.survey.settings?.quiz && hit.response.status !== "partial") {
+      const hidden = (hit.response.meta?.hidden ?? {}) as Record<string, string>;
+      const rescored = withQuiz(hit.survey, { meta: hit.response.meta }, edited, hidden, false);
+      const wasReleased = (hit.response.meta?.quiz as { released?: boolean } | undefined)?.released === true;
+      if (wasReleased) (rescored.meta!.quiz as Record<string, unknown>).released = true;
+      await repo.setResponseMeta(id, responseId, rescored.meta!);
+    }
     const shown = await withoutPii(c, hit.survey, { ...hit.response, answers: revision.before });
     const shownAfter = await withoutPii(c, hit.survey, { ...hit.response, answers: revision.after });
     return c.json({ ...revision, before: shown.answers, after: shownAfter.answers }, 200);
@@ -2257,6 +2493,105 @@ export function createApp(options: CreateAppOptions) {
     return c.json(buildReport(survey, all, found.config as ReportConfig, minimum) as never, 200, { "cache-control": "no-store", "x-content-type-options": "nosniff" });
   });
 
+  // ── Comments on elements (M67): for editors, like drafts (survey:read is public, for respondents). Changing the text
+  // or deleting is for the author or a workspace owner (a request with no user, such as an admin key's, may too). ──
+  guard("GET", "/surveys/:id/comments", "survey:write");
+  guard("POST", "/surveys/:id/comments", "survey:write");
+  guard("PATCH", "/surveys/:id/comments/:commentId", "survey:write");
+  guard("DELETE", "/surveys/:id/comments/:commentId", "survey:write");
+  const NO_COMMENTS = { error: "This repository doesn't store comments" };
+  const mayChangeComment = (c: Context, comment: { authorId: string | null }) => {
+    const user = userOf(c);
+    return !user || comment.authorId === user.id || roleOf(c) === "owner";
+  };
+  app.openapi(routes.listComments, async (c) => {
+    if (!repo.listComments) return c.json(NO_COMMENTS, 501);
+    const { id } = c.req.valid("param");
+    if (!(await repo.surveyExists(id))) return c.json({ error: "Survey not found" }, 404);
+    return c.json({ comments: await repo.listComments(id) }, 200);
+  });
+  app.openapi(routes.addComment, async (c) => {
+    if (!repo.addComment || !repo.getComment) return c.json(NO_COMMENTS, 501);
+    const { id } = c.req.valid("param");
+    if (!(await repo.surveyExists(id))) return c.json({ error: "Survey not found" }, 404);
+    const body = c.req.valid("json");
+    if (body.parentId && !(await repo.getComment(id, body.parentId))) {
+      return c.json({ error: "Invalid comment", issues: [{ path: ["parentId"], message: `No comment "${body.parentId}"` }] }, 400);
+    }
+    const user = userOf(c);
+    const comment = await repo.addComment(id, body, user ? { id: user.id, name: user.name ?? user.email } : undefined);
+    return c.json(comment, 201);
+  });
+  app.openapi(routes.updateComment, async (c) => {
+    if (!repo.updateComment || !repo.getComment) return c.json(NO_COMMENTS, 501);
+    const { id, commentId } = c.req.valid("param");
+    const found = await repo.getComment(id, commentId);
+    if (!found) return c.json({ error: "No such comment" }, 404);
+    const patch = c.req.valid("json");
+    if (patch.text !== undefined && patch.text !== found.text && !mayChangeComment(c, found)) return c.json({ error: "Only the author can change a comment's text" }, 403);
+    return c.json(await repo.updateComment(id, commentId, patch), 200);
+  });
+  app.openapi(routes.deleteComment, async (c) => {
+    if (!repo.removeComment || !repo.getComment) return c.json(NO_COMMENTS, 501);
+    const { id, commentId } = c.req.valid("param");
+    const found = await repo.getComment(id, commentId);
+    if (!found) return c.json({ error: "No such comment" }, 404);
+    if (!mayChangeComment(c, found)) return c.json({ error: "Only the author can delete a comment" }, 403);
+    await repo.removeComment(id, commentId);
+    return c.body(null, 204);
+  });
+
+  // ── Live co-editing (M67): changes in one order per survey, kept in this process (see `liveHub`) ──
+  guard("POST", "/surveys/:id/live", "survey:write");
+  // The stream shows the draft as it is edited: for editors too.
+  guard("GET", "/surveys/:id/live", "survey:write");
+  app.openapi(routes.sendLiveChange, async (c) => {
+    const { id } = c.req.valid("param");
+    const change = c.req.valid("json") as LiveChange;
+    const result = await live.submit(id, change, async () => {
+      const current = await (repo.loadDraft ?? repo.loadSurvey)(id);
+      if (!current) return { status: 404 as const, body: { error: "Survey not found" } };
+      const next = applyOps(current, change.ops);
+      const invalid = (issues: { path: (string | number)[]; message: string }[]) => ({ status: 422 as const, body: { error: "The survey would not be valid after this change", issues } });
+      const limits = surveyLimitIssues(next, options.limits?.survey);
+      if (limits.length) return invalid(limits);
+      const parsed = SurveySchema.safeParse(next);
+      if (!parsed.success) return invalid(parsed.error.issues.map((i) => ({ path: i.path.filter((p): p is string | number => typeof p !== "symbol"), message: i.message })));
+      if (parsed.data.id !== id) return invalid([{ path: ["id"], message: `Expected "${id}"` }]);
+      const bad = missingFunctions(parsed.data);
+      if (bad) return invalid(bad.issues);
+      await repo.saveSurvey(parsed.data);
+      return null;
+    });
+    if ("refused" in result) return c.json(result.refused.body as never, result.refused.status);
+    return c.json(result, 200);
+  });
+  app.openapi(routes.liveChanges, async (c) => {
+    const { id } = c.req.valid("param");
+    if (!(await repo.surveyExists(id))) return c.json({ error: "Survey not found" }, 404);
+    // A reconnecting EventSource names the last change it got (`<epoch>:<seq>`, the event id): it wins over `since`.
+    const since = parseLivePosition(c.req.header("last-event-id")) ?? parseLivePosition(c.req.valid("query").since);
+    c.header("X-Accel-Buffering", "no");
+    return streamSSE(c, async (stream) => {
+      let chain: Promise<unknown> = Promise.resolve();
+      let finish!: () => void;
+      const closed = new Promise<void>((resolve) => (finish = resolve));
+      const write = (send: () => Promise<unknown>) => void (chain = chain.then(send).catch(() => finish()));
+      let epoch = "";
+      const sendChange = (change: SequencedChange) => write(() => stream.writeSSE({ event: "change", data: JSON.stringify(change), id: `${epoch}:${change.seq}` }));
+      const sub = live.listen(id, since, sendChange);
+      epoch = sub.epoch;
+      if (sub.reset !== undefined) write(() => stream.writeSSE({ event: "reset", data: JSON.stringify({ seq: sub.reset, epoch }), id: `${epoch}:${sub.reset}` }));
+      sub.backlog.forEach(sendChange);
+      stream.onAbort(finish);
+      c.req.raw.signal.addEventListener("abort", () => finish());
+      const heartbeat = setInterval(() => write(() => stream.write(": keep-alive\n\n")), 25_000);
+      await closed;
+      clearInterval(heartbeat);
+      sub.stop();
+    }) as never;
+  });
+
   app.openapi(routes.createWebhook, async (c) => {
     const { id } = c.req.valid("param");
     const { url, events } = c.req.valid("json");
@@ -2381,14 +2716,15 @@ export function createApp(options: CreateAppOptions) {
     const { cursor } = c.req.valid("query");
     // `?hidden=name:value` and `?answer=question:value` (repeatable), dates and status.
     const filter = filterOf(c, c.req.valid("query"));
+    const survey = await repo.loadSurvey(id);
+    if (survey && (await piiFilterRefused(c, survey, filter.answers))) return c.json(PII_FILTER, 403);
     const after = cursor ? decodeCursor(cursor) : undefined;
     if (cursor && !after) return c.json({ error: "Invalid cursor", issues: [{ path: ["cursor"], message: "Not a cursor from this API" }] }, 400);
     const [items, total] = await Promise.all([repo.listResponsesPage(id, { limit, offset, ...filter, ...(after ? { after } : {}) }), repo.countResponses(id, filter)]);
     const last = items.at(-1);
     const more = items.length === limit && last;
-    const survey = await repo.loadSurvey(id);
     const pii = survey && !(await canReadPii(c, id)) ? piiQuestions(survey) : new Set<string>();
-    const shown = items.map((r) => resignFiles(survey && pii.size ? maskResponse(survey, r, pii) : r));
+    const shown = items.map((r) => resignFiles(survey && pii.size ? maskResponse(survey, r, pii) : r, originOfRequest(c)));
     return c.json({ items: shown, total, limit, offset, ...(more ? { nextCursor: encodeCursor(last) } : {}) }, 200);
   });
 

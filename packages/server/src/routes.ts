@@ -95,7 +95,9 @@ export const getSurvey = createRoute({
   path: "/surveys/{id}",
   tags: ["Surveys"],
   summary: "Get a survey definition",
-  description: "What respondents see: the published version once there is one. `?draft=true` gives the draft (for editors).",
+  description:
+    "What respondents see: the published version once there is one. `?draft=true` gives the draft (for editors), with " +
+    "`X-Kvesto-Live-Seq`: where the live channel is (`<epoch>:<seq>`, the last live change it holds), to listen from with `GET /surveys/{id}/live?since=`.",
   request: { params: SurveyIdParam, query: DraftQuery },
   responses: { 200: json(Survey, "The survey"), 403: error("Drafts are for editors"), 404: error("Not found") },
 });
@@ -872,6 +874,60 @@ export const authOptions = createRoute({
   },
 });
 
+// ── Sign-in with OpenID Connect (`oidcLogin`): only on a server that mounts its routes ──
+
+const SessionBody = z
+  .object({
+    sub: z.string(),
+    email: z.string().optional(),
+    name: z.string().optional(),
+    role: z.enum(["owner", "editor", "analyst", "viewer"]),
+    exp: z.number().describe("When the session ends, in seconds since 1970"),
+    iat: z.number().optional().describe("When it was issued, in milliseconds since 1970"),
+  })
+  .openapi("OidcSession");
+const redirect = (description: string) => ({ description, headers: z.object({ location: z.string() }) });
+
+export const oidcLoginStart = createRoute({
+  method: "get",
+  path: "/auth/login",
+  tags: ["Accounts"],
+  summary: "Start signing in with the identity provider",
+  description: "Sets the sign-in flow cookie and redirects to the provider's authorization endpoint (authorization code flow with PKCE).",
+  responses: { 302: redirect("Redirect to the identity provider") },
+});
+
+export const oidcCallback = createRoute({
+  method: "get",
+  path: "/auth/callback",
+  tags: ["Accounts"],
+  summary: "Where the identity provider sends people back",
+  description: "Checks the code, state and the ID token, sets the session cookie and redirects to the page after sign-in.",
+  request: { query: z.object({ code: z.string().optional(), state: z.string().optional() }) },
+  responses: {
+    302: redirect("Signed in: redirect to the page after sign-in"),
+    400: error("The sign-in expired or was tampered with"),
+    401: error("The provider refused the sign-in, or sent an ID token that is not valid"),
+    403: error("This account has no access"),
+  },
+});
+
+export const oidcMe = createRoute({
+  method: "get",
+  path: "/auth/me",
+  tags: ["Accounts"],
+  summary: "Who is signed in with the identity provider",
+  responses: { 200: json(SessionBody, "The session in the cookie"), 401: error("Not signed in") },
+});
+
+export const oidcLogout = createRoute({
+  method: "post",
+  path: "/auth/logout",
+  tags: ["Accounts"],
+  summary: "Sign out of an identity provider session",
+  responses: { 204: { description: "Signed out" }, 403: crossSite },
+});
+
 export const setup = createRoute({
   method: "post",
   path: "/setup",
@@ -1241,7 +1297,7 @@ export const editResponse = createRoute({
   tags: ["Review"],
   summary: "Correct a response's answers",
   description:
-    "Only for surveys with `settings.responseEdits`. The given answers replace those of the same questions and are validated like a submission; the answers before are kept as a revision (who, when, why). `GET …/revisions` lists them, and `responses.csv?answers_as=original` exports the answers as first submitted.",
+    "Only for surveys with `settings.responseEdits`. The given answers replace those of the same questions and are validated like a submission; the answers before are kept as a revision (who, when, why). A quiz response is scored again on the corrected answers (`meta.quiz`); a score that was released stays released. `GET …/revisions` lists them, and `responses.csv?answers_as=original` exports the answers as first submitted.",
   ...admin,
   request: {
     params: ResponseParams,
@@ -1378,4 +1434,146 @@ export const unsubscribe = createRoute({
   description: "The token from the unsubscribe link (`#unsubscribe=…`) allows it. The person is left out of every list of the survey from then on.",
   request: { params: SurveyIdParam, body: { ...json(z.object({ token: z.string().min(1).max(200) }), "The unsubscribe token"), required: true } },
   responses: { 204: { description: "Unsubscribed" }, 403: error("Wrong token"), 501: noInvitations },
+});
+
+// ── Collaborative editing (M67): comments on elements, live co-editing ──
+export const COMMENT_MAX_LENGTH = 5000;
+const SurveyComment = z
+  .object({
+    id: z.string(),
+    surveyId: z.string(),
+    elementId: z.string().nullable().openapi({ description: "The element it is about; null: the survey itself" }),
+    parentId: z.string().nullable().openapi({ description: "The comment it replies to" }),
+    text: z.string(),
+    authorId: z.string().nullable(),
+    authorName: z.string().nullable(),
+    createdAt: z.string(),
+    resolvedAt: z.string().nullable(),
+  })
+  .openapi("SurveyComment");
+const commentParams = z.object({ id: z.string().openapi({ param: { name: "id", in: "path" } }), commentId: z.string().openapi({ param: { name: "commentId", in: "path" } }) });
+const noComments = error("This repository does not store comments");
+const CommentText = z.string().trim().min(1).max(COMMENT_MAX_LENGTH);
+
+export const listComments = createRoute({
+  method: "get",
+  path: "/surveys/{id}/comments",
+  tags: ["Collaboration"],
+  summary: "The comments on a survey and its elements",
+  description: "Needs `survey:write`, like the draft they are about.",
+  ...admin,
+  request: { params: SurveyIdParam },
+  responses: { 200: json(z.object({ comments: z.array(SurveyComment) }), "Comments, oldest first"), 404: error("Survey not found"), 501: noComments, ...refused },
+});
+
+export const addComment = createRoute({
+  method: "post",
+  path: "/surveys/{id}/comments",
+  tags: ["Collaboration"],
+  summary: "Comment on a survey element, or reply to a comment",
+  description: "Needs `survey:write`. The signed-in user (or the user of the token) is the author.",
+  ...admin,
+  request: {
+    params: SurveyIdParam,
+    body: {
+      ...json(z.object({ elementId: z.string().min(1).max(200).nullable().optional(), parentId: z.string().min(1).max(200).nullable().optional(), text: CommentText }), "The comment"),
+      required: true,
+    },
+  },
+  responses: { 201: json(SurveyComment, "The comment"), 400: error("Not a valid comment, or no such parent comment"), 404: error("Survey not found"), 501: noComments, ...refused },
+});
+
+export const updateComment = createRoute({
+  method: "patch",
+  path: "/surveys/{id}/comments/{commentId}",
+  tags: ["Collaboration"],
+  summary: "Change a comment's text, or resolve or reopen it",
+  description: "Needs `survey:write`. Only the author, or a workspace owner, may change the text.",
+  ...admin,
+  request: {
+    params: commentParams,
+    body: { ...json(z.object({ text: CommentText.optional(), resolved: z.boolean().optional() }), "What changes"), required: true },
+  },
+  responses: { 200: json(SurveyComment, "The comment"), 404: error("No such comment"), 501: noComments, ...refused },
+});
+
+export const deleteComment = createRoute({
+  method: "delete",
+  path: "/surveys/{id}/comments/{commentId}",
+  tags: ["Collaboration"],
+  summary: "Delete a comment and its replies",
+  description: "Needs `survey:write`. Only the author, or a workspace owner, may delete it.",
+  ...admin,
+  request: { params: commentParams },
+  responses: { 204: { description: "Deleted" }, 404: error("No such comment"), 501: noComments, ...refused },
+});
+
+/** An object key a survey operation may set: never one that would reach a prototype. */
+const OpKey = z.string().min(1).max(200).refine((k) => k !== "__proto__" && k !== "constructor" && k !== "prototype", "Not allowed as a key");
+const OpId = z.string().min(1).max(200);
+const OpProps = z.record(OpKey, z.unknown());
+const OpUnset = z.array(OpKey).max(200).optional();
+const OpAfter = OpId.nullable();
+const OpContainer = z.union([z.object({ page: OpId }), z.object({ panel: OpId })]);
+export const SurveyOpSchema = z
+  .discriminatedUnion("op", [
+    z.object({ op: z.literal("survey"), key: OpKey, value: z.unknown().optional().openapi({ description: "No value removes the field" }) }),
+    z.object({ op: z.literal("page"), id: OpId, props: OpProps, unset: OpUnset }),
+    z.object({ op: z.literal("addPage"), id: OpId, value: OpProps, after: OpAfter }),
+    z.object({ op: z.literal("removePage"), id: OpId }),
+    z.object({ op: z.literal("placePage"), id: OpId, after: OpAfter }),
+    z.object({ op: z.literal("element"), id: OpId, props: OpProps, unset: OpUnset }),
+    z.object({ op: z.literal("add"), id: OpId, value: OpProps, container: OpContainer, after: OpAfter }),
+    z.object({ op: z.literal("remove"), id: OpId }),
+    z.object({ op: z.literal("place"), id: OpId, container: OpContainer, after: OpAfter }),
+  ])
+  .openapi("SurveyOp", { description: "One change to a survey, by page and element id (see `applyOps` in `@kvesto/core`)" });
+const LiveChange = z
+  .object({ clientId: z.string().min(1).max(200), changeId: z.string().min(1).max(200), ops: z.array(SurveyOpSchema).max(1000) })
+  .openapi("LiveChange");
+
+export const sendLiveChange = createRoute({
+  method: "post",
+  path: "/surveys/{id}/live",
+  tags: ["Collaboration"],
+  summary: "Send an editor's change to the survey's other editors",
+  description:
+    "Needs `survey:write`. The server applies the operations to the draft, in the order changes arrive, saves it and gives the change a sequence number; every listener of `GET /surveys/{id}/live` gets it, the sender included. Sending the same `clientId` and `changeId` again returns the first sequence number and changes nothing. The order is kept in the server process: run several instances with sticky sessions per survey.",
+  ...admin,
+  request: { params: SurveyIdParam, body: { ...json(LiveChange, "The change"), required: true } },
+  responses: {
+    200: json(z.object({ seq: z.number().int() }), "The change's sequence number"),
+    400: error("Not a valid change"),
+    404: error("Survey not found"),
+    422: error("The survey would not be valid after the change; it was not applied"),
+    ...refused,
+  },
+});
+
+export const liveChanges = createRoute({
+  method: "get",
+  path: "/surveys/{id}/live",
+  tags: ["Collaboration"],
+  summary: "Follow the editors' changes to a survey (server-sent events)",
+  description:
+    "Needs `survey:write` (it shows the draft as it changes). A stream of `event: change` messages, each a `SequencedChange` (the change with its `seq`; the event `id` is `<epoch>:<seq>`), in sequence order: first the kept changes after `since`, then new ones as they come. A saved survey (`PUT`) or a rollback comes as a change of `clientId` `kvesto-server`. `event: reset` (data `{ \"seq\": n, \"epoch\": \"…\" }`) means the changes after `since` are no longer kept, or `since` is from another epoch (the server restarted, or forgot an idle survey): load the survey again. A reconnecting `EventSource`'s `Last-Event-ID` wins over `since`. A comment line every 25 seconds keeps the connection open. A browser's `EventSource` sends the session cookie; other clients send `Authorization`.",
+  ...admin,
+  request: {
+    params: SurveyIdParam,
+    query: z.object({
+      since: z
+        .string()
+        .regex(/^(?:[A-Za-z0-9_-]{1,64}:)?\d{1,15}$/)
+        .optional()
+        .openapi({ description: "Where the client is: `<epoch>:<seq>` from `X-Kvesto-Live-Seq` or an event id. A bare seq above 0 (no epoch) gets a reset.", example: "Xk3v9QaB:12" }),
+    }),
+  },
+  responses: {
+    200: {
+      content: { "text/event-stream": { schema: z.string().openapi({ example: 'event: change\ndata: {"clientId":"a","changeId":"1","ops":[],"seq":1}\nid: Xk3v9QaB:1\n\n' }) } },
+      description: "Server-sent events",
+    },
+    404: error("Survey not found"),
+    ...refused,
+  },
 });

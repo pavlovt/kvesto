@@ -45,6 +45,12 @@ describe("migrateSurvey", () => {
   it("refuses versions from the future", () => {
     expect(() => migrateSurvey({ ...survey, schemaVersion: 99 })).toThrow(/Unsupported/);
   });
+
+  it("refuses NaN, zero, negative and fractional versions", () => {
+    for (const v of [Number.NaN, 0, -1, 1.5]) {
+      expect(() => migrateSurvey({ ...survey, schemaVersion: v })).toThrow(/Unsupported/);
+    }
+  });
 });
 
 describe("new question types and logic", () => {
@@ -206,11 +212,17 @@ describe("regexRisk", () => {
     ["(a|a)+", true],
     ["(ab|a)*c", true],
     ["(?:x|y){2,}", true],
+    ["(?:a?a?a?)+", true],
+    ["(a?)+", true],
+    ["\\d*\\d*x", true],
+    ["\\w+\\w+x", true],
     ["\\1", true],
     ["[0-9]{4}", false],
     ["[\\d-]+", false],
     ["(a|b)", false],
     ["(ab){3}", false],
+    ["(?:ab)+", false],
+    ["(?:https?://)?example\\.com", false],
     ["(?:x|y){2}", false],
     ["\\d+-\\d+", false],
   ])("%s refused: %s", (pattern, refused) => {

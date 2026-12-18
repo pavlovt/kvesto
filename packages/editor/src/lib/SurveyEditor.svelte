@@ -1,6 +1,7 @@
 <script lang="ts" module>
-  import type { LibraryStorage, Survey, SurveyInput, SurveyStorage, TranslateFn } from "@kvesto/core";
+  import type { CommentStorage, LibraryStorage, Survey, SurveyInput, SurveyStorage, SyncAdapter, TranslateFn, VersionStorage } from "@kvesto/core";
   import type { GenerateFn } from "./doc/generate.js";
+  import type { ApproverCandidate } from "./doc/people.js";
 
   export interface SurveyEditorProps {
     /** Survey to start from. Defaults to a small example survey. */
@@ -14,12 +15,44 @@
     /** Show the live preview. Default true. */
     preview?: boolean;
     /** The view to open with: the visual designer, the translations or the JSON source. Default "design". */
-    view?: "design" | "theme" | "translations" | "json" | "issues" | "templates" | "library" | "generate";
+    view?: "design" | "theme" | "translations" | "json" | "issues" | "templates" | "library" | "versions" | "comments" | "generate";
     /**
      * Where saved questions live (the question library): `listLibrary`, `saveLibraryItem` and `deleteLibraryItem`, which
      * `httpStorage` has (per workspace) and the in-browser storages keep locally. Without it there is no Library tab.
      */
     library?: LibraryStorage;
+    /**
+     * Survey versions: `publishSurvey`, `listVersions`, `loadVersion` and `rollbackVersion`, which `httpStorage` has.
+     * The Versions tab publishes the saved draft, compares a version with the survey as edited now and goes back to
+     * one (one undo brings the edits back). Without it there is no Versions tab.
+     */
+    versions?: VersionStorage;
+    /**
+     * Comments on the survey and its elements: `listComments`, `addComment`, `updateComment` and `removeComment`,
+     * which `httpStorage` has. The Comments tab lists them by element, adds, answers, resolves and deletes them, and
+     * the properties show how many open comments the selected element has. Without it there is no Comments tab.
+     */
+    comments?: CommentStorage;
+    /**
+     * Live co-editing with other editors of the same survey, e.g. `liveSync({ baseUrl, surveyId })` from
+     * `@kvesto/core`: every edit is sent and theirs show up as they arrive (see `collaborate`). Undo and redo only
+     * touch this editor's own edits. The toolbar shows "Live" while it is on, "Reconnecting…" while the server can't
+     * be reached (changes are kept and sent again), and "Out of sync" when the server says this editor fell behind (or
+     * restarted): sharing stops there and later edits stay in this editor. Then reload the draft (`loadDraft`) and mount
+     * the editor again with it and a fresh `live` (for example inside a `{#key}` block).
+     */
+    live?: SyncAdapter;
+    /**
+     * The names of the host functions a trigger can call, the keys of `createSurvey({ actions })`. With them the
+     * trigger's "Call a host function" offers a list instead of a text box.
+     */
+    actions?: string[];
+    /**
+     * The people who can approve responses, usually a workspace's members (`GET /workspaces/{id}/members`, as
+     * `{ id, email, name }`). The survey properties' "Approval steps" then offer them as a list; a step can still name
+     * an email address or user id that is not one of them. Approvers are stored by email when the member has one.
+     */
+    members?: ApproverCandidate[];
     /**
      * Machine translation for the Translations tab, e.g. a call to an AI model:
      * gets texts by key and returns translations by key. Drafts are marked for
@@ -51,14 +84,17 @@
   import IssuesPanel from "./panels/IssuesPanel.svelte";
   import TemplatesPanel from "./panels/TemplatesPanel.svelte";
   import LibraryPanel from "./panels/LibraryPanel.svelte";
+  import VersionsPanel from "./panels/VersionsPanel.svelte";
+  import CommentsPanel from "./panels/CommentsPanel.svelte";
+  import { collaborate } from "./doc/collab.js";
   import GeneratePanel from "./panels/GeneratePanel.svelte";
   import ImportPanel from "./panels/ImportPanel.svelte";
-  import { lintSurvey, type ElementInput, type LintIssue, type SurveyTemplate } from "@kvesto/core";
+  import { lintSurvey, type ElementInput, type LintIssue, type SurveyComment, type SurveyTemplate } from "@kvesto/core";
   import ThemePanel from "./panels/ThemePanel.svelte";
   import SharePanel from "./panels/SharePanel.svelte";
   import { OutlineDrag } from "./panels/drag.svelte.js";
 
-  let { survey = starterSurvey, storage, onchange, onsave, preview = true, view = "design", translate, generate, theme = "light", publicUrl, library }: SurveyEditorProps =
+  let { survey = starterSurvey, storage, onchange, onsave, preview = true, view = "design", translate, generate, theme = "light", publicUrl, library, versions, comments, live, actions, members }: SurveyEditorProps =
     $props();
   // The toolbar menu's choice is remembered in this browser; `theme` is the default until one is made.
   const themeKey = "kvesto-editor-theme";
@@ -81,12 +117,14 @@
   // svelte-ignore state_referenced_locally
   let uiTheme = $state(savedTheme() ?? theme);
   // svelte-ignore state_referenced_locally
-  let tab = $state<"design" | "theme" | "translations" | "json" | "issues" | "templates" | "library" | "generate">(view);
+  let tab = $state<"design" | "theme" | "translations" | "json" | "issues" | "templates" | "library" | "versions" | "comments" | "generate">(view);
 
   // The `survey` prop is only the starting point; edits live in the document.
   // svelte-ignore state_referenced_locally
   const doc = new SurveyDocument(survey);
-  let docState = $state(doc.state);
+  // Raw: the document replaces its state on every change, and a deep proxy would let the panels' copies of it back
+  // into the document as proxies, which its next `structuredClone` can't copy.
+  let docState = $state.raw(doc.state);
   const drag = new OutlineDrag(doc);
   $effect(() => () => drag.destroy());
   let source = $state(JSON.stringify(doc.survey, null, 2));
@@ -95,11 +133,63 @@
   let status = $state("");
   let editingSource = false;
 
+  /**
+   * "on" while live co-editing runs, "reconnecting" while a change can't reach the server (it is sent again), "reset"
+   * once the server says this editor fell behind: collaboration stopped and edits stay here until the survey is reloaded.
+   */
+  let liveState = $state<"on" | "reconnecting" | "reset" | null>(null);
+  $effect(() => {
+    if (!live) return;
+    liveState = "on";
+    const stop = collaborate(doc, live, {
+      onStatus: (s) => {
+        liveState = s === "live" ? "on" : s === "reconnecting" ? "reconnecting" : "reset";
+      },
+      onReset: () => {
+        status = "This editor fell behind the other editors and stopped sharing its edits: reload the survey to keep editing together.";
+      },
+      onRefused: (e) => {
+        status = `The server refused a change, so it was undone: ${e instanceof Error ? e.message : String(e)}`;
+      },
+    });
+    return () => {
+      stop();
+      liveState = null;
+    };
+  });
+
+  let commentList = $state.raw<SurveyComment[]>([]);
+  async function loadComments() {
+    if (!comments) return;
+    try {
+      commentList = await comments.listComments(doc.survey.id);
+    } catch (e) {
+      status = `The comments could not be loaded: ${(e as Error).message}`;
+    }
+  }
+  $effect(() => {
+    void loadComments();
+  });
+  /** Open comments on the selected element. */
+  const selectedComments = $derived(docState.selected ? commentList.filter((c) => c.elementId === docState.selected && !c.resolvedAt).length : 0);
+
+  function pickComment(id: string) {
+    doc.select(id);
+    tab = "design";
+  }
+
+  /** The survey alone: the same object while only the selection changes, so nothing below it re-runs. */
+  const docSurvey = $derived(docState.survey);
+  let sourceOf: unknown;
   doc.subscribe((s) => {
     docState = s;
-    if (!editingSource) {
-      source = JSON.stringify(s.survey, null, 2);
-      sourceError = null;
+    // The source is written out again only when the survey itself changed, not for a selection.
+    if (s.survey !== sourceOf) {
+      sourceOf = s.survey;
+      if (!editingSource) {
+        source = JSON.stringify(s.survey, null, 2);
+        sourceError = null;
+      }
     }
   });
 
@@ -118,6 +208,14 @@
     tab = "design";
   }
 
+  /** The server went back to a version: the editor shows it too, and one undo brings the earlier edits back. */
+  function restoredVersion(old: Survey, version: number) {
+    doc.replace(structuredClone(old));
+    doc.select(null);
+    status = `Went back to version ${version}, and published it as a new version. Undo brings back the edits from before.`;
+    tab = "design";
+  }
+
   function insertFromLibrary(element: ElementInput) {
     if (doc.addElement(structuredClone(element))) tab = "design";
   }
@@ -133,13 +231,13 @@
   }
 
   const parsed = $derived.by(() => {
-    const result = SurveySchema.safeParse(docState.survey);
+    const result = SurveySchema.safeParse(docSurvey);
     if (result.success) return { survey: result.data, error: null };
     const error = result.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("\n");
     return { survey: null, error };
   });
 
-  const issueCount = $derived(parsed.survey ? lintSurvey(parsed.survey).length : 0);
+  const issueCount = $derived(parsed.survey ? lintSurvey(parsed.survey, actions ? { actions } : {}).length : 0);
 
   $effect(() => {
     if (parsed.survey) onchange?.(parsed.survey);
@@ -281,6 +379,26 @@
             onclick={() => (tab = "library")}
           ) 'Library'
         }
+        if versions {
+          button(
+            type=button
+            role=tab
+            aria-selected={tab === "versions"}
+            class={tabClass(tab === 'versions')}
+            class:kv-editor-tab-on={tab === "versions"}
+            onclick={() => (tab = "versions")}
+          ) 'Versions'
+        }
+        if comments {
+          button(
+            type=button
+            role=tab
+            aria-selected={tab === "comments"}
+            class={tabClass(tab === 'comments')}
+            class:kv-editor-tab-on={tab === "comments"}
+            onclick={() => ((tab = "comments"), void loadComments())}
+          ) 'Comments'
+        }
         if generate {
           button(
             type=button
@@ -311,6 +429,12 @@
         disabled={!docState.canRedo}
         title={docState.redoLabel ? `Redo ${docState.redoLabel}` : "Redo"}
       ) 'Redo'
+      if liveState {
+        span.kv-editor-live(
+          class="kv:text-[0.8rem] kv:py-[0.15rem] kv:px-2 kv:rounded-full kv:border {liveState === 'reset' ? 'kv:border-ui-danger-line kv:text-ui-danger' : 'kv:border-ui-accent-line kv:bg-ui-accent-soft'}"
+          title={liveState === "on" ? "Editing together: other editors' changes show up as they make them" : liveState === "reconnecting" ? "The server can't be reached: your changes are kept and sent again" : "Out of sync: your edits stay in this editor until you reload the survey"}
+        ) '{liveState === "on" ? "Live" : liveState === "reconnecting" ? "Reconnecting…" : "Out of sync"}'
+      }
       if storage {
         button.kv-editor-primary(
           type=button
@@ -385,7 +509,14 @@
         }
         section.kv-editor-pane.kv-editor-props-pane class={sidePane} {
           h2 class={heading} 'Properties'
-          PropertyPanel doc={doc} docState={docState}
+          PropertyPanel(
+            doc={doc}
+            docState={docState}
+            actions={actions}
+            members={members}
+            commentCount={comments ? selectedComments : undefined}
+            oncomments={() => ((tab = "comments"), void loadComments())}
+          )
         }
       }
     } else if tab === "theme" {
@@ -419,6 +550,24 @@
         h2 class={heading} 'Question library'
         LibraryPanel library={library} selected={docState.selected ? (doc.find(docState.selected)?.element ?? null) : null} oninsert={insertFromLibrary}
       }
+    } else if tab === "versions" && versions {
+      section.kv-editor-pane.kv-editor-versions class={pane} {
+        h2 class={heading} 'Versions'
+        VersionsPanel versions={versions} surveyId={docState.survey.id} survey={parsed.survey} onrestore={restoredVersion}
+      }
+    } else if tab === "comments" && comments {
+      section.kv-editor-pane.kv-editor-comments class={pane} {
+        h2 class={heading} 'Comments'
+        CommentsPanel(
+          comments={comments}
+          surveyId={docState.survey.id}
+          list={commentList}
+          selected={docState.selected}
+          exists={(id) => Boolean(doc.find(id))}
+          onreload={loadComments}
+          onselect={pickComment}
+        )
+      }
     } else if tab === "generate" && generate {
       section.kv-editor-pane.kv-editor-generate class={pane} {
         h2 class={heading} 'Generate with AI'
@@ -427,7 +576,7 @@
     } else if tab === "issues" {
       section.kv-editor-pane.kv-editor-issues class={pane} {
         h2 class={heading} 'Issues'
-        IssuesPanel survey={parsed.survey} onpick={pickIssue}
+        IssuesPanel survey={parsed.survey} onpick={pickIssue} actions={actions}
       }
     } else if tab === "translations" {
       section.kv-editor-pane.kv-editor-translations class={pane} {

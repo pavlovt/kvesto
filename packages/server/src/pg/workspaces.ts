@@ -11,7 +11,7 @@ import { RESPONDENT_ACTIONS, type Authorize } from "../auth.js";
 import { LOCAL_SUBJECT, sameOriginWrite, sessionOf } from "../oidc.js";
 import type { PgDb } from "./db.js";
 import { apiTokens, invitations, memberships, surveyShares, surveys, users, workspaces } from "./schema.js";
-import { ROLE_ACTIONS, ROLES, type Role } from "../tokens.js";
+import { ROLE_ACTIONS, ROLES, SITE_ACTIONS, type Role } from "../tokens.js";
 
 export interface User {
   id: string;
@@ -187,8 +187,9 @@ export function workspaceStore(db: PgDb): WorkspaceStore & LocalAccountStore {
         return rowUser({ ...found, ...patch });
       }
       const row = { ...noAccount, id: `usr_${randomUUID()}`, subject, email: email ?? null, name: name ?? null, createdAt: at, lastSeenAt: at, disabled: false };
-      await db.insert(users).values(row);
-      return rowUser(row);
+      if ((await db.insert(users).values(row).onConflictDoNothing({ target: users.subject }).returning({ id: users.id })).length) return rowUser(row);
+      // A first sign-in on two requests at once: the other one made the user.
+      return rowUser((await db.select().from(users).where(eq(users.subject, subject)))[0]!);
     },
     async getUser(id) {
       const row = (await db.select().from(users).where(eq(users.id, id)))[0];
@@ -205,11 +206,15 @@ export function workspaceStore(db: PgDb): WorkspaceStore & LocalAccountStore {
       return changed;
     },
     async createWorkspace({ name, slug }, ownerId, at) {
-      if ((await db.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.slug, slug)))[0]) return null;
-      const workspace = { id: `ws_${randomUUID()}`, name, slug, createdAt: at };
-      await db.insert(workspaces).values(workspace);
-      await db.insert(memberships).values({ userId: ownerId, workspaceId: workspace.id, role: "owner", createdAt: at });
-      return workspace;
+      // The workspace and its owner in one transaction, the slug locked: the check can't race another server's.
+      return db.transaction(async (tx) => {
+        await lock(tx, `workspace-slug:${slug}`);
+        if ((await tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.slug, slug)))[0]) return null;
+        const workspace = { id: `ws_${randomUUID()}`, name, slug, createdAt: at };
+        await tx.insert(workspaces).values(workspace);
+        await tx.insert(memberships).values({ userId: ownerId, workspaceId: workspace.id, role: "owner", createdAt: at });
+        return workspace;
+      });
     },
     async getWorkspace(id) {
       return ((await db.select().from(workspaces).where(eq(workspaces.id, id)))[0]) ?? null;
@@ -476,8 +481,9 @@ export function userAuth(options: UserAuthOptions): Authorize {
       joined.add(user.id);
     }
     if (SIGNED_IN_ACTIONS.has(action)) return true;
-    // Listing and disabling users is for site administrators: the global role, never a workspace role.
-    if (action === "user:manage") return !!siteRole && ROLE_ACTIONS[siteRole].includes(action);
+    // Managing users and reading the server's audit log are for site administrators: the global role, never a
+    // workspace role.
+    if (SITE_ACTIONS.has(action)) return !!siteRole && ROLE_ACTIONS[siteRole].includes(action);
 
     const hint = c.req.param("workspaceId") ?? c.req.header("x-kvesto-workspace") ?? c.req.query("workspace");
     let role: Role | null;

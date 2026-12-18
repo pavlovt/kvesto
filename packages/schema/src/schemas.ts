@@ -11,8 +11,8 @@ import {
   redirectHostOf,
 } from "./redirect.js";
 import { regexRisk } from "./regex.js";
-import { answerLimitIssues, surveyLimitIssues } from "./limits.js";
-import { z } from "zod";
+import { ANSWER_LIMITS, answerLimitIssues, jsonDepthIssue, SURVEY_LIMITS, surveyLimitIssues } from "./limits.js";
+import * as z from "zod";
 import { isQuestion, walkElements } from "./elements.js";
 import { textPlaceholders } from "./placeholders.js";
 import { resolvedChoices } from "./choices.js";
@@ -714,7 +714,7 @@ export const FileQuestionSchema = z.object({
   maxFiles: z.number().int().positive().default(1),
   /** Open the camera on a phone: `"environment"` (the back camera) or `"user"` (the front one). */
   capture: z.enum(["environment", "user"]).optional(),
-  /** Photos wider than this (CSS pixels) are shrunk in the browser before upload. The server can't check it. */
+  /** Photos wider than this (pixels) are shrunk in the browser before upload, and the server refuses a wider PNG, JPEG, GIF, WebP or BMP. */
   maxImageWidth: z.number().int().min(100).max(8000).optional(),
 });
 
@@ -807,8 +807,8 @@ export const SignatureQuestionSchema = z.object({
 /**
  * An audio or video answer recorded in the browser (`MediaRecorder`). The recording is uploaded through the storage
  * adapter's `uploadFile`, like a file question, so the answer is a one-item list of files and every upload check
- * applies. Recording stops on its own at `maxDuration`; the server can't measure a recording's length, so it checks
- * the size (`maxSize`) and the type.
+ * applies. Recording stops on its own at `maxDuration`; the server checks the size (`maxSize`), the type and, where the
+ * recording's container states how long it is (WebM, Ogg, MP4, WAV), that it is no longer than `maxDuration`.
  */
 export const RecordingQuestionSchema = z.object({
   ...questionBase,
@@ -1438,7 +1438,20 @@ export function safeExpressionRefs(text: string): ExpressionRef[] {
 
 const uniqueValues = (items: { value: string }[]) => new Set(items.map((i) => i.value)).size === items.length;
 
-export const SurveySchema = z
+/**
+ * `schema`, but JSON nested deeper than `jsonDepth` gets an issue before `schema` sees it: its recursive
+ * parts (conditions, panels, repeat items) would overflow the stack long before a `superRefine` ran.
+ * Keeps the input and output types of `schema`.
+ */
+function depthChecked<T extends z.ZodType>(schema: T, jsonDepth: number) {
+  return z.preprocess<unknown, T, z.input<T>>((value, ctx) => {
+    const issue = jsonDepthIssue(value, jsonDepth);
+    if (issue) ctx.addIssue({ code: "custom", ...issue, input: value });
+    return value;
+  }, schema);
+}
+
+const SurveyObjectSchema = z
   .object({
     /** Optional link to the published JSON Schema, so editors can autocomplete and check the file. Ignored by Kvesto. */
     $schema: z.string().optional(),
@@ -2175,6 +2188,8 @@ export const SurveySchema = z
     });
   });
 
+export const SurveySchema = depthChecked(SurveyObjectSchema, SURVEY_LIMITS.jsonDepth);
+
 /** One uploaded file, as stored in an answer. */
 export const FileAnswerSchema = z.object({
   name: z.string().min(1),
@@ -2257,9 +2272,12 @@ export const AnswerValueSchema = z.union([
   z.null(),
 ]);
 
-export const AnswersSchema = z.record(z.string(), AnswerValueSchema).superRefine((answers, ctx) => {
-  for (const issue of answerLimitIssues(answers)) ctx.addIssue({ code: "custom", ...issue });
-});
+export const AnswersSchema = depthChecked(
+  z.record(z.string(), AnswerValueSchema).superRefine((answers, ctx) => {
+    for (const issue of answerLimitIssues(answers)) ctx.addIssue({ code: "custom", ...issue });
+  }),
+  ANSWER_LIMITS.jsonDepth,
+);
 
 /** Whether a response was submitted, or saved along the way so the respondent can come back. */
 export const ResponseStatusSchema = z.enum(["partial", "complete"]);
@@ -2333,4 +2351,3 @@ export type Answers = z.infer<typeof AnswersSchema>;
 export type ResponseInput = z.infer<typeof ResponseInputSchema>;
 export type SurveyResponse = z.infer<typeof SurveyResponseSchema>;
 
-export { z };

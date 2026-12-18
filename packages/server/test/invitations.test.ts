@@ -96,6 +96,40 @@ describe("invitations", () => {
     expect((await send("POST", "/surveys/poll/responses", { answers: { mood: "again" } }, headers)).status).toBe(409);
   });
 
+  it("binds a draft started with the link, so finishing it without the header still uses the link up", async () => {
+    const { send, sent, list, invite, ready } = setup();
+    await ready;
+    const { body } = await list();
+    await send("POST", `/surveys/poll/contact-lists/${body.id}/send`, { channel: "email", message: "{link}" });
+    const headers = { "x-kvesto-invite": invite(sent[0]!) };
+    const partial = await (await send("POST", "/surveys/poll/responses", { answers: {}, status: "partial" }, headers)).json();
+    const done = await send("PATCH", `/surveys/poll/responses/${partial.id}`, { token: partial.resumeToken, answers: { mood: "ok" }, status: "complete" });
+    expect(done.status).toBe(200);
+    const again = await send("POST", "/surveys/poll/responses", { answers: { mood: "again" } }, headers);
+    expect(again.status).toBe(409);
+    expect((await again.json()).reason).toBe("answered");
+    // A second draft from the same link is refused too.
+    expect((await send("POST", "/surveys/poll/responses", { answers: {}, status: "partial" }, headers)).status).toBe(409);
+    expect((await (await send("GET", "/surveys/poll/responses?status=all")).json()).total).toBe(1);
+  });
+
+  it("marks the invitation completed when its draft is finished without the header, so no reminder follows", async () => {
+    for (const anonymous of [false, true]) {
+      const { app, send, sent, list, invite, ready, db } = setup();
+      await ready;
+      if (anonymous) await send("PUT", "/surveys/poll", { ...survey, settings: { anonymous: true } });
+      const { body } = await list([{ email: "ana@example.com" }]);
+      await send("POST", `/surveys/poll/contact-lists/${body.id}/send`, { channel: "email", message: "{link}", remind: { afterDays: 1, max: 3 } });
+      const partial = await (await send("POST", "/surveys/poll/responses", { answers: {}, status: "partial" }, { "x-kvesto-invite": invite(sent[0]!) })).json();
+      const done = await send("PATCH", `/surveys/poll/responses/${partial.id}`, { token: partial.resumeToken, answers: { mood: "ok" }, status: "complete" });
+      expect(done.status).toBe(200);
+      expect((await (await send("GET", "/surveys/poll/contact-lists")).json()).items[0]).toMatchObject({ started: 1, completed: 1 });
+      expect(await app.invitations.remind({ now: new Date(Date.now() + 2 * DAY) })).toEqual({ sent: 0, failed: 0 });
+      const [row] = await db.select().from(tables.surveyInvites).all();
+      expect(row!.responseId).toBe(anonymous ? null : partial.id);
+    }
+  });
+
   it("keeps only hashes of the tokens, and none of the contact's id in an anonymous survey", async () => {
     const { send, sent, list, invite, db, ready } = setup();
     await ready;
@@ -223,5 +257,19 @@ describe("access", () => {
     expect((await readOnly.send("POST", "/surveys/poll/reminders")).status).toBe(403);
     expect((await readOnly.send("POST", "/surveys/poll/unsubscribe", { token: "x" })).status).toBe(403);
     expect((await readOnly.send("GET", "/surveys/poll/contact-lists")).status).not.toBe(403);
+  });
+
+  it("does not store response_id on survey_invites when the survey is anonymous", async () => {
+    const { send, sent, list, invite, ready, db } = setup();
+    await ready;
+    await send("PUT", "/surveys/poll", { ...survey, settings: { anonymous: true } });
+    const { body } = await list([{ email: "anon@example.com" }]);
+    await send("POST", `/surveys/poll/contact-lists/${body.id}/send`, { channel: "email", message: "{link}" });
+    const res = await send("POST", "/surveys/poll/responses", { answers: { mood: "ok" } }, { "x-kvesto-invite": invite(sent[0]!) });
+    expect(res.status).toBe(201);
+    const rows = await db.select().from(tables.surveyInvites).all();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.completedAt).not.toBeNull();
+    expect(rows[0]!.responseId).toBeNull();
   });
 });
