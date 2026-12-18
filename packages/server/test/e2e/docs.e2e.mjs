@@ -99,8 +99,9 @@ test("on a phone no page scrolls sideways", async () => {
   const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
   await page.goto(base);
   const pages = await pagesOf(page);
+  // The navigation's links are relative to the page they are read on (the home page), so they are made whole from it.
   for (const entry of [{ href: "/" }, ...pages]) {
-    await page.goto(`${base}${entry.href}`);
+    await page.goto(new URL(entry.href, `${base}/`).href);
     await page.getByRole("heading", { level: 1 }).first().waitFor();
     const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(over <= 0, `${entry.href} is ${over}px too wide`);

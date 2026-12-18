@@ -44,6 +44,8 @@
   const hasServer = untrack(() => !!server);
   const serverPaged = $derived(hasServer && sortKey === "createdAt" && descending);
   let rows = $state.raw<SurveyResponse[]>([]);
+  // Whether `rows` is a page or all of them: after the sort changes, the rows of the other kind are not shown while the new ones load.
+  let rowsPaged = $state(true);
   let loadError = $state("");
   $effect(() => {
     if (!hasServer) return;
@@ -55,6 +57,7 @@
       .then((list) => {
         if (!current) return;
         rows = list;
+        rowsPaged = paged;
         loadError = "";
       })
       .catch((e) => current && (loadError = e instanceof Error ? e.message : String(e)));
@@ -62,7 +65,7 @@
       current = false;
     };
   });
-  const list = $derived(hasServer ? rows : responses);
+  const list = $derived(hasServer ? (rowsPaged === serverPaged ? rows : []) : responses);
   const total = $derived(hasServer ? server!.total : responses.length);
   const columns = $derived(responseColumns(survey, list));
   const collator = new Intl.Collator();

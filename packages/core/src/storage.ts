@@ -9,6 +9,10 @@ export interface SurveySummary {
   title: string;
   updatedAt?: string;
   responseCount?: number;
+  /** The version respondents see, when the survey has been published. */
+  publishedVersion?: number;
+  /** When that version was published: a draft updated after it has changes that are not published yet. */
+  publishedAt?: string;
 }
 
 /**

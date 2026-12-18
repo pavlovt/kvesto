@@ -286,6 +286,28 @@ describe("collaborate", () => {
     expect(doc.survey).toEqual(server.state());
   });
 
+  it("shows \"reconnecting\" while the stream is down, with nothing to send, and \"live\" when it is back", () => {
+    let connection: ((up: boolean) => void) | undefined;
+    const adapter: SyncAdapter = {
+      send: () => {},
+      subscribe: (_listener, _onReset, onConnection) => {
+        connection = onConnection;
+        return () => {};
+      },
+    };
+    const statuses: string[] = [];
+    const stop = collaborate(new SurveyDocument(base()), adapter, { clientId: "a", onStatus: (s) => statuses.push(s) });
+    connection!(true);
+    expect(statuses).toEqual([]);
+    connection!(false);
+    connection!(false);
+    connection!(true);
+    expect(statuses).toEqual(["reconnecting", "live"]);
+    stop();
+    connection!(false);
+    expect(statuses).toEqual(["reconnecting", "live"]);
+  });
+
   it("retries a change that can't reach the server, and drops one the server refuses", async () => {
     const server = racingServer(base());
     const doc = new SurveyDocument(base());

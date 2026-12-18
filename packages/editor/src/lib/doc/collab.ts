@@ -171,6 +171,11 @@ export function collaborate(doc: SurveyDocument, adapter: SyncAdapter, options: 
       setStatus("out-of-sync");
       options.onReset?.();
     },
+    (up: boolean) => {
+      // The stream dropped, or is back; a change still waiting for the server keeps the status "reconnecting".
+      if (stopped || status === "out-of-sync") return;
+      setStatus(up && !sending ? "live" : "reconnecting");
+    },
   );
   if (stopped) stopChanges();
 

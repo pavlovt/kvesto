@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { migrateSurvey, responsesToCsv, safeCell } from "../src/index.js";
+import { columnShape, columnShapeKeys, csvWriter, migrateSurvey, responsesToCsv, safeCell } from "../src/index.js";
 
 const abc = [{ value: "a", label: "Apple, red" }, { value: "b", label: 'Banana "yellow"' }];
 const survey = migrateSurvey({
@@ -80,5 +80,29 @@ describe("CSV export", () => {
 
   it("defuses formulas", () => {
     expect(["=1+1", "+1", "-2", "@x", "\tx", "ok", "a=b"].map(safeCell)).toEqual(["'=1+1", "'+1", "'-2", "'@x", "'\tx", "ok", "a=b"]);
+  });
+});
+
+describe("csvWriter", () => {
+  it("writes the same CSV a page at a time as responsesToCsv does at once, keeping only the answers that decide the columns", () => {
+    const more = [...responses, { ...responses[0]!, id: "r3", createdAt: "2026-01-03T00:00:00.000Z", answers: { ...responses[0]!.answers, kids: [{ kid: "A" }, { kid: "B" }, { kid: "C" }] } }];
+    const keys = columnShapeKeys(survey);
+    // The repeating panel is what the columns depend on here; the grid has no "add rows".
+    expect(keys).toEqual(["kids"]);
+    const shape = more.map((r) => columnShape(r, keys));
+    expect(shape.every((r) => Object.keys(r.answers).every((k) => k === "kids") && r.meta === undefined)).toBe(true);
+    for (const options of [{}, { values: true }]) {
+      const writer = csvWriter(survey, shape, options);
+      // Fed one response at a time, as a streamed export does.
+      expect(writer.head + more.map((r) => writer.row(r)).join("")).toBe(responsesToCsv(survey, more, options));
+    }
+    expect(csvWriter(survey, shape).head).toContain("Kid (3)");
+  });
+  it("needs nothing to know the columns of a survey whose layout does not depend on the answers", () => {
+    const plain = migrateSurvey({ schemaVersion: 1, id: "p", title: "P", pages: [{ id: "p1", elements: [{ id: "t", type: "text", title: "T" }] }] });
+    expect(columnShapeKeys(plain)).toEqual([]);
+    expect(csvWriter(plain, []).head).toBe("\uFEFFid,submitted,status,T\r\n");
+    const grid = migrateSurvey({ schemaVersion: 1, id: "g", title: "G", pages: [{ id: "p1", elements: [{ id: "g", type: "grid", title: "G", addRows: true, rows: [{ value: "r", label: "R" }], columns: [{ value: "c", label: "C", cellType: "text" }] }] }] });
+    expect(columnShapeKeys(grid)).toEqual(["g"]);
   });
 });

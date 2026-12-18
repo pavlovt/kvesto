@@ -206,12 +206,16 @@ test("the table pages, sorts and exports in every file format", async () => {
   await page.getByText("1 of 2").waitFor();
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByText("2 of 2").waitFor();
+  // The rows follow the page number a moment later.
+  await opens.nth(4).waitFor();
+  await opens.nth(5).waitFor({ state: "detached" });
   assert.equal(await opens.count(), 5);
   await page.getByRole("button", { name: "Previous" }).click();
 
   // Sorted by an answer, the first row is the smallest, then the largest.
   const firstRow = () => page.getByRole("row").nth(1).innerText();
   await page.getByRole("button", { name: "Why that one?" }).click();
+  await page.getByRole("row").nth(1).filter({ hasText: /Reason 00/ }).waitFor();
   assert.match(await firstRow(), /Reason 00/);
   await page.getByRole("button", { name: "Why that one?" }).click();
   assert.match(await firstRow(), /Reason 29/);

@@ -1,5 +1,5 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import { completionStats, maskResponse, piiQuestions, responsesToCsv, quizScores, storedFlags, summarizeResponses, generateResponses, newSeed, type SurveyResponse } from "@kvesto/core";
+import { columnShape, columnShapeKeys, completionStats, csvWriter, maskResponse, piiQuestions, quizScores, storedFlags, summarizeResponses, generateResponses, newSeed, type SurveyResponse } from "@kvesto/core";
 import { encodeCursor, decodeCursor, preferredLocale, filterOf, PII_FILTER } from "../app-helpers.js";
 import type { ReviewStore } from "../repository.js";
 import * as routes from "../routes.js";
@@ -16,30 +16,51 @@ export function registerResults(app: OpenAPIHono, ctx: AppContext): void {
     const filter = filterOf(c, query);
     if (await piiFilterRefused(c, survey, filter.answers)) return c.json(PII_FILTER, 403);
     const pii = (await canReadPii(c, id)) ? new Set<string>() : piiQuestions(survey);
-    const all = [];
-    // A page at a time, so a large survey is never one huge query.
-    for (let after: { createdAt: string; id: string } | undefined; ; ) {
+    const origin = originOfRequest(c);
+    const originals = query.answers_as === "original" && "originalAnswers" in repo ? await (repo as unknown as ReviewStore).originalAnswers(id) : null;
+    const prepare = (r: SurveyResponse) => {
+      const original = originals?.get(r.id);
+      const shown = original ? { ...r, answers: original } : r;
+      return resignFiles(pii.size ? maskResponse(survey, shown, pii) : shown, origin);
+    };
+    /** One page after `after`, newest first, ready to show. */
+    const pageAfter = async (after?: { createdAt: string; id: string }) => {
       const page = await repo.listResponsesPage(id, { limit: 500, offset: 0, ...filter, ...(after ? { after } : {}) });
-      all.push(...page.map((r) => resignFiles(pii.size ? maskResponse(survey, r, pii) : r, originOfRequest(c))));
-      if (page.length < 500) break;
-      after = page.at(-1)!;
-      await new Promise((resolve) => setImmediate(resolve));
+      return { rows: page.map(prepare), last: page.length === 500 ? page.at(-1)! : undefined };
+    };
+    // The columns depend on some answers of every response (rows added to a grid, items of a repeating panel): they are
+    // read first, nothing else is kept, and then the rows go out a page at a time, so a large survey is never in memory.
+    const keys = columnShapeKeys(survey);
+    const shape: SurveyResponse[] = [];
+    if (keys.length) {
+      for (let page = await pageAfter(); ; page = await pageAfter(page.last)) {
+        for (const r of page.rows) shape.push(columnShape(r, keys));
+        if (!page.last) break;
+        await new Promise((resolve) => setImmediate(resolve));
+      }
     }
-    if (query.answers_as === "original" && "originalAnswers" in repo) {
-      const originals = await (repo as unknown as ReviewStore).originalAnswers(id);
-      all.forEach((r, i) => {
-        const original = originals.get(r.id);
-        if (original) all[i] = { ...r, answers: pii.size ? maskResponse(survey, { ...r, answers: original }, pii).answers : original };
-      });
-    }
-    const csv = responsesToCsv(survey, all, { values: query.values === "true", locale: preferredLocale(c.req.header("accept-language"), survey) });
-    return c.body(csv, 200, {
+    const writer = csvWriter(survey, shape, { values: query.values === "true", locale: preferredLocale(c.req.header("accept-language"), survey) });
+    const encoder = new TextEncoder();
+    let next: { createdAt: string; id: string } | undefined;
+    let started = false;
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (!started) {
+          started = true;
+          controller.enqueue(encoder.encode(writer.head));
+        }
+        const page = await pageAfter(next);
+        controller.enqueue(encoder.encode(page.rows.map(writer.row).join("")));
+        if (!page.last) return controller.close();
+        next = page.last;
+      },
+    });
+    return c.body(body, 200, {
       "content-type": "text/csv; charset=utf-8",
       "content-disposition": `attachment; filename="${survey.id}-responses.csv"`,
       "x-content-type-options": "nosniff",
     });
   });
-
   app.openapi(routes.responseSummary, async (c) => {
     const { id } = c.req.valid("param");
     const query = c.req.valid("query");
@@ -48,10 +69,13 @@ export function registerResults(app: OpenAPIHono, ctx: AppContext): void {
     const filter = filterOf(c, query);
     if (await piiFilterRefused(c, survey, filter.answers)) return c.json(PII_FILTER, 403);
     const pii = (await canReadPii(c, id)) ? new Set<string>() : piiQuestions(survey);
-    // The same summary asked for together (a dashboard opened by several people) is computed once; nothing is kept after
-    // it is sent, so a response that has just arrived is in the next one.
-    const key = `summary:${id}:${pii.size ? "masked" : "all"}:${originOfRequest(c)}:${new URL(c.req.url).search}`;
-    const body = await memo(key, 0, async () => {
+    // The same summary asked for again (a dashboard opened by several people, a filter changed back) is kept for ten
+    // seconds. The key holds what a new, deleted or completed response changes (the newest response and the counts), so
+    // those show at once; only a response edited in place waits for the ten seconds.
+    const [newest] = await repo.listResponsesPage(id, { limit: 1, offset: 0, ...filter, status: "all" });
+    const [every, complete] = await Promise.all([repo.countResponses(id, { ...filter, status: "all" }), repo.countResponses(id, { ...filter, status: "complete" })]);
+    const key = `summary:${id}:${pii.size ? "masked" : "all"}:${originOfRequest(c)}:${new URL(c.req.url).search}:${every}:${complete}:${newest?.id ?? ""}`;
+    const body = await memo(key, 10_000, async () => {
     // A page at a time, keeping only what the summary needs. Every status is read: the completion figures count the partial ones too.
     const read: SurveyResponse[] = [];
     const hidden = new Map<string, Set<string>>();

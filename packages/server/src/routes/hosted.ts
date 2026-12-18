@@ -1,6 +1,6 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import { textOf } from "@kvesto/core";
-import { EMBED_JS, HOSTED_CSP, hostedAssets, hostedLocale, hostedPage, PAGE_CSS, RUN_JS, SW_JS } from "../hosted.js";
+import { EMBED_JS, HOSTED_CAPTCHA_CSP, HOSTED_CSP, hostedAssets, hostedLocale, hostedPage, PAGE_CSS, RUN_JS, SW_JS } from "../hosted.js";
 import * as routes from "../routes.js";
 import type { AppContext } from "../context.js";
 
@@ -30,8 +30,14 @@ export function registerHosted(app: OpenAPIHono, ctx: AppContext): void {
   app.openapi(routes.hostedSurvey, async (c) => {
     const { id } = c.req.valid("param");
     const survey = await repo.loadSurvey(id);
+    // A survey that has all the responses it asked for says so when it opens, not when somebody has filled it in.
+    const max = survey?.settings?.maxResponses;
+    const full = max !== undefined && (await repo.countResponses(id)) >= max;
+    const captcha = survey?.settings?.antiSpam?.challenge ? options.captcha : undefined;
     const page = survey
       ? hostedPage(id, textOf(survey.title, survey.defaultLocale, survey.defaultLocale), {
+          full,
+          ...(captcha ? { captcha } : {}),
           description: textOf(survey.description, survey.defaultLocale, survey.defaultLocale),
           url: options.publicUrl ? `${options.publicUrl.replace(/\/$/, "")}/s/${encodeURIComponent(id)}` : undefined,
         })
@@ -39,7 +45,7 @@ export function registerHosted(app: OpenAPIHono, ctx: AppContext): void {
     return c.body(page, survey ? 200 : 404, {
       ...hostedHeaders,
       "content-type": "text/html; charset=utf-8",
-      "content-security-policy": HOSTED_CSP,
+      "content-security-policy": captcha ? HOSTED_CAPTCHA_CSP : HOSTED_CSP,
       "cache-control": "no-store",
     });
   });

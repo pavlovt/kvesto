@@ -7,6 +7,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { and, asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { LOCAL_SUBJECT } from "../oidc.js";
 import { ROLES, type Role } from "../tokens.js";
+import { decodeTwoFactor, encodeTwoFactor } from "../workspaces.js";
 import type {
   Invitation,
   LocalAccountStore,
@@ -22,9 +23,10 @@ const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const isRole = (r: string): r is Role => (ROLES as readonly string[]).includes(r);
 
 // The password and reset hashes never leave the store.
-const rowUser = ({ passwordHash, siteRole, resetHash: _h, resetExpiresAt: _e, localEmail: _l, ...r }: Omit<PgTables["users"]["$inferSelect"], "localEmail"> & { localEmail?: string | null }): User => ({
+const rowUser = ({ passwordHash, siteRole, totp, resetHash: _h, resetExpiresAt: _e, localEmail: _l, ...r }: Omit<PgTables["users"]["$inferSelect"], "localEmail"> & { localEmail?: string | null }): User => ({
   ...r,
   local: passwordHash !== null,
+  twoFactor: totp !== null,
   siteRole: siteRole && isRole(siteRole) ? siteRole : null,
 });
 const sameHash = (secret: string, hash: string) => {
@@ -35,7 +37,7 @@ const sameHash = (secret: string, hash: string) => {
 /** Why an invitation can't be used, or null when it can. */
 const invitationProblem = (row: PgTables["invitations"]["$inferSelect"] | undefined, secret: string, at: string) =>
   !row || !sameHash(secret, row.hash) ? "invalid" : row.revokedAt ? "revoked" : row.usedAt ? "used" : Date.parse(row.expiresAt) <= Date.parse(at) ? "expired" : null;
-const noAccount = { passwordHash: null, siteRole: null, sessionsValidAfter: null, resetHash: null, resetExpiresAt: null };
+const noAccount = { passwordHash: null, siteRole: null, sessionsValidAfter: null, resetHash: null, resetExpiresAt: null, totp: null };
 const rowInvitation = (r: PgTables["invitations"]["$inferSelect"]): Invitation => {
   const { hash: _h, ...rest } = r;
   return { ...rest, role: r.role as Role };
@@ -247,7 +249,19 @@ export function sharedWorkspaceStore(db: PgDb, t: PgTables, d: Dialect): Workspa
         .from(users)
         .where(and(eq(users.email, email.trim().toLowerCase()), isNotNull(users.passwordHash)))
         )[0];
-      return row ? { user: rowUser(row), passwordHash: row.passwordHash! } : null;
+      return row ? { user: rowUser(row), passwordHash: row.passwordHash!, twoFactor: decodeTwoFactor(row.totp) } : null;
+    },
+    async setTwoFactor(userId, value) {
+      await db.update(users).set({ totp: value ? encodeTwoFactor(value) : null }).where(eq(users.id, userId));
+    },
+    async swapTwoFactor(userId, expected, next) {
+      const found = await d.transaction(db, async (tx) => {
+        const row = (await tx.select({ totp: users.totp }).from(users).where(eq(users.id, userId)).for("update"))[0];
+        if (!row || row.totp !== encodeTwoFactor(expected)) return false;
+        await tx.update(users).set({ totp: encodeTwoFactor(next) }).where(eq(users.id, userId));
+        return true;
+      });
+      return found;
     },
     async setPassword(userId, passwordHash, endSessionsAt) {
       const ended = endSessionsAt === null ? {} : { sessionsValidAfter: Date.parse(endSessionsAt), resetExpiresAt: null };

@@ -8,6 +8,37 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ## Unreleased
 
+### Added
+
+- Two-step sign-in for local accounts (M91): a code from any authenticator app (TOTP, RFC 6238) as well as the password,
+  and ten single-use recovery codes. Set up on the new Account screen of `/app` (or `POST /auth/local/two-factor`, then
+  `/confirm`), asked for at sign-in (`code` in `POST /auth/local/login`; `401` with `twoFactor: true` when it is missing),
+  turned off with the password and a code (`/disable`). A code is good once, a password reset link does not sign in an
+  account that has one, `DELETE /users/{userId}/two-factor` and `kvesto-server reset-two-factor <email>` turn it off for
+  someone who lost the phone and the codes. New `users.totp` column (migration in all three databases); `User` has
+  `twoFactor`.
+- The server can send mail and check a CAPTCHA by itself (M91): `KVESTO_SMTP_URL` (`smtp://user:password@host:587?from=…`,
+  `smtps://` for TLS from the start; STARTTLS, AUTH PLAIN or LOGIN, no dependency; a password is not sent over an
+  unencrypted connection unless `?insecure=1`) gives `createApp` a `sendMail` (`smtpMailer`, `smtpOptionsFromUrl` are
+  exported); `KVESTO_TURNSTILE_SECRET` and `KVESTO_TURNSTILE_SITE_KEY` turn on Cloudflare Turnstile. `createApp({ captcha })`
+  makes the hosted page show the widget for surveys with `settings.antiSpam.challenge` and open its policy to
+  `challenges.cloudflare.com` for those surveys only.
+- `/app` (M91): the survey list shows each survey's published version and whether it has changes not published yet, can be
+  searched and has a Delete button; a language choice (English, Deutsch) that also sets the editor's and the dashboard's;
+  an Account screen. `SurveySummary` has `publishedVersion` and `publishedAt`.
+- The hosted page (M91): a survey left half-way carries on where it was (the saved answers are loaded again on the same
+  device, never in kiosk mode), a survey that already has all its responses says so when it opens instead of when someone
+  has filled it in, and the title is the page's `h1`. New options: `headingLevel` (renderer) and `completeResponses` (model).
+- `/app/assets/…` files are also served under a name with a hash of the file (`app.1a2b3c4d5e.js`), which the page uses,
+  with `Cache-Control: immutable`; the plain names stay and are checked on every load (M91).
+- `csvWriter`, `columnShapeKeys` and `columnShape` (`@kvesto/core`): the CSV of a survey a page at a time (M91).
+- `SyncAdapter.subscribe` takes a third argument, a callback with whether the live stream is up (M91).
+
+### Breaking changes
+
+- When the signed-in person is refused by one check and another check does not know them, `anyAuthorize` answers `403` (known,
+  not allowed), not `401`. A viewer's token that tries to delete something now gets `403` instead of `401` (M91).
+
 ### Fixed
 
 - The signature question's "type your name" field was 7 pixels wider than a 375-pixel phone screen, so the hosted page scrolled
@@ -23,6 +54,30 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - `/app` now has the Versions tab: it never passed the editor the version storage, so a survey could only be published, compared
   and rolled back from the API or from `apps/editor` (M91).
 - Documentation pages with a long inline code string (`/server-reference/`) scrolled sideways on a phone; inline code now wraps (M91).
+- The editor's "Live" badge stayed green after the live stream dropped, and now says "Reconnecting…" until it is back (M91).
+- `/docs` showed nothing in a real browser: the API reference script was pinned to a version that does not fit the helper
+  that writes the page ("Scalar is not defined"). It is pinned to `@scalar/api-reference@1.89.0` and a browser test opens
+  the page (M91).
+- The preview in `/app` had no survey styles (the link to the survey stylesheet was missing), so for example a hotspot
+  question's marker overlay was not positioned (M91).
+- The dashboard's table showed the page it had, sorted again, while all the responses loaded for a sort by an answer, so the
+  first row could be one that is not the smallest. It shows no rows until the whole list is there (M91).
+- Firefox logged a Content Security Policy error for the favicon of `/docs`; the page's policy now lets it ask for its own
+  images (M91).
+- A test of the file link's signature changed its first character to `x`, which was the right character one time in 64.
+- Two responses delivered to a Google Sheet at once could add the same column twice; deliveries to one sheet now go one at
+  a time in a process (M91).
+
+### Changed
+
+- The default survey theme draws every question as a card (a border, a soft shadow and the `--kv-color-surface` background),
+  with the title inside it, and every radio button and checkbox as a round or rounded-square control that fills with the
+  accent colour when checked. Forced-colours mode keeps the native controls. Questions of a table-style repeating panel stay
+  flat (M91).
+- The CSV export is written a page of responses at a time instead of being built in memory, and the survey summary is
+  kept for ten seconds (as long as nothing was submitted), so a big survey's export and a dashboard that is reloaded often
+  cost less (M91).
+- `/app/assets/{file}` answers `404` for a file it does not have (it was `400`), and the page names hashed files (M91).
 
 ### Tests
 
@@ -46,6 +101,11 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   and skips 9 (sign-in and team: no Secure cookie over http; three that reload while offline).
 
 ## [0.5.0] - 2026-12-18
+- Browser tests for the new work (M91): `applist.e2e.mjs` (the list's version status, search, delete and language),
+  `docsapi.e2e.mjs` (`/docs` renders under its policy), `captcha.e2e.mjs` (a survey with Turnstile's published test keys),
+  two-step sign-in in `signin.e2e.mjs`, a half-finished survey resumed in `respondent.e2e.mjs`; unit tests of the SMTP
+  client against a fake server (with STARTTLS), TOTP (the RFC 6238 vectors), the two-factor flow, the hashed asset names,
+  the streamed CSV of a survey of 1,203 responses and the Google Sheets queue.
 
 ### Added
 

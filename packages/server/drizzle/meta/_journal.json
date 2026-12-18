@@ -134,6 +134,13 @@
       "when": 1797597055705,
       "tag": "0018_damp_ken_ellis",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1797631826322,
+      "tag": "0019_modern_firebrand",
+      "breakpoints": true
     }
   ]
 }

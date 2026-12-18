@@ -5,6 +5,18 @@ import { advancedSurvey, feedbackSurvey } from "./fixtures.js";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
+describe("headingLevel", () => {
+  it("makes the title an h2 and the page titles h3 by default, and the title the page's h1 with headingLevel 1", () => {
+    const survey = { schemaVersion: 1, id: "h", title: "Heading", pages: [{ id: "p", title: "Page one", elements: [{ id: "q", type: "text", title: "Q" }] }] } as const;
+    const host = document.createElement("div");
+    mountSurvey(host, { survey });
+    expect([...host.querySelectorAll("h1, h2, h3")].map((h) => `${h.tagName} ${h.textContent}`)).toEqual(["H2 Heading", "H3 Page one"]);
+    const page = document.createElement("div");
+    mountSurvey(page, { survey, headingLevel: 1 });
+    expect([...page.querySelectorAll("h1, h2, h3")].map((h) => `${h.tagName} ${h.textContent}`)).toEqual(["H1 Heading", "H2 Page one"]);
+    expect(page.querySelector("h1")?.className).toBe("kv-title");
+  });
+});
 describe("renderSurvey", () => {
   it("renders pages, validates and completes", async () => {
     const target = document.createElement("div");

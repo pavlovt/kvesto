@@ -615,6 +615,16 @@ only the token can change a partial response; a completed one can't be changed. 
 responses out unless asked (`?status=partial` or `?status=all`). The dashboard shows the completion rate and where
 people stop, and can include partial responses in the results.
 
+The hosted page (`/s/{id}`) does this itself: it keeps the resume token in the browser's `localStorage` (one per
+survey, forgotten when the survey is completed), so someone who closes the tab or comes back the next day finds
+their answers and the page where they were. It never resumes in kiosk mode (`?mode=kiosk`), where the next person
+must start clean.
+
+`renderSurvey` and `mountSurvey` take `headingLevel: 1` to make the survey's title an `h1` (and page titles `h2`)
+when the survey is the whole page, as on the hosted page; the default is `h2` and `h3`, for a survey inside a page
+that has its own `h1`. `createSurvey` takes `completeResponses` (the number of responses the survey already has):
+with `settings.maxResponses` reached, the survey opens on its "full" screen instead of when someone submits.
+
 ## Templates and the question library
 
 `surveyTemplates` lists four starter surveys (customer feedback, NPS, event registration, job application) and

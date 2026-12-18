@@ -77,8 +77,8 @@ select `id`, `parent_id` from `comments` where `comments`.`survey_id` = ? -- ["s
 delete from `comments` where (`comments`.`survey_id` = ? and `comments`.`id` in (?)) -- ["s1","c1"]
 => undefined
 ## listSurveysScoped (empty)
-select `surveys`.`id`, `surveys`.`title`, `surveys`.`updated_at`, count(`responses`.`id`) from `surveys` left join `responses` on (`responses`.`survey_id` = `surveys`.`id` and `responses`.`status` = ?) where (`surveys`.`workspace_id` in (?) or `surveys`.`workspace_id` is null) group by `surveys`.`id` order by `surveys`.`updated_at` desc -- ["complete","w1"]
-select `surveys`.`id`, `surveys`.`title`, `surveys`.`updated_at`, count(`responses`.`id`) from `surveys` left join `responses` on (`responses`.`survey_id` = `surveys`.`id` and `responses`.`status` = ?) where 1 = 0 group by `surveys`.`id` order by `surveys`.`updated_at` desc -- ["complete"]
+select `surveys`.`id`, `surveys`.`title`, `surveys`.`updated_at`, count(`responses`.`id`), `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `responses` on (`responses`.`survey_id` = `surveys`.`id` and `responses`.`status` = ?) left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) where (`surveys`.`workspace_id` in (?) or `surveys`.`workspace_id` is null) group by `surveys`.`id`, `survey_versions`.`created_at` order by `surveys`.`updated_at` desc -- ["complete","w1"]
+select `surveys`.`id`, `surveys`.`title`, `surveys`.`updated_at`, count(`responses`.`id`), `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `responses` on (`responses`.`survey_id` = `surveys`.`id` and `responses`.`status` = ?) left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) where 1 = 0 group by `surveys`.`id`, `survey_versions`.`created_at` order by `surveys`.`updated_at` desc -- ["complete"]
 => []
 ## auditTail (empty)
 select `seq`, `hash` from `audit_log` order by `audit_log`.`seq` desc limit ? -- [1]
@@ -161,7 +161,7 @@ delete from `contact_lists` where `contact_lists`.`survey_id` = ? -- ["s1"]
 delete from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => undefined
 ## listSurveys (empty)
-select `surveys`.`id`, `surveys`.`title`, `surveys`.`updated_at`, count(`responses`.`id`) from `surveys` left join `responses` on (`responses`.`survey_id` = `surveys`.`id` and `responses`.`status` = ?) group by `surveys`.`id` order by `surveys`.`updated_at` desc -- ["complete"]
+select `surveys`.`id`, `surveys`.`title`, `surveys`.`updated_at`, count(`responses`.`id`), `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `responses` on (`responses`.`survey_id` = `surveys`.`id` and `responses`.`status` = ?) left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) group by `surveys`.`id`, `survey_versions`.`created_at` order by `surveys`.`updated_at` desc -- ["complete"]
 => []
 ## quotaCounts (empty)
 select `quota_id`, count(*) from `quota_hits` where `quota_hits`.`survey_id` = ? group by `quota_hits`.`quota_id` -- ["s1"]
@@ -280,16 +280,16 @@ delete from `files` where (`files`.`created_at` < ? and not exists (select 1 fro
 select `id`, `survey_id`, `question_id`, `name`, `type`, `size`, `data`, `created_at` from `files` where (`files`.`survey_id` = ? and `files`.`id` = ?) -- ["s1","f1"]
 => null
 ## signIn (empty)
-select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`subject` = ? -- ["sub"]
-insert into `users` (`id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["usr_uuid-10","sub","ann@example.com","Ann","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",false,null,null,null,null,null]
-select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`subject` = ? -- ["sub"]
-insert into `users` (`id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["usr_uuid-11","sub",null,null,"2026-01-01T00:05:00.000Z","2026-01-01T00:05:00.000Z",false,null,null,null,null,null]
-=> {"sessionsValidAfter":null,"id":"usr_uuid-11","subject":"sub","email":null,"name":null,"createdAt":"2026-01-01T00:05:00.000Z","lastSeenAt":"2026-01-01T00:05:00.000Z","disabled":false,"local":false,"siteRole":null}
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`subject` = ? -- ["sub"]
+insert into `users` (`id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["usr_uuid-10","sub","ann@example.com","Ann","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",false,null,null,null,null,null,null]
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`subject` = ? -- ["sub"]
+insert into `users` (`id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["usr_uuid-11","sub",null,null,"2026-01-01T00:05:00.000Z","2026-01-01T00:05:00.000Z",false,null,null,null,null,null,null]
+=> {"sessionsValidAfter":null,"id":"usr_uuid-11","subject":"sub","email":null,"name":null,"createdAt":"2026-01-01T00:05:00.000Z","lastSeenAt":"2026-01-01T00:05:00.000Z","disabled":false,"local":false,"twoFactor":false,"siteRole":null}
 ## getUser (empty)
-select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`id` = ? -- ["u1"]
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`id` = ? -- ["u1"]
 => null
 ## listUsers (empty)
-select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` order by `users`.`created_at` asc -- []
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` order by `users`.`created_at` asc -- []
 => []
 ## setDisabled (empty)
 update `users` set `disabled` = ?, `sessions_valid_after` = ? where `users`.`id` = ? -- [true,1767225600000,"u1"]
@@ -315,7 +315,7 @@ select `workspaces`.`id`, `workspaces`.`name`, `workspaces`.`slug`, `workspaces`
 select `role` from `memberships` where (`memberships`.`user_id` = ? and `memberships`.`workspace_id` = ?) -- ["u1","w1"]
 => null
 ## listMembers (empty)
-select `users`.`id`, `users`.`subject`, `users`.`email`, `users`.`name`, `users`.`created_at`, `users`.`last_seen_at`, `users`.`disabled`, `users`.`password_hash`, `users`.`site_role`, `users`.`sessions_valid_after`, `users`.`reset_hash`, `users`.`reset_expires_at`, `users`.`local_email`, `memberships`.`role` from `memberships` inner join `users` on `users`.`id` = `memberships`.`user_id` where `memberships`.`workspace_id` = ? order by `memberships`.`created_at` asc -- ["w1"]
+select `users`.`id`, `users`.`subject`, `users`.`email`, `users`.`name`, `users`.`created_at`, `users`.`last_seen_at`, `users`.`disabled`, `users`.`password_hash`, `users`.`totp`, `users`.`site_role`, `users`.`sessions_valid_after`, `users`.`reset_hash`, `users`.`reset_expires_at`, `users`.`local_email`, `memberships`.`role` from `memberships` inner join `users` on `users`.`id` = `memberships`.`user_id` where `memberships`.`workspace_id` = ? order by `memberships`.`created_at` asc -- ["w1"]
 => []
 ## setMember (empty)
 set transaction isolation level read committed -- []
@@ -361,8 +361,18 @@ select `id`, `workspace_id`, `email`, `role`, `hash`, `expires_at`, `created_by`
 select count(*) from `users` -- []
 => 0
 ## localCredentials (empty)
-select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where (`users`.`email` = ? and `users`.`password_hash` is not null) -- ["ann@example.com"]
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where (`users`.`email` = ? and `users`.`password_hash` is not null) -- ["ann@example.com"]
 => null
+## setTwoFactor (empty)
+update `users` set `totp` = ? where `users`.`id` = ? -- ["{\"secret\":\"S\",\"step\":1,\"recovery\":[]}","u1"]
+update `users` set `totp` = ? where `users`.`id` = ? -- [null,"u1"]
+=> undefined
+## swapTwoFactor (empty)
+set transaction isolation level read committed -- []
+begin -- []
+select `totp` from `users` where `users`.`id` = ? for update -- ["u1"]
+commit -- []
+=> false
 ## setPassword (empty)
 update `users` set `password_hash` = ?, `sessions_valid_after` = ?, `reset_expires_at` = ? where `users`.`id` = ? -- ["hash",1767225600000,null,"u1"]
 update `users` set `password_hash` = ? where `users`.`id` = ? -- ["hash","u1"]
@@ -372,9 +382,9 @@ set transaction isolation level read committed -- []
 begin -- []
 insert into `locks` (`name`) values (?) on duplicate key update `name` = ? -- ["efa945bdce65502b11efc0755f1aa85b42c71eaf54a18e4a3b803f2ae4ad2946","efa945bdce65502b11efc0755f1aa85b42c71eaf54a18e4a3b803f2ae4ad2946"]
 select count(*) from `users` -- []
-insert into `users` (`id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["usr_uuid-13","local:usr_uuid-13","ann@example.com","Ann","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",false,"hash","owner",null,null,null]
+insert into `users` (`id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["usr_uuid-13","local:usr_uuid-13","ann@example.com","Ann","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",false,"hash",null,"owner",null,null,null]
 commit -- []
-=> {"sessionsValidAfter":null,"email":"ann@example.com","name":"Ann","id":"usr_uuid-13","subject":"local:usr_uuid-13","createdAt":"2026-01-01T00:00:00.000Z","lastSeenAt":"2026-01-01T00:00:00.000Z","disabled":false,"local":true,"siteRole":"owner"}
+=> {"sessionsValidAfter":null,"email":"ann@example.com","name":"Ann","id":"usr_uuid-13","subject":"local:usr_uuid-13","createdAt":"2026-01-01T00:00:00.000Z","lastSeenAt":"2026-01-01T00:00:00.000Z","disabled":false,"local":true,"twoFactor":false,"siteRole":"owner"}
 ## registerFromInvitation (empty)
 set transaction isolation level read committed -- []
 begin -- []
@@ -382,12 +392,12 @@ select `id`, `workspace_id`, `email`, `role`, `hash`, `expires_at`, `created_by`
 commit -- []
 => {"ok":false,"reason":"invalid"}
 ## createPasswordReset (empty)
-select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where (`users`.`id` = ? and `users`.`password_hash` is not null) -- ["u1"]
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where (`users`.`id` = ? and `users`.`password_hash` is not null) -- ["u1"]
 => null
 ## usePasswordReset (empty)
 set transaction isolation level read committed -- []
 begin -- []
-select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`id` = ? for update -- ["u1"]
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`id` = ? for update -- ["u1"]
 commit -- []
 => {"ok":false,"reason":"invalid"}
 ## createList (empty)
@@ -549,8 +559,8 @@ select `id`, `parent_id` from `comments` where `comments`.`survey_id` = ? -- ["s
 delete from `comments` where (`comments`.`survey_id` = ? and `comments`.`id` in (?)) -- ["s1","c1"]
 => undefined
 ## listSurveysScoped (one)
-select `surveys`.`id`, `surveys`.`title`, `surveys`.`updated_at`, count(`responses`.`id`) from `surveys` left join `responses` on (`responses`.`survey_id` = `surveys`.`id` and `responses`.`status` = ?) where (`surveys`.`workspace_id` in (?) or `surveys`.`workspace_id` is null) group by `surveys`.`id` order by `surveys`.`updated_at` desc -- ["complete","w1"]
-select `surveys`.`id`, `surveys`.`title`, `surveys`.`updated_at`, count(`responses`.`id`) from `surveys` left join `responses` on (`responses`.`survey_id` = `surveys`.`id` and `responses`.`status` = ?) where 1 = 0 group by `surveys`.`id` order by `surveys`.`updated_at` desc -- ["complete"]
+select `surveys`.`id`, `surveys`.`title`, `surveys`.`updated_at`, count(`responses`.`id`), `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `responses` on (`responses`.`survey_id` = `surveys`.`id` and `responses`.`status` = ?) left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) where (`surveys`.`workspace_id` in (?) or `surveys`.`workspace_id` is null) group by `surveys`.`id`, `survey_versions`.`created_at` order by `surveys`.`updated_at` desc -- ["complete","w1"]
+select `surveys`.`id`, `surveys`.`title`, `surveys`.`updated_at`, count(`responses`.`id`), `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `responses` on (`responses`.`survey_id` = `surveys`.`id` and `responses`.`status` = ?) left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) where 1 = 0 group by `surveys`.`id`, `survey_versions`.`created_at` order by `surveys`.`updated_at` desc -- ["complete"]
 => [{"id":null,"title":null,"updatedAt":null,"responseCount":null}]
 ## auditTail (one)
 select `seq`, `hash` from `audit_log` order by `audit_log`.`seq` desc limit ? -- [1]
@@ -933,7 +943,7 @@ delete from `contact_lists` where `contact_lists`.`survey_id` = ? -- ["s1"]
 delete from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => undefined
 ## listSurveys (one)
-select `surveys`.`id`, `surveys`.`title`, `surveys`.`updated_at`, count(`responses`.`id`) from `surveys` left join `responses` on (`responses`.`survey_id` = `surveys`.`id` and `responses`.`status` = ?) group by `surveys`.`id` order by `surveys`.`updated_at` desc -- ["complete"]
+select `surveys`.`id`, `surveys`.`title`, `surveys`.`updated_at`, count(`responses`.`id`), `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `responses` on (`responses`.`survey_id` = `surveys`.`id` and `responses`.`status` = ?) left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) group by `surveys`.`id`, `survey_versions`.`created_at` order by `surveys`.`updated_at` desc -- ["complete"]
 => [{"id":null,"title":null,"updatedAt":null,"responseCount":null}]
 ## quotaCounts (one)
 select `quota_id`, count(*) from `quota_hits` where `quota_hits`.`survey_id` = ? group by `quota_hits`.`quota_id` -- ["s1"]
@@ -1072,16 +1082,16 @@ delete from `files` where (`files`.`created_at` < ? and not exists (select 1 fro
 select `id`, `survey_id`, `question_id`, `name`, `type`, `size`, `data`, `created_at` from `files` where (`files`.`survey_id` = ? and `files`.`id` = ?) -- ["s1","f1"]
 !! Cannot read properties of null (reading 'length')
 ## signIn (one)
-select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`subject` = ? -- ["sub"]
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`subject` = ? -- ["sub"]
 update `users` set `email` = ?, `name` = ? where `users`.`id` = ? -- ["ann@example.com","Ann",null]
-select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`subject` = ? -- ["sub"]
-=> {"id":null,"subject":null,"email":null,"name":null,"createdAt":null,"lastSeenAt":null,"disabled":null,"sessionsValidAfter":null,"local":false,"siteRole":null}
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`subject` = ? -- ["sub"]
+=> {"id":null,"subject":null,"email":null,"name":null,"createdAt":null,"lastSeenAt":null,"disabled":null,"sessionsValidAfter":null,"local":false,"twoFactor":false,"siteRole":null}
 ## getUser (one)
-select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`id` = ? -- ["u1"]
-=> {"id":null,"subject":null,"email":null,"name":null,"createdAt":null,"lastSeenAt":null,"disabled":null,"sessionsValidAfter":null,"local":false,"siteRole":null}
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`id` = ? -- ["u1"]
+=> {"id":null,"subject":null,"email":null,"name":null,"createdAt":null,"lastSeenAt":null,"disabled":null,"sessionsValidAfter":null,"local":false,"twoFactor":false,"siteRole":null}
 ## listUsers (one)
-select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` order by `users`.`created_at` asc -- []
-=> [{"id":null,"subject":null,"email":null,"name":null,"createdAt":null,"lastSeenAt":null,"disabled":null,"sessionsValidAfter":null,"local":false,"siteRole":null}]
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` order by `users`.`created_at` asc -- []
+=> [{"id":null,"subject":null,"email":null,"name":null,"createdAt":null,"lastSeenAt":null,"disabled":null,"sessionsValidAfter":null,"local":false,"twoFactor":false,"siteRole":null}]
 ## setDisabled (one)
 update `users` set `disabled` = ?, `sessions_valid_after` = ? where `users`.`id` = ? -- [true,1767225600000,"u1"]
 update `api_tokens` set `revoked_at` = ? where (`api_tokens`.`user_id` = ? and `api_tokens`.`revoked_at` is null) -- ["2026-01-01T00:00:00.000Z","u1"]
@@ -1104,8 +1114,8 @@ select `workspaces`.`id`, `workspaces`.`name`, `workspaces`.`slug`, `workspaces`
 select `role` from `memberships` where (`memberships`.`user_id` = ? and `memberships`.`workspace_id` = ?) -- ["u1","w1"]
 => null
 ## listMembers (one)
-select `users`.`id`, `users`.`subject`, `users`.`email`, `users`.`name`, `users`.`created_at`, `users`.`last_seen_at`, `users`.`disabled`, `users`.`password_hash`, `users`.`site_role`, `users`.`sessions_valid_after`, `users`.`reset_hash`, `users`.`reset_expires_at`, `users`.`local_email`, `memberships`.`role` from `memberships` inner join `users` on `users`.`id` = `memberships`.`user_id` where `memberships`.`workspace_id` = ? order by `memberships`.`created_at` asc -- ["w1"]
-=> [{"user":{"id":null,"subject":null,"email":null,"name":null,"createdAt":null,"lastSeenAt":null,"disabled":null,"sessionsValidAfter":null,"local":false,"siteRole":null},"role":null}]
+select `users`.`id`, `users`.`subject`, `users`.`email`, `users`.`name`, `users`.`created_at`, `users`.`last_seen_at`, `users`.`disabled`, `users`.`password_hash`, `users`.`totp`, `users`.`site_role`, `users`.`sessions_valid_after`, `users`.`reset_hash`, `users`.`reset_expires_at`, `users`.`local_email`, `memberships`.`role` from `memberships` inner join `users` on `users`.`id` = `memberships`.`user_id` where `memberships`.`workspace_id` = ? order by `memberships`.`created_at` asc -- ["w1"]
+=> [{"user":{"id":null,"subject":null,"email":null,"name":null,"createdAt":null,"lastSeenAt":null,"disabled":null,"sessionsValidAfter":null,"local":false,"twoFactor":false,"siteRole":null},"role":null}]
 ## setMember (one)
 set transaction isolation level read committed -- []
 begin -- []
@@ -1152,8 +1162,18 @@ select `id`, `workspace_id`, `email`, `role`, `hash`, `expires_at`, `created_by`
 select count(*) from `users` -- []
 => 0
 ## localCredentials (one)
-select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where (`users`.`email` = ? and `users`.`password_hash` is not null) -- ["ann@example.com"]
-=> {"user":{"id":null,"subject":null,"email":null,"name":null,"createdAt":null,"lastSeenAt":null,"disabled":null,"sessionsValidAfter":null,"local":false,"siteRole":null},"passwordHash":null}
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where (`users`.`email` = ? and `users`.`password_hash` is not null) -- ["ann@example.com"]
+=> {"user":{"id":null,"subject":null,"email":null,"name":null,"createdAt":null,"lastSeenAt":null,"disabled":null,"sessionsValidAfter":null,"local":false,"twoFactor":false,"siteRole":null},"passwordHash":null,"twoFactor":null}
+## setTwoFactor (one)
+update `users` set `totp` = ? where `users`.`id` = ? -- ["{\"secret\":\"S\",\"step\":1,\"recovery\":[]}","u1"]
+update `users` set `totp` = ? where `users`.`id` = ? -- [null,"u1"]
+=> undefined
+## swapTwoFactor (one)
+set transaction isolation level read committed -- []
+begin -- []
+select `totp` from `users` where `users`.`id` = ? for update -- ["u1"]
+commit -- []
+=> false
 ## setPassword (one)
 update `users` set `password_hash` = ?, `sessions_valid_after` = ?, `reset_expires_at` = ? where `users`.`id` = ? -- ["hash",1767225600000,null,"u1"]
 update `users` set `password_hash` = ? where `users`.`id` = ? -- ["hash","u1"]
@@ -1163,9 +1183,9 @@ set transaction isolation level read committed -- []
 begin -- []
 insert into `locks` (`name`) values (?) on duplicate key update `name` = ? -- ["efa945bdce65502b11efc0755f1aa85b42c71eaf54a18e4a3b803f2ae4ad2946","efa945bdce65502b11efc0755f1aa85b42c71eaf54a18e4a3b803f2ae4ad2946"]
 select count(*) from `users` -- []
-insert into `users` (`id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["usr_uuid-27","local:usr_uuid-27","ann@example.com","Ann","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",false,"hash","owner",null,null,null]
+insert into `users` (`id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["usr_uuid-27","local:usr_uuid-27","ann@example.com","Ann","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",false,"hash",null,"owner",null,null,null]
 commit -- []
-=> {"sessionsValidAfter":null,"email":"ann@example.com","name":"Ann","id":"usr_uuid-27","subject":"local:usr_uuid-27","createdAt":"2026-01-01T00:00:00.000Z","lastSeenAt":"2026-01-01T00:00:00.000Z","disabled":false,"local":true,"siteRole":"owner"}
+=> {"sessionsValidAfter":null,"email":"ann@example.com","name":"Ann","id":"usr_uuid-27","subject":"local:usr_uuid-27","createdAt":"2026-01-01T00:00:00.000Z","lastSeenAt":"2026-01-01T00:00:00.000Z","disabled":false,"local":true,"twoFactor":false,"siteRole":"owner"}
 ## registerFromInvitation (one)
 set transaction isolation level read committed -- []
 begin -- []
@@ -1173,13 +1193,13 @@ select `id`, `workspace_id`, `email`, `role`, `hash`, `expires_at`, `created_by`
 rollback -- []
 !! The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object. Received null
 ## createPasswordReset (one)
-select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where (`users`.`id` = ? and `users`.`password_hash` is not null) -- ["u1"]
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where (`users`.`id` = ? and `users`.`password_hash` is not null) -- ["u1"]
 update `users` set `reset_hash` = ?, `reset_expires_at` = ? where `users`.`id` = ? -- ["dc4bf80c77473d130fa0de86ba4018fe98bb214005e6a5891d12ba91446f9e81","2026-01-02T00:00:00.000Z","u1"]
 => {"token":"u1.BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc","email":null,"expiresAt":"2026-01-02T00:00:00.000Z"}
 ## usePasswordReset (one)
 set transaction isolation level read committed -- []
 begin -- []
-select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`id` = ? for update -- ["u1"]
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`id` = ? for update -- ["u1"]
 commit -- []
 => {"ok":false,"reason":"invalid"}
 ## createList (one)

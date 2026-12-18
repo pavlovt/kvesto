@@ -8,6 +8,7 @@ import {
   QuotaFullError,
   ResponseCompleteError,
   SurveyFullError,
+  summaryOf,
   type DrizzleRepository,
   type DrizzleRepositoryOptions,
   type QuotaLimit,
@@ -160,14 +161,16 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
           scope.includeUnassigned ? isNull(surveys.workspaceId) : undefined,
         ) ?? d.never()
       : undefined;
-    return db
-      .select({ id: surveys.id, title: surveys.title, updatedAt: surveys.updatedAt, responseCount: count(responses.id) })
+    const rows = await db
+      .select({ id: surveys.id, title: surveys.title, updatedAt: surveys.updatedAt, responseCount: count(responses.id), publishedVersion: surveys.publishedVersion, publishedAt: surveyVersions.createdAt })
       .from(surveys)
       .leftJoin(responses, and(eq(responses.surveyId, surveys.id), eq(responses.status, "complete")))
+      .leftJoin(surveyVersions, and(eq(surveyVersions.surveyId, surveys.id), eq(surveyVersions.version, surveys.publishedVersion)))
       .where(where)
-      .groupBy(surveys.id)
+      .groupBy(surveys.id, surveyVersions.createdAt)
       .orderBy(desc(surveys.updatedAt))
       ;
+    return rows.map(summaryOf);
   };
 
   const repo: DrizzleRepository = {

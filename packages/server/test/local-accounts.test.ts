@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, scryptSync } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { totpCode, totpStep } from "../src/totp.js";
 import { anyAuthorize, createApp, createSqliteDb, drizzleRepository, newSetupCode, oidcLogin, tokenAuth, userAuth, type CreateAppOptions, type Mail } from "../src/index.js";
 
 const SECRET = "session-secret-for-tests";
@@ -315,5 +316,125 @@ describe("local accounts (M85)", { timeout: 60_000 }, () => {
     const ghost = `kvesto_session=${body}.${createHmac("sha256", SECRET).update(body).digest("base64url")}`;
     expect((await send("GET", "/me", { cookie: ghost })).status).toBe(401);
     expect(await repository.countUsers()).toBe(1);
+  });
+});
+
+describe("a second factor for local accounts", { timeout: 120_000 }, () => {
+  const now = () => totpStep(Date.now());
+
+  /** The owner, with the second factor turned on; the step the setup used is `now()`, so only a later code signs in. */
+  async function secured() {
+    const t = setup();
+    const o = await t.owner();
+    const started = await t.send("POST", "/auth/local/two-factor", o.who, { password: PASSWORD });
+    expect(started.status).toBe(200);
+    const { secret, enrollment } = started.body as { secret: string; enrollment: string };
+    const step = now();
+    const done = await t.send("POST", "/auth/local/two-factor/confirm", o.who, { enrollment, code: totpCode(secret, step) });
+    expect(done.status, done.text).toBe(200);
+    return { ...t, o, secret, step, recovery: done.body.recoveryCodes as string[] };
+  }
+  const withCode = (t: { send: ReturnType<typeof setup>["send"] }, code?: string) => t.send("POST", "/auth/local/login", {}, { email: "ana@example.com", password: PASSWORD, ...(code ? { code } : {}) });
+
+  it("is set up with a code from the app, and shows the recovery codes once", async () => {
+    const t = setup();
+    const o = await t.owner();
+    // It needs the password, and a person signed in with a local account.
+    expect((await t.send("POST", "/auth/local/two-factor", o.who, { password: "wrong wrong wrong" })).status).toBe(401);
+    expect((await t.send("POST", "/auth/local/two-factor", {}, { password: PASSWORD })).status).toBe(401);
+    const started = await t.send("POST", "/auth/local/two-factor", o.who, { password: PASSWORD });
+    expect(started.body.secret).toMatch(/^[A-Z2-7]{32}$/);
+    expect(started.body.uri).toBe(`otpauth://totp/kvesto.test:ana%40example.com?secret=${started.body.secret}&issuer=kvesto.test&algorithm=SHA1&digits=6&period=30`);
+    // Nothing is on until a code from the app arrives.
+    expect((await withCode(t)).status).toBe(200);
+    const enrollment = started.body.enrollment as string;
+    expect((await t.send("POST", "/auth/local/two-factor/confirm", o.who, { enrollment, code: "000000" })).status).toBe(401);
+    expect((await t.send("POST", "/auth/local/two-factor/confirm", o.who, { enrollment: `${enrollment}x`, code: totpCode(started.body.secret, now()) })).status).toBe(400);
+    const done = await t.send("POST", "/auth/local/two-factor/confirm", o.who, { enrollment, code: totpCode(started.body.secret, now()) });
+    expect(done.status).toBe(200);
+    expect(done.body.recoveryCodes).toHaveLength(10);
+    expect((await t.send("POST", "/auth/local/two-factor", o.who, { password: PASSWORD })).status).toBe(409);
+    expect((await t.repository.getUser(o.id))?.twoFactor).toBe(true);
+    // The codes are kept as hashes, the secret as the store's own text.
+    expect(JSON.stringify(await t.repository.localCredentials("ana@example.com"))).not.toContain(done.body.recoveryCodes[0]);
+  });
+
+  it("cannot be set up with somebody else's enrollment or an expired one", async () => {
+    const t = setup();
+    const boss = await t.owner();
+    const other = await t.member(boss, "bo@example.com");
+    const started = await t.send("POST", "/auth/local/two-factor", boss.who, { password: PASSWORD });
+    const stolen = await t.send("POST", "/auth/local/two-factor/confirm", other.who, { enrollment: started.body.enrollment, code: totpCode(started.body.secret, now()) });
+    expect(stolen.status).toBe(400);
+    // A secret of one's own choosing is refused: the signature does not match.
+    const [id, , expires] = (started.body.enrollment as string).split(".");
+    const forged = `${id}.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.${expires}.${(started.body.enrollment as string).split(".")[3]}`;
+    expect((await t.send("POST", "/auth/local/two-factor/confirm", boss.who, { enrollment: forged, code: totpCode("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", now()) })).status).toBe(400);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 11 * 60_000 });
+    expect((await t.send("POST", "/auth/local/two-factor/confirm", boss.who, { enrollment: started.body.enrollment, code: totpCode(started.body.secret, totpStep(Date.now())) })).status).toBe(400);
+  });
+
+  it("asks for the code at sign-in, takes each code once, and shows that the password alone is not enough", async () => {
+    const t = await secured();
+    const asked = await withCode(t);
+    expect(asked.status).toBe(401);
+    expect(asked.body).toEqual({ error: "Enter the code from your authenticator app", twoFactor: true });
+    expect(asked.cookie).toBe("");
+    expect((await withCode(t, "000000")).status).toBe(401);
+    // The code of the step that set it up is spent; the next step's is good, once.
+    expect((await withCode(t, totpCode(t.secret, t.step))).status).toBe(401);
+    const next = totpCode(t.secret, t.step + 1);
+    const ok = await withCode(t, next);
+    expect(ok.status, ok.text).toBe(200);
+    expect(ok.body.user.twoFactor).toBe(true);
+    expect(ok.cookie).toContain("=");
+    expect((await withCode(t, next)).status).toBe(401);
+    // A wrong password is still the same answer as before, with no word about codes.
+    const wrong = await t.send("POST", "/auth/local/login", {}, { email: "ana@example.com", password: "not the one at all", code: next });
+    expect(wrong.body).toEqual({ error: "Wrong email or password" });
+  });
+
+  it("takes a recovery code once, typed any way", async () => {
+    const t = await secured();
+    const code = t.recovery[3]!;
+    expect((await withCode(t, code.toUpperCase().replace("-", " "))).status).toBe(200);
+    expect((await withCode(t, code)).status).toBe(401);
+    expect((await withCode(t, t.recovery[4])).status).toBe(200);
+  });
+
+  it("two requests with one code let one of them in", async () => {
+    const t = await secured();
+    const code = totpCode(t.secret, t.step + 1);
+    const both = await Promise.all([withCode(t, code), withCode(t, code)]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 401]);
+  });
+
+  it("is turned off with the password and a code, and an administrator can turn it off for someone who lost the phone", async () => {
+    const t = await secured();
+    const wrongPassword = await t.send("POST", "/auth/local/two-factor/disable", t.o.who, { password: "wrong wrong wrong", code: t.recovery[0] });
+    expect(wrongPassword.status).toBe(401);
+    expect((await t.send("POST", "/auth/local/two-factor/disable", t.o.who, { password: PASSWORD, code: "000000" })).status).toBe(401);
+    expect((await t.repository.getUser(t.o.id))?.twoFactor).toBe(true);
+    expect((await t.send("POST", "/auth/local/two-factor/disable", t.o.who, { password: PASSWORD, code: t.recovery[0] })).status).toBe(204);
+    expect((await withCode(t)).status).toBe(200);
+    // Again, and this time the administrator does it.
+    const started = await t.send("POST", "/auth/local/two-factor", t.o.who, { password: PASSWORD });
+    expect((await t.send("POST", "/auth/local/two-factor/confirm", t.o.who, { enrollment: started.body.enrollment, code: totpCode(started.body.secret, now()) })).status).toBe(200);
+    expect((await withCode(t)).status).toBe(401);
+    expect((await t.send("DELETE", `/users/${t.o.id}/two-factor`, { token: "admin-key" })).status).toBe(204);
+    expect((await t.send("DELETE", "/users/usr_nobody/two-factor", { token: "admin-key" })).status).toBe(404);
+    expect((await withCode(t)).status).toBe(200);
+  });
+
+  it("is not skipped by a password reset link", async () => {
+    const t = await secured();
+    const link = (await t.send("POST", `/users/${t.o.id}/password-reset`, { token: "admin-key" })).body.link as string;
+    const token = decodeURIComponent(link.split("#reset=")[1]!);
+    const reset = await t.send("POST", "/auth/local/reset", {}, { token, password: "another long password" });
+    expect(reset.status).toBe(204);
+    expect(reset.cookie).toBe("");
+    const asked = await t.send("POST", "/auth/local/login", {}, { email: "ana@example.com", password: "another long password" });
+    expect(asked.status).toBe(401);
+    expect(asked.body.twoFactor).toBe(true);
   });
 });

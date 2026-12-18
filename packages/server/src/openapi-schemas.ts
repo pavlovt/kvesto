@@ -100,6 +100,8 @@ export const SurveySummary = z
     title: z.string(),
     updatedAt: z.string().optional(),
     responseCount: z.number().int().optional(),
+    publishedVersion: z.number().int().optional().openapi({ description: "The version respondents see. Left out until the survey is published." }),
+    publishedAt: z.string().optional().openapi({ description: "When that version was published: a draft saved later has changes that are not published yet." }),
   })
   .openapi("SurveySummary");
 

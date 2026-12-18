@@ -46,8 +46,14 @@ export const HOSTED_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; " +
   "connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors *";
 
+/** The Turnstile widget loads a script, shows a frame and talks to its own origin: nothing else is opened. */
+const TURNSTILE = "https://challenges.cloudflare.com";
+export const HOSTED_CAPTCHA_CSP =
+  `default-src 'none'; script-src 'self' ${TURNSTILE}; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; ` +
+  `connect-src 'self' ${TURNSTILE}; frame-src ${TURNSTILE}; form-action 'none'; base-uri 'none'; frame-ancestors *`;
+
 /** The page for one survey. `id` is a validated survey id, so it is safe in an attribute. */
-export function hostedPage(id: string, title: string, share: { description?: string; url?: string } = {}): string {
+export function hostedPage(id: string, title: string, share: { description?: string; url?: string; full?: boolean; captcha?: { provider: "turnstile"; siteKey: string } } = {}): string {
   const description = share.description?.replace(/\s+/g, " ").trim().slice(0, 300);
   return `<!doctype html>
 <html lang="en">
@@ -66,7 +72,7 @@ export function hostedPage(id: string, title: string, share: { description?: str
 <link rel="stylesheet" href="assets/kvesto.css">
 <link rel="stylesheet" href="assets/page.css">
 </head>
-<body data-survey="${id}">
+<body data-survey="${id}"${share.full ? " data-full" : ""}${share.captcha ? ` data-captcha="${share.captcha.provider}" data-sitekey="${escapeHtml(share.captcha.siteKey)}"` : ""}>
 <main id="kvesto"></main>
 <script src="assets/kvesto.js"></script>
 <script src="assets/run.js"></script>
@@ -98,6 +104,11 @@ export const RUN_JS = `(function () {
   var invite = fragment.get("invite");
   var storage = K.offlineQueue(K.httpStorage({ baseUrl: base, headers: invite ? { "x-kvesto-invite": invite } : undefined }));
   var unsubscribe = fragment.get("unsubscribe");
+  var kiosk = params.get("mode") === "kiosk";
+  // Answers saved after each page can be picked up again after a reload, or later in this browser; a kiosk never does.
+  var progressKey = "kvesto-progress:" + id;
+  function remembered() { try { return kiosk ? null : localStorage.getItem(progressKey); } catch (e) { return null; } }
+  function remember(token) { try { if (token) localStorage.setItem(progressKey, token); else localStorage.removeItem(progressKey); } catch (e) {} }
   // The labels of a built-in language other than English come from a script of their own; English is shown when it fails.
   function withPack(locale, done) {
     var lang = locale.toLowerCase().split("-")[0];
@@ -148,6 +159,32 @@ export const RUN_JS = `(function () {
       withPack(locale, function () { start(survey, locale); });
     }, failed);
   }
+  // A survey with a CAPTCHA (settings.antiSpam.challenge): when the answers are sent, Turnstile's widget runs, shows
+  // itself only when it must, and hands back the token the server checks.
+  function challenge() {
+    return new Promise(function (resolve, reject) {
+      function fail() { reject(new Error("The challenge could not be completed")); }
+      function show() {
+        var box = document.createElement("div");
+        box.className = "kv-challenge";
+        document.body.appendChild(box);
+        window.turnstile.render(box, {
+          sitekey: document.body.dataset.sitekey,
+          appearance: "interaction-only",
+          callback: function (token) { box.remove(); resolve(token); },
+          "error-callback": function () { box.remove(); fail(); },
+          "expired-callback": function () { box.remove(); fail(); }
+        });
+      }
+      if (window.turnstile) return show();
+      var script = document.createElement("script");
+      script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+      script.async = true;
+      script.onload = show;
+      script.onerror = fail;
+      document.head.appendChild(script);
+    });
+  }
   // The survey can't be loaded (a first visit with no connection, a server error): the page says so, in the
   // browser's language since the survey's isn't known, and offers to try again.
   function failed() {
@@ -179,17 +216,31 @@ export const RUN_JS = `(function () {
         scan(el.elements);
       });
     })(survey.pages.reduce(function (all, p) { return all.concat(p.elements); }, []));
-    K.mountSurvey(document.getElementById("kvesto"), {
-      survey: survey,
-      storage: storage,
-      choiceSources: choiceSources,
-      locale: locale,
-      hiddenFromUrl: location.href,
-      layout: layout === "question" || layout === "page" ? layout : undefined,
-      theme: theme || undefined,
-      mode: params.get("mode") === "kiosk" ? "kiosk" : undefined,
-      onComplete: function () { post({ type: "kvesto:complete", surveyId: id }); }
+    var token = remembered();
+    // The saved answers, when there are some: a draft the server no longer has (or one that is complete) starts over.
+    // Not being able to ask (no connection) keeps the token for next time.
+    (token && storage.loadProgress ? storage.loadProgress(id, token).catch(function () { return undefined; }) : Promise.resolve(null)).then(function (draft) {
+      if (token && draft === null) remember(null);
+      mount(draft || undefined);
     });
+    function mount(draft) {
+      K.mountSurvey(document.getElementById("kvesto"), {
+        survey: survey,
+        storage: storage,
+        choiceSources: choiceSources,
+        locale: locale,
+        hiddenFromUrl: location.href,
+        layout: layout === "question" || layout === "page" ? layout : undefined,
+        theme: theme || undefined,
+        mode: kiosk ? "kiosk" : undefined,
+        headingLevel: 1,
+        challenge: document.body.dataset.captcha ? challenge : undefined,
+        resume: draft,
+        completeResponses: document.body.hasAttribute("data-full") && survey.settings ? survey.settings.maxResponses : undefined,
+        onProgress: function (saved) { remember(saved); },
+        onComplete: function () { remember(null); post({ type: "kvesto:complete", surveyId: id }); }
+      });
+    }
     document.documentElement.lang = locale;
     // Only the height and the survey id ever leave the frame, never answers.
     var last = 0;

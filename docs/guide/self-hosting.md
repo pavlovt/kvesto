@@ -65,7 +65,23 @@ they already have an account, signs in and accepts. Passwords are stored as scry
 password ends the account's other sessions. A lost password is reset by an owner, who sends a reset link from
 **Team**. Local accounts and OpenID Connect can be used together; the sign-in screen then offers both. Invitation and
 reset links are sent through the server's `sendMail` hook, so set it up in your own `serve` script, or pass them on
-yourself: the owner sees the link when no mail hook is set.
+yourself: the owner sees the link when no mail hook is set; with `KVESTO_SMTP_URL` (below) the server sends them itself.
+
+### Two-step sign-in
+
+A local account can ask for a code from an authenticator app (any TOTP app: 6 digits, 30 seconds) as well as the
+password. Each person turns it on for themselves: **Account** in the app's bar, the password, a key to put in the app (or
+the `otpauth://` address, for a QR code of your own), and a code from the app. The ten recovery codes it then shows are
+shown once and each signs in once, for a lost phone. A code is good once, and a password reset link does not sign in an
+account that has the second factor: the code is asked for after it, too. When someone loses both the phone and the codes,
+a site administrator takes the second factor away with `DELETE /users/{userId}/two-factor`, or on the server's machine:
+
+```
+kvesto-server reset-two-factor ana@example.com
+```
+
+The secret is kept in the database as it is, so protect the database as you do the password hashes. Accounts from an
+identity provider use that provider's own second factor.
 
 ## Settings
 
@@ -89,6 +105,8 @@ Everything is configured with environment variables.
 | `KVESTO_LOCAL_ACCOUNTS` | off | `on` keeps accounts (email and password) in this server's database (needs `KVESTO_SECRET`) |
 | `KVESTO_SETUP_CODE` | made at each start while there are no accounts | The code for the first-run screen |
 | `KVESTO_MIN_PASSWORD_LENGTH`, `KVESTO_SESSION_HOURS` | `12`, `8` | Shortest password, and how long a sign-in lasts |
+| `KVESTO_SMTP_URL` | none | Lets the server send mail itself (response emails, invitations, reset links): `smtp://user:password@host:587?from=Kvesto%20%3Ckvesto@example.com%3E` upgrades with STARTTLS, `smtps://…:465?…` is TLS from the start. A password is not sent over an unencrypted connection (except to the same machine) unless `?insecure=1`. One connection per message, plain text; for a high volume pass your own `sendMail` |
+| `KVESTO_TURNSTILE_SECRET`, `KVESTO_TURNSTILE_SITE_KEY` | none | Both: [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) for surveys with `settings.antiSpam.challenge`. The survey's page shows the widget when the answers are sent, and the server checks the token |
 | `KVESTO_ENCRYPTION_KEYS` | none | `id:base64key,…` encrypts `pii` answers, files, webhook secrets and contacts at rest |
 | `KVESTO_S3_BUCKET`, `KVESTO_S3_REGION`, `KVESTO_S3_ACCESS_KEY_ID`, `KVESTO_S3_SECRET_ACCESS_KEY`, `KVESTO_S3_ENDPOINT`, `KVESTO_S3_PREFIX` | none | Keep uploaded files in an S3-compatible bucket instead of the database |
 | `KVESTO_ADMIN_ORIGINS` | none with keys | Other origins allowed to call the admin routes from a browser (not needed for `/app`). Sign-in doesn't work from them: they need a token |

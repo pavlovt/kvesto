@@ -10,6 +10,9 @@ const timeout = (options: { timeoutMs?: number }) => AbortSignal.timeout(options
 /** The answers of a record, without the `id`, `submitted` and `status` columns. */
 const answersOf = (record: ResponseRecord) => record.fields.filter((f) => !["id", "submitted", "status"].includes(f.key));
 
+/** The deliveries now running to one sheet (spreadsheet and tab), so that two at once do not both add the same column. */
+const sheetQueues = new Map<string, Promise<unknown>>();
+
 export interface GoogleSheetsOptions {
   /** The id in the spreadsheet's URL: `docs.google.com/spreadsheets/d/<id>/edit`. */
   spreadsheetId: string;
@@ -32,6 +35,7 @@ export interface GoogleSheetsOptions {
  */
 export function googleSheets(options: GoogleSheetsOptions): Target {
   const f = options.fetch ?? fetch;
+  const queueKey = `${options.spreadsheetId}\n${options.sheet ?? ""}`;
   const base = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(options.spreadsheetId)}/values/`;
   const range = (cells: string) => encodeURIComponent(options.sheet ? `'${options.sheet.replace(/'/g, "''")}'!${cells}` : cells);
   const call = async (method: string, path: string, body?: unknown) => {
@@ -45,22 +49,31 @@ export function googleSheets(options: GoogleSheetsOptions): Target {
     if (!res.ok) throw await failure("Google Sheets", res);
     return (await res.json()) as { values?: unknown[][] };
   };
+  const write = async (record: ResponseRecord) => {
+    const header = ((await call("GET", range("1:1"))).values?.[0] ?? []).map(String);
+    const width = header.length;
+    const taken = new Set<number>();
+    const positions = record.fields.map((field) => {
+      let at = header.findIndex((title, i) => title === field.label && !taken.has(i));
+      if (at < 0) at = header.push(field.label) - 1;
+      taken.add(at);
+      return at;
+    });
+    if (header.length > width) await call("PUT", `${range("1:1")}?valueInputOption=RAW`, { values: [header] });
+    const row = header.map(() => "");
+    positions.forEach((at, i) => (row[at] = record.fields[i]!.value));
+    await call("POST", `${range("A1")}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, { values: [row] });
+  };
   return {
     name: "google-sheets",
-    async send(record) {
-      const header = ((await call("GET", range("1:1"))).values?.[0] ?? []).map(String);
-      const width = header.length;
-      const taken = new Set<number>();
-      const positions = record.fields.map((field) => {
-        let at = header.findIndex((title, i) => title === field.label && !taken.has(i));
-        if (at < 0) at = header.push(field.label) - 1;
-        taken.add(at);
-        return at;
+    // Reading the header and writing it back is not one step at Google: two deliveries at once would add the same
+    // column twice. So one at a time per sheet in this process (several processes writing one sheet still can).
+    send(record) {
+      const run = (sheetQueues.get(queueKey) ?? Promise.resolve()).catch(() => undefined).then(() => write(record));
+      sheetQueues.set(queueKey, run);
+      return run.finally(() => {
+        if (sheetQueues.get(queueKey) === run) sheetQueues.delete(queueKey);
       });
-      if (header.length > width) await call("PUT", `${range("1:1")}?valueInputOption=RAW`, { values: [header] });
-      const row = header.map(() => "");
-      positions.forEach((at, i) => (row[at] = record.fields[i]!.value));
-      await call("POST", `${range("A1")}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, { values: [row] });
     },
   };
 }

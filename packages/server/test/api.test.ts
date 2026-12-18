@@ -1348,7 +1348,54 @@ describe("response summary", () => {
   });
 });
 
+describe("the summary", () => {
+  it("is kept for a few seconds, and a response that arrives or is completed shows in the next one at once", async () => {
+    const base = drizzleRepository(createSqliteDb(":memory:"));
+    let reads = 0;
+    const repository = new Proxy(base, {
+      get: (target, key, receiver) =>
+        key === "listResponsesPage"
+          ? (id: string, opts: { limit: number }) => (opts.limit === 500 && reads++, (target.listResponsesPage as (...a: unknown[]) => unknown)(id, opts))
+          : Reflect.get(target, key, receiver),
+    });
+    const own = createApp({ repository, authorize: openAccess });
+    const call = (method: string, path: string, body?: unknown) => own.request(path, { method, headers: { "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    await call("POST", "/surveys", survey);
+    await call("POST", "/surveys/feedback/responses", { answers: { email: "a@b.co", score: 3 } });
+    const total = async () => ((await (await call("GET", "/surveys/feedback/summary")).json()) as { total: number }).total;
+    expect(await total()).toBe(1);
+    const first = reads;
+    expect(first).toBeGreaterThan(0);
+    expect(await total()).toBe(1);
+    expect(reads, "the second summary read no responses").toBe(first);
+    await call("POST", "/surveys/feedback/responses", { answers: { email: "c@d.co", score: 5 } });
+    expect(await total()).toBe(2);
+    expect(reads).toBeGreaterThan(first);
+  });
+});
+
 describe("CSV export", () => {
+  it("streams a survey of more than two pages: every response once, newest first, with the columns the longest one needs", async () => {
+    const repository = drizzleRepository(createSqliteDb(":memory:"));
+    const own = createApp({ repository, authorize: openAccess });
+    await own.request("/surveys", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ schemaVersion: 1, id: "big", title: "Big", pages: [{ id: "p", elements: [{ id: "kids", type: "panel", repeat: {}, elements: [{ id: "kid", type: "text", title: "Kid" }] }] }] }) });
+    const total = 1203;
+    // Saved straight to the store (the API would be a thousand requests); the last one has three items, the others one.
+    for (let i = 0; i < total; i++) {
+      const kids = i === 17 ? [{ kid: "a" }, { kid: "b" }, { kid: "c" }] : [{ kid: `k${i}` }];
+      await repository.saveResponse("big", { answers: { kids }, createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString() } as never, {});
+    }
+    const res = await own.request("/surveys/big/responses.csv");
+    const lines = (await res.text()).split("\r\n").filter(Boolean);
+    expect(lines[0]).toBe("id,submitted,status,Kid (1),Kid (2),Kid (3)"); // text() drops the byte order mark
+    expect(lines).toHaveLength(total + 1);
+    expect(new Set(lines.slice(1).map((l) => l.split(",")[0])).size).toBe(total);
+    // Newest first, across the page boundaries.
+    const times = lines.slice(1).map((l) => l.split(",")[1]!);
+    expect(times).toEqual([...times].sort().reverse());
+    expect(lines.find((l) => l.includes(",a,b,c"))).toBeDefined();
+    expect(lines.filter((l) => l.endsWith(",,"))).toHaveLength(total - 1);
+  }, 60_000);
   it("exports every matching response with labels or values, behind the read action", async () => {
     await send("POST", "/surveys", uploads);
     await send("POST", "/surveys/uploads/responses", { answers: { kind: "idea", note: "=SUM(A1)" } });
@@ -1726,6 +1773,14 @@ describe("share helpers", () => {
     expect(html).not.toContain("<b>");
   });
 
+  it("marks the page of a survey that has all its responses, so it opens on the full screen", async () => {
+    await send("POST", "/surveys", { ...survey, id: "capped", settings: { maxResponses: 1 } });
+    expect(await (await send("GET", "/s/capped")).text()).not.toContain("data-full");
+    expect((await send("POST", "/surveys/capped/responses", { answers: { email: "a@b.co" } })).status).toBe(201);
+    expect(await (await send("GET", "/s/capped")).text()).toMatch(/<body data-survey="capped" data-full>/);
+    await send("POST", "/surveys", { ...survey, id: "uncapped" });
+    expect(await (await send("GET", "/s/uncapped")).text()).not.toContain("data-full");
+  });
   it("redirects a short link to the survey page, and 404s for an unknown survey", async () => {
     await send("POST", "/surveys", survey);
     const res = await send("GET", "/l/feedback");

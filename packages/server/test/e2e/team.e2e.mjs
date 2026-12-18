@@ -211,7 +211,7 @@ test("an API token is shown once, works for scripts with its role, and stops whe
   assert.equal((await asScript("GET", "/surveys")).status, 200);
   await call(boss.page, "PUT", "/surveys/kept", { schemaVersion: 1, id: "kept", title: "Kept", pages: [{ id: "p", elements: [] }] });
   const refused = (await asScript("DELETE", "/surveys/kept")).status;
-  assert.ok(refused === 401 || refused === 403, `a viewer token cannot delete (${refused})`);
+  assert.equal(refused, 403, "a viewer token cannot delete");
   assert.equal((await call(boss.page, "GET", "/surveys/kept")).status, 200);
 
   // It is not shown again after a reload; the list has the name.

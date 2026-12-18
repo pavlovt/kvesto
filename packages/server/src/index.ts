@@ -73,3 +73,4 @@ export {
 } from "./workspaces.js";
 export { newSetupCode } from "./local-accounts.js";
 export { APP_CSP, appBundles } from "./selfhosted.js";
+export { smtpMailer, smtpOptionsFromUrl, type SmtpOptions } from "./smtp.js";

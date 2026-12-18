@@ -136,7 +136,7 @@ test("a survey with every kind of question can be filled in and sent, on a deskt
 // axe-core is a dev dependency of the core package, which sits next to this one in the workspace.
 const AXE = fileURLToPath(new URL("../../../core/node_modules/axe-core/axe.min.js", import.meta.url));
 
-test("a survey can be filled in with the keyboard alone, and axe finds nothing wrong with the survey", async () => {
+test("a survey can be filled in with the keyboard alone, and axe finds nothing wrong with the page", async () => {
   const id = "keys";
   await publish({
     id,
@@ -176,9 +176,10 @@ test("a survey can be filled in with the keyboard alone, and axe finds nothing w
   await page.keyboard.press("Tab");
   assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Submit", "the last Tab reaches Submit");
 
-  // The survey, as a host page embeds it: the rules about the page itself (one h1, landmarks) are the host's.
+  // The whole hosted page, its one h1 and landmarks included.
   await page.addScriptTag({ path: AXE });
-  const result = await page.evaluate(() => window.axe.run(document.getElementById("kvesto"), { resultTypes: ["violations"] }));
+  assert.equal(await page.getByRole("heading", { level: 1 }).count(), 1, "the survey's title is the page's h1");
+  const result = await page.evaluate(() => window.axe.run(document, { resultTypes: ["violations"] }));
   assert.deepEqual(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`), []);
 
   await page.keyboard.press("Enter");
@@ -335,4 +336,46 @@ test("a file question refuses the wrong kind and a file that is too big, shrinks
   assert.deepEqual([stored.readUInt32BE(16), stored.readUInt32BE(20)], [100, 50], "the photo that was kept is 100 pixels wide");
   assert.ok(stored.length < png(400, 200).length);
   await page.close();
+});
+
+test("a survey left half-way carries on where it was after a reload, and starts over once it is sent", async () => {
+  const id = "resumable";
+  await publish({
+    id,
+    title: "Resumable",
+    pages: [
+      { id: "p1", title: "First", elements: [{ id: "name", type: "text", title: "Your name" }] },
+      { id: "p2", title: "Second", elements: [{ id: "more", type: "text", title: "Anything else?" }] },
+    ],
+  });
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto(`${base}/s/${id}`);
+  await page.getByRole("textbox", { name: "Your name" }).fill("Nia");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("heading", { name: "Second" }).waitFor();
+  await page.waitForFunction((key) => localStorage.getItem(key), `kvesto-progress:${id}`);
+
+  await page.reload();
+  await page.getByRole("heading", { name: "Second" }).waitFor();
+  await page.getByRole("button", { name: "Back" }).click();
+  assert.equal(await page.getByRole("textbox", { name: "Your name" }).inputValue(), "Nia");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("textbox", { name: "Anything else?" }).fill("Done");
+  await page.getByRole("button", { name: "Submit" }).click();
+  await page.getByText("Thank you!").waitFor();
+  // Finishing counts the response once (the saved progress became it), and the next visit starts clean.
+  assert.deepEqual((await responses(id)).map((r) => r.answers), [{ name: "Nia", more: "Done" }]);
+  assert.equal(await page.evaluate((key) => localStorage.getItem(key), `kvesto-progress:${id}`), null);
+  await page.goto(`${base}/s/${id}`);
+  await page.getByRole("heading", { name: "First" }).waitFor();
+  assert.equal(await page.getByRole("textbox", { name: "Your name" }).inputValue(), "");
+
+  // A kiosk never picks up what somebody else left.
+  await page.getByRole("textbox", { name: "Your name" }).fill("Sam");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("heading", { name: "Second" }).waitFor();
+  await page.goto(`${base}/s/${id}?mode=kiosk`);
+  await page.getByRole("heading", { name: "First" }).waitFor();
+  await context.close();
 });

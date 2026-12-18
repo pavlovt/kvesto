@@ -6,6 +6,7 @@ import { serve } from "@hono/node-server";
 import * as playwright from "playwright";
 import { noPageErrors, watched } from "../../../../scripts/e2e-watch.mjs";
 import { createApp, createSqliteDb, drizzleRepository, userAuth } from "../../dist/index.js";
+import { totpCode, totpStep } from "../../dist/totp.js";
 
 const SECRET = "session-secret-for-the-sign-in-test";
 const SETUP_CODE = "setup-code-for-the-sign-in-test";
@@ -82,5 +83,60 @@ test("the first account is made with the setup code, and signing out, a wrong pa
   await stranger.goto(`${base}/app#/results/anything`);
   await stranger.getByRole("heading", { name: "Sign in" }).waitFor();
   await stranger.context().close();
+  await context.close();
+});
+
+// Uses the account the first test made.
+test("two-step sign-in is set up from the Account screen, asked for at sign-in, and turned off with a recovery code", { skip: noSecureCookie }, async () => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto(`${base}/app`);
+  await page.getByLabel("Email").fill("owner@example.com");
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByRole("button", { name: "Account" }).click();
+  await page.getByText("Two-step sign-in is off.").waitFor();
+
+  // The password first, then the key for the app, then a code from it.
+  await page.getByLabel("Password").fill("not the password");
+  await page.getByRole("button", { name: "Set up two-step sign-in" }).click();
+  await page.getByRole("alert").filter({ hasText: /\S/ }).waitFor();
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Set up two-step sign-in" }).click();
+  const secret = (await page.locator("code.app-code").innerText()).trim();
+  assert.match(secret, /^[A-Z2-7]{32}$/);
+  await page.getByLabel("Code from the app").fill("000000");
+  await page.getByRole("button", { name: "Turn on" }).click();
+  await page.getByRole("alert").filter({ hasText: /Wrong code/ }).waitFor();
+  await page.getByLabel("Code from the app").fill(totpCode(secret, totpStep(Date.now())));
+  await page.getByRole("button", { name: "Turn on" }).click();
+  await page.getByRole("heading", { name: "Recovery codes" }).waitFor();
+  const recovery = (await page.locator("pre.app-code").innerText()).trim().split("\n");
+  assert.equal(recovery.length, 10);
+  await page.getByRole("button", { name: "Done" }).click();
+  await page.getByText(/Two-step sign-in is on/).waitFor();
+
+  // Signing in now needs the code, and a code is good once: the step that set it up is spent, the next one is not.
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByLabel("Email").fill("owner@example.com");
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByRole("alert").filter({ hasText: /code from your authenticator app/ }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "New survey" }).count(), 0);
+  await page.getByLabel("Authenticator code").fill(totpCode(secret, totpStep(Date.now()) + 1));
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByRole("button", { name: "New survey" }).waitFor();
+
+  // Turned off with the password and a recovery code; then the password alone is enough again.
+  await page.getByRole("button", { name: "Account" }).click();
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByLabel("Code or recovery code").fill(recovery[0]);
+  await page.getByRole("button", { name: "Turn it off" }).click();
+  await page.getByText("Two-step sign-in is off.").waitFor();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByLabel("Email").fill("owner@example.com");
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByRole("button", { name: "New survey" }).waitFor();
   await context.close();
 });

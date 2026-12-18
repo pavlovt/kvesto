@@ -85,6 +85,11 @@ export interface CreateSurveyOptions {
    */
   resume?: ProgressDraft;
   /**
+   * How many complete responses the survey has, when the host knows (the hosted page does): with `settings.maxResponses`
+   * reached the survey opens on its "full" screen instead of taking answers the server will refuse.
+   */
+  completeResponses?: number;
+  /**
    * Save progress through `storage.saveProgress` after every page (or step)
    * change. Default true when the storage can. Call `saveProgress()` yourself
    * for other moments.
@@ -306,7 +311,7 @@ export class SurveyModel {
       if (answers[id] === undefined && min > 0) answers[id] = Array.from({ length: min }, () => this.newItem(panel));
     }
     const answered = options.answered ?? (this.survey.settings?.oneResponsePer === "browser" && answeredInBrowser(this.survey.id));
-    const available = surveyAvailability(this.survey, { now: options.now?.(), answered });
+    const available = surveyAvailability(this.survey, { now: options.now?.(), answered, completeResponses: options.completeResponses });
     this.state = this.compute({
       answers,
       errors: {},

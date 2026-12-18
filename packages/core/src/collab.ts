@@ -57,9 +57,10 @@ export interface SyncAdapter {
   send(change: LiveChange): void | Promise<unknown>;
   /**
    * Receive every sequenced change, in order. `onReset` runs when the editor fell too far behind and must reload the
-   * survey. Returns an unsubscribe function.
+   * survey. `onConnection` says whether the stream is up: `false` when it dropped (the adapter keeps trying), `true`
+   * when it is back. Returns an unsubscribe function.
    */
-  subscribe(listener: (change: SequencedChange) => void, onReset?: () => void): () => void;
+  subscribe(listener: (change: SequencedChange) => void, onReset?: () => void, onConnection?: (up: boolean) => void): () => void;
 }
 
 /** A comment on a survey element, or on the survey itself when `elementId` is null. */

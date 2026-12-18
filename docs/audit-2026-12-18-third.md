@@ -24,6 +24,18 @@ written for M90 (summary route, metrics, split routes), and the small packages (
 > Playwright list (every question type, keyboard and axe, real file upload, sign-in and wrong password, the dashboard
 > filter and CSV download, the embed slide-in).
 >
+> **Fourth batch, 2026-12-19:** everything the earlier batches left open is done except two things. Small defects: the
+> editor's "Live" badge now follows the stream, a viewer who is refused gets 403 (not 401) from `anyAuthorize`, `/app`'s
+> preview has the survey styles. Hosted page: an `h1`, resuming a half-finished survey, a full survey says so on open. `/app`:
+> version status and "changes not published", search, delete, language, Account. T1.3: `KVESTO_SMTP_URL` and
+> `KVESTO_TURNSTILE_*`, with the widget tried in three browsers against Cloudflare's test keys. T3: the pinned `/docs` script
+> did **not** work in a browser ("Scalar is not defined": 1.25 with a 0.12 helper); it is now 1.89.0, with a browser test.
+> T4: the CSV is streamed in pages and the summary is kept for 10 seconds. T9: hashed `/app` file names, kept for ever.
+> T10: a second factor (TOTP and recovery codes, `reset-two-factor`). T13: deliveries to one sheet go one at a time.
+> **Still open:** one fold for the summary (it needs every value as an array for custom question types and percentiles),
+> a separate rate budget for the shared report, and the browser tests that need a camera, a custom type or a service
+> worker cache.
+>
 > **Third batch, same day:** the "first ten" below are done: 3, 4 and 10 existed (`embed.e2e.mjs`, `offline.e2e.mjs`,
 > `journey.e2e.mjs`); 1, 2, 5 and 6 are in `respondent.e2e.mjs`, 7 in `signin.e2e.mjs` (not in WebKit: no Secure cookie over
 > http), 8 and 9 in `results.e2e.mjs`. They found and fixed three small things (see the changelog). Left: a reload in the

@@ -65,16 +65,16 @@ test("a survey that is not open yet, closed, full or already answered says so in
   await page.getByText("This survey is closed.").waitFor();
   assert.equal(await page.getByRole("button", { name: "Submit" }).count(), 0);
 
-  // The first respondent fills the only place; the next one is told it is full when sending (the page cannot know before).
+  // The first respondent fills the only place; the next one is told it is full as soon as the page opens.
   await page.goto(`${base}/s/limited`);
   await page.getByLabel("Anything?").fill("Me");
   await page.getByRole("button", { name: "Submit" }).click();
   await page.getByText("Thank you!").waitFor();
   const other = await browser.newPage();
   await other.goto(`${base}/s/limited`);
-  await other.getByLabel("Anything?").fill("Too late");
-  await other.getByRole("button", { name: "Submit" }).click();
   await other.getByText("This survey has all the responses it needs. Thank you!").waitFor();
+  assert.equal(await other.getByLabel("Anything?").count(), 0);
+  assert.equal(await other.getByRole("button", { name: "Submit" }).count(), 0);
   assert.equal((await responses("limited")).length, 1);
 
   // One response per browser: the same browser is told it has answered, another one is not.

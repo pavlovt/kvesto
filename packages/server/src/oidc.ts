@@ -262,15 +262,20 @@ export function oidcLogin(options: OidcOptions): { routes: OpenAPIHono; authoriz
   return { routes, authorize };
 }
 
-/** Tries each `authorize` in turn: the first that allows the request wins; otherwise the first refusal is sent. */
+/**
+ * Tries each `authorize` in turn: the first that allows the request wins. Otherwise a 403 from any of them is sent (that
+ * check knew who asked, and said they may not), else the first refusal: another check's "please sign in" must not hide it.
+ */
 export function anyAuthorize(...checks: Authorize[]): Authorize {
   return async (c, request) => {
     let first: boolean | Response | undefined;
+    let forbidden: Response | undefined;
     for (const check of checks) {
       const verdict = await check(c, request);
       if (verdict === true) return true;
       first ??= verdict;
+      if (verdict instanceof Response && verdict.status === 403) forbidden ??= verdict;
     }
-    return first ?? false;
+    return forbidden ?? first ?? false;
   };
 }

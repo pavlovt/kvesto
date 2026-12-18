@@ -39,6 +39,8 @@ import { questionType } from "./question-types.js";
 import { parseMarkdown, type MarkdownInline } from "./markdown.js";
 
 export interface RenderOptions {
+  /** The level of the survey's title: 2 (default), so a host page keeps its own h1, or 1 when the survey is the whole page. Page titles follow it. */
+  headingLevel?: 1 | 2;
   /** Text overrides for the built-in buttons and messages. */
   labels?: Partial<Labels>;
   /**
@@ -176,6 +178,10 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
   let views: QuestionView[] = [];
   const settings = model.survey.settings ?? {};
   const byQuestion = (options.layout ?? settings.layout ?? "page") === "question";
+  // The survey's title is an h2 and its page titles h3, so a page that has its own h1 reads in order; `headingLevel: 1` makes
+  // the title the page's h1 (the hosted page does).
+  const titleTag = options.headingLevel === 1 ? "h1" : "h2";
+  const subTag = options.headingLevel === 1 ? "h2" : "h3";
   const showProgress = options.progressBar ?? settings.progressBar ?? byQuestion;
   const autoAdvance = byQuestion && (options.autoAdvance ?? settings.autoAdvance ?? true);
   /** The page's top-level elements, by id: in the question layout only the current step's is shown. */
@@ -315,7 +321,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     const text = (t: string | Record<string, string>) => pipeText(textOf(t), state.survey, state.logic.answers, { ...pipeOptions, values });
     const box = h(doc, "div", { class: "kv-start" });
     if (screen.imageUrl) box.append(h(doc, "img", { class: "kv-start-image", src: screen.imageUrl, alt: screen.imageAlt ? text(screen.imageAlt) : "" }));
-    box.append(h(doc, "h2", { class: "kv-start-title" }, text(screen.title ?? state.survey.title)));
+    box.append(h(doc, titleTag, { class: "kv-start-title" }, text(screen.title ?? state.survey.title)));
     if (screen.description) box.append(h(doc, "p", { class: "kv-start-description" }, text(screen.description)));
     if (screen.showEstimate !== false) {
       const n = model.estimateMinutes();
@@ -344,7 +350,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     } else {
       const box = h(doc, "div", { class: "kv-end kv-completed", role: "status", "data-end-screen": screen.id });
       if (screen.imageUrl) box.append(h(doc, "img", { class: "kv-end-image", src: screen.imageUrl, alt: screen.imageAlt ? text(screen.imageAlt) : "" }));
-      if (screen.title) box.append(h(doc, "h2", { class: "kv-end-title" }, text(screen.title)));
+      if (screen.title) box.append(h(doc, titleTag, { class: "kv-end-title" }, text(screen.title)));
       box.append(h(doc, "p", { class: "kv-end-text" }, text(screen.text ?? state.survey.completedText ?? labels.completed)));
       parts.push(box);
     }
@@ -379,8 +385,8 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     const values = { ...model.hidden, ...state.logic.variables };
     const piped = { ...pipeOptions, values };
     const box = h(doc, "div", { class: editable ? "kv-review" : "kv-review kv-display" });
-    if (editable) box.append(h(doc, "h2", { class: "kv-review-title" }, labels.reviewTitle));
-    else box.append(h(doc, "h2", { class: "kv-review-title" }, pipeText(state.survey.title, state.survey, state.logic.answers, piped)));
+    if (editable) box.append(h(doc, titleTag, { class: "kv-review-title" }, labels.reviewTitle));
+    else box.append(h(doc, titleTag, { class: "kv-review-title" }, pipeText(state.survey.title, state.survey, state.logic.answers, piped)));
     const list = (entries: ReviewEntry[]): El => {
       const dl = h(doc, "dl", { class: "kv-review-list" });
       for (const e of entries) {
@@ -399,7 +405,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     };
     for (const page of reviewPages(state.survey, state.logic, { yes: labels.yes, no: labels.no, itemTitle: labels.itemTitle, gridRow: labels.gridRow }, piped)) {
       const section = h(doc, "section", { class: "kv-review-page", "data-page": String(page.pageIndex) });
-      if (page.title) section.append(h(doc, "h3", { class: "kv-review-page-title" }, page.title));
+      if (page.title) section.append(h(doc, subTag, { class: "kv-review-page-title" }, page.title));
       section.append(list(page.entries));
       if (editable) {
         const change = h(doc, "button", { type: "button", class: "kv-review-change" }, labels.reviewChange);
@@ -584,10 +590,10 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
       );
     }
     if (state.visiblePageIndex === 0) {
-      parts.push(h(doc, "h2", { class: "kv-title" }, txt(state.survey.title)));
+      parts.push(h(doc, titleTag, { class: "kv-title" }, txt(state.survey.title)));
       if (state.survey.description) parts.push(h(doc, "p", { class: "kv-description" }, txt(state.survey.description)));
     }
-    if (state.page.title) parts.push(h(doc, "h3", { class: "kv-page-title" }, txt(state.page.title)));
+    if (state.page.title) parts.push(h(doc, subTag, { class: "kv-page-title" }, txt(state.page.title)));
     for (const el of state.page.elements) {
       const node = renderElement(el, state);
       topNodes.push([el.id, node]);
@@ -1833,9 +1839,9 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
 
 /** One-call embed: create the model and render it into `target`. */
 export function mountSurvey(target: El, options: CreateSurveyOptions & RenderOptions): RenderedSurvey {
-  const { labels, sanitizeHtml, layout, progressBar, autoAdvance, theme, classes, onRedirect, mode, kiosk, mapAdapter, scanBarcode, geolocation, recorder, ...modelOptions } = options;
+  const { labels, sanitizeHtml, layout, headingLevel, progressBar, autoAdvance, theme, classes, onRedirect, mode, kiosk, mapAdapter, scanBarcode, geolocation, recorder, ...modelOptions } = options;
   if (mode === "kiosk") return mountKiosk(target, options);
-  const render: RenderOptions = { labels, sanitizeHtml, layout, progressBar, autoAdvance, theme, classes, onRedirect, mode, mapAdapter, scanBarcode, geolocation, recorder };
+  const render: RenderOptions = { labels, sanitizeHtml, layout, headingLevel, progressBar, autoAdvance, theme, classes, onRedirect, mode, mapAdapter, scanBarcode, geolocation, recorder };
   // Leave unset options out, so the survey's own settings apply.
   for (const k of Object.keys(render) as (keyof RenderOptions)[]) if (render[k] === undefined) delete render[k];
   const view = renderSurvey(target, createSurvey(modelOptions), render);
@@ -1854,7 +1860,7 @@ export function mountSurvey(target: El, options: CreateSurveyOptions & RenderOpt
  * new form, so nothing of the one before is left; saved progress is never offered.
  */
 function mountKiosk(target: El, options: CreateSurveyOptions & RenderOptions): RenderedSurvey {
-  const { kiosk, mode: _mode, resume: _resume, autoSaveProgress: _auto, mapAdapter: _m, scanBarcode: _s, geolocation: _g, recorder: _r, labels: _l, sanitizeHtml: _h, layout: _y, progressBar: _p, autoAdvance: _a, theme: _t, classes: _c, onRedirect: _o, ...rest } = options;
+  const { kiosk, mode: _mode, resume: _resume, autoSaveProgress: _auto, mapAdapter: _m, scanBarcode: _s, geolocation: _g, recorder: _r, labels: _l, sanitizeHtml: _h, layout: _y, headingLevel: _hl, progressBar: _p, autoAdvance: _a, theme: _t, classes: _c, onRedirect: _o, ...rest } = options;
   const idle = (kiosk?.idleSeconds ?? 90) * 1000;
   const warn = Math.min(kiosk?.warningSeconds ?? 15, kiosk?.idleSeconds ?? 90) * 1000;
   const restartAfter = (kiosk?.restartSeconds ?? 5) * 1000;
@@ -1898,8 +1904,8 @@ function mountKiosk(target: El, options: CreateSurveyOptions & RenderOptions): R
     view?.destroy();
     view?.model.dispose();
     touched = false;
-    const { locale, labels: given, sanitizeHtml, layout, progressBar, autoAdvance, theme, classes, onRedirect, mapAdapter, scanBarcode, geolocation, recorder } = options;
-    const render: RenderOptions = { labels: given, sanitizeHtml, layout, progressBar, autoAdvance, theme, classes, onRedirect, mapAdapter, scanBarcode, geolocation, recorder };
+    const { locale, labels: given, sanitizeHtml, layout, headingLevel, progressBar, autoAdvance, theme, classes, onRedirect, mapAdapter, scanBarcode, geolocation, recorder } = options;
+    const render: RenderOptions = { labels: given, sanitizeHtml, layout, headingLevel, progressBar, autoAdvance, theme, classes, onRedirect, mapAdapter, scanBarcode, geolocation, recorder };
     for (const k of Object.keys(render) as (keyof RenderOptions)[]) if (render[k] === undefined) delete render[k];
     view = renderSurvey(target, createSurvey({ ...rest, locale, answered: false }), render);
     unsubscribe = view.model.subscribe((state) => {

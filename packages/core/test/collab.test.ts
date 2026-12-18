@@ -300,6 +300,15 @@ describe("liveSync", () => {
     expect(FakeEventSource.last.url).toBe("https://api.test/surveys/s1/live?since=E2%3A40");
   });
 
+  it("tells when the stream drops and when it is back", () => {
+    const sync = liveSync({ baseUrl: "https://api.test", surveyId: "s9", since: 0, EventSource: FakeEventSource as unknown as typeof EventSource });
+    const states: boolean[] = [];
+    sync.subscribe(() => {}, undefined, (up) => states.push(up));
+    FakeEventSource.last.fire("error", {});
+    FakeEventSource.last.fire("open", {});
+    expect(states).toEqual([false, true]);
+  });
+
   it("starts listening after the change the loaded draft holds (X-Kvesto-Live-Seq)", async () => {
     const asked: string[] = [];
     const fakeFetch = (async (url: string) => {

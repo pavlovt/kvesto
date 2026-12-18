@@ -265,7 +265,7 @@ describe("upload hardening", () => {
     expect(entry.url).toMatch(/\?expires=\d+&signature=[\w-]+$/);
     expect((await app.request(entry.url)).status).toBe(200);
     expect((await app.request(entry.url.split("?")[0])).status).toBe(403);
-    expect((await app.request(entry.url.replace(/signature=./, "signature=x"))).status).toBe(403);
+    expect((await app.request(entry.url.replace(/signature=(.)/, (_, c) => `signature=${c === "x" ? "y" : "x"}`))).status).toBe(403);
     await answer({ shot: [entry] });
     vi.setSystemTime(Date.now() + 120_000);
     expect((await app.request(entry.url)).status).toBe(403);

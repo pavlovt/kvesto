@@ -4,6 +4,12 @@ import type { CommentStorage, LibraryItem, LibraryStorage, SurveyComment, Survey
 import { isFileLike, textOf, walkElements, type Answers, type ResponseInput, type Survey, type SurveyResponse } from "@kvesto/schema";
 import { createEncryption, mapAnswerValues, openAnswers, openText, REENCRYPT_PAGE, rekeyAnswers, resealText, sealText, type EncryptionOptions } from "./encryption.js";
 
+/** A listing row without the columns that are empty: a survey that was never published has no `publishedVersion`. */
+export const summaryOf = <T extends { publishedVersion: number | null; publishedAt: string | null }>({ publishedVersion, publishedAt, ...rest }: T) => ({
+  ...rest,
+  ...(publishedVersion !== null && publishedAt !== null ? { publishedVersion, publishedAt } : {}),
+});
+
 /** The survey's title in its default locale, for listings. */
 const titleOf = (survey: Survey) => textOf(survey.title, survey.defaultLocale, survey.defaultLocale);
 import { apiTokens, auditLog, comments, contactLists, contacts, files, libraryItems, quotaHits, reports, responseReviews, responseRevisions, responses, surveyInvites, surveys, surveyVersions, webhookDeliveries, webhooks } from "./db/schema.js";
@@ -453,14 +459,16 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
           scope.includeUnassigned ? isNull(surveys.workspaceId) : undefined,
         ) ?? sql`0`
       : undefined;
-    return db
-      .select({ id: surveys.id, title: surveys.title, updatedAt: surveys.updatedAt, responseCount: count(responses.id) })
+    const rows = db
+      .select({ id: surveys.id, title: surveys.title, updatedAt: surveys.updatedAt, responseCount: count(responses.id), publishedVersion: surveys.publishedVersion, publishedAt: surveyVersions.createdAt })
       .from(surveys)
       .leftJoin(responses, and(eq(responses.surveyId, surveys.id), eq(responses.status, "complete")))
+      .leftJoin(surveyVersions, and(eq(surveyVersions.surveyId, surveys.id), eq(surveyVersions.version, surveys.publishedVersion)))
       .where(where)
-      .groupBy(surveys.id)
+      .groupBy(surveys.id, surveyVersions.createdAt)
       .orderBy(desc(surveys.updatedAt))
       .all();
+    return rows.map(summaryOf);
   };
 
   const repo: DrizzleRepository = {

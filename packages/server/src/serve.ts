@@ -14,9 +14,11 @@ import { encryptionFromEnv } from "./encryption.js";
 import { s3FileStore } from "./file-store.js";
 import { newSetupCode } from "./local-accounts.js";
 import { oidcLogin, anyAuthorize, type OidcOptions } from "./oidc.js";
+import { turnstileChallenge } from "./abuse.js";
 import { drizzleRepository, type DrizzleRepository } from "./repository.js";
 import { seedSurveys } from "./seed.js";
 import { shutdown } from "./shutdown.js";
+import { smtpMailer, smtpOptionsFromUrl } from "./smtp.js";
 import { ROLES, tokenAuth, type Role } from "./tokens.js";
 import { userAuth } from "./workspaces.js";
 
@@ -131,6 +133,21 @@ if (process.argv[2] === "reset-password") {
   }
 }
 
+// `kvesto-server reset-two-factor <email>`: take the second factor of a local account away (a lost phone and recovery
+// codes), then exit. The account signs in with its password alone and can set the second factor up again.
+if (process.argv[2] === "reset-two-factor") {
+  const email = process.argv[3];
+  const found = email ? await repository.localCredentials(email) : null;
+  if (found) {
+    await repository.setTwoFactor(found.user.id, null);
+    console.log(`The second factor of ${found.user.email} is off.`);
+    process.exit(0);
+  } else {
+    console.error(email ? `There is no local account for ${email}` : "Usage: kvesto-server reset-two-factor <email>");
+    process.exit(1);
+  }
+}
+
 // Sign-in with OpenID Connect (needs KVESTO_SECRET to sign the session). The people in KVESTO_OIDC_ADMINS (emails) are
 // owners everywhere; everyone else gets KVESTO_OIDC_DEFAULT_ROLE (default "viewer", or "none" to refuse them) for surveys
 // with no workspace, and the role of their membership in a workspace's surveys. KVESTO_OIDC_ALLOWED_DOMAINS limits
@@ -219,8 +236,30 @@ if (!tokenSecret) {
   console.log("KVESTO_SECRET is not set: using a secret kept in the database (made at the first start)");
 }
 
+// KVESTO_SMTP_URL (smtp://user:password@host:587?from=Kvesto%20%3Ckvesto@example.com%3E, or smtps:// for TLS from the
+// start) lets the server send the response emails, invitations and password resets itself.
+let sendMail: ReturnType<typeof smtpMailer> | undefined;
+if (process.env.KVESTO_SMTP_URL) {
+  try {
+    sendMail = smtpMailer(smtpOptionsFromUrl(process.env.KVESTO_SMTP_URL));
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : e);
+    process.exit(1);
+  }
+}
+// KVESTO_TURNSTILE_SECRET and KVESTO_TURNSTILE_SITE_KEY (both) turn on Cloudflare Turnstile for surveys with
+// `settings.antiSpam.challenge`: the hosted page shows the widget, and the server checks the token.
+const turnstileSecret = process.env.KVESTO_TURNSTILE_SECRET;
+const turnstileSiteKey = process.env.KVESTO_TURNSTILE_SITE_KEY;
+if (!!turnstileSecret !== !!turnstileSiteKey) {
+  console.error("Turnstile needs both KVESTO_TURNSTILE_SECRET and KVESTO_TURNSTILE_SITE_KEY");
+  process.exit(1);
+}
+
 const app = createApp({
   repository,
+  ...(sendMail ? { sendMail } : {}),
+  ...(turnstileSecret && turnstileSiteKey ? { verifyChallenge: turnstileChallenge(turnstileSecret), captcha: { provider: "turnstile" as const, siteKey: turnstileSiteKey } } : {}),
   ...(authorize ? { authorize } : {}),
   // The editor, dashboard and survey list in one page at /app, on this origin. KVESTO_APP=off turns it off.
   app: process.env.KVESTO_APP !== "off",

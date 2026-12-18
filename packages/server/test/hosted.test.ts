@@ -6,6 +6,44 @@ import { createApp,createSqliteDb, drizzleRepository, openAccess } from "../src/
 
 const survey = { schemaVersion: 1, id: "hosted", title: "Hosted <b>survey</b>", pages: [{ id: "p", elements: [{ id: "a", type: "text", title: "A" }] }] };
 
+describe("the hosted page of a survey with a CAPTCHA", () => {
+  const captchaSurvey = { ...survey, id: "guarded", settings: { antiSpam: { challenge: true } } };
+  const send = (app: ReturnType<typeof createApp>) => app.request("/surveys", { method: "POST", body: JSON.stringify(captchaSurvey), headers: { "content-type": "application/json" } });
+
+  it("shows Turnstile and opens the page to Cloudflare for that survey only", async () => {
+    const app = createApp({
+      repository: drizzleRepository(createSqliteDb(":memory:")),
+      authorize: openAccess,
+      verifyChallenge: () => true,
+      captcha: { provider: "turnstile", siteKey: '1x"<key>' },
+    });
+    expect((await send(app)).status).toBe(201);
+    await app.request("/surveys", { method: "POST", body: JSON.stringify(survey), headers: { "content-type": "application/json" } });
+    const res = await app.request("/s/guarded");
+    const csp = res.headers.get("content-security-policy")!;
+    expect(csp).toContain("script-src 'self' https://challenges.cloudflare.com");
+    expect(csp).toContain("frame-src https://challenges.cloudflare.com");
+    expect(csp).not.toContain("unsafe-eval");
+    const html = await res.text();
+    expect(html).toContain('data-captcha="turnstile" data-sitekey="1x&#34;&#60;key&#62;"');
+    expect(html.match(/<script(?![^>]*\bsrc=)[^>]*>/g)).toBeNull();
+    // A survey with no CAPTCHA keeps the strict policy and has no widget.
+    const plain = await app.request("/s/hosted");
+    expect(plain.headers.get("content-security-policy")).not.toContain("cloudflare");
+    expect(await plain.text()).not.toContain("data-captcha");
+    // The page script passes the widget's token on.
+    expect(await (await app.request("/s/assets/run.js")).text()).toContain("window.turnstile.render");
+  });
+
+  it("has no widget when the server has none (and refuses to save the survey, as before)", async () => {
+    const app = createApp({ repository: drizzleRepository(createSqliteDb(":memory:")), authorize: openAccess, verifyChallenge: () => true });
+    await send(app);
+    const res = await app.request("/s/guarded");
+    expect(res.headers.get("content-security-policy")).not.toContain("cloudflare");
+    expect(await res.text()).not.toContain("data-captcha");
+  });
+});
+
 describe("hosted page and embed script", () => {
   const app = createApp({ repository: drizzleRepository(createSqliteDb(":memory:")), authorize: openAccess });
   const ready = app.request("/surveys", { method: "POST", body: JSON.stringify(survey), headers: { "content-type": "application/json" } });
@@ -68,7 +106,8 @@ describe("hosted page and embed script", () => {
     expect(run).toContain('"assets/locale-" + lang + ".js"');
     // The app page lists the templates, which only the full bundle has: it loads its own copy.
     const team = createApp({ repository: drizzleRepository(createSqliteDb(":memory:")), authorize: openAccess, app: true });
-    expect(await (await team.request("/app")).text()).toContain('<script src="app/assets/kvesto.js">');
+    const page = await (await team.request("/app")).text();
+    expect(page).toMatch(/<script src="app\/assets\/kvesto\.[0-9a-f]{10}\.js">/);
     expect(await (await team.request("/app/assets/kvesto.js")).text()).toContain("surveyTemplates");
   });
 

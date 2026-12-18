@@ -254,10 +254,10 @@ describe("site administration", () => {
     expect(made.status).toBe(201);
     const { token } = (await made.json()) as { token: string };
     expect((await send("GET", "/surveys", { token })).status).toBe(200);
-    // Refused: with two checks, the first one's refusal (no session) is the one sent.
-    expect((await send("GET", "/users", { token })).status).toBe(401);
+    // Refused with 403: the token check knew who asked and said they may not; the session check's "please sign in" does not hide that.
+    expect((await send("GET", "/users", { token })).status).toBe(403);
     const me = (await (await send("GET", "/me", eve.who)).json()) as { user: { id: string } };
-    expect((await send("PUT", `/users/${me.user.id}/disabled`, { token }, { disabled: true })).status).toBe(401);
+    expect((await send("PUT", `/users/${me.user.id}/disabled`, { token }, { disabled: true })).status).toBe(403);
   });
 
   it("keeps a token made in one workspace out of another workspace's members and invitations", async () => {
@@ -267,10 +267,10 @@ describe("site administration", () => {
     const { token } = (await (await send("POST", "/tokens", eve.who, { name: "mine", role: "owner" }, eve.ws)).json()) as { token: string };
     const eveId = ((await (await send("GET", "/me", eve.who)).json()) as { user: { id: string } }).user.id;
     // Refused: with two checks, the first one's refusal (no session) is the one sent.
-    expect((await send("GET", `/workspaces/${ann.ws}/members`, { token })).status).toBe(401);
-    expect((await send("PUT", `/workspaces/${ann.ws}/members/${eveId}`, { token }, { role: "owner" })).status).toBe(401);
-    expect((await send("GET", `/workspaces/${ann.ws}/invitations`, { token })).status).toBe(401);
-    expect((await send("POST", `/workspaces/${ann.ws}/invitations`, { token }, { email: "eve2@example.com", role: "owner" })).status).toBe(401);
+    expect((await send("GET", `/workspaces/${ann.ws}/members`, { token })).status).toBe(403);
+    expect((await send("PUT", `/workspaces/${ann.ws}/members/${eveId}`, { token }, { role: "owner" })).status).toBe(403);
+    expect((await send("GET", `/workspaces/${ann.ws}/invitations`, { token })).status).toBe(403);
+    expect((await send("POST", `/workspaces/${ann.ws}/invitations`, { token }, { email: "eve2@example.com", role: "owner" })).status).toBe(403);
     const members = ((await (await send("GET", `/workspaces/${ann.ws}/members`, ann.who)).json()) as { items: unknown[] }).items;
     expect(members).toHaveLength(1);
     // Its own workspace is still managed with it.
@@ -283,7 +283,7 @@ describe("site administration", () => {
     const { token } = (await (await send("POST", "/tokens", eve.who, { name: "mine", role: "owner" }, eve.ws)).json()) as { token: string };
     for (const path of ["/audit", "/audit.csv"]) {
       expect((await send("GET", path, eve.who, undefined, eve.ws)).status).toBe(403);
-      expect((await send("GET", path, { token })).status).toBe(401);
+      expect((await send("GET", path, { token })).status).toBe(403);
       // A site administrator still reads it.
       expect((await send("GET", path, as("root", "owner"))).status).toBe(200);
     }
@@ -315,12 +315,28 @@ describe("the self-hosted app", () => {
     expect(csp).toContain("frame-ancestors 'none'");
     const html = await page.text();
     expect(html).not.toMatch(/<script>[^<]/);
-    for (const file of ["app.js", "app.css", "editor.js", "dashboard.js"]) {
+    for (const file of ["app.js", "app.css", "kvesto.css", "editor.js", "dashboard.js"]) {
       const res = await app.request(`http://kvesto.test/app/assets/${file}`);
       expect(res.status, file).toBe(200);
       expect((await res.text()).length, file).toBeGreaterThan(100);
     }
-    expect((await app.request("http://kvesto.test/app/assets/other.js")).status).toBe(400);
+    expect((await app.request("http://kvesto.test/app/assets/other.js")).status).toBe(404);
+    expect((await app.request("http://kvesto.test/app/assets/app.txt")).status).toBe(400);
+    // The page names every file with a hash of its body: a browser keeps those for ever, and never meets a stale one.
+    for (const [, file] of html.matchAll(/(?:href|src)="app\/assets\/([^"]+)"/g)) {
+      expect(file, file).toMatch(/^[a-z]+\.[0-9a-f]{10}\.(js|css)$/);
+      const res = await app.request(`http://kvesto.test/app/assets/${file}`);
+      expect(res.status, file).toBe(200);
+      expect(res.headers.get("cache-control"), file).toBe("public, max-age=31536000, immutable");
+      const stale = file!.replace(/\.[0-9a-f]{10}\./, ".0000000000.");
+      expect((await app.request(`http://kvesto.test/app/assets/${stale}`)).status, stale).toBe(404);
+    }
+    const hashedShell = html.match(/app\/assets\/(app\.[0-9a-f]{10}\.js)/)![1]!;
+    const shellBody = await (await app.request(`http://kvesto.test/app/assets/${hashedShell}`)).text();
+    // The shell loads the editor and the dashboard under their hashed names too.
+    expect(shellBody).toMatch(/import\("\.\/editor\.[0-9a-f]{10}\.js"\)/);
+    expect(shellBody).toMatch(/import\("\.\/dashboard\.[0-9a-f]{10}\.js"\)/);
+    expect((await app.request("http://kvesto.test/app/assets/editor.js")).headers.get("cache-control")).toBe("no-cache");
     // The shell puts what the server sends into the page as text only.
     const shell = await (await app.request("http://kvesto.test/app/assets/app.js")).text();
     expect(shell).not.toContain("innerHTML");

@@ -1,11 +1,12 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import { createHash } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { Context } from "hono";
 import { tooLarge, userBody, nowIso } from "../app-helpers.js";
 import { setActor } from "../audit.js";
 import { hashPassword, NO_ACCOUNT_HASH, sameSecret, verifyPassword } from "../local-accounts.js";
 import { clearSession, issueSession, LOCAL_SUBJECT, sameOriginWrite } from "../oidc.js";
-import { userOf, type LocalAccountStore, type WorkspaceStore } from "../workspaces.js";
+import { checkTotp, looksLikeRecoveryCode, newRecoveryCodes, newTotpSecret, otpauthUri, recoveryHash } from "../totp.js";
+import { userOf, type LocalAccountStore, type TwoFactor, type WorkspaceStore } from "../workspaces.js";
 import * as routes from "../routes.js";
 import type { AppContext } from "../context.js";
 
@@ -49,8 +50,36 @@ export function registerLocalAccounts(app: OpenAPIHono, ctx: AppContext): void {
       return over ? { "retry-after": String(Math.max(1, Math.ceil((over.resetAt - Date.now()) / 1000))) } : null;
     };
     const TOO_MANY = { error: "Too many attempts, try again later" };
-    for (const path of ["/setup", "/auth/local/login", "/auth/local/reset", "/invitations/register"]) app.on("POST", path, tooLarge(16 * 1024));
+    for (const path of ["/setup", "/auth/local/login", "/auth/local/reset", "/invitations/register", "/auth/local/two-factor", "/auth/local/two-factor/confirm", "/auth/local/two-factor/disable"]) app.on("POST", path, tooLarge(16 * 1024));
     guard("PUT", "/auth/local/password", "workspace:list");
+    for (const path of ["/auth/local/two-factor", "/auth/local/two-factor/confirm", "/auth/local/two-factor/disable"]) guard("POST", path, "workspace:list");
+    guard("DELETE", "/users/:userId/two-factor", "user:manage");
+
+    /** A code from the app (good once, and only for a later step than the last), or a recovery code (also once). */
+    const secondFactorOk = async (userId: string, factor: TwoFactor, code: string): Promise<boolean> => {
+      const step = checkTotp(factor.secret, code, Date.now(), factor.step);
+      if (step !== null) return accounts.swapTwoFactor(userId, factor, { ...factor, step });
+      if (looksLikeRecoveryCode(code)) {
+        const hash = recoveryHash(code);
+        if (factor.recovery.includes(hash)) return accounts.swapTwoFactor(userId, factor, { ...factor, recovery: factor.recovery.filter((h) => h !== hash) });
+      }
+      return false;
+    };
+    /** A secret waiting for its first code is kept in the token the person sends back, signed so that it can't be swapped. */
+    const sign = (text: string) => createHmac("sha256", local.sessionSecret).update(`two-factor:${text}`).digest("base64url");
+    const makeEnrollment = (userId: string, secret: string) => {
+      const text = `${userId}.${secret}.${Date.now() + 600_000}`;
+      return `${text}.${sign(text)}`;
+    };
+    const readEnrollment = (token: string, userId: string): string | null => {
+      const parts = token.split(".");
+      if (parts.length !== 4) return null;
+      const [id, secret, expires, mac] = parts as [string, string, string, string];
+      const expected = Buffer.from(sign(`${id}.${secret}.${expires}`));
+      const given = Buffer.from(mac);
+      if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
+      return id === userId && Number(expires) > Date.now() ? secret : null;
+    };
     guard("POST", "/users/:userId/password-reset", "user:manage");
 
     app.openapi(routes.authOptions, async (c) => {
@@ -89,6 +118,11 @@ export function registerLocalAccounts(app: OpenAPIHono, ctx: AppContext): void {
       if (!found || !check.ok) return c.json({ error: "Wrong email or password" }, 401);
       record(c, "account:sign-in", found.user.id);
       if (found.user.disabled) return c.json({ error: "This account is disabled" }, 403);
+      if (found.twoFactor) {
+        const code = c.req.valid("json").code?.trim();
+        if (!code) return c.json({ error: "Enter the code from your authenticator app", twoFactor: true }, 401);
+        if (!(await secondFactorOk(found.user.id, found.twoFactor, code))) return c.json({ error: "Wrong code", twoFactor: true }, 401);
+      }
       if (check.rehash) await accounts.setPassword(found.user.id, await hashPassword(password), null);
       signInAs(c, found.user.id);
       return c.json({ user: userBody(found.user) }, 200);
@@ -115,6 +149,63 @@ export function registerLocalAccounts(app: OpenAPIHono, ctx: AppContext): void {
       const at = nowIso();
       await accounts.setPassword(user.id, await hashPassword(password), at);
       signInAs(c, user.id, at);
+      return c.body(null, 204);
+    });
+
+    /** The signed-in local account and its credentials, after the password was checked. */
+    const reauthenticated = async (c: Context, password: string) => {
+      const user = userOf(c);
+      if (!user?.local || !user.email) return { response: c.json({ error: "Not signed in with a local account" }, 404) };
+      const wait = await attempt(c, user.email);
+      if (wait) return { response: c.json(TOO_MANY, 429, wait) };
+      const found = await accounts.localCredentials(user.email);
+      if (!found) return { response: c.json({ error: "Not signed in with a local account" }, 404) };
+      if (!(await verifyPassword(password, found.passwordHash)).ok) return { response: c.json({ error: "The password is wrong" }, 401) };
+      return { user, found };
+    };
+
+    app.openapi(routes.startTwoFactor, async (c) => {
+      const r = await reauthenticated(c, c.req.valid("json").password);
+      if (r.response) return r.response;
+      if (r.found.twoFactor) return c.json({ error: "The second factor is on already" }, 409);
+      const secret = newTotpSecret();
+      return c.json({ secret, uri: otpauthUri(secret, r.user.email!, new URL(originOf(c)).host), enrollment: makeEnrollment(r.user.id, secret) }, 200);
+    });
+
+    app.openapi(routes.confirmTwoFactor, async (c) => {
+      const user = userOf(c);
+      if (!user?.local || !user.email) return c.json({ error: "Not signed in with a local account" }, 404);
+      const wait = await attempt(c, `two-factor:${user.id}`);
+      if (wait) return c.json(TOO_MANY, 429, wait);
+      const { enrollment, code } = c.req.valid("json");
+      const secret = readEnrollment(enrollment, user.id);
+      if (!secret) return c.json({ error: "This setup expired: start again" }, 400);
+      const found = await accounts.localCredentials(user.email);
+      if (!found) return c.json({ error: "Not signed in with a local account" }, 404);
+      if (found.twoFactor) return c.json({ error: "The second factor is on already" }, 409);
+      const step = checkTotp(secret, code, Date.now());
+      if (step === null) return c.json({ error: "Wrong code" }, 401);
+      const recoveryCodes = newRecoveryCodes();
+      record(c, "account:two-factor-on", user.id);
+      await accounts.setTwoFactor(user.id, { secret, step, recovery: recoveryCodes.map(recoveryHash) });
+      return c.json({ recoveryCodes }, 200);
+    });
+
+    app.openapi(routes.stopTwoFactor, async (c) => {
+      const { password, code } = c.req.valid("json");
+      const r = await reauthenticated(c, password);
+      if (r.response) return r.response;
+      if (!r.found.twoFactor) return c.body(null, 204);
+      if (!(await secondFactorOk(r.user.id, r.found.twoFactor, code.trim()))) return c.json({ error: "The code is wrong" }, 401);
+      record(c, "account:two-factor-off", r.user.id);
+      await accounts.setTwoFactor(r.user.id, null);
+      return c.body(null, 204);
+    });
+
+    app.openapi(routes.resetTwoFactor, async (c) => {
+      const { userId } = c.req.valid("param");
+      if (!(await accounts.getUser(userId))) return c.json({ error: "No such user" }, 404);
+      await accounts.setTwoFactor(userId, null);
       return c.body(null, 204);
     });
 
@@ -171,7 +262,8 @@ export function registerLocalAccounts(app: OpenAPIHono, ctx: AppContext): void {
         return c.json({ error: "This reset link was already used or has expired" }, 410);
       }
       record(c, "account:password-reset", result.user.id);
-      signInAs(c, result.user.id, at);
+      // A reset link is not a second factor: with one set up, signing in still needs the code.
+      if (!result.user.twoFactor) signInAs(c, result.user.id, at);
       return c.body(null, 204);
     });
   }

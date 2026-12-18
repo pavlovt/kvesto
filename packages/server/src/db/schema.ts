@@ -173,6 +173,8 @@ export const users = sqliteTable(
     disabled: integer("disabled", { mode: "boolean" }).notNull().default(false),
     /** Local accounts only: the scrypt hash of the password. Null for people from an identity provider. */
     passwordHash: text("password_hash"),
+    /** Local accounts only: the second factor, as JSON (`{secret, step, recovery}`: the TOTP secret, the last step used and the hashes of the recovery codes). Null: none. */
+    totp: text("totp"),
     /** A local account's role for surveys with no workspace. Null: none. */
     siteRole: text("site_role"),
     /** Sessions issued before this time (ms) are refused. */

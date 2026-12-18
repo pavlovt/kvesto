@@ -37,7 +37,30 @@ export interface User {
   siteRole: Role | null;
   /** Sessions issued before this time (ms) are refused. */
   sessionsValidAfter: number | null;
+  /** A local account that signs in with a code from an authenticator app as well as the password. */
+  twoFactor: boolean;
 }
+
+/** A local account's second factor, as the store keeps it. */
+export interface TwoFactor {
+  /** The TOTP secret, base32. */
+  secret: string;
+  /** The last 30-second step a code was accepted for: a code is good once. */
+  step: number;
+  /** SHA-256 hashes of the recovery codes not used yet. */
+  recovery: string[];
+}
+/** The text the store keeps (always written the same way, so that a swap can compare it). */
+export const encodeTwoFactor = (t: TwoFactor) => JSON.stringify({ secret: t.secret, step: t.step, recovery: t.recovery });
+export const decodeTwoFactor = (text: string | null): TwoFactor | null => {
+  if (!text) return null;
+  try {
+    const v = JSON.parse(text) as TwoFactor;
+    return typeof v.secret === "string" && Array.isArray(v.recovery) ? { secret: v.secret, step: Number(v.step) || 0, recovery: v.recovery.map(String) } : null;
+  } catch {
+    return null;
+  }
+};
 
 export interface Workspace {
   id: string;
@@ -74,7 +97,11 @@ export type ResetResult = { ok: true; user: User } | { ok: false; reason: "inval
 /** Accounts with a password kept by this server (M85). Emails are compared in lower case. */
 export interface LocalAccountStore {
   countUsers(): Promise<number>;
-  localCredentials(email: string): Promise<{ user: User; passwordHash: string } | null>;
+  localCredentials(email: string): Promise<{ user: User; passwordHash: string; twoFactor: TwoFactor | null } | null>;
+  /** Turns the second factor on (replacing any earlier one) or, with null, off. */
+  setTwoFactor(userId: string, value: TwoFactor | null): Promise<void>;
+  /** Replaces the second factor if it is still `expected` (a code or recovery code is used once, even by two requests at once). */
+  swapTwoFactor(userId: string, expected: TwoFactor, next: TwoFactor): Promise<boolean>;
   /** With `endSessionsAt`, a new password: older sessions and reset links stop working. Without it, only the hash changes. */
   setPassword(userId: string, passwordHash: string, endSessionsAt: string | null): Promise<void>;
   /** The first account of an empty server, an owner everywhere. Null when there is already any user. */
@@ -139,9 +166,10 @@ export function slugOf(name: string): string {
 }
 
 // The password and reset hashes never leave the store.
-const rowUser = ({ passwordHash, siteRole, resetHash: _h, resetExpiresAt: _e, ...r }: typeof users.$inferSelect): User => ({
+const rowUser = ({ passwordHash, siteRole, totp, resetHash: _h, resetExpiresAt: _e, ...r }: typeof users.$inferSelect): User => ({
   ...r,
   local: passwordHash !== null,
+  twoFactor: totp !== null,
   siteRole: siteRole && isRole(siteRole) ? siteRole : null,
 });
 const sameHash = (secret: string, hash: string) => {
@@ -152,7 +180,7 @@ const sameHash = (secret: string, hash: string) => {
 /** Why an invitation can't be used, or null when it can. */
 const invitationProblem = (row: typeof invitations.$inferSelect | undefined, secret: string, at: string) =>
   !row || !sameHash(secret, row.hash) ? "invalid" : row.revokedAt ? "revoked" : row.usedAt ? "used" : Date.parse(row.expiresAt) <= Date.parse(at) ? "expired" : null;
-const noAccount = { passwordHash: null, siteRole: null, sessionsValidAfter: null, resetHash: null, resetExpiresAt: null };
+const noAccount = { passwordHash: null, siteRole: null, sessionsValidAfter: null, resetHash: null, resetExpiresAt: null, totp: null };
 const rowInvitation = (r: typeof invitations.$inferSelect): Invitation => {
   const { hash: _h, ...rest } = r;
   return { ...rest, role: r.role as Role };
@@ -371,7 +399,14 @@ export function workspaceStore(db: KvestoDb): WorkspaceStore & LocalAccountStore
         .from(users)
         .where(and(eq(users.email, email.trim().toLowerCase()), isNotNull(users.passwordHash)))
         .get();
-      return row ? { user: rowUser(row), passwordHash: row.passwordHash! } : null;
+      return row ? { user: rowUser(row), passwordHash: row.passwordHash!, twoFactor: decodeTwoFactor(row.totp) } : null;
+    },
+    async setTwoFactor(userId, value) {
+      await db.update(users).set({ totp: value ? encodeTwoFactor(value) : null }).where(eq(users.id, userId)).run();
+    },
+    async swapTwoFactor(userId, expected, next) {
+      const done = await db.update(users).set({ totp: encodeTwoFactor(next) }).where(and(eq(users.id, userId), eq(users.totp, encodeTwoFactor(expected)))).run();
+      return done.changes > 0;
     },
     async setPassword(userId, passwordHash, endSessionsAt) {
       const ended = endSessionsAt === null ? {} : { sessionsValidAfter: Date.parse(endSessionsAt), resetExpiresAt: null };

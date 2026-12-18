@@ -99,8 +99,9 @@
   --kv-color-outline: #000;
   --kv-color-tint: #dbe5ff;
 }
-.kv-question { border: 0; @apply m-0 p-0 grid gap-[0.4rem]; }
-.kv-question-title { @apply font-semibold p-0; }
+/* A question is a card. The legend floats so it sits inside the card, not on its border. */
+.kv-question { background: var(--kv-color-surface); box-shadow: 0 1px 2px rgba(16, 24, 40, 0.06); @apply m-0 p-4 grid gap-[0.4rem] border border-border rounded-kv-large; }
+.kv-question-title { @apply font-semibold p-0 float-left w-full; }
 .kv-required { @apply text-error; }
 .kv-question input[type="text"], .kv-question input[type="email"], .kv-question input[type="number"],
 .kv-question textarea, .kv-question select { font: inherit; padding: var(--kv-control-padding); border-radius: var(--kv-control-radius, 0); }
@@ -219,13 +220,33 @@ audio.kv-recording-player { @apply w-[min(100%,24rem)]; }
 .kv-error-summary a { @apply text-error; }
 .kv-signature-typed input { font: inherit; padding: var(--kv-control-padding); @apply box-border w-[min(100%,24rem)]; }
 /* Targets of at least 24 by 24 CSS pixels (WCAG 2.5.8), and a visible focus everywhere. */
-.kv-survey input[type="radio"], .kv-survey input[type="checkbox"] { @apply w-[1.15rem] h-[1.15rem] m-[0.2rem]; }
-.kv-survey .kv-choice, .kv-survey .kv-rating-item, .kv-survey .kv-matrix-cell { @apply min-h-6 inline-flex items-center gap-[0.3rem]; }
+.kv-survey input[type="radio"], .kv-survey input[type="checkbox"] {
+  appearance: none;
+  border-color: color-mix(in srgb, currentColor 45%, transparent);
+  @apply box-border grid place-content-center shrink-0 w-[1.15rem] h-[1.15rem] m-[0.2rem] border-[1.5px] border-solid cursor-pointer transition-colors;
+}
+.kv-survey input[type="radio"] { @apply rounded-full; }
+.kv-survey input[type="checkbox"] { @apply rounded-[0.3rem]; }
+.kv-survey input[type="radio"]::before, .kv-survey input[type="checkbox"]::before { content: ""; @apply block scale-0 transition-transform motion-reduce:transition-none; }
+.kv-survey input[type="radio"]::before { @apply w-[0.55rem] h-[0.55rem] rounded-full bg-primary; }
+.kv-survey input[type="checkbox"]::before { @apply w-[0.7rem] h-[0.7rem]; background: var(--kv-color-on-primary); clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%); }
+.kv-survey input[type="radio"]:hover:not(:disabled), .kv-survey input[type="checkbox"]:hover:not(:disabled) { @apply border-primary; }
+.kv-survey input[type="radio"]:checked, .kv-survey input[type="checkbox"]:checked { @apply border-primary; }
+.kv-survey input[type="checkbox"]:checked { background: var(--kv-color-primary); }
+.kv-survey input[type="radio"]:checked::before, .kv-survey input[type="checkbox"]:checked::before { @apply scale-100; }
+.kv-survey input[type="radio"]:disabled, .kv-survey input[type="checkbox"]:disabled { @apply opacity-50 cursor-not-allowed; }
+/* Forced colours (Windows high contrast) repaint the native control, so give it back. */
+@media (forced-colors: active) {
+  .kv-survey input[type="radio"], .kv-survey input[type="checkbox"] { appearance: auto; }
+  .kv-survey input[type="radio"]::before, .kv-survey input[type="checkbox"]::before { @apply hidden; }
+}
+.kv-survey .kv-choice, .kv-survey .kv-rating-item, .kv-survey .kv-matrix-cell { @apply min-h-6 inline-flex items-center gap-2; }
 .kv-survey .kv-choice { @apply flex; }
 /* A repeating panel as a table: one row per item, one column per question. */
 .kv-survey .kv-repeat--table .kv-repeat-columns, .kv-survey .kv-repeat--table .kv-repeat-item > .kv-panel-body { @apply grid gap-2; grid-template-columns: repeat(var(--kv-repeat-cols, 1), minmax(0, 1fr)); }
 .kv-survey .kv-repeat--table .kv-repeat-columns { @apply font-bold text-[0.9rem]; }
 .kv-survey .kv-repeat--table .kv-repeat-item { @apply flex items-start gap-2; }
+.kv-survey .kv-repeat--table .kv-question { background: none; box-shadow: none; @apply border-0 p-0; }
 .kv-survey .kv-repeat--table .kv-repeat-item > .kv-panel-body { @apply flex-1; }
 .kv-survey .kv-repeat--table .kv-repeat-item-head { @apply order-2; }
 .kv-survey .kv-repeat--table .kv-repeat-item-title, .kv-survey .kv-repeat--table .kv-question-title { @apply absolute w-px h-px p-0 -m-px overflow-hidden whitespace-nowrap; clip: rect(0 0 0 0); }

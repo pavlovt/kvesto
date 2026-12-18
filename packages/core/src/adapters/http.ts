@@ -285,7 +285,7 @@ export function liveSync(options: LiveSyncOptions): SyncAdapter {
       if (!res.ok) throw new HttpStorageError(res.status, await res.json().catch(() => undefined));
       return (await res.json()) as { seq: number };
     },
-    subscribe(listener, onReset) {
+    subscribe(listener, onReset, onConnection) {
       since ??= draftSeqs.get(seqKey(base, options.surveyId));
       const Source = options.EventSource ?? globalThis.EventSource;
       const source = new Source(since === undefined ? url : `${url}?since=${encodeURIComponent(since)}`, { withCredentials: true });
@@ -303,6 +303,9 @@ export function liveSync(options: LiveSyncOptions): SyncAdapter {
         since = at.epoch ? `${at.epoch}:${at.seq}` : String(at.seq);
         onReset?.();
       });
+      // The stream reconnects by itself: say when it is down and when it is back.
+      source.addEventListener("error", () => onConnection?.(false));
+      source.addEventListener("open", () => onConnection?.(true));
       return () => source.close();
     },
   };

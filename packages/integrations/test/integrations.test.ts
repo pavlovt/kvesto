@@ -232,6 +232,43 @@ describe("googleSheets", () => {
   });
 });
 
+describe("googleSheets, two deliveries at once", () => {
+  it("keeps every new column, however many deliveries read the header together", async () => {
+    // A sheet that answers a read and a write after a tick, so that reads of two deliveries would overlap.
+    let header: string[] = ["id"];
+    const rows: string[][] = [];
+    const sheet = vi.fn(async (_url: string | URL | Request, init: RequestInit = {}) => {
+      await new Promise((r) => setTimeout(r, 5));
+      const body = init.body ? JSON.parse(String(init.body)) : {};
+      if (init.method === "PUT") header = body.values[0];
+      else if (init.method === "POST") rows.push(body.values[0]);
+      return Response.json(init.method === "GET" ? { values: [header] } : {});
+    }) as unknown as typeof globalThis.fetch;
+    const target = googleSheets({ spreadsheetId: "race", accessToken: "t", fetch: sheet });
+    const base = toRecord({ event: "response.completed", surveyId: "fb", response: response({}) }, survey);
+    // Each delivery brings a question the sheet has no column for yet.
+    const send = (name: string) => target.send({ ...base, fields: [{ key: "id", label: "id", value: name }, { key: name, label: `Question ${name}`, value: `answer ${name}` }] });
+    await Promise.all([send("a"), send("b"), send("c")]);
+    expect(header).toEqual(["id", "Question a", "Question b", "Question c"]);
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      const name = row[0]!;
+      expect(row[header.indexOf(`Question ${name}`)], name).toBe(`answer ${name}`);
+    }
+  });
+
+  it("goes on with the next delivery when one fails", async () => {
+    let reads = 0;
+    const api = mockFetch((_url, init) => (init.method === "GET" && ++reads === 1 ? new Response("no", { status: 500 }) : Response.json({ values: [["id", "submitted", "status", "Name", "Score", "What did you like?", "Anything else?"]] })));
+    const target = googleSheets({ spreadsheetId: "after-failure", accessToken: "t", fetch: api.fetch });
+    const record = toRecord({ event: "response.completed", surveyId: "fb", response: response({ score: 1 }) }, survey);
+    const first = target.send(record);
+    const second = target.send(record);
+    await expect(first).rejects.toThrow("Google Sheets answered 500");
+    await expect(second).resolves.toBeUndefined();
+  });
+});
+
 describe("slack", () => {
   it("splits many answers into sections of ten, leaves out empty ones, and can leave out all of them", async () => {
     const many = {

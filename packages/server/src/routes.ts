@@ -723,6 +723,7 @@ const UserBody = z
     createdAt: z.string(),
     lastSeenAt: z.string(),
     disabled: z.boolean(),
+    twoFactor: z.boolean().openapi({ description: "Signs in with a code from an authenticator app as well as the password" }),
   })
   .openapi("User");
 const WorkspaceBody = z.object({ id: z.string(), name: z.string(), slug: z.string(), createdAt: z.string() }).openapi("Workspace");
@@ -1009,8 +1010,8 @@ export const localLogin = createRoute({
   tags: ["Accounts"],
   summary: "Sign in with an email and password",
   description: "Sets the session cookie. For browsers on this server's origin; scripts use API tokens.",
-  request: body(z.object({ email: z.string().max(254), password: NewPassword }), "The email and password"),
-  responses: { 200: signedIn("Signed in"), 401: error("Wrong email or password"), 403: error("The account is disabled, or a cross-site request"), 429: tooMany },
+  request: body(z.object({ email: z.string().max(254), password: NewPassword, code: z.string().max(40).optional().openapi({ description: "The 6-digit code of the authenticator app, or a recovery code, for an account with a second factor" }) }), "The email and password"),
+  responses: { 200: signedIn("Signed in"), 401: json(z.object({ error: z.string(), twoFactor: z.boolean().optional().openapi({ description: "True when the password was right and a code is needed" }) }), "Wrong email or password, or a code is needed (`twoFactor: true`) or wrong"), 403: error("The account is disabled, or a cross-site request"), 429: tooMany },
 });
 
 export const localLogout = createRoute({
@@ -1036,6 +1037,73 @@ export const changePassword = createRoute({
     429: tooMany,
     ...refused,
   },
+});
+
+export const startTwoFactor = createRoute({
+  method: "post",
+  path: "/auth/local/two-factor",
+  tags: ["Accounts"],
+  summary: "Start setting up a second factor",
+  description:
+    "Makes a secret for an authenticator app (TOTP, 6 digits, 30 seconds). Nothing changes until `/auth/local/two-factor/confirm` gets a code from it. " +
+    "Needs your password.",
+  ...admin,
+  request: body(z.object({ password: NewPassword }), "Your password"),
+  responses: {
+    ...refused,
+    200: json(z.object({ secret: z.string(), uri: z.string().openapi({ description: "An `otpauth://` address, for a QR code" }), enrollment: z.string().openapi({ description: "Send this back with the code; it is good for 10 minutes" }) }), "The secret"),
+    401: error("Not signed in, or the password is wrong"),
+    404: error("Not signed in with a local account"),
+    409: error("The second factor is on already"),
+    429: tooMany,
+  },
+});
+
+export const confirmTwoFactor = createRoute({
+  method: "post",
+  path: "/auth/local/two-factor/confirm",
+  tags: ["Accounts"],
+  summary: "Turn the second factor on",
+  description: "With a current code from the app. The reply has ten recovery codes, shown this once: each signs in once when the phone is lost.",
+  ...admin,
+  request: body(z.object({ enrollment: z.string().max(1000), code: z.string().max(40) }), "The enrollment and a code"),
+  responses: {
+    ...refused,
+    200: json(z.object({ recoveryCodes: z.array(z.string()) }), "On; the recovery codes"),
+    400: error("The enrollment expired or is not yours"),
+    401: error("Not signed in, or the code is wrong"),
+    404: error("Not signed in with a local account"),
+    409: error("The second factor is on already"),
+    429: tooMany,
+  },
+});
+
+export const stopTwoFactor = createRoute({
+  method: "post",
+  path: "/auth/local/two-factor/disable",
+  tags: ["Accounts"],
+  summary: "Turn your second factor off",
+  description: "Needs your password and a code (or a recovery code).",
+  ...admin,
+  request: body(z.object({ password: NewPassword, code: z.string().max(40) }), "Your password and a code"),
+  responses: {
+    ...refused,
+    204: { description: "Off" },
+    401: error("Not signed in, or the password or the code is wrong"),
+    404: error("Not signed in with a local account"),
+    429: tooMany,
+  },
+});
+
+export const resetTwoFactor = createRoute({
+  method: "delete",
+  path: "/users/{userId}/two-factor",
+  tags: ["Accounts"],
+  summary: "Take a user's second factor away",
+  description: "A site administrator's, for someone who lost their phone and recovery codes. They sign in with the password alone, and can set it up again.",
+  ...admin,
+  request: { params: z.object({ userId: userParam }) },
+  responses: { 204: { description: "Off" }, 404: error("No such user"), ...refused },
 });
 
 export const registerInvitation = createRoute({
@@ -1127,8 +1195,8 @@ export const appAsset = createRoute({
   path: "/app/assets/{file}",
   tags: ["App"],
   summary: "Files the app page loads",
-  request: { params: z.object({ file: z.enum(["app.js", "app.css", "kvesto.js", "editor.js", "dashboard.js"]).openapi({ param: { name: "file", in: "path" } }) }) },
-  responses: { 200: text("text/plain", "The file"), 501: text("text/plain", "The editor and dashboard packages are not installed") },
+  request: { params: z.object({ file: z.string().regex(/^[a-z]+(\.[0-9a-f]{10})?\.(js|css)$/).openapi({ param: { name: "file", in: "path" }, description: "`app.js`, `app.css`, `kvesto.js`, `kvesto.css`, `editor.js` or `dashboard.js`, also with a hash of the file before the extension (`app.1a2b3c4d5e.js`), which the file can be kept under for ever" }) }) },
+  responses: { 200: text("text/plain", "The file"), 404: text("text/plain", "No such file, or a hash that is no longer the current one"), 501: text("text/plain", "The editor and dashboard packages are not installed") },
 });
 
 // ── The question library (M64) ──

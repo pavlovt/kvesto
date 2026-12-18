@@ -201,9 +201,16 @@ createApp({
   rateLimit: { budgets: { "response:create": { limit: 10, windowSeconds: 600 } } }, // or `true` for the defaults
   clientAddress: { trustProxy: 1 }, // one load balancer in front sets X-Forwarded-For
   verifyChallenge: turnstileChallenge(process.env.TURNSTILE_SECRET!), // or hcaptchaChallenge, recaptchaChallenge
+  captcha: { provider: "turnstile", siteKey: process.env.TURNSTILE_SITE_KEY! }, // the widget on the hosted page (/s/<id>)
   signingSecret: process.env.KVESTO_SECRET, // shared by all servers
 });
 ```
+
+With `captcha`, the hosted page of a survey with `settings.antiSpam.challenge` shows Turnstile's widget when the
+answers are sent and opens its content security policy to `challenges.cloudflare.com` for that survey only; a page of
+your own passes `challenge` to `mountSurvey` instead. `kvesto-server` does both from `KVESTO_TURNSTILE_SECRET` and
+`KVESTO_TURNSTILE_SITE_KEY`. The same command sends mail with `KVESTO_SMTP_URL` (`smtpMailer`, which you can also use
+yourself: `createApp({ sendMail: smtpMailer(smtpOptionsFromUrl(url)) })`).
 
 Budgets (`DEFAULT_BUDGETS`) are per client address and survey for `response:create`, `response:update` (progress
 saves) and `file:upload`, and per address for all admin routes. Over a budget the server answers 429 with

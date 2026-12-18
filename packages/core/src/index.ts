@@ -18,7 +18,7 @@ export {
 } from "./translations.js";
 export { completionStats, type CompletionStats, quizScores, type QuizScores, type ResultsSummary, summarizeResponses, type QuestionSummary, type MetricSummary, ratingMetric, type PanelHeading, type MatrixRowSummary, type GridRowSummary, type GridCellSummary, type RankingSummary, type ShareSummary, type MaxDiffSummary } from "./summary.js";
 export { filterResponses, responseColumns, responseRow, type ResponseColumn, type ResponseFilter } from "./table.js";
-export { exportTable, responsesToCsv, safeCell, type ExportOptions } from "./export.js";
+export { columnShape, columnShapeKeys, csvWriter, exportTable, responsesToCsv, safeCell, type ExportOptions } from "./export.js";
 export { answerSchema, answersJsonSchema, surveyFromJsonSchema } from "./json-schema-interop.js";
 export { maskAnswers, maskResponse, MASKED, piiQuestions } from "./privacy.js";
 

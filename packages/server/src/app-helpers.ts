@@ -180,7 +180,7 @@ export const DUPLICATE = { error: "The same answers were just submitted", reason
 export const tooLarge = (bytes: number) =>
   bodyLimit({ maxSize: bytes, onError: (c) => c.json({ error: `Request bodies are limited to ${formatBytes(bytes)}` }, 413) });
 
-export const userBody = (u: User) => ({ id: u.id, email: u.email, name: u.name, createdAt: u.createdAt, lastSeenAt: u.lastSeenAt, disabled: u.disabled });
+export const userBody = (u: User) => ({ id: u.id, email: u.email, name: u.name, createdAt: u.createdAt, lastSeenAt: u.lastSeenAt, disabled: u.disabled, twoFactor: u.twoFactor });
 export const nowIso = () => new Date().toISOString();
 
 /** The quotas a completed response counts towards, with their limits. Test responses count towards none. */

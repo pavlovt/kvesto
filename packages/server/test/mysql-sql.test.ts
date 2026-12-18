@@ -127,6 +127,8 @@ const calls: Record<string, (r: DrizzleRepository) => Promise<unknown>> = {
   acceptInvitation: (r) => r.acceptInvitation("inv1.secret", never(user), at),
   countUsers: (r) => r.countUsers(),
   localCredentials: (r) => r.localCredentials(" Ann@Example.com "),
+  setTwoFactor: async (r) => (await r.setTwoFactor("u1", { secret: "S", step: 1, recovery: [] }), r.setTwoFactor("u1", null)),
+  swapTwoFactor: (r) => r.swapTwoFactor("u1", { secret: "S", step: 1, recovery: [] }, { secret: "S", step: 2, recovery: [] }),
   setPassword: async (r) => (await r.setPassword("u1", "hash", at), r.setPassword("u1", "hash", null)),
   createFirstOwner: (r) => r.createFirstOwner({ email: "Ann@Example.com", name: "Ann", passwordHash: "hash" }, at),
   registerFromInvitation: (r) => r.registerFromInvitation("inv1.secret", { name: "Bob", passwordHash: "hash", refusedEmail: "x" }, at),

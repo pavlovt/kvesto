@@ -61,12 +61,12 @@ const MODEL_KEY_MAP: Record<keyof CreateSurveyOptions, true> = {
   survey: true, storage: true, onComplete: true, onChange: true, initialAnswers: true, meta: true, seed: true,
   validators: true, functions: true, choiceSources: true, actions: true, onActionError: true, now: true,
   locale: true, resume: true, autoSaveProgress: true, onProgress: true, hidden: true, challenge: true,
-  answered: true, hiddenFromUrl: true,
+  answered: true, hiddenFromUrl: true, completeResponses: true,
 };
 const RENDER_KEY_MAP: Record<keyof RenderOptions, true> = {
   labels: true, mode: true, mapAdapter: true, scanBarcode: true, geolocation: true, recorder: true,
   kiosk: true, onRedirect: true, sanitizeHtml: true, layout: true, progressBar: true, autoAdvance: true,
-  theme: true, classes: true,
+  theme: true, classes: true, headingLevel: true,
 };
 const MODEL_KEYS = Object.keys(MODEL_KEY_MAP) as (keyof CreateSurveyOptions)[];
 const RENDER_KEYS = Object.keys(RENDER_KEY_MAP) as (keyof RenderOptions)[];

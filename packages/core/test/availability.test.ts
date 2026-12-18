@@ -55,6 +55,13 @@ describe("the runner's closed state", () => {
     expect(createSurvey({ survey: survey({}) }).snapshot.status).toBe("running");
   });
 
+  it("opens on the full screen when the host knows the survey has all its responses", () => {
+    const target = document.createElement("div");
+    mountSurvey(target, { survey: survey({ maxResponses: 3 }), completeResponses: 3 });
+    expect(target.querySelector("input")).toBeNull();
+    expect(target.querySelector(".kv-closed")?.textContent).toBe("This survey has all the responses it needs. Thank you!");
+    expect(createSurvey({ survey: survey({ maxResponses: 3 }), completeResponses: 2 }).snapshot.status).toBe("running");
+  });
   it("shows the closed state when the server refuses a submission as full", async () => {
     const storage = { ...memoryStorage(), saveResponse: async () => Promise.reject(new HttpStorageError(409, { error: "Full", reason: "full" })) };
     const target = document.createElement("div");

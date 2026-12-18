@@ -33,11 +33,15 @@
   function reloadOnReset(live: SyncAdapter): SyncAdapter {
     return {
       send: (change) => live.send(change),
-      subscribe: (listener, onReset) =>
-        live.subscribe(listener, () => {
-          onReset?.();
-          void open();
-        }),
+      subscribe: (listener, onReset, onConnection) =>
+        live.subscribe(
+          listener,
+          () => {
+            onReset?.();
+            void open();
+          },
+          onConnection,
+        ),
     };
   }
 

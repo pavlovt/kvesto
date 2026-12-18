@@ -123,6 +123,13 @@ export interface CreateAppOptions {
   /** Checks CAPTCHA tokens for surveys with `settings.antiSpam.challenge`, e.g. `turnstileChallenge(secret)`. */
   verifyChallenge?: VerifyChallenge;
   /**
+   * The CAPTCHA widget the hosted page (`/s/<id>`) shows for surveys with `settings.antiSpam.challenge`: Cloudflare
+   * Turnstile with this site key. The page then also allows scripts and frames from `challenges.cloudflare.com`, and
+   * sends the token with the response for `verifyChallenge`. Without it the hosted page can't answer such a survey
+   * (a page of your own that passes `challenge` to `mountSurvey` can).
+   */
+  captcha?: { provider: "turnstile"; siteKey: string };
+  /**
    * Signs the "loaded at" tokens that `settings.antiSpam.minSeconds` checks. Default: random for this process, so
    * set one when several servers share the work or restarts are common.
    */
@@ -288,7 +295,7 @@ const PUBLIC_ROUTES: [string, RegExp][] = [
   ["POST", /\/surveys\/[^/]+\/unsubscribe$/],
 ];
 /** The API reference UI, at an exact version: what `/docs` loads is the same every time. */
-const DOCS_SCRIPT = "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.25.122";
+const DOCS_SCRIPT = "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.89.0";
 
 export function isRespondentRoute(method: string, path: string): boolean {
   const m = method === "HEAD" ? "GET" : method;
@@ -755,7 +762,7 @@ export function createApp(options: CreateAppOptions) {
       const from = new URL(script, c.req.url).origin;
       c.header(
         "Content-Security-Policy",
-        `default-src 'none'; script-src 'nonce-${nonce}' ${from}; style-src 'unsafe-inline' ${from}; font-src ${from} data:; img-src data: https:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+        `default-src 'none'; script-src 'nonce-${nonce}' ${from}; style-src 'unsafe-inline' ${from}; font-src ${from} data:; img-src 'self' data: https:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
       );
       return Scalar({ url: "openapi.json", pageTitle: "Kvesto API", cdn: script, nonce })(c, next);
     });

@@ -56,8 +56,9 @@ test("every kind of question in the palette can be added, shows in the preview a
   const palette = await page.locator(".kv-editor-palette button").allTextContents();
   assert.ok(palette.includes("text") && palette.includes("signature") && palette.includes("Likert scale"), palette.join(", "));
   const before = (await outline(page)).length;
-  // The hotspot's area buttons float over the toolbar in the preview, so it goes last.
-  for (const kind of [...palette.filter((k) => k !== "hotspot"), "hotspot"]) await page.getByRole("button", { name: kind, exact: true }).first().click();
+  for (const kind of palette) await page.getByRole("button", { name: kind, exact: true }).first().click();
+  // The preview has the survey stylesheet: a hotspot's areas stay inside their picture instead of floating over the toolbar.
+  assert.equal(await page.locator(".kv-hotspot").first().evaluate((stage) => getComputedStyle(stage).position), "relative");
   // A panel brings a first question of its own, so there can be more than one element per kind.
   assert.ok((await outline(page)).length >= before + palette.length, `each kind added an element: ${(await outline(page)).length} for ${palette.length} kinds`);
   const id = await save(page);
@@ -363,6 +364,8 @@ test("live editing carries on when the server restarts: an edit made while it wa
   const port = api.address().port;
   api.closeAllConnections?.();
   await new Promise((resolve) => api.close(resolve));
+  // Nobody has sent anything, and the badge still says the editors are not together.
+  await b.getByText("Reconnecting…").waitFor({ timeout: 20000 });
   await a.getByRole("button", { name: "text", exact: true }).click();
   api = await new Promise((resolve) => {
     const s = serve({ fetch: app.fetch, port, hostname: "127.0.0.1" }, () => resolve(s));
@@ -372,6 +375,7 @@ test("live editing carries on when the server restarts: an edit made while it wa
   await b.waitForFunction(() => JSON.parse(document.querySelector('[aria-label="Survey JSON"]').value).pages[0].elements.length === 1, null, { timeout: 30000 });
   assert.deepEqual(await elements(b), ["text"]);
   assert.deepEqual(await elements(a), ["text"]);
+  await b.getByText("Live", { exact: true }).waitFor();
   // And the editors keep working together after it.
   await b.getByRole("tab", { name: "Design" }).click();
   await b.getByRole("button", { name: "rating", exact: true }).click();

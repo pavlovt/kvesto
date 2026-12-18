@@ -22,9 +22,18 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
     await repo.saveSurvey(survey("a", "Renamed"));
     expect((await repo.listSurveys()).map((s) => [s.id, s.title, s.responseCount])).toEqual([["a", "Renamed", 0]]);
     expect(await repo.publishSurvey!("nope")).toBeNull();
+    // Never published: the listing says nothing of a version.
+    expect(Object.keys((await repo.listSurveys())[0]!).sort()).toEqual(["id", "responseCount", "title", "updatedAt"]);
     const v1 = (await repo.publishSurvey!("a", "first publish"))!;
     expect(v1).toMatchObject({ version: 1, note: "first publish" });
+    // The listing names the published version and when, so a draft saved after it shows as having changes.
+    const listed = (await repo.listSurveys())[0]!;
+    expect(listed).toMatchObject({ publishedVersion: 1, publishedAt: v1.createdAt });
+    expect(listed.updatedAt! <= listed.publishedAt!).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 5)); // timestamps are in milliseconds
     await repo.saveSurvey(survey("a", "Draft after"));
+    const changed = (await repo.listSurveys())[0]!;
+    expect(changed.updatedAt! > changed.publishedAt!).toBe(true);
     expect((await repo.loadSurvey("a"))!.title).toBe("Renamed"); // respondents still see the published one
     expect((await repo.loadDraft!("a"))!.title).toBe("Draft after");
     expect((await repo.publishSurvey!("a"))!.version).toBe(2);
@@ -450,6 +459,27 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
     expect(used).toMatchObject({ ok: true, user: { sessionsValidAfter: Date.parse(at) } });
     expect(await repo.usePasswordReset(reset.token, "h4", at)).toEqual({ ok: false, reason: "gone" }); // single use
     expect((await repo.localCredentials("boss@x.test"))!.passwordHash).toBe("h3");
+  });
+
+  it("keeps a second factor, and lets a code or recovery code be used once", async () => {
+    const repo = await make();
+    const at = "2026-01-01T00:00:00.000Z";
+    const owner = (await repo.createFirstOwner({ email: "boss@x.test", name: "Boss", passwordHash: "h1" }, at))!;
+    expect(owner.twoFactor).toBe(false);
+    expect((await repo.localCredentials("boss@x.test"))!.twoFactor).toBeNull();
+    const factor = { secret: "ABCDEFGHIJKLMNOP", step: 5, recovery: ["h-a", "h-b"] };
+    await repo.setTwoFactor(owner.id, factor);
+    expect((await repo.localCredentials("boss@x.test"))!).toMatchObject({ twoFactor: factor, user: { twoFactor: true } });
+    expect((await repo.getUser(owner.id))!.twoFactor).toBe(true);
+    expect(JSON.stringify(await repo.listUsers())).not.toContain("ABCDEFGHIJKLMNOP");
+    // Swapping works from what is stored, once: the second of two requests with the same code loses.
+    const [first, second] = await Promise.all([repo.swapTwoFactor(owner.id, factor, { ...factor, step: 6 }), repo.swapTwoFactor(owner.id, factor, { ...factor, step: 6 })]);
+    expect([first, second].sort()).toEqual([false, true]);
+    expect((await repo.localCredentials("boss@x.test"))!.twoFactor).toEqual({ ...factor, step: 6 });
+    expect(await repo.swapTwoFactor(owner.id, factor, { ...factor, recovery: [] })).toBe(false);
+    await repo.setTwoFactor(owner.id, null);
+    expect((await repo.localCredentials("boss@x.test"))!.twoFactor).toBeNull();
+    expect((await repo.getUser(owner.id))!.twoFactor).toBe(false);
   });
 
   it("keeps contact lists, invitations to take a survey and reminders", async () => {
