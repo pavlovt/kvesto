@@ -189,7 +189,7 @@
 .kv-signature-actions { @apply flex gap-3 items-center; }
 .kv-signature-clear { font: inherit; @apply cursor-pointer; }
 .kv-signature-clear[hidden] { @apply hidden; }
-.kv-signature-status { @apply m-0 text-[0.9em] opacity-75; }
+.kv-signature-status { @apply m-0 min-h-lh text-[0.9em] opacity-75; }
 .kv-recording { @apply grid gap-2 justify-items-start; }
 .kv-recording-actions { @apply flex gap-3 items-center; }
 .kv-recording-start, .kv-recording-stop, .kv-recording-delete { font: inherit; @apply cursor-pointer; }
@@ -217,7 +217,7 @@ audio.kv-recording-player { @apply w-[min(100%,24rem)]; }
 .kv-error-summary-title { @apply mt-0 mx-0 mb-[0.3rem] font-bold text-error; }
 .kv-error-summary ul { @apply m-0 ps-[1.2rem]; }
 .kv-error-summary a { @apply text-error; }
-.kv-signature-typed input { font: inherit; padding: var(--kv-control-padding); @apply w-[min(100%,24rem)]; }
+.kv-signature-typed input { font: inherit; padding: var(--kv-control-padding); @apply box-border w-[min(100%,24rem)]; }
 /* Targets of at least 24 by 24 CSS pixels (WCAG 2.5.8), and a visible focus everywhere. */
 .kv-survey input[type="radio"], .kv-survey input[type="checkbox"] { @apply w-[1.15rem] h-[1.15rem] m-[0.2rem]; }
 .kv-survey .kv-choice, .kv-survey .kv-rating-item, .kv-survey .kv-matrix-cell { @apply min-h-6 inline-flex items-center gap-[0.3rem]; }

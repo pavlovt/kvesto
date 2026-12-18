@@ -397,6 +397,7 @@ function mountIn(mountEditor, survey, stored, caps) {
     storage: storage(),
     library: storage(),
     comments: stored ? storage() : undefined,
+    versions: stored ? storage() : undefined,
     live: live && {
       send: function (change) { return live.send(change); },
       subscribe: function (listener, onReset) {

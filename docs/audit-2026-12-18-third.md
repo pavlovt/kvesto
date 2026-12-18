@@ -23,6 +23,21 @@ written for M90 (summary route, metrics, split routes), and the small packages (
 > suggestion 3 (SMTP and a CAPTCHA provider in the stock server), T14 (a release decision), and the rest of the
 > Playwright list (every question type, keyboard and axe, real file upload, sign-in and wrong password, the dashboard
 > filter and CSV download, the embed slide-in).
+>
+> **Third batch, same day:** the "first ten" below are done: 3, 4 and 10 existed (`embed.e2e.mjs`, `offline.e2e.mjs`,
+> `journey.e2e.mjs`); 1, 2, 5 and 6 are in `respondent.e2e.mjs`, 7 in `signin.e2e.mjs` (not in WebKit: no Secure cookie over
+> http), 8 and 9 in `results.e2e.mjs`. They found and fixed three small things (see the changelog). Left: a reload in the
+> middle of test 5 is not tested, because the hosted page has no way to resume saved progress; axe runs on the survey, not on
+> the whole hosted page, which has no `h1` (`page-has-heading-one`).
+>
+> **Fourth batch, same day:** as full coverage as the browsers allow. New files `screens`, `team`, `editor`, `integrations`
+> (intercept, React, Vue, Svelte) and `docs`, and more tests in `embed`, `results` and `offline`: 69 tests, all pass in Chromium
+> and Firefox, 60 in WebKit (9 skipped, see the changelog). They found three more small defects, fixed: choice sources on the
+> hosted page, the Versions tab missing from `/app`, and inline code overflowing on a phone in the docs. Not covered in a
+> browser: payment and booking questions (custom question types a page has to register; covered by the server tests), barcode
+> scanning (needs a camera), a service worker replacing an older cache, and the editor's keyboard reordering. Seen, not changed:
+> the live-editing badge keeps saying "Live" while the server is down; the hotspot preview's region buttons float over the
+> editor toolbar; a viewer's API token gets 401, not 403, on a write.
 
 ## Verdict
 

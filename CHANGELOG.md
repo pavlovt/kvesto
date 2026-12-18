@@ -8,6 +8,43 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ## Unreleased
 
+### Fixed
+
+- The signature question's "type your name" field was 7 pixels wider than a 375-pixel phone screen, so the hosted page scrolled
+  sideways (M91, found by the new browser test of every question type).
+- Clicking another answer straight after typing a signature name did nothing in Firefox and Safari: the "Uploading…" line
+  appeared under the signature and pushed the answer away from the pointer between press and release. The status line now
+  has a fixed height (M91).
+- A photo wider than a file question's `maxImageWidth` is shrunk on a browser with no `OffscreenCanvas` (Safari before 16.4,
+  some embedded WebKit) too. It used to be sent as it was and refused by the server with "Upload failed: status 400" (M91).
+- A choice list that loads its options from a named source (`choicesFrom.source`) was empty on the hosted page, which had no
+  source to load it from. The hosted page now gives every such source the survey's own server address, and the invitation
+  header, so the options load (M91).
+- `/app` now has the Versions tab: it never passed the editor the version storage, so a survey could only be published, compared
+  and rolled back from the API or from `apps/editor` (M91).
+- Documentation pages with a long inline code string (`/server-reference/`) scrolled sideways on a phone; inline code now wraps (M91).
+
+### Tests
+
+- Browser tests of what a respondent and an owner do (M91, the audit's "first ten": three of them already existed):
+  every kind of question filled in and sent on a desktop and on a phone (`respondent.e2e.mjs`); the keyboard alone, then axe
+  on the survey; three pages with an error summary, Back and a skipped page; a file question that refuses a wrong type and a
+  big file and shrinks a wide photo; first-run setup, Sign out, a wrong password and signing in (`signin.e2e.mjs`, not in
+  WebKit, which keeps no Secure cookie over http); the results with a filter, a response and the CSV, and a shared report that
+  opens with no account, hides small groups and stops working when revoked (`results.e2e.mjs`).
+- More browser tests, for as full a coverage as the three browsers allow (M91): the survey's own screens (not open, closed,
+  full, answered, a quiz score and its time limit, themes, dark mode, right-to-left, remote choices, ranking, card sort,
+  best-worst, hotspot, image choice and a drawn signature, `screens.e2e.mjs`); the dashboard's table, sorting, review, test
+  responses, Excel, SPSS, Stata and CSV exports and printing (`results.e2e.mjs`); the team (invite, roles, password reset,
+  an expired session, API tokens, the audit log, `team.e2e.mjs`, not in WebKit for the same reason as sign-in); the editor (every
+  question in the palette, undo and redo, the JSON tab, the outline, translations, the issues list, show-only-when, themes,
+  templates, spreadsheet import, the library, the share panel, versions and live editing across a server restart,
+  `editor.e2e.mjs`); the embed script (slide-in, two surveys on a page, `window.KvestoEmbed`, hidden fields, `data-lang` and a
+  strict host CSP, `embed.e2e.mjs`); `@kvesto/intercept`, React, Vue and Svelte in a real page (`integrations.e2e.mjs`, which
+  bundles the built packages with the esbuild of `packages/kvesto`); the documentation site (`docs.e2e.mjs`); and several
+  responses filled in offline in different tabs (`offline.e2e.mjs`). 69 tests: all pass in Chromium and Firefox; WebKit runs 60
+  and skips 9 (sign-in and team: no Secure cookie over http; three that reload while offline).
+
 ## [0.5.0] - 2026-12-18
 
 ### Added

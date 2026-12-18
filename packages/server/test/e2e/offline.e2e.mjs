@@ -73,6 +73,31 @@ test("a survey opened once loads without a connection, and an offline response i
   await context.close();
 });
 
+test("several responses filled in offline in different tabs are each sent once when the connection returns", { skip: noOfflineReload }, async () => {
+  const before = await count();
+  const context = await browser.newContext();
+  const first = await openOnce(context, `${base}/s/offline`);
+  await context.setOffline(true);
+  const second = await context.newPage();
+  await second.goto(`${base}/s/offline`);
+  for (const [page, name] of [[first, "Cleo"], [second, "Dion"]]) {
+    await page.reload();
+    await page.getByLabel("Your name").fill(name);
+    await page.getByRole("button", { name: "Submit" }).click();
+    await page.getByText("Thank you!").waitFor();
+  }
+  assert.equal(await count(), before);
+  await context.setOffline(false);
+  await first.evaluate(() => window.dispatchEvent(new Event("online")));
+  await second.evaluate(() => window.dispatchEvent(new Event("online")));
+  for (let i = 0; i < 80 && (await count()) < before + 2; i++) await new Promise((r) => setTimeout(r, 100));
+  await new Promise((r) => setTimeout(r, 600));
+  assert.equal(await count(), before + 2, "both arrived, neither twice");
+  const answers = (await (await app.request("/surveys/offline/responses")).json()).items.map((r) => r.answers.name);
+  assert.ok(answers.includes("Cleo") && answers.includes("Dion"), answers.join(", "));
+  await context.close();
+});
+
 test("a survey in another language gets that language's labels, also without a connection", { skip: noOfflineReload }, async () => {
   await app.request("/surveys", {
     method: "POST",

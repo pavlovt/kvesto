@@ -42,10 +42,21 @@ const browserImageTools: ImageTools = {
   },
   async resize(file, width, height, type) {
     const bitmap = await createImageBitmap(file);
-    const canvas = new OffscreenCanvas(width, height);
-    canvas.getContext("2d")!.drawImage(bitmap, 0, 0, width, height);
-    bitmap.close();
-    return canvas.convertToBlob({ type, quality: 0.85 });
+    try {
+      // Safari before 16.4, and some embedded WebKit builds, have no OffscreenCanvas.
+      if (typeof OffscreenCanvas === "undefined") {
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        canvas.getContext("2d")!.drawImage(bitmap, 0, 0, width, height);
+        return await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("The image could not be encoded"))), type, 0.85));
+      }
+      const canvas = new OffscreenCanvas(width, height);
+      canvas.getContext("2d")!.drawImage(bitmap, 0, 0, width, height);
+      return await canvas.convertToBlob({ type, quality: 0.85 });
+    } finally {
+      bitmap.close();
+    }
   },
 };
 

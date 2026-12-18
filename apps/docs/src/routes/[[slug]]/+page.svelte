@@ -47,7 +47,7 @@
         }
       }
 
-      article class="prose max-w-none dark:prose-invert prose-pre:bg-muted prose-pre:text-foreground prose-code:before:content-none prose-code:after:content-none prose-table:block prose-table:overflow-x-auto" {
+      article class="prose max-w-none dark:prose-invert prose-pre:bg-muted prose-pre:text-foreground prose-code:before:content-none prose-code:after:content-none [&_:not(pre)>code]:[overflow-wrap:anywhere] prose-table:block prose-table:overflow-x-auto" {
         @html data.html
       }
       p class="mt-10 text-sm" {

@@ -170,9 +170,19 @@ export const RUN_JS = `(function () {
     document.title = typeof survey.title === "string" ? survey.title : document.title;
     var layout = params.get("layout");
     var theme = params.get("theme");
+    // Choices fetched from the host (choicesFrom.source): the server asks the host's URL for each source the survey names.
+    var choiceSources = {};
+    (function scan(list) {
+      (list || []).forEach(function (el) {
+        var name = el.choicesFrom && el.choicesFrom.source;
+        if (name) choiceSources[name] = K.httpChoiceSource({ baseUrl: base, surveyId: id, name: name, headers: invite ? { "x-kvesto-invite": invite } : undefined });
+        scan(el.elements);
+      });
+    })(survey.pages.reduce(function (all, p) { return all.concat(p.elements); }, []));
     K.mountSurvey(document.getElementById("kvesto"), {
       survey: survey,
       storage: storage,
+      choiceSources: choiceSources,
       locale: locale,
       hiddenFromUrl: location.href,
       layout: layout === "question" || layout === "page" ? layout : undefined,
