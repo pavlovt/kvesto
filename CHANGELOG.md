@@ -8,6 +8,8 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ## Unreleased
 
+## [0.5.0] - 2026-12-18
+
 ### Added
 
 - `GET /capabilities` (M91, audit T1): which optional services the server has (`challenge`, `mail`, `messages`). The editor
@@ -937,6 +939,7 @@ The first version on npm: `kvesto`, `@kvesto/core`, `@kvesto/schema` and `@kvest
 
 - A README with a banner (`docs/assets/kvesto-banner.svg`), and AGENTS.md. ([c6c46f1], [0fd13a0])
 
+[0.5.0]: https://github.com/pavlovt/kvesto/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/pavlovt/kvesto/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/pavlovt/kvesto/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/pavlovt/kvesto/compare/v0.1.2...v0.2.0

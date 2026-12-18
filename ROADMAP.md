@@ -1450,6 +1450,13 @@ is still open after them:
 - Kvesto MySQL has no local test server: its code runs only in CI's mysql job (the SQL it sends is pinned by
   `test/mysql-sql.test.ts`).
 - The third copy of pure helpers in the SQLite `workspaces.ts` (shared with the others by a later refactor).
+- From [audit-2026-12-18-third.md](docs/audit-2026-12-18-third.md) (its other findings are fixed in 0.5.0): SMTP and a
+  CAPTCHA provider in the stock server (T1.3; `GET /capabilities` greys the settings out meanwhile); one fold over the
+  responses for the summary, a streamed CSV and kept summaries and reports (T4); `/app` language choice and a delete,
+  search and "unpublished changes" mark in its list (T8); hashed bundle file names (T9); a second factor (T10); the
+  Google Sheets header race (T13); the pinned `/docs` script version tried in a browser (T3); and the rest of its
+  Playwright list (every question type, keyboard and axe, file upload, sign-in screens, dashboard filter and CSV
+  download, shared report, embed slide-in).
 
 ---
 

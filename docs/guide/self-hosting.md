@@ -21,9 +21,9 @@ link shown in the list, and open **Results**. Without Docker: `pnpm install && p
 which a checkout has).
 
 > `.github/workflows/docker.yml` builds the image, starts it, checks `/health`, `/app` and the key, and scans it with
-> Trivy on each change to the server or apps. A version tag (`v0.4.0`) also pushes it to
+> Trivy on each change to the server or apps. A version tag (`v0.5.0`) also pushes it to
 > `ghcr.io/pavlovt/kvesto` with provenance and an SBOM, and signs it with cosign (keyless). Check a signature with
-> `cosign verify ghcr.io/pavlovt/kvesto:0.4.0 --certificate-identity-regexp "https://github.com/pavlovt/kvesto/" --certificate-oidc-issuer https://token.actions.githubusercontent.com`.
+> `cosign verify ghcr.io/pavlovt/kvesto:0.5.0 --certificate-identity-regexp "https://github.com/pavlovt/kvesto/" --certificate-oidc-issuer https://token.actions.githubusercontent.com`.
 > The workflow has only run on the main branch's checks so far: the first tag is its first real run.
 
 ## Signing in your team

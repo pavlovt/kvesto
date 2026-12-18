@@ -1,6 +1,6 @@
 {
   "name": "@kvesto/scheduling",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "A booking question for Kvesto: embeds a Calendly booking widget, stores the booking id, and checks on the server that the booking exists and is used once.",
   "license": "MIT",
   "keywords": [

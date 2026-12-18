@@ -1,6 +1,6 @@
 {
   "name": "@kvesto/ui-kits",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Class maps that style the Kvesto survey form with Tailwind CSS utilities or shadcn/ui tokens, through the renderer's classes option.",
   "license": "MIT",
   "keywords": [
