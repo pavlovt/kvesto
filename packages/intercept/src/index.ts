@@ -67,20 +67,46 @@ const ANON_KEY = "kvesto-intercept:browser";
 
 export function createIntercept(options: InterceptOptions): Intercept {
   const now = options.now ?? Date.now;
-  const store = options.storage ?? (typeof localStorage !== "undefined" ? localStorage : undefined);
+  const store =
+    options.storage ??
+    (() => {
+      try {
+        // Reading `localStorage` throws in a sandboxed frame or when storage is blocked.
+        return typeof localStorage !== "undefined" ? localStorage : undefined;
+      } catch {
+        return undefined;
+      }
+    })();
   let user = options.user;
   let segments = options.segments ?? [];
   let showing: { id: string; remove: () => void } | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let destroyed = false;
+  let memoryAnon = "";
+  /** A new page or user: a survey waiting on `delaySeconds` was chosen for the old moment. */
+  const cancelPending = () => {
+    clearTimeout(timer);
+    timer = undefined;
+  };
 
   const userId = () => {
     if (user) return user;
-    let anon = store?.getItem(ANON_KEY);
+    if (memoryAnon) return memoryAnon;
+    let anon: string | null | undefined;
+    try {
+      anon = store?.getItem(ANON_KEY);
+    } catch {
+      // Blocked storage: the id lasts for this page only.
+    }
     if (!anon) {
       anon = (globalThis.crypto?.randomUUID?.() ?? `${now()}-${Math.random().toString(36).slice(2)}`).replace(/[^A-Za-z0-9-]/g, "");
-      store?.setItem(ANON_KEY, anon);
+      try {
+        store?.setItem(ANON_KEY, anon);
+      } catch {
+        // Storage full or blocked: see above.
+      }
     }
+    memoryAnon = anon;
     return anon;
   };
   const key = () => `kvesto-intercept:${userId()}`;
@@ -190,8 +216,12 @@ export function createIntercept(options: InterceptOptions): Intercept {
   const url = () => (typeof location !== "undefined" ? location.href : undefined);
   return {
     track: (event) => evaluate({ event, segments }),
-    page: (to) => evaluate({ ...(to ?? url() ? { url: to ?? url()! } : {}), segments }),
+    page: (to) => {
+      cancelPending();
+      return evaluate({ ...(to ?? url() ? { url: to ?? url()! } : {}), segments });
+    },
     identify: (id, groups) => {
+      cancelPending();
       user = id;
       segments = groups ?? segments;
       return evaluate({ segments });

@@ -10,6 +10,8 @@ export interface CaptureContext {
   mapAdapter?: MapAdapter;
   scanBarcode?: () => Promise<ScanResult>;
   geolocation?: Pick<Geolocation, "getCurrentPosition">;
+  /** Registers something to run when the question's page is replaced or the survey is destroyed. */
+  onDestroy?: (fn: () => void) => void;
 }
 
 interface Bound {
@@ -72,7 +74,9 @@ export function renderLocation(ctx: CaptureContext, q: LocationQuestion, qid: st
   if (ctx.mapAdapter) {
     const mapEl = el(doc, "div", { class: "kv-location-map" });
     box.append(mapEl);
-    map = ctx.mapAdapter.mount(mapEl, { mode: q.mode, onChange: (v) => b.set(v as AnswerValue | undefined) });
+    const mounted = ctx.mapAdapter.mount(mapEl, { mode: q.mode, onChange: (v) => b.set(v as AnswerValue | undefined) });
+    map = mounted;
+    ctx.onDestroy?.(() => mounted.destroy());
   }
   box.append(status, clear);
   wrap.append(box);

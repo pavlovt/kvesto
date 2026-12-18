@@ -86,6 +86,23 @@ describe.each([
     for (const i of Array.from(inputs)) expect(i.classList.contains("rounded-md")).toBe(true);
     view.destroy();
   });
+
+  it("does not override [hidden] on questions, panels, blocks, repeats or buttons, hides the honeypot, sizes maps and spares hotspot regions", () => {
+    for (const key of ["kv-question", "kv-panel", "kv-block", "kv-repeat"]) {
+      expect(kit[key]!.split(/\s+/)).not.toContain("grid");
+      expect(kit[key]).toContain("[&:not([hidden])]:grid");
+    }
+    const buttonKey = Object.keys(kit).find((k) => k.includes("button:not(.kv-next)"))!;
+    const primaryKey = Object.keys(kit).find((k) => k.includes(".kv-next"))!;
+    expect(kit[buttonKey]!.split(/\s+/)).not.toContain("inline-flex");
+    expect(kit[buttonKey]).toContain("[&:not([hidden])]:inline-flex");
+    expect(buttonKey).toContain(":not(.kv-hotspot-region)");
+    expect(kit[primaryKey]!.split(/\s+/)).not.toContain("inline-flex");
+    expect(kit[primaryKey]).toContain("[&:not([hidden])]:inline-flex");
+    expect(kit["kv-hp"]).toContain("overflow-hidden");
+    expect(kit["kv-location-map"]).toContain("h-72");
+    expect(kit["kv-hotspot-region"]).toBeDefined();
+  });
 });
 
 describe("kits", () => {
@@ -100,7 +117,7 @@ describe("kits", () => {
     const used = new Set<string>();
     for (const el of Array.from(target.querySelectorAll("[class]"))) for (const c of Array.from(el.classList)) if (c.startsWith("kv-")) used.add(c);
     // Hooks that need no styling of their own.
-    const unstyled = new Set(["kv-hp", "kv-slider--unset", "kv-prev", "kv-next"]); // the buttons are matched by selector
+    const unstyled = new Set(["kv-slider--unset", "kv-prev", "kv-next"]); // the buttons are matched by selector
     const missing = [...used].filter((c) => !(c in tailwindKit) && !unstyled.has(c) && !c.startsWith("kv-question--"));
     expect(missing).toEqual([]);
   });

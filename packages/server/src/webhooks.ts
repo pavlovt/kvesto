@@ -138,9 +138,13 @@ export function createWebhookDispatcher(repo: SurveyRepository, options: Webhook
     later(delay);
   }
 
+  // A delivery being sent is claimed for this long (a timed-out attempt and a minute to record it), so other servers on
+  // the database leave it alone; if this process stops before recording the attempt, another one sends it after that.
+  const leaseMs = (options.timeoutMs ?? 10_000) + 60_000;
+
   async function run() {
     for (;;) {
-      const due = await repo.dueDeliveries(new Date().toISOString(), 20);
+      const due = await repo.dueDeliveries(new Date().toISOString(), 20, new Date(Date.now() + leaseMs).toISOString());
       if (!due.length) return;
       await Promise.all(due.map(attempt));
     }

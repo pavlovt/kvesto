@@ -138,6 +138,8 @@ describe("document limits", () => {
     expect((await send("POST", "/surveys/hard/responses/r1/mine", { resumeToken: padding })).status).toBe(413);
     expect((await send("POST", "/surveys/hard/responses/r1/forget", { resumeToken: padding })).status).toBe(413);
     expect((await send("POST", "/tokens", { name: padding, role: "viewer" })).status).toBe(413);
+    expect((await send("POST", "/surveys/hard/quota-check", { answers: { name: padding } })).status).toBe(413);
+    expect((await send("POST", "/surveys/hard/choice-sources/names", { answers: { name: padding } })).status).toBe(413);
   });
 });
 

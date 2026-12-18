@@ -25,15 +25,23 @@ createApp({ repository, questionTypes: [bookingQuestionType({ provider })], veri
 ```
 
 - The widget's `url` must be https on the provider's own site, so a survey can't embed another page.
-- The browser takes a booking from the widget's message only when it comes from the provider's origin and from this
-  question's own frame. That is a convenience, not proof: anyone can send an answer by hand.
+- The browser takes a booking from the widget's message only when it comes from this question's own frame and from
+  that frame's origin (`team.calendly.com` for a widget there). That is a convenience, not proof: anyone can send an
+  answer by hand.
 - **The server's check is the proof.** With a Calendly `token` the server reads the scheduled event and refuses one that
-  is missing or cancelled (and, with `eventTypes`, one of another event type). Without a token a made-up id passes,
-  and only reuse is stopped.
-- A booking is used up when the whole response is accepted. `memoryBookingStore()` forgets on restart: use a durable
-  `BookingStore` (an atomic `claim(surveyId, bookingId)`) in production.
-- Another provider is a `BookingProvider`: its hosts, the widget's origin, `embedUrl`, `read` for the widget's message
+  is missing or cancelled (and, with `eventTypes`, one of another event type). Without a token the server refuses
+  every booking.
+- **Unsafe:** `calendly({ trustUnverifiedBookings: true })` without a token accepts any well-formed booking id
+  unchecked, so a made-up one passes and only reuse is stopped. Use it only in development or where a fake booking
+  does no harm.
+- A booking is used up when the whole response is accepted and about to be stored, and given back if it can't be
+  stored after all. `memoryBookingStore()` forgets on restart: use a durable `BookingStore` (an atomic
+  `claim(surveyId, bookingId)`, and `release(surveyId, bookingId)` to give one back) in production.
+- With `settings.allowEdit`, an edit of a completed response keeps the booking each question already has: when a
+  question sends the same booking as before, it isn't checked or used up again, and isn't given back if the edit can't be
+  stored. Any other booking in the edit is checked as usual, also one moved from, or copied from, another question.
+- Another provider is a `BookingProvider`: its hosts, `embedUrl` (which must stay https on those hosts), `read` for the widget's message
   and, for the server, `verify`.
 
 To use payments and bookings together, pass both: `verifyAnswers: [payments.verifier, bookingVerifier(…)]`. Nothing is
-used up unless every verifier accepts the response.
+used up unless every verifier accepts the response and it is stored.

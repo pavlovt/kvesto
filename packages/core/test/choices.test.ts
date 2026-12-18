@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 import { createSurvey, mountSurvey, SurveySchema, summarizeResponses, validateAnswers, answersJsonSchema, OTHER_CHOICE, type Survey, type SurveyResponse } from "../src/index.js";
+import { answerLines, formatAnswer, pipeText, resolveLogic, reviewPages, validateAnswer, type Question } from "../src/index.js";
 
 const survey = (elements: unknown[], extra: Record<string, unknown> = {}): Survey =>
   SurveySchema.parse({ schemaVersion: 1, id: "s", title: "S", pages: [{ id: "p", elements }], ...extra });
@@ -232,6 +233,23 @@ describe("shared choice lists", () => {
     const s = SurveySchema.parse(raw);
     const r: SurveyResponse = { id: "1", surveyId: "s", createdAt: "x", answers: { home: "de" } };
     expect(summarizeResponses(s, [r]).find((x) => x.question.id === "home")?.counts?.map((c) => [c.value, c.count])).toEqual([["bg", 0], ["de", 1]]);
+  });
+
+  it("checks and shows answers of a question that still holds the list reference (M89)", () => {
+    const s = SurveySchema.parse(raw);
+    const home = s.pages[0]!.elements[0] as Question;
+    const work = s.pages[0]!.elements[1] as Question;
+    // Without the lists nothing is a known choice, but nothing throws either.
+    expect(validateAnswer(home, "bg")).toEqual(expect.any(String));
+    expect(validateAnswer(home, "bg", { choiceLists: s.choiceLists })).toBeNull();
+    expect(validateAnswer(home, "fr", { choiceLists: s.choiceLists })).toEqual(expect.any(String));
+    expect(validateAnswer(work, ["bg", "de"], { choiceLists: s.choiceLists })).toBeNull();
+    expect(formatAnswer(work, ["bg", "de"])).toBe("bg, de");
+    expect(answerLines(home, "de", {}, { yes: "Yes", no: "No", gridRow: "Row {n}" })).toEqual(["de"]);
+    expect(pipeText("{home} / {work}", s, { home: "bg", work: ["bg", "de"] })).toBe("Bulgaria / Bulgaria, Germany");
+    const answers = { home: "de" };
+    const pages = reviewPages(s, resolveLogic(s, answers), { yes: "Yes", no: "No", itemTitle: "Item {n}", gridRow: "Row {n}" });
+    expect(pages[0]!.entries.find((e) => e.id === "home")?.lines).toEqual(["Germany"]);
   });
 });
 

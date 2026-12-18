@@ -44,16 +44,17 @@ async function hook(payments: { handle: (r: Request) => Promise<Response> }, bod
 const checkout = (payments: { handle: (r: Request) => Promise<Response> }, body: unknown) =>
   payments.handle(new Request("https://x/payments/checkout", { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } }));
 
-async function setup() {
+async function setup(shop: Survey = survey) {
   const { provider, asked } = mockStripe();
-  const payments = createPayments({ provider, loadSurvey: (id) => (id === "shop" ? survey : null) });
+  const payments = createPayments({ provider, loadSurvey: (id) => (id === "shop" ? shop : null) });
   unregisterQuestionType("x-payment");
-  const app = createApp({ repository: drizzleRepository(createSqliteDb(":memory:")), authorize: openAccess, questionTypes: [paymentQuestionType()], verifyAnswers: payments.verifier });
-  expect((await app.request("/surveys", { method: "POST", body: JSON.stringify(survey), headers: { "content-type": "application/json" } })).status).toBe(201);
+  const repository = drizzleRepository(createSqliteDb(":memory:"));
+  const app = createApp({ repository, authorize: openAccess, questionTypes: [paymentQuestionType()], verifyAnswers: payments.verifier });
+  expect((await app.request("/surveys", { method: "POST", body: JSON.stringify(shop), headers: { "content-type": "application/json" } })).status).toBe(201);
   const submit = (answers: unknown) => app.request("/surveys/shop/responses", { method: "POST", body: JSON.stringify({ answers }), headers: { "content-type": "application/json" } });
   const start = async () => (await (await checkout(payments, { surveyId: "shop", questionId: "fee" })).json()) as { id: string; url: string };
   const pay = (id: string, extra: Record<string, unknown> = {}) => hook(payments, event("checkout.session.completed", { id, payment_status: "paid", amount_total: 1500, currency: "eur", ...extra }));
-  return { payments, submit, start, pay, asked };
+  return { app, payments, submit, start, pay, asked, repository };
 }
 
 describe("payments", () => {
@@ -149,6 +150,118 @@ describe("payments", () => {
     await pay(id);
     const results = await Promise.all([submit({ name: "A", fee: id }), submit({ name: "B", fee: id })]);
     expect(results.map((r) => r.status).sort()).toEqual([201, 400]);
+  });
+
+  it("claims only a paid payment", async () => {
+    const store = memoryPaymentStore();
+    const make = (id: string, status: "pending" | "paid" | "refunded") =>
+      store.create({ id, surveyId: "shop", questionId: "fee", amount: 1500, currency: "eur", status, claimed: false, createdAt: "2026-01-01T00:00:00.000Z" });
+    make("pending1", "pending");
+    make("refunded1", "refunded");
+    make("paid1", "paid");
+    expect(await store.claim("pending1")).toBe(false);
+    expect(await store.claim("refunded1")).toBe(false);
+    expect(await store.claim("nope")).toBe(false);
+    expect(await store.claim("paid1")).toBe(true);
+    expect(await store.claim("paid1")).toBe(false);
+    await store.release!("paid1");
+    expect((await store.get("paid1"))!.claimed).toBe(false);
+    expect(await store.claim("paid1")).toBe(true);
+  });
+
+  it("refuses a payment refunded between the check and the commit", async () => {
+    const { payments, start, pay } = await setup();
+    const { id } = await start();
+    await pay(id);
+    expect(await payments.verifier.verify(survey, { name: "A", fee: id })).toEqual([]);
+    await payments.store.setStatus(id, "refunded"); // a refund arrives while the response is being checked
+    expect(await payments.verifier.commit(survey, { name: "A", fee: id })).toEqual([{ questionId: "fee", message: "The payment was not completed." }]);
+    expect((await payments.store.get(id))!.claimed).toBe(false);
+  });
+
+  it("gives a payment back when the response can't be stored, or another payment of it is refused", async () => {
+    const { payments, submit, start, pay, repository } = await setup();
+    const { id } = await start();
+    await pay(id);
+    const save = repository.saveResponse;
+    repository.saveResponse = async () => {
+      throw new Error("database down");
+    };
+    expect((await submit({ name: "A", fee: id })).status).toBe(500);
+    expect((await payments.store.get(id))!.claimed).toBe(false);
+    repository.saveResponse = save;
+    expect((await submit({ name: "A", fee: id })).status).toBe(201);
+
+    // Two payment questions: when the second can't be claimed, the first is given back.
+    const two = { ...survey, pages: [{ id: "p", elements: [...survey.pages[0]!.elements, { id: "fee2", type: "x-payment", title: "Fee 2", amount: 1500, currency: "EUR" }] }] } as unknown as Survey;
+    const store = payments.store;
+    for (const [pid, questionId] of [["a1", "fee"], ["a2", "fee2"]] as const) {
+      await store.create({ id: pid, surveyId: "shop", questionId, amount: 1500, currency: "eur", status: "paid", claimed: false, createdAt: "2026-01-01T00:00:00.000Z" });
+    }
+    await store.claim("a2");
+    expect(await payments.verifier.commit(two, { fee: "a1", fee2: "a2" })).toEqual([{ questionId: "fee2", message: "This payment was already used." }]);
+    expect((await store.get("a1"))!.claimed).toBe(false);
+    expect((await store.get("a2"))!.claimed).toBe(true); // not ours to give back
+    await store.release!("a2");
+    expect(await payments.verifier.commit(two, { fee: "a1", fee2: "a2" })).toEqual([]);
+    await payments.verifier.release(two, { fee: "a1", fee2: "a2" });
+    expect([(await store.get("a1"))!.claimed, (await store.get("a2"))!.claimed]).toEqual([false, false]);
+  });
+
+  it("lets an edited response (allowEdit) keep its payment, and never gives that back (M89)", async () => {
+    const { app, payments, submit, start, pay, repository } = await setup({ ...survey, settings: { allowEdit: true } } as Survey);
+    const { id } = await start();
+    await pay(id);
+    const first = (await (await submit({ name: "A", fee: id })).json()) as { id: string; resumeToken: string };
+    const edit = () =>
+      app.request(`/surveys/shop/responses/${first.id}`, { method: "PATCH", body: JSON.stringify({ token: first.resumeToken, answers: { name: "B", fee: id }, status: "complete" }), headers: { "content-type": "application/json" } });
+    expect((await edit()).status).toBe(200);
+    // An edit that can't be stored leaves the payment with the response.
+    const update = repository.updateResponse;
+    repository.updateResponse = async () => {
+      throw new Error("database down");
+    };
+    expect((await edit()).status).toBe(500);
+    expect((await payments.store.get(id))!.claimed).toBe(true);
+    repository.updateResponse = update;
+    // Another response still can't use it.
+    expect((await submit({ name: "C", fee: id })).status).toBe(400);
+  });
+
+  it("lets an edit keep a payment only on the question that holds it, never on another one (M89)", async () => {
+    const shop = {
+      ...survey,
+      settings: { allowEdit: true },
+      pages: [{ id: "p", elements: [{ id: "cheap", type: "x-payment", title: "Cheap", amount: 1000, currency: "EUR" }, { id: "dear", type: "x-payment", title: "Dear", amount: 50000, currency: "EUR" }] }],
+    } as unknown as Survey;
+    const { app, payments, submit } = await setup(shop);
+    const { store, verifier } = payments;
+    await store.create({ id: "pay_one_1", surveyId: "shop", questionId: "cheap", amount: 1000, currency: "eur", status: "paid", claimed: false, createdAt: "2026-01-01T00:00:00.000Z" });
+    await store.create({ id: "pay_two_2", surveyId: "shop", questionId: "dear", amount: 50000, currency: "eur", status: "paid", claimed: false, createdAt: "2026-01-01T00:00:00.000Z" });
+    const created = await submit({ cheap: "pay_one_1" });
+    expect(created.status).toBe(201);
+    const first = (await created.json()) as { id: string; resumeToken: string };
+    const edit = (answers: unknown) =>
+      app.request(`/surveys/shop/responses/${first.id}`, { method: "PATCH", body: JSON.stringify({ token: first.resumeToken, answers, status: "complete" }), headers: { "content-type": "application/json" } });
+    // The €10 payment can't also pay for the €500 question.
+    const both = await edit({ cheap: "pay_one_1", dear: "pay_one_1" });
+    expect(both.status).toBe(400);
+    expect(await both.json()).toMatchObject({ issues: [{ path: ["answers", "dear"], message: "This payment is not for this question." }] });
+    const stored = { cheap: "pay_one_1" };
+    expect(await verifier.verify(shop, { cheap: "pay_one_1", dear: "pay_one_1" }, stored)).toEqual([{ questionId: "dear", message: "This payment is not for this question." }]);
+    expect(await verifier.commit(shop, { cheap: "pay_one_1", dear: "pay_one_1" }, stored)).toEqual([{ questionId: "dear", message: "This payment was already used." }]);
+    // Nor be moved to it.
+    expect((await edit({ dear: "pay_one_1" })).status).toBe(400);
+    expect(await verifier.verify(shop, { dear: "pay_one_1" }, stored)).toEqual([{ questionId: "dear", message: "This payment is not for this question." }]);
+    expect(await verifier.commit(shop, { dear: "pay_one_1" }, stored)).toEqual([{ questionId: "dear", message: "This payment was already used." }]);
+    expect((await store.get("pay_one_1"))!.claimed).toBe(true);
+    // A new payment for the other question is checked and used up, and only that one is given back.
+    expect(await verifier.verify(shop, { cheap: "pay_one_1", dear: "pay_two_2" }, stored)).toEqual([]);
+    expect(await verifier.commit(shop, { cheap: "pay_one_1", dear: "pay_two_2" }, stored)).toEqual([]);
+    await verifier.release(shop, { cheap: "pay_one_1", dear: "pay_two_2" }, stored);
+    expect([(await store.get("pay_one_1"))!.claimed, (await store.get("pay_two_2"))!.claimed]).toEqual([true, false]);
+    expect((await edit({ cheap: "pay_one_1", dear: "pay_two_2" })).status).toBe(200);
+    expect((await store.get("pay_two_2"))!.claimed).toBe(true);
   });
 
   it("validates the question's own fields, and the answer's shape", () => {

@@ -16,6 +16,7 @@ import type {
   Workspace,
   WorkspaceStore,
 } from "../workspaces.js";
+import { isUniqueViolation } from "../workspaces.js";
 import { affected, type MysqlDb } from "./db.js";
 import { apiTokens, invitations, locks, memberships, surveyShares, surveys, users, workspaces } from "./schema.js";
 
@@ -87,7 +88,14 @@ export function workspaceStore(db: MysqlDb): WorkspaceStore & LocalAccountStore 
         return rowUser({ ...found, ...patch });
       }
       const row = { ...noAccount, id: `usr_${randomUUID()}`, subject, email: email ?? null, name: name ?? null, createdAt: at, lastSeenAt: at, disabled: false };
-      await db.insert(users).values(row);
+      try {
+        await db.insert(users).values(row);
+      } catch (e) {
+        // A first sign-in on two requests at once: the other one made the user.
+        const made = isUniqueViolation(e) ? (await db.select().from(users).where(eq(users.subject, subject)))[0] : undefined;
+        if (!made) throw e;
+        return rowUser(made);
+      }
       return rowUser(row);
     },
     async getUser(id) {
@@ -105,11 +113,15 @@ export function workspaceStore(db: MysqlDb): WorkspaceStore & LocalAccountStore 
       return changed;
     },
     async createWorkspace({ name, slug }, ownerId, at) {
-      if ((await db.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.slug, slug)))[0]) return null;
-      const workspace = { id: `ws_${randomUUID()}`, name, slug, createdAt: at };
-      await db.insert(workspaces).values(workspace);
-      await db.insert(memberships).values({ userId: ownerId, workspaceId: workspace.id, role: "owner", createdAt: at });
-      return workspace;
+      // The workspace and its owner in one transaction, the slug locked: the check can't race another server's.
+      return transaction(async (tx) => {
+        await lock(tx, `workspace-slug:${slug}`);
+        if ((await tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.slug, slug)))[0]) return null;
+        const workspace = { id: `ws_${randomUUID()}`, name, slug, createdAt: at };
+        await tx.insert(workspaces).values(workspace);
+        await tx.insert(memberships).values({ userId: ownerId, workspaceId: workspace.id, role: "owner", createdAt: at });
+        return workspace;
+      });
     },
     async getWorkspace(id) {
       return ((await db.select().from(workspaces).where(eq(workspaces.id, id)))[0]) ?? null;

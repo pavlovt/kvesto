@@ -65,7 +65,12 @@ export function defineSurveyElement(tag = "kvesto-survey"): CustomElementConstru
       this.#render();
     }
     disconnectedCallback() {
+      this.#teardown();
+    }
+    /** The model is this element's own, so it goes with the view. */
+    #teardown() {
       this.#view?.destroy();
+      this.#view?.model.dispose();
       this.#view = null;
     }
     attributeChangedCallback() {
@@ -86,7 +91,7 @@ export function defineSurveyElement(tag = "kvesto-survey"): CustomElementConstru
       if (survey === undefined && id && storage) survey = await storage.loadSurvey(id);
       // Another render started while this one waited.
       if (run !== this.#run || survey === undefined || survey === null) return;
-      this.#view?.destroy();
+      this.#teardown();
       const host = document.createElement("div");
       this.replaceChildren(host);
       const attr = (name: string) => this.getAttribute(name) ?? undefined;

@@ -123,9 +123,11 @@
             input class={fieldClass} aria-label="Subject" placeholder="Subject" value={subject} oninput={(e) => (subject = e.currentTarget.value)}
           }
           textarea class={fieldClass} aria-label="Message" rows=3 cols=50 value={message} oninput={(e) => (message = e.currentTarget.value)}
-          label class="kv:flex kv:gap-[0.35rem] kv:items-center" {
-            input type=checkbox checked={remind} onchange={(e) => (remind = e.currentTarget.checked)}
-            span 'Remind those who have not finished, every'
+          .kv-dash-remind-options class="kv:flex kv:gap-[0.35rem] kv:items-center" {
+            label class="kv:flex kv:gap-[0.35rem] kv:items-center" {
+              input type=checkbox checked={remind} onchange={(e) => (remind = e.currentTarget.checked)}
+              span 'Remind those who have not finished, every'
+            }
             input class={fieldClass + " kv:w-14"} type=number min=1 max=60 aria-label="Days between reminders" value={afterDays} oninput={(e) => (afterDays = e.currentTarget.value)}
             span 'days, at most'
             input class={fieldClass + " kv:w-14"} type=number min=1 max=5 aria-label="Most reminders" value={max} oninput={(e) => (max = e.currentTarget.value)}

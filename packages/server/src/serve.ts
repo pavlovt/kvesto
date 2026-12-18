@@ -102,7 +102,8 @@ if (process.argv[2] === "reencrypt") {
 // Sign-in with OpenID Connect (needs KVESTO_SECRET to sign the session). The people in KVESTO_OIDC_ADMINS (emails) are
 // owners everywhere; everyone else gets KVESTO_OIDC_DEFAULT_ROLE (default "viewer", or "none" to refuse them) for surveys
 // with no workspace, and the role of their membership in a workspace's surveys. KVESTO_OIDC_ALLOWED_DOMAINS limits
-// who may sign in by email domain.
+// who may sign in by email domain. An email the provider says is unverified is ignored; KVESTO_OIDC_REQUIRE_VERIFIED_EMAIL
+// ignores one it doesn't say is verified, too.
 const oidcIssuer = process.env.KVESTO_OIDC_ISSUER;
 const list = (v: string | undefined) => (v ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
 const secret = process.env.KVESTO_SECRET;
@@ -137,6 +138,7 @@ if (oidcIssuer || localAccounts) {
       redirectUri: `${publicUrl!.replace(/\/$/, "")}/auth/callback`,
       sessionSecret: secret,
       afterLogin: "/app",
+      requireVerifiedEmail: ["on", "true", "1"].includes((process.env.KVESTO_OIDC_REQUIRE_VERIFIED_EMAIL ?? "").toLowerCase()),
       role: (claims) => {
         const email = typeof claims.email === "string" ? claims.email.toLowerCase() : "";
         if (domains.length && !domains.includes(email.split("@")[1] ?? "")) return null;

@@ -38,6 +38,11 @@ autocompletion and checks in editors such as VS Code:
 checks structure and types; cross-field rules such as unique ids and conditions that only refer to earlier
 questions are enforced by `SurveySchema` and `migrateSurvey`.
 
+## Smaller imports
+
+`@kvesto/schema/runtime` is everything in the root entry except `z` and `surveyJsonSchema()`, so a bundle that only reads
+surveys doesn't carry zod's JSON Schema code and locales. `surveyJsonSchema()` is also at `@kvesto/schema/json-schema`.
+
 ## Walking a survey
 
 Use `allQuestions(survey)`, `pageQuestions(page)`, `walkElements(survey, fn)` and `findElement(survey, id)` instead

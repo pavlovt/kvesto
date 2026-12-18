@@ -126,3 +126,50 @@ describe("renderSurvey with logic and new types", () => {
     view.destroy();
   });
 });
+
+describe("renderSurvey keeps inputs in step with the answers", () => {
+  const mount = (elements: unknown[]) => {
+    const target = document.createElement("div");
+    document.body.append(target);
+    const view = mountSurvey(target, { survey: { schemaVersion: 1, id: "s", title: "S", pages: [{ id: "p", elements }] } as never });
+    return { target, view };
+  };
+
+  it("keeps what was typed in a grid when a row is added", () => {
+    const { target, view } = mount([
+      {
+        id: "g",
+        type: "grid",
+        title: "G",
+        addRows: true,
+        rows: [{ value: "a", label: "A" }],
+        columns: [{ value: "c", label: "C", cellType: "text" }],
+      },
+    ]);
+    const cell = target.querySelector<HTMLInputElement>('[data-cell="a.c"]')!;
+    cell.value = "typed";
+    cell.dispatchEvent(new Event("input"));
+    target.querySelector<HTMLButtonElement>(".kv-grid-add")!.click();
+    expect(target.querySelectorAll(".kv-grid tbody tr")).toHaveLength(2);
+    expect(target.querySelector<HTMLInputElement>('[data-cell="a.c"]')!.value).toBe("typed");
+    view.destroy();
+  });
+
+  it("follows the answer in a matrix and a rating", () => {
+    const { target, view } = mount([
+      { id: "m", type: "matrix", title: "M", rows: [{ value: "r", label: "R" }], columns: [{ value: "x", label: "X" }, { value: "y", label: "Y" }] },
+      { id: "r", type: "rating", title: "R", min: 1, max: 5 },
+    ]);
+    const matrix = (v: string) => target.querySelector<HTMLInputElement>(`[data-question="m"] input[value="${v}"]`)!;
+    const rating = (v: string) => target.querySelector<HTMLInputElement>(`[data-question="r"] input[value="${v}"]`)!;
+    view.model.setValue("m", { r: "y" });
+    view.model.setValue("r", 4);
+    expect(matrix("y").checked).toBe(true);
+    expect(rating("4").checked).toBe(true);
+    view.model.setValue("m", undefined);
+    view.model.setValue("r", undefined);
+    expect(matrix("y").checked).toBe(false);
+    expect(rating("4").checked).toBe(false);
+    view.destroy();
+  });
+});

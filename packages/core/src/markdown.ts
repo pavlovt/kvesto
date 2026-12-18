@@ -16,7 +16,8 @@ export type MarkdownBlock =
 
 /** Links may go to http(s), mailto, or a relative address; anything else (such as `javascript:`) is shown as text. */
 export function isSafeHref(href: string): boolean {
-  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(href.trim());
+  // Browsers drop tabs and line breaks anywhere in a URL and control characters before it: "\u0001javascript:" is a scheme.
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(href.replace(/[\t\n\r]/g, "").replace(/^[\u0000-\u0020]+/, ""));
   return !scheme || ["http", "https", "mailto"].includes(scheme[1]!.toLowerCase());
 }
 

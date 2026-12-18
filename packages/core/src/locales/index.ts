@@ -1,0 +1,24 @@
+import bg from "./bg.js";
+import de from "./de.js";
+import fr from "./fr.js";
+import es from "./es.js";
+import it from "./it.js";
+import pt from "./pt.js";
+import nl from "./nl.js";
+import pl from "./pl.js";
+import ru from "./ru.js";
+import zh from "./zh.js";
+import ja from "./ja.js";
+import { addLocalePack } from "../i18n.js";
+
+addLocalePack("bg", bg);
+addLocalePack("de", de);
+addLocalePack("fr", fr);
+addLocalePack("es", es);
+addLocalePack("it", it);
+addLocalePack("pt", pt);
+addLocalePack("nl", nl);
+addLocalePack("pl", pl);
+addLocalePack("ru", ru);
+addLocalePack("zh", zh);
+addLocalePack("ja", ja);

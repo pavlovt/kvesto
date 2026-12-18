@@ -21,24 +21,31 @@
   let reviewing = $state(false);
 
   const columns = $derived(responseColumns(survey, responses));
-  const rows = $derived(responses.map((r) => ({ response: r, cells: responseRow(survey, columns, r) })));
   let sortKey = $state<string>("createdAt");
   let descending = $state(true);
   let page = $state(0);
+  const collator = new Intl.Collator();
+  const compareValues = (x: string, y: string) => {
+    const nx = Number(x);
+    const ny = Number(y);
+    const d = x !== "" && y !== "" && !Number.isNaN(nx) && !Number.isNaN(ny) ? nx - ny : collator.compare(x, y);
+    return descending ? -d : d;
+  };
   const sorted = $derived.by(() => {
-    const value = (r: (typeof rows)[number]) => (sortKey === "createdAt" ? r.response.createdAt : (r.cells[sortKey] ?? ""));
-    const list = [...rows].sort((a, b) => {
-      const x = value(a);
-      const y = value(b);
-      const nx = Number(x);
-      const ny = Number(y);
-      const d = x !== "" && y !== "" && !Number.isNaN(nx) && !Number.isNaN(ny) ? nx - ny : x.localeCompare(y);
-      return descending ? -d : d;
-    });
-    return list;
+    if (sortKey === "createdAt") {
+      return [...responses].sort((a, b) => compareValues(a.createdAt, b.createdAt));
+    }
+    const keyed = responses.map((r) => ({ response: r, cells: responseRow(survey, columns, r) }));
+    keyed.sort((a, b) => compareValues(a.cells[sortKey] ?? "", b.cells[sortKey] ?? ""));
+    return keyed;
   });
   const pages = $derived(Math.max(1, Math.ceil(sorted.length / pageSize)));
-  const shown = $derived(sorted.slice(Math.min(page, pages - 1) * pageSize, (Math.min(page, pages - 1) + 1) * pageSize));
+  const shown = $derived.by(() => {
+    const start = Math.min(page, pages - 1) * pageSize;
+    return sorted
+      .slice(start, start + pageSize)
+      .map((item) => ("cells" in item ? item : { response: item, cells: responseRow(survey, columns, item) }));
+  });
   function sortBy(key: string) {
     if (sortKey === key) descending = !descending;
     else {
@@ -49,7 +56,11 @@
   }
   // One response on its own, for reading or printing.
   let open = $state<string | null>(null);
-  const opened = $derived(rows.find((r) => r.response.id === open) ?? null);
+  const opened = $derived.by(() => {
+    if (!open) return null;
+    const match = responses.find((r) => r.id === open);
+    return match ? { response: match, cells: responseRow(survey, columns, match) } : null;
+  });
   function printOne() {
     document.documentElement.classList.add("kv-dash-printing-one");
     window.print();

@@ -93,16 +93,9 @@ const systemResolve = async (host: string) => (await lookup(host, { all: true, v
 
 const PRIVATE = "That address is inside a private network";
 
-/**
- * POST to a URL that passed `guardOutboundUrl`, and return the status. The connection resolves the name itself, so
- * what it gets is checked again there. Redirects are not followed.
- */
-export function postGuarded(
-  url: URL,
-  { headers, body, signal }: { headers: Record<string, string>; body: string; signal: AbortSignal },
-  options: OutboundOptions = {},
-): Promise<number> {
-  const checked: LookupFunction = (host, { all }, callback) => {
+/** The DNS lookup a guarded connection uses: it resolves the name itself and refuses what the guard would refuse. */
+function checkedLookup(options: OutboundOptions): LookupFunction {
+  return (host, { all }, callback) => {
     (options.resolve ?? systemResolve)(host).then(
       (addresses) => {
         const refused = !addresses.length
@@ -118,10 +111,21 @@ export function postGuarded(
       (e) => callback(e as NodeJS.ErrnoException, []),
     );
   };
+}
+
+/**
+ * POST to a URL that passed `guardOutboundUrl`, and return the status. The connection resolves the name itself, so
+ * what it gets is checked again there. Redirects are not followed.
+ */
+export function postGuarded(
+  url: URL,
+  { headers, body, signal }: { headers: Record<string, string>; body: string; signal: AbortSignal },
+  options: OutboundOptions = {},
+): Promise<number> {
   return new Promise((resolve, reject) => {
     const request = url.protocol === "http:" ? httpRequest : httpsRequest;
     // `agent: false`: a new connection every time, never one that something else opened without the check.
-    const req = request(url, { method: "POST", headers, signal, lookup: checked, agent: false }, (res) => {
+    const req = request(url, { method: "POST", headers, signal, lookup: checkedLookup(options), agent: false }, (res) => {
       res.on("error", () => {});
       res.resume();
       resolve(res.statusCode ?? 0);
@@ -129,6 +133,57 @@ export function postGuarded(
     req.on("error", reject);
     req.end(body);
   });
+}
+
+/**
+ * GET a URL that passed `guardOutboundUrl`, with the same check on the connection as `postGuarded`, and return the
+ * status and the body as text. Redirects are not followed. Reading stops, and the connection is closed, as soon as
+ * the body passes `maxBytes`: the call then fails with "too large".
+ */
+export function getGuarded(
+  url: URL,
+  { headers, signal, maxBytes }: { headers: Record<string, string>; signal: AbortSignal; maxBytes: number },
+  options: OutboundOptions = {},
+): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const request = url.protocol === "http:" ? httpRequest : httpsRequest;
+    const req = request(url, { method: "GET", headers, signal, lookup: checkedLookup(options), agent: false }, (res) => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      res.on("error", reject);
+      res.on("data", (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > maxBytes) {
+          reject(new Error("The source's answer is too large"));
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") }));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+/** Read a response body as text, giving up when it passes `maxBytes`. */
+export async function readCapped(res: Response, maxBytes: number): Promise<string> {
+  const reader = res.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > maxBytes) {
+      await reader.cancel();
+      throw new Error("The source's answer is too large");
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 /**

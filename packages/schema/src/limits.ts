@@ -82,6 +82,13 @@ function walk(value: unknown, path: (string | number)[], depth: number, stringLe
   return true;
 }
 
+/** The issue when `value` is nested more than `jsonDepth` levels deep, or undefined. Safe on any input. */
+export function jsonDepthIssue(value: unknown, jsonDepth: number): LimitIssue | undefined {
+  let last: LimitIssue | undefined;
+  // walk reports the depth issue last, just before it stops.
+  return walk(value, [], 0, Infinity, jsonDepth, (i) => (last = i)) ? undefined : last;
+}
+
 function conditionDepth(c: unknown, depth = 1): number {
   if (!isObject(c)) return depth;
   const children = Array.isArray(c.all) ? c.all : Array.isArray(c.any) ? c.any : c.not !== undefined ? [c.not] : [];

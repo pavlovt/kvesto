@@ -170,6 +170,49 @@ describe("@kvesto/intercept", () => {
     expect(dialogs()).toHaveLength(0);
   });
 
+  it("a new page cancels a survey that was waiting for its delay", async () => {
+    vi.useFakeTimers();
+    const page = setup({ surveys: [survey("a", { triggers: [{ type: "url", match: "/pricing*" }], delaySeconds: 5 })] });
+    await page.page("https://example.com/pricing");
+    await page.page("https://example.com/home");
+    vi.advanceTimersByTime(6000);
+    expect(dialogs()).toHaveLength(0);
+    page.destroy();
+  });
+
+  it("works when localStorage throws (a sandboxed frame) and when storage is blocked", async () => {
+    const e = { type: "event", name: "e" };
+    const blocked = {
+      getItem: () => {
+        throw new Error("blocked");
+      },
+      setItem: () => {
+        throw new Error("blocked");
+      },
+    };
+    const anonymous = createIntercept({ surveys: [survey("a", { triggers: [e] })], storage: blocked, now: () => clock });
+    await anonymous.track("e");
+    expect(dialogs()).toHaveLength(1);
+    anonymous.destroy();
+
+    const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      get() {
+        throw new Error("SecurityError");
+      },
+    });
+    try {
+      const sandboxed = createIntercept({ surveys: [survey("b", { triggers: [e] })], now: () => clock });
+      await sandboxed.track("e");
+      expect(dialogs()).toHaveLength(1);
+      sandboxed.destroy();
+    } finally {
+      if (saved) Object.defineProperty(globalThis, "localStorage", saved);
+      else delete (globalThis as { localStorage?: unknown }).localStorage;
+    }
+  });
+
   it("asks the server which surveys match and loads them, and shows nothing when the server is down", async () => {
     const calls: { url: string; body?: unknown }[] = [];
     const remoteSurvey = survey("remote", { triggers: [{ type: "event", name: "e" }] });

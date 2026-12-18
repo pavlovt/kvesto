@@ -54,13 +54,20 @@ is set only when it is, so a required payment blocks the next page until then.
 - A webhook must carry a valid signature (HMAC-SHA256 over the raw body, five minutes of tolerance). A paid event whose
   amount or currency differs from what was asked for is ignored, as are events for checkouts this server didn't make.
 - A completed response is refused unless its payment is for that question, for that price, paid and not used before.
-  A payment pays for one response: it is used up only when the whole response is accepted, atomically.
+  A payment pays for one response: it is used up only when the whole response is accepted and about to be stored,
+  atomically and only while it is still paid, and given back if the response can't be stored after all (a quota or
+  the survey filled up, a database error).
+- With `settings.allowEdit`, an edit of a completed response keeps the payment each question already has: when a
+  question sends the same payment as before, it isn't checked or used up again, and isn't given back if the edit can't be
+  stored. Any other payment in the edit is checked as usual, also one moved from, or copied from, another question.
 - Partial responses are not checked (they hold whatever the browser sent); a completed one always is.
 
 ## Stores and providers
 
 `PaymentStore` keeps the payments. `memoryPaymentStore()` is the default and forgets everything on restart, so use a
-durable store (a table with `create`, `get`, `setStatus` and an atomic `claim`) before taking real payments.
+durable store (a table with `create`, `get`, `setStatus`, an atomic `claim` that takes only a `paid`, unclaimed
+payment, and `release`, which gives a claimed one back) before taking real payments. Without `release` a payment
+claimed by a response that then fails to be stored stays used.
 
 A `PaymentProvider` has `createCheckout` and `readWebhook` (verify the signature, then say which checkout is
 `paid`, `failed`, `expired` or `refunded`), so another provider is about forty lines. Stripe refunds are not read yet.

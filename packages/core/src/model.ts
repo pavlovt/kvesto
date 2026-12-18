@@ -521,16 +521,101 @@ export class SurveyModel {
           }
         }
       }
-      // A repeating panel with `count` follows the answer it counts by.
       for (const [id, panel] of this.repeats) {
         if (!logic.visiblePanels.has(id)) continue;
-        const synced = this.syncItems(panel, repeatItems((next ?? this.state.answers)[id]), logic.items[id], logic.answers, undefined);
+        // `defaultExpr` and `resetIf` of the questions inside the items, then a repeating panel with `count` follows
+        // the answer it counts by.
+        const items = repeatItems(this.state.answers[id]);
+        const ruled = this.ruleItems(panel, items, logic.items[id], [], undefined, logic.answers);
+        const synced = this.syncItems(panel, ruled ?? items, logic.items[id], logic.answers, undefined) ?? ruled;
         if (!synced) continue;
         next ??= { ...this.state.answers };
         next[id] = synced;
       }
       if (!next) return;
       this.state = this.compute({ ...this.state, answers: next });
+    }
+  }
+
+  /**
+   * `defaultExpr` and `resetIf` for the questions of each item of a repeating panel (and of the panels repeated inside
+   * it), the way they run for questions outside: an expression sees the item's own answers as `{$item.q}`, a condition
+   * with `scope: "item"` compares in the item. The state of each is kept by the item's place, like its errors are. An
+   * item seen for the first time (a prefilled or a new one) doesn't have its answers cleared by a `resetIf` that already
+   * holds. Returns the changed items, or null when nothing changed.
+   */
+  private ruleItems(panel: Panel, items: RepeatItem[], logics: SurveyLogic["items"][string] | undefined, path: ItemPath, outer: Answers | undefined, answers: Answers): RepeatItem[] | null {
+    if (!logics) return null;
+    const { questions, repeats } = validationTargets(panel.elements);
+    const options = { ...this.logicOptions, ...(outer ? { parent: outer } : {}) };
+    let out: RepeatItem[] | null = null;
+    items.forEach((item, i) => {
+      const il = logics[i];
+      if (!il) return;
+      const here: ItemPath = [...path, { panel: panel.id, index: i }];
+      let current = item;
+      for (const q of questions) {
+        const key = itemKeyOf(here, q.id);
+        if (q.resetIf) {
+          const holds = evaluateCondition(q.resetIf, answers, il.answers, options);
+          const before = this.resetState.get(key);
+          this.resetState.set(key, holds);
+          if (holds && before === false && !isEmptyAnswer(current[q.id])) {
+            current = { ...current };
+            delete current[q.id];
+          }
+        }
+        if (q.defaultExpr && !this.defaulted.has(key) && il.visibleQuestions.has(q.id)) {
+          this.defaulted.add(key);
+          if (isEmptyAnswer(current[q.id])) {
+            const d = defaultAnswer(q, answers, { ...this.expression, item: il.answers, ...(outer ? { parent: outer } : {}) });
+            if (d !== undefined) current = { ...current, [q.id]: d as RepeatItem[string] };
+          }
+        }
+      }
+      for (const inner of repeats) {
+        if (!il.visiblePanels.has(inner.id)) continue;
+        const innerItems = repeatItems(current[inner.id]);
+        const ruled = this.ruleItems(inner, innerItems, il.items[inner.id], here, il.answers, answers);
+        if (ruled) current = { ...current, [inner.id]: ruled };
+      }
+      if (current !== item) (out ??= [...items])[i] = current;
+    });
+    // Items that are gone leave no state behind for a later item at the same place.
+    const prefix = [...path.map((s) => `${s.panel}.${s.index}`), panel.id].join(".");
+    this.forgetItems(prefix, (index) => index >= items.length);
+    return out;
+  }
+
+  /** Forget the rule state of the items of the panel at `prefix` whose index `drop` says so. */
+  private forgetItems(prefix: string, drop: (index: number) => boolean): void {
+    const indexOf = (key: string) => (key.startsWith(`${prefix}.`) ? Number.parseInt(key.slice(prefix.length + 1), 10) : Number.NaN);
+    for (const key of [...this.resetState.keys(), ...this.defaulted]) {
+      if (drop(indexOf(key))) {
+        this.resetState.delete(key);
+        this.defaulted.delete(key);
+      }
+    }
+  }
+
+  /** An item was removed: the items after it move up one place, and so does what the rules know of them. */
+  private shiftItemState(prefix: string, removed: number): void {
+    const move = (key: string) => {
+      const rest = key.slice(prefix.length + 1);
+      const index = Number.parseInt(rest, 10);
+      return `${prefix}.${index - 1}${rest.slice(String(index).length)}`;
+    };
+    const after = (key: string) => key.startsWith(`${prefix}.`) && Number.parseInt(key.slice(prefix.length + 1), 10) > removed;
+    this.forgetItems(prefix, (index) => index === removed);
+    for (const [key, value] of [...this.resetState]) {
+      if (!after(key)) continue;
+      this.resetState.delete(key);
+      this.resetState.set(move(key), value);
+    }
+    for (const key of [...this.defaulted]) {
+      if (!after(key)) continue;
+      this.defaulted.delete(key);
+      this.defaulted.add(move(key));
     }
   }
 
@@ -549,6 +634,8 @@ export class SurveyModel {
   private armTimer(): void {
     clearTimeout(this.timer);
     if (this.disposed || this.state.status !== "running") return;
+    // No timer without a DOM: a model made while rendering on the server is never disposed, so it would leak.
+    if (typeof document === "undefined") return;
     const page = this.survey.pages[this.state.pageIndex]!;
     if (page.timeLimit && this.pageDeadline?.pageIndex !== this.state.pageIndex) {
       this.pageDeadline = { pageIndex: this.state.pageIndex, at: this.now() + page.timeLimit * 1000 };
@@ -799,6 +886,8 @@ export class SurveyModel {
     const { repeat } = this.repeat(panelId);
     const items = this.getItems(panelId, parent);
     if (repeat?.count || repeat?.from || index < 0 || index >= items.length || items.length <= (repeat?.min ?? 0)) return false;
+    // What the rules know of the items after this one moves up with them.
+    this.shiftItemState([...parent.map((s) => `${s.panel}.${s.index}`), panelId].join("."), index);
     this.setItems(panelId, parent, (list) => list.filter((_, i) => i !== index));
     return true;
   }

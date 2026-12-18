@@ -85,6 +85,7 @@ Everything is configured with environment variables.
 | `KVESTO_OIDC_ADMINS` | none | Emails that are owners everywhere |
 | `KVESTO_OIDC_DEFAULT_ROLE` | `viewer` | The role of everyone else for surveys with no workspace: `owner`, `editor`, `analyst`, `viewer` or `none` (refuse them) |
 | `KVESTO_OIDC_ALLOWED_DOMAINS` | any | Only these email domains may sign in |
+| `KVESTO_OIDC_REQUIRE_VERIFIED_EMAIL` | off | An email the provider marks `email_verified: false` is never trusted (for admins, allowed domains or invitations); `on` also ignores one it doesn't mark as verified, for providers that always send the claim |
 | `KVESTO_LOCAL_ACCOUNTS` | off | `on` keeps accounts (email and password) in this server's database (needs `KVESTO_SECRET`) |
 | `KVESTO_SETUP_CODE` | made at each start while there are no accounts | The code for the first-run screen |
 | `KVESTO_MIN_PASSWORD_LENGTH`, `KVESTO_SESSION_HOURS` | `12`, `8` | Shortest password, and how long a sign-in lasts |

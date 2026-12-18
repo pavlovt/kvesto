@@ -12,8 +12,11 @@ export interface BookingProvider {
   name: string;
   /** Hosts the widget may be on: a question's `url` must be https on one of them (or a subdomain). */
   hosts: string[];
-  /** The origin its widget posts messages from. */
-  origin: string;
+  /**
+   * @deprecated Not used: the browser takes messages only from the origin of the question's own widget (its
+   * `embedUrl`, which must be https on one of `hosts`).
+   */
+  origin?: string;
   /** The widget's address for a question's `url`; `host` is the page's own host, which some providers want. */
   embedUrl(url: string, host: string): string;
   /** The booking's id when a widget message says a booking was made, or null for any other message. */
@@ -26,8 +29,16 @@ export interface BookingProvider {
 }
 
 export interface CalendlyOptions {
-  /** A personal access token or OAuth token that can read the account's events. Needed on the server only. */
+  /**
+   * A personal access token or OAuth token that can read the account's events. Needed on the server only: without it
+   * the server refuses every booking (see `trustUnverifiedBookings`).
+   */
   token?: string;
+  /**
+   * Unsafe: without a `token`, accept any well-formed booking id unchecked, so a made-up one passes and only reuse is
+   * stopped. For development, or when bookings don't matter. Default false.
+   */
+  trustUnverifiedBookings?: boolean;
   /** Only bookings of these event types count (their `https://api.calendly.com/event_types/…` URIs). Default: any. */
   eventTypes?: string[];
   fetch?: typeof fetch;
@@ -40,7 +51,6 @@ export function calendly(options: CalendlyOptions = {}): BookingProvider {
   return {
     name: "calendly",
     hosts: ["calendly.com"],
-    origin: "https://calendly.com",
     embedUrl(url, host) {
       const u = new URL(url);
       u.searchParams.set("embed_domain", host);
@@ -54,7 +64,8 @@ export function calendly(options: CalendlyOptions = {}): BookingProvider {
       return UUID.test(id) ? id : null;
     },
     async verify(id) {
-      if (!options.token) return true;
+      // Fail closed: without a token nothing proves the booking exists.
+      if (!options.token) return options.trustUnverifiedBookings === true;
       const res = await (options.fetch ?? fetch)(`https://api.calendly.com/scheduled_events/${encodeURIComponent(id)}`, { headers: { authorization: `Bearer ${options.token}` } });
       if (!res.ok) return false;
       const event = ((await res.json()) as { resource?: { status?: string; event_type?: string } }).resource;
@@ -111,7 +122,10 @@ export function bookingQuestionType(options: BookingTypeOptions): QuestionTypeDe
       frame.loading = "lazy";
       frame.style.cssText = `width:100%;height:${typeof question.height === "number" ? question.height : 700}px;border:0`;
       const url = String(question.url ?? "");
-      if (hostOk(url, provider.hosts)) frame.src = provider.embedUrl(url, document.location?.host || "localhost");
+      const src = hostOk(url, provider.hosts) ? provider.embedUrl(url, document.location?.host || "localhost") : "";
+      // Messages count only from the widget's own origin (a subdomain such as team.calendly.com included).
+      const origin = hostOk(src, provider.hosts) ? new URL(src).origin : undefined;
+      if (origin) frame.src = src;
       const status = document.createElement("p");
       status.className = "kv-booking-status";
       status.setAttribute("role", "status");
@@ -123,7 +137,7 @@ export function bookingQuestionType(options: BookingTypeOptions): QuestionTypeDe
       const listen = (e: MessageEvent) => {
         // The page moved on and this question was drawn again: stop listening for the old one.
         if (!frame.isConnected && frame.contentWindow === null) return void view?.removeEventListener("message", listen);
-        if (e.origin !== provider.origin || e.source !== frame.contentWindow) return;
+        if (!origin || e.origin !== origin || e.source !== frame.contentWindow) return;
         const booking = provider.read(e.data);
         if (!booking) return;
         setValue(booking);
@@ -141,6 +155,11 @@ export function bookingQuestionType(options: BookingTypeOptions): QuestionTypeDe
 export interface BookingStore {
   /** True for the first caller only, and atomic. */
   claim(surveyId: string, bookingId: string): boolean | Promise<boolean>;
+  /**
+   * Gives a claimed booking back, when the response that claimed it could not be stored. Optional, but without it
+   * such a booking stays used.
+   */
+  release?(surveyId: string, bookingId: string): void | Promise<void>;
 }
 
 /** A store in memory: for tests and development, since it forgets everything on restart. */
@@ -153,6 +172,7 @@ export function memoryBookingStore(): BookingStore {
       used.add(key);
       return true;
     },
+    release: (surveyId, bookingId) => void used.delete(`${surveyId}\n${bookingId}`),
   };
 }
 
@@ -160,7 +180,10 @@ type Problem = { questionId: string; message: string };
 
 /**
  * For `createApp({ verifyAnswers })`: asks the provider whether each booking exists, and lets a booking belong to one
- * response only (it is used up when the whole response is accepted).
+ * response only (it is used up when the whole response is accepted and about to be stored, and given back when it
+ * can't be stored). When a completed response is edited, `stored` holds its answers now: a question that holds the
+ * same booking as there keeps it, not checked or used up again, and never given back. Any other booking, also one moved
+ * to another question, is checked as usual.
  */
 export function bookingVerifier(options: { provider: BookingProvider; store?: BookingStore }) {
   const store = options.store ?? memoryBookingStore();
@@ -169,10 +192,16 @@ export function bookingVerifier(options: { provider: BookingProvider; store?: Bo
     walkElements(survey, (el) => void (el.type === BOOKING_TYPE && answers[el.id] != null && found.push(el as CustomQuestion)));
     return found;
   };
+  /**
+   * The booking questions whose booking is new: all but those that hold the same booking as in the stored response. A
+   * booking moved to, or copied into, another question is new there, so it gets every check.
+   */
+  const fresh = (survey: Survey, answers: Answers, stored?: Answers) =>
+    booked(survey, answers).filter((q) => stored?.[q.id] == null || String(stored[q.id]) !== String(answers[q.id]));
   return {
-    async verify(survey: Survey, answers: Answers): Promise<Problem[]> {
+    async verify(survey: Survey, answers: Answers, stored?: Answers): Promise<Problem[]> {
       const problems: Problem[] = [];
-      for (const q of booked(survey, answers)) {
+      for (const q of fresh(survey, answers, stored)) {
         const id = answers[q.id];
         let ok = typeof id === "string" && UUID.test(id);
         try {
@@ -184,12 +213,22 @@ export function bookingVerifier(options: { provider: BookingProvider; store?: Bo
       }
       return problems;
     },
-    async commit(survey: Survey, answers: Answers): Promise<Problem[]> {
-      const problems: Problem[] = [];
-      for (const q of booked(survey, answers)) {
-        if (!(await store.claim(survey.id, String(answers[q.id])))) problems.push({ questionId: q.id, message: "This booking was already used." });
+    /** Uses up the response's new bookings; when one was used already, gives back those it took. */
+    async commit(survey: Survey, answers: Answers, stored?: Answers): Promise<Problem[]> {
+      const claimed: string[] = [];
+      for (const q of fresh(survey, answers, stored)) {
+        const id = String(answers[q.id]);
+        if (!(await store.claim(survey.id, id))) {
+          for (const c of claimed) await store.release?.(survey.id, c);
+          return [{ questionId: q.id, message: "This booking was already used." }];
+        }
+        claimed.push(id);
       }
-      return problems;
+      return [];
+    },
+    /** Gives the response's new bookings back, when it could not be stored. */
+    async release(survey: Survey, answers: Answers, stored?: Answers): Promise<void> {
+      for (const q of fresh(survey, answers, stored)) await store.release?.(survey.id, String(answers[q.id]));
     },
   };
 }

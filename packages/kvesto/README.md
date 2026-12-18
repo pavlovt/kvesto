@@ -41,6 +41,32 @@ mountSurvey(document.getElementById("survey")!, {
 The bundle exposes the whole core API as `window.Kvesto`, including the storage adapters
 (`memoryStorage`, `localStorageStorage`, `httpStorage`).
 
+### Smaller runner bundle
+
+A page that only shows surveys can load `kvesto.runner.min.js` (about 300 KB, 95 KB gzipped) instead of
+`kvesto.min.js` (about 785 KB, 196 KB gzipped). It is the same `window.Kvesto`, without the survey JSON Schema
+(`surveyJsonSchema`), the analytics and authoring code (`summarizeResponses`, `lintSurvey`, `crossTab` and so on)
+and the zod namespace `z`, and it only knows English. Add each other language with its own script
+(`bg`, `de`, `fr`, `es`, `it`, `pt`, `nl`, `pl`, `ru`, `zh`, `ja`, about 4 to 14 KB each), loaded after the runner:
+
+```html
+<script src="https://cdn.jsdelivr.net/npm/kvesto@0.1/dist/kvesto.runner.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/kvesto@0.1/dist/locales/bg.min.js"></script>
+```
+
+With a bundler, import `kvesto/runner` (or `@kvesto/core/runner`) and add languages yourself, statically or when
+needed. Until a pack is added the runner shows English for that locale (`BUILTIN_LOCALES` still lists them all):
+
+```ts
+import { addLocalePack, mountSurvey } from "kvesto/runner";
+import bg from "@kvesto/core/locales/bg";
+
+addLocalePack("bg", bg); // or: addLocalePack("bg", (await import("@kvesto/core/locales/bg")).default)
+```
+
+The root entries (`kvesto`, `@kvesto/core`) keep every language loaded. If you call `addLocalePack` on the runner
+and later load the root entry too, its built-in pack overrides your keys for that locale.
+
 ## Related packages
 
 | Package | |

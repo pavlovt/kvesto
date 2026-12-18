@@ -41,6 +41,7 @@
   const cardClass = "kv:bg-ui-surface kv:border kv:border-ui-border kv:rounded-lg kv:p-4 kv:mb-4 kv:max-w-[48rem] kv:print:break-inside-avoid";
   const h2Class = "kv:text-[1.05rem] kv:[margin:0_0_0.25rem]";
   const cell = "kv:py-[0.35rem] kv:px-3 kv:border-b kv:border-b-ui-border kv:text-end kv:tabular-nums";
+  const cellStart = "kv:py-[0.35rem] kv:px-3 kv:border-b kv:border-b-ui-border kv:text-start kv:tabular-nums";
   const mark = (differs?: "higher" | "lower") => (differs === "higher" ? " ▲" : differs === "lower" ? " ▼" : "");
 </script>
 
@@ -82,7 +83,7 @@
           tbody {
             each table.rows as row, i (row.value) {
               tr {
-                th class="{cell} kv:text-start kv:font-normal" '{row.label}'
+                th class="{cellStart} kv:font-normal" '{row.label}'
                 each table.cells[i] ?? [] as c, j (j) {
                   td.kv-dash-num class={cell} title="{c.count} (expected {c.expected}){c.p !== undefined ? `, p = ${pctText(c.p)}` : ''}" '{c.rowPercent}%{mark(c.differs)}'
                 }
@@ -162,7 +163,7 @@
         h2 class={h2Class} 'Time spent'
         .kv-dash-matrix-scroll class="kv:overflow-x-auto" > table.kv-dash-matrix class="kv:border-collapse" {
           thead > tr {
-            th class="{cell} kv:text-start" ''
+            th class={cellStart} ''
             th class={cell} 'Answers'
             th class={cell} 'Median s'
             th class={cell} 'Mean s'
@@ -171,7 +172,7 @@
           tbody {
             each timings as t (t.kind + t.id) {
               tr {
-                th class="{cell} kv:text-start kv:font-normal" '{t.kind === "page" ? "Page: " : ""}{t.title}'
+                th class="{cellStart} kv:font-normal" '{t.kind === "page" ? "Page: " : ""}{t.title}'
                 td class={cell} '{t.n}'
                 td class={cell} '{t.median}'
                 td class={cell} '{t.mean}'

@@ -259,6 +259,35 @@ describe("site administration", () => {
     const me = (await (await send("GET", "/me", eve.who)).json()) as { user: { id: string } };
     expect((await send("PUT", `/users/${me.user.id}/disabled`, { token }, { disabled: true })).status).toBe(401);
   });
+
+  it("keeps a token made in one workspace out of another workspace's members and invitations", async () => {
+    const { send, team } = setup();
+    const ann = await team("ann", "ann-survey");
+    const eve = await team("eve", "eve-survey");
+    const { token } = (await (await send("POST", "/tokens", eve.who, { name: "mine", role: "owner" }, eve.ws)).json()) as { token: string };
+    const eveId = ((await (await send("GET", "/me", eve.who)).json()) as { user: { id: string } }).user.id;
+    // Refused: with two checks, the first one's refusal (no session) is the one sent.
+    expect((await send("GET", `/workspaces/${ann.ws}/members`, { token })).status).toBe(401);
+    expect((await send("PUT", `/workspaces/${ann.ws}/members/${eveId}`, { token }, { role: "owner" })).status).toBe(401);
+    expect((await send("GET", `/workspaces/${ann.ws}/invitations`, { token })).status).toBe(401);
+    expect((await send("POST", `/workspaces/${ann.ws}/invitations`, { token }, { email: "eve2@example.com", role: "owner" })).status).toBe(401);
+    const members = ((await (await send("GET", `/workspaces/${ann.ws}/members`, ann.who)).json()) as { items: unknown[] }).items;
+    expect(members).toHaveLength(1);
+    // Its own workspace is still managed with it.
+    expect((await send("GET", `/workspaces/${eve.ws}/members`, { token })).status).toBe(200);
+  });
+
+  it("keeps the server's audit log from workspace owners, which anyone can become", async () => {
+    const { send, team, as } = setup();
+    const eve = await team("eve", "eve-survey");
+    const { token } = (await (await send("POST", "/tokens", eve.who, { name: "mine", role: "owner" }, eve.ws)).json()) as { token: string };
+    for (const path of ["/audit", "/audit.csv"]) {
+      expect((await send("GET", path, eve.who, undefined, eve.ws)).status).toBe(403);
+      expect((await send("GET", path, { token })).status).toBe(401);
+      // A site administrator still reads it.
+      expect((await send("GET", path, as("root", "owner"))).status).toBe(200);
+    }
+  });
 });
 
 describe("the self-hosted app", () => {

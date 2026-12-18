@@ -41,6 +41,12 @@ export interface AuditStore {
   /** The last entry's hash (or null for an empty log) and the next seq. */
   auditTail(): Promise<{ hash: string | null; seq: number }>;
   appendAudit(entry: AuditEntry): Promise<void>;
+  /**
+   * Read the tail, make the entry from it with `next` and store it, in one transaction that no other appender can
+   * run inside, also on another server sharing the database. Without it, `auditTail` and `appendAudit` are used, which
+   * only keeps the chain in order within one process.
+   */
+  appendNextAudit?(next: (tail: { hash: string | null; seq: number }) => AuditEntry): Promise<AuditEntry>;
   listAudit(filter: AuditFilter): Promise<AuditEntry[]>;
 }
 
@@ -72,16 +78,26 @@ export function actorOf(c: Context): string | undefined {
   return (c as unknown as { get(key: string): unknown }).get(ACTOR) as string | undefined;
 }
 
-/** Appends entries one at a time, so the chain stays in order. */
+/**
+ * Appends entries one at a time, so the chain stays in order: in this process with a queue, and across servers
+ * sharing the database with the store's `appendNextAudit`, when it has one.
+ */
 export function createAuditLog(store: AuditStore, onAudit?: (entry: AuditEntry) => void | Promise<void>) {
   let queue: Promise<unknown> = Promise.resolve();
+  const next = (input: AuditInput) => (tail: { hash: string | null; seq: number }): AuditEntry => {
+    const entry = { ...input, seq: tail.seq, hash: "" };
+    entry.hash = chainHash(tail.hash, entry);
+    return entry;
+  };
   return {
     write(input: AuditInput): Promise<AuditEntry> {
       const run = queue.then(async () => {
-        const tail = await store.auditTail();
-        const entry = { ...input, seq: tail.seq, hash: "" };
-        entry.hash = chainHash(tail.hash, entry);
-        await store.appendAudit(entry);
+        let entry: AuditEntry;
+        if (store.appendNextAudit) entry = await store.appendNextAudit(next(input));
+        else {
+          entry = next(input)(await store.auditTail());
+          await store.appendAudit(entry);
+        }
         try {
           await onAudit?.(entry);
         } catch (e) {

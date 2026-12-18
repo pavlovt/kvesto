@@ -10,7 +10,9 @@ const templatesDir = fileURLToPath(new URL("../templates", import.meta.url));
 const version = (JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8")) as { version: string }).version;
 
 function sh(cmd: string, args: string[], cwd: string, quiet = false): boolean {
-  const r = spawnSync(cmd, args, { cwd, stdio: quiet ? "ignore" : "inherit", shell: process.platform === "win32" });
+  const r = spawnSync(cmd, args, { cwd, stdio: quiet ? "ignore" : "inherit", // Package managers are `.cmd` files on Windows and need a shell; git is an .exe, and a shell would drop the quotes of its arguments.
+    shell: process.platform === "win32" && cmd !== "git",
+  });
   return r.status === 0;
 }
 

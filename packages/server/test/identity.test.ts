@@ -10,7 +10,9 @@ import {
   ROLE_ACTIONS,
   ROLES,
   tokenAuth,
+  userAuth,
   type KvestoAction,
+  type OidcOptions,
 } from "../src/index.js";
 
 const survey = { schemaVersion: 1, id: "team", title: "Team", pages: [{ id: "p", elements: [{ id: "q", type: "text", title: "Q" }] }] };
@@ -129,8 +131,14 @@ describe("OpenID Connect sign-in", () => {
     return { fetch, setNonce: (n: string) => (nonce = n) };
   }
 
-  function setupLogin(claimsFor: (nonce: string) => Record<string, unknown>, issuer = ISSUER, redirectUri = "http://kvesto.test/auth/callback") {
+  function setupLogin(
+    claimsFor: (nonce: string) => Record<string, unknown>,
+    issuer = ISSUER,
+    redirectUri = "http://kvesto.test/auth/callback",
+    extra: Partial<OidcOptions> & { users?: boolean } = {},
+  ) {
     const p = provider(claimsFor);
+    const { users, ...more } = extra;
     const login = oidcLogin({
       issuer,
       clientId: "kvesto",
@@ -139,9 +147,11 @@ describe("OpenID Connect sign-in", () => {
       sessionSecret: "session-secret-for-tests",
       role: (claims) => (claims.email === "ed@example.com" ? "editor" : claims.email === "vi@example.com" ? "viewer" : null),
       fetch: p.fetch as unknown as typeof fetch,
+      ...more,
     });
     const repository = drizzleRepository(createSqliteDb(":memory:"));
-    const app = createApp({ repository, authorize: anyAuthorize(login.authorize, tokenAuth({ store: repository })) });
+    const first = users ? userAuth({ store: repository, sessionSecret: "session-secret-for-tests" }) : login.authorize;
+    const app = createApp({ repository, authorize: anyAuthorize(first, tokenAuth({ store: repository, workspaces: repository })) });
     app.route("/", login.routes);
     /** Signs in through the mocked provider; returns the session cookie. */
     const signIn = async (code = "good-code") => {
@@ -156,7 +166,7 @@ describe("OpenID Connect sign-in", () => {
       const back = await app.request(`http://kvesto.test/auth/callback?code=${code}&state=${to.searchParams.get("state")}`, { headers: { cookie: flow } });
       return { back, cookie: (back.headers.get("set-cookie") ?? "").split(", ").find((c) => c.startsWith("kvesto_session="))?.split(";")[0] };
     };
-    return { app, signIn };
+    return { app, repository, signIn };
   }
 
   const good = (nonce: string, email = "ed@example.com") => ({ iss: ISSUER, aud: "kvesto", sub: "u1", email, nonce, exp: Math.floor(Date.now() / 1000) + 300 });
@@ -224,6 +234,50 @@ describe("OpenID Connect sign-in", () => {
     expect((await setupLogin((n) => ({ ...good(n), aud: "someone-else" })).signIn()).back.status).toBe(401);
     expect((await setupLogin((n) => ({ ...good(n), exp: 1 })).signIn()).back.status).toBe(401);
     expect((await setupLogin((n) => good(n, "stranger@example.com")).signIn()).back.status).toBe(403);
+  });
+
+  it("refuses an ID token without a usable sub", async () => {
+    for (const sub of [undefined, "", 7, null]) {
+      const { back } = await setupLogin((n) => ({ ...good(n), sub })).signIn();
+      expect(back.status).toBe(401);
+    }
+  });
+
+  it("doesn't trust an email the provider says is unverified (as `false` or \"false\")", async () => {
+    for (const email_verified of [false, "false"]) {
+      // The role hook only grants ed@example.com: without a trusted email there is no role.
+      expect((await setupLogin((n) => ({ ...good(n), email_verified })).signIn()).back.status).toBe(403);
+    }
+    // Some providers never send the claim: by default the email is then trusted.
+    for (const email_verified of [true, "true", undefined]) {
+      const { app, signIn } = setupLogin((n) => ({ ...good(n), email_verified }));
+      const { back, cookie } = await signIn();
+      expect(back.status).toBe(302);
+      expect(await (await app.request("http://kvesto.test/auth/me", { headers: { cookie: cookie! } })).json()).toMatchObject({ email: "ed@example.com" });
+    }
+  });
+
+  it("with requireVerifiedEmail, also doesn't trust an email without the claim", async () => {
+    const strict = { requireVerifiedEmail: true };
+    expect((await setupLogin((n) => good(n), ISSUER, undefined, strict).signIn()).back.status).toBe(403);
+    expect((await setupLogin((n) => ({ ...good(n), email_verified: true }), ISSUER, undefined, strict).signIn()).back.status).toBe(302);
+  });
+
+  it("doesn't let an unverified email accept an invitation sent to that address", async () => {
+    const claims = (email_verified: unknown) => (n: string) => ({ ...good(n, "victim@example.com"), sub: "attacker", email_verified });
+    for (const [email_verified, status] of [[false, 403], ["false", 403], [true, 200]] as const) {
+      const { app, repository, signIn } = setupLogin(claims(email_verified), ISSUER, undefined, { users: true, role: () => "viewer" });
+      const owner = await repository.signIn({ subject: "owner" }, new Date().toISOString());
+      const workspace = await repository.createWorkspace({ name: "Team", slug: "team" }, owner.id, new Date().toISOString());
+      const { token } = await repository.createInvitation({ workspaceId: workspace!.id, email: "victim@example.com", role: "editor", createdBy: owner.id }, new Date().toISOString());
+      const { cookie } = await signIn();
+      const accept = await app.request("http://kvesto.test/invitations/accept", {
+        method: "POST",
+        body: JSON.stringify({ token }),
+        headers: { cookie: cookie!, "content-type": "application/json", origin: "http://kvesto.test" },
+      });
+      expect(accept.status, `email_verified: ${email_verified}`).toBe(status);
+    }
   });
 
   it("refuses an ID token signed with another key", async () => {

@@ -15,7 +15,7 @@ import type { ClassMap } from "@kvesto/core";
 const TEXT_INPUT = ".kv-survey input:not([type=radio]):not([type=checkbox]):not([type=range]):not([type=file]):not([name=website])";
 const CONTROLS = `${TEXT_INPUT}, .kv-survey textarea, .kv-survey select`;
 const PICKERS = ".kv-survey input[type=radio], .kv-survey input[type=checkbox]";
-const BUTTONS = ".kv-survey button:not(.kv-next):not(.kv-start-button):not(.kv-tag-remove)";
+const BUTTONS = ".kv-survey button:not(.kv-next):not(.kv-start-button):not(.kv-tag-remove):not(.kv-hotspot-region)";
 const PRIMARY = ".kv-survey .kv-next, .kv-survey .kv-start-button";
 
 /** Each entry: what to match, the Tailwind classes, the shadcn/ui classes. */
@@ -24,7 +24,7 @@ const ENTRIES: [match: string, tailwind: string, shadcn: string][] = [
   ["kv-title", "text-2xl font-semibold tracking-tight", "text-2xl font-semibold tracking-tight"],
   ["kv-description", "text-gray-600 dark:text-gray-400", "text-muted-foreground"],
   ["kv-page-title", "text-xl font-semibold", "text-xl font-semibold"],
-  ["kv-question", "grid gap-2", "grid gap-2"],
+  ["kv-question", "[&:not([hidden])]:grid gap-2", "[&:not([hidden])]:grid gap-2"],
   ["kv-question-title", "font-medium leading-snug", "text-sm font-medium leading-snug"],
   ["kv-question-description", "text-sm text-gray-600 dark:text-gray-400", "text-sm text-muted-foreground"],
   ["kv-required", "ms-0.5 text-red-600 dark:text-red-400", "ms-0.5 text-destructive"],
@@ -32,11 +32,11 @@ const ENTRIES: [match: string, tailwind: string, shadcn: string][] = [
   ["kv-submit-error", "text-sm text-red-600 dark:text-red-400", "text-sm font-medium text-destructive"],
   ["kv-error-summary", "rounded-md border border-red-300 bg-red-50 p-4 text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200", "rounded-md border border-destructive/50 p-4 text-destructive"],
   ["kv-error-summary-title", "font-semibold", "font-semibold"],
-  ["kv-panel", "grid gap-4 rounded-lg border border-gray-200 p-4 dark:border-gray-800", "grid gap-4 rounded-lg border bg-card p-4 text-card-foreground"],
+  ["kv-panel", "[&:not([hidden])]:grid gap-4 rounded-lg border border-gray-200 p-4 dark:border-gray-800", "[&:not([hidden])]:grid gap-4 rounded-lg border bg-card p-4 text-card-foreground"],
   ["kv-panel-title", "text-lg font-semibold", "text-lg font-semibold"],
   ["kv-panel-description", "text-sm text-gray-600 dark:text-gray-400", "text-sm text-muted-foreground"],
   ["kv-panel-body", "grid gap-4", "grid gap-4"],
-  ["kv-block", "grid gap-2", "grid gap-2"],
+  ["kv-block", "[&:not([hidden])]:grid gap-2", "[&:not([hidden])]:grid gap-2"],
   ["kv-choices", "grid gap-2", "grid gap-2"],
   ["kv-choice", "flex items-center gap-2 text-sm", "flex items-center gap-2 text-sm"],
   ["kv-other-text", "ms-6", "ms-6"],
@@ -60,7 +60,7 @@ const ENTRIES: [match: string, tailwind: string, shadcn: string][] = [
   ["kv-ranking-item", "flex items-center gap-2 rounded-md border border-gray-200 px-3 py-2 dark:border-gray-800", "flex items-center gap-2 rounded-md border px-3 py-2"],
   ["kv-ranking-hint", "text-sm text-gray-600 dark:text-gray-400", "text-sm text-muted-foreground"],
   ["kv-ranking-pos", "w-6 text-sm tabular-nums text-gray-600 dark:text-gray-400", "w-6 text-sm tabular-nums text-muted-foreground"],
-  ["kv-repeat", "grid gap-4", "grid gap-4"],
+  ["kv-repeat", "[&:not([hidden])]:grid gap-4", "[&:not([hidden])]:grid gap-4"],
   ["kv-repeat-items", "grid gap-4", "grid gap-4"],
   ["kv-repeat-item", "grid gap-3 rounded-lg border border-gray-200 p-4 dark:border-gray-800", "grid gap-3 rounded-lg border bg-card p-4"],
   ["kv-repeat-item-head", "flex items-center justify-between gap-2", "flex items-center justify-between gap-2"],
@@ -71,6 +71,7 @@ const ENTRIES: [match: string, tailwind: string, shadcn: string][] = [
   ["kv-file-status", "text-sm text-gray-600 dark:text-gray-400", "text-sm text-muted-foreground"],
   ["kv-signature-pad", "rounded-md border border-gray-300 bg-white dark:border-gray-700", "rounded-md border border-input bg-background"],
   ["kv-signature-status", "text-sm text-gray-600 dark:text-gray-400", "text-sm text-muted-foreground"],
+  ["kv-location-map", "h-72 w-full rounded-md border border-gray-300 dark:border-gray-700", "h-72 w-full rounded-md border border-input"],
   ["kv-location-status", "text-sm text-gray-600 dark:text-gray-400", "text-sm text-muted-foreground"],
   ["kv-barcode-status", "text-sm text-gray-600 dark:text-gray-400", "text-sm text-muted-foreground"],
   ["kv-recording-status", "text-sm text-gray-600 dark:text-gray-400", "text-sm text-muted-foreground"],
@@ -100,6 +101,10 @@ const ENTRIES: [match: string, tailwind: string, shadcn: string][] = [
   ["kv-review-empty", "text-gray-500", "text-muted-foreground"],
   ["kv-kiosk-warning", "fixed inset-x-4 bottom-4 flex items-center justify-between gap-4 rounded-md border border-amber-300 bg-amber-50 p-4 text-amber-900", "fixed inset-x-4 bottom-4 flex items-center justify-between gap-4 rounded-md border bg-popover p-4 text-popover-foreground shadow-md"],
   ["kv-loading", "text-gray-500", "text-muted-foreground"],
+  ["kv-hp", "absolute -start-[10000px] h-px w-px overflow-hidden", "absolute -start-[10000px] h-px w-px overflow-hidden"],
+  ["kv-hotspot", "relative inline-block max-w-full", "relative inline-block max-w-full"],
+  ["kv-hotspot-region", "cursor-pointer rounded border-2 border-blue-600 bg-blue-600/15 p-0", "cursor-pointer rounded border-2 border-primary bg-primary/15 p-0"],
+  ["kv-hotspot-picked", "bg-blue-600/45", "bg-primary/45"],
   ["kv-sr-only", "sr-only", "sr-only"],
   // Form controls have no classes of their own, so they are matched by selector.
   [
@@ -114,13 +119,13 @@ const ENTRIES: [match: string, tailwind: string, shadcn: string][] = [
   [".kv-survey input[aria-invalid=true], .kv-survey select[aria-invalid=true], .kv-survey textarea[aria-invalid=true]", "border-red-500 focus:border-red-500 focus:ring-red-500/30", "border-destructive focus-visible:ring-destructive"],
   [
     BUTTONS,
-    "inline-flex cursor-pointer items-center justify-center rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-900 shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500/40 disabled:pointer-events-none disabled:opacity-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100 dark:hover:bg-gray-800",
-    "inline-flex cursor-pointer items-center justify-center whitespace-nowrap rounded-md border border-input bg-background px-4 py-2 text-sm font-medium shadow-sm transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+    "[&:not([hidden])]:inline-flex cursor-pointer items-center justify-center rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-900 shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500/40 disabled:pointer-events-none disabled:opacity-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100 dark:hover:bg-gray-800",
+    "[&:not([hidden])]:inline-flex cursor-pointer items-center justify-center whitespace-nowrap rounded-md border border-input bg-background px-4 py-2 text-sm font-medium shadow-sm transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
   ],
   [
     PRIMARY,
-    "inline-flex cursor-pointer items-center justify-center rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500/40 disabled:pointer-events-none disabled:opacity-50",
-    "inline-flex cursor-pointer items-center justify-center whitespace-nowrap rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+    "[&:not([hidden])]:inline-flex cursor-pointer items-center justify-center rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500/40 disabled:pointer-events-none disabled:opacity-50",
+    "[&:not([hidden])]:inline-flex cursor-pointer items-center justify-center whitespace-nowrap rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
   ],
   [".kv-survey .kv-tag-remove", "cursor-pointer rounded-full px-1 text-gray-600 hover:text-gray-900 dark:text-gray-400", "cursor-pointer rounded-full px-1 text-muted-foreground hover:text-foreground"],
 ];

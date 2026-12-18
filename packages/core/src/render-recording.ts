@@ -65,6 +65,8 @@ export function renderRecording(ctx: RecordingContext, q: RecordingQuestion, qid
   const stop = el(doc, "button", { type: "button", class: "kv-recording-stop" }, labels.stopRecording);
   const remove = el(doc, "button", { type: "button", class: "kv-recording-delete" }, labels.deleteRecording);
   const status = el(doc, "p", { class: "kv-recording-status", id: `${qid}-status`, role: "status" });
+  // The running timer is visible but outside the live region: a screen reader would otherwise read it every 250 ms.
+  const timerText = el(doc, "p", { class: "kv-recording-timer" });
   const live = el(doc, "video", { class: "kv-recording-live", muted: "", playsinline: "", autoplay: "" });
   const player = el(doc, media, { class: "kv-recording-player", controls: "", preload: "metadata" });
   const chooser = el(doc, "input", { type: "file", accept: `${media}/*`, class: "kv-recording-file" });
@@ -87,7 +89,7 @@ export function renderRecording(ctx: RecordingContext, q: RecordingQuestion, qid
   const tick = () => {
     // The page changed or the form went away: don't leave the microphone on.
     if (!box.isConnected) return finish();
-    status.textContent = labels.recordingNow.replace("{time}", clock(elapsed())).replace("{max}", clock(max));
+    timerText.textContent = labels.recordingNow.replace("{time}", clock(elapsed())).replace("{max}", clock(max));
     if (elapsed() >= max) finish();
   };
 
@@ -98,6 +100,7 @@ export function renderRecording(ctx: RecordingContext, q: RecordingQuestion, qid
     stream = null;
     if (!live.hidden) (live as HTMLVideoElement).srcObject = null;
     live.hidden = true;
+    timerText.textContent = "";
   };
 
   function finish() {
@@ -149,6 +152,8 @@ export function renderRecording(ctx: RecordingContext, q: RecordingQuestion, qid
     rec.start(1000);
     timer = setInterval(tick, 250);
     tick();
+    // Announced once, at the start; the timer is not.
+    status.textContent = timerText.textContent;
     paint();
   }
 
@@ -165,7 +170,7 @@ export function renderRecording(ctx: RecordingContext, q: RecordingQuestion, qid
   });
 
   wrap.append(box);
-  box.append(live, el(doc, "div", { class: "kv-recording-actions" }), player, status, choose);
+  box.append(live, el(doc, "div", { class: "kv-recording-actions" }), player, timerText, status, choose);
   box.querySelector(".kv-recording-actions")!.append(start, stop, remove);
 
   let last: SurveyState | null = null;

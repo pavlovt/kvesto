@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerLimitIssues, AnswersSchema, SurveySchema, surveyLimitIssues } from "../src/index.js";
+import { answerLimitIssues, AnswersSchema, migrateSurvey, SurveySchema, surveyLimitIssues, z } from "../src/index.js";
 
 const q = (id: string, extra: Record<string, unknown> = {}) => ({ id, type: "text", title: id, ...extra });
 const survey = (pages: unknown[]) => ({ schemaVersion: 1, id: "big", title: "Big", pages });
@@ -49,6 +49,16 @@ describe("survey limits", () => {
     expect(result.success).toBe(false);
     expect(result.error?.issues.map((i) => i.message)).toContain("More than 200 pages");
   });
+
+  it("refuses a deeply nested condition with an issue instead of overflowing the stack (M89)", () => {
+    let condition: unknown = { question: "a", op: "eq", value: "x" };
+    for (let i = 0; i < 5000; i++) condition = { not: condition };
+    const doc = survey([{ id: "p", elements: [q("a"), q("b", { visibleIf: condition })] }]);
+    const result = SurveySchema.safeParse(doc);
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((i) => i.message)).toEqual(["Nested more than 64 levels deep"]);
+    expect(() => migrateSurvey(doc)).toThrow(z.ZodError);
+  });
 });
 
 describe("answer limits", () => {
@@ -62,5 +72,13 @@ describe("answer limits", () => {
   it("is part of AnswersSchema", () => {
     expect(AnswersSchema.safeParse({ a: "x".repeat(100_001) }).success).toBe(false);
     expect(AnswersSchema.safeParse({ a: "x".repeat(1000) }).success).toBe(true);
+  });
+
+  it("refuses deeply nested repeat items with an issue instead of overflowing the stack (M89)", () => {
+    let items: unknown = [{ a: "x" }];
+    for (let i = 0; i < 5000; i++) items = [{ inner: items }];
+    const result = AnswersSchema.safeParse({ kids: items });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((i) => i.message)).toEqual(["Nested more than 8 levels deep"]);
   });
 });

@@ -40,7 +40,7 @@
 
   let props: SurveyResultsProps = $props();
 
-  let loaded = $state<{ survey: Survey; responses: SurveyResponse[] } | null>(null);
+  let loaded = $state.raw<{ survey: Survey; responses: SurveyResponse[] } | null>(null);
   let error = $state<string | null>(null);
   let loading = $state(false);
 
@@ -66,7 +66,63 @@
   const survey = $derived(source ? localizeSurvey(source, props.locale) : null);
   // Responses deleted here, left out until the next load.
   let deleted = $state<string[]>([]);
-  const all = $derived((props.responses ?? loaded?.responses ?? []).filter((r) => !deleted.includes(r.id)));
+  const deletedSet = $derived(new Set(deleted));
+  // Test responses (M77) are kept out of every list by the server; with `api` they can be made, shown and deleted here.
+  let testResponses = $state.raw<SurveyResponse[]>([]);
+  let showTest = $state(false);
+  let testCount = $state(10);
+  let testBusy = $state(false);
+  let testNote = $state("");
+  let testError = $state("");
+  const all = $derived([...(props.responses ?? loaded?.responses ?? []), ...(showTest ? testResponses : [])].filter((r) => !deletedSet.has(r.id)));
+  async function loadTests() {
+    const { api } = props;
+    if (!api || !source) return;
+    const loadedTests: SurveyResponse[] = [];
+    for (let offset = 0; ; offset += 500) {
+      const page = await apiRequest<{ items: SurveyResponse[]; total: number }>(
+        api,
+        "GET",
+        `/surveys/${encodeURIComponent(source.id)}/responses?test=only&status=all&limit=500&offset=${offset}`,
+      );
+      loadedTests.push(...(page?.items ?? []));
+      if (!page || page.items.length < 500 || loadedTests.length >= page.total) break;
+    }
+    testResponses = loadedTests;
+  }
+  async function testAction(action: () => Promise<string>) {
+    testBusy = true;
+    testError = "";
+    try {
+      testNote = await action();
+    } catch (e) {
+      testError = apiError(e);
+    } finally {
+      testBusy = false;
+    }
+  }
+  const setShowTest = (on: boolean) =>
+    testAction(async () => {
+      if (on) await loadTests();
+      showTest = on;
+      return on ? `${testResponses.length} test ${testResponses.length === 1 ? "response is" : "responses are"} included in the results.` : "";
+    });
+  const fillTests = () =>
+    testAction(async () => {
+      const { api } = props;
+      if (!api || !source) return "";
+      const made = await apiRequest<{ created: number }>(api, "POST", `/surveys/${encodeURIComponent(source.id)}/test-responses`, { count: Math.max(1, Math.min(500, Math.round(testCount) || 1)) });
+      if (showTest) await loadTests();
+      return `Added ${made?.created ?? 0} test responses. They stay out of the results${showTest ? "" : " unless you show them"}.`;
+    });
+  const deleteTests = () =>
+    testAction(async () => {
+      const { api } = props;
+      if (!api || !source) return "";
+      const gone = await apiRequest<{ deleted: number }>(api, "DELETE", `/surveys/${encodeURIComponent(source.id)}/responses?test=true`);
+      testResponses = [];
+      return `Deleted ${gone?.deleted ?? 0} test responses.`;
+    });
   async function deleteResponse(responseId: string) {
     const { api } = props;
     if (!api || !source) return;
@@ -77,6 +133,47 @@
     }
     deleted = [...deleted, responseId];
   }
+  // The review filter (M78): reviews live on the server, so the responses that match are looked up there by id.
+  let reviewStatus = $state("");
+  let reviewAssignee = $state("");
+  let reviewTag = $state("");
+  let reviewIds = $state<Set<string> | null>(null);
+  let reviewError = $state("");
+  const reviewStatuses = $derived(["new", "in-review", "approved", "rejected", ...(source?.settings?.reviewStatuses ?? [])]);
+  $effect(() => {
+    const { api } = props;
+    const surveyId = source?.id;
+    const assignee = reviewAssignee.trim();
+    const tag = reviewTag.trim();
+    const withTests = showTest;
+    if (!api || !surveyId || !(reviewStatus || assignee || tag)) {
+      reviewIds = null;
+      reviewError = "";
+      return;
+    }
+    let stale = false;
+    (async () => {
+      const found = new Set<string>();
+      for (let offset = 0; ; offset += 500) {
+        const query = new URLSearchParams({ status: "all", test: withTests ? "include" : "exclude", limit: "500", offset: String(offset) });
+        if (reviewStatus) query.set("review", reviewStatus);
+        if (assignee) query.set("assignee", assignee);
+        if (tag) query.set("tag", tag);
+        const page = await apiRequest<{ items: SurveyResponse[]; total: number }>(api, "GET", `/surveys/${encodeURIComponent(surveyId)}/responses?${query}`);
+        for (const r of page?.items ?? []) found.add(r.id);
+        if (!page || page.items.length < 500 || found.size >= page.total) break;
+      }
+      if (!stale) {
+        reviewIds = found;
+        reviewError = "";
+      }
+    })().catch((e) => {
+      if (!stale) reviewError = apiError(e);
+    });
+    return () => {
+      stale = true;
+    };
+  });
   // Partial responses (saved progress) are left out of the results unless asked for.
   let includePartial = $state(false);
   const partials = $derived(all.filter((r) => r.status === "partial").length);
@@ -123,7 +220,7 @@
       ...(to ? { to } : {}),
       hidden: hiddenFilter,
       ...(where ? { where } : {}),
-    }).filter((r) => !leaveOutFlagged || !storedFlags(r).length),
+    }).filter((r) => (!leaveOutFlagged || !storedFlags(r).length) && (!reviewIds || reviewIds.has(r.id))),
   );
   /** The view as a shared report's settings: the filters in force, the chosen cross-tab, the funnel and the times. */
   const reportConfig = $derived({
@@ -287,6 +384,30 @@
             }
           }
         }
+        if props.api {
+          .kv-dash-review-filter class="kv:flex kv:flex-wrap kv:gap-[0.35rem] kv:items-center" role=group aria-label="Review filter" {
+            label class="kv:flex kv:gap-[0.35rem] kv:items-center" {
+              span 'Review'
+              select.kv-dash-filter-status class={fieldClass} value={reviewStatus} onchange={(e) => (reviewStatus = e.currentTarget.value)} {
+                option value="" 'Any status'
+                each reviewStatuses as status (status) {
+                  option value={status} '{status}'
+                }
+              }
+            }
+            label class="kv:flex kv:gap-[0.35rem] kv:items-center" {
+              span 'Assigned to'
+              input.kv-dash-filter-assignee class={fieldClass} placeholder="id or email" value={reviewAssignee} onchange={(e) => (reviewAssignee = e.currentTarget.value)}
+            }
+            label class="kv:flex kv:gap-[0.35rem] kv:items-center" {
+              span 'Tag'
+              input.kv-dash-filter-tag class={fieldClass} value={reviewTag} onchange={(e) => (reviewTag = e.currentTarget.value)}
+            }
+            if reviewError {
+              span.kv-dash-error role=alert class="kv:text-ui-danger" '{reviewError}'
+            }
+          }
+        }
         if flaggedCount {
           label.kv-dash-toggle class="kv:flex kv:gap-[0.35rem] kv:items-center" {
             input.kv-dash-leave-out type=checkbox checked={leaveOutFlagged} onchange={(e) => (leaveOutFlagged = e.currentTarget.checked)}
@@ -304,6 +425,26 @@
                 }
               }
             }
+          }
+        }
+      }
+      if props.api {
+        .kv-dash-test class="kv:flex kv:flex-wrap kv:gap-2 kv:items-center kv:text-[0.9rem] kv:mb-4 kv:print:hidden" {
+          label.kv-dash-toggle class="kv:flex kv:gap-[0.35rem] kv:items-center" {
+            input.kv-dash-show-test type=checkbox checked={showTest} disabled={testBusy} onchange={(e) => setShowTest(e.currentTarget.checked)}
+            span 'Show test responses'
+          }
+          label class="kv:flex kv:gap-[0.35rem] kv:items-center" {
+            span 'Test responses to add'
+            input.kv-dash-test-count class={fieldClass} type=number min=1 max=500 value={testCount} oninput={(e) => (testCount = Number(e.currentTarget.value))}
+          }
+          button.kv-dash-fill-test type=button class="{fieldClass} kv:cursor-pointer" disabled={testBusy} onclick={fillTests} 'Fill with test data'
+          button.kv-dash-delete-test type=button class="{fieldClass} kv:cursor-pointer" disabled={testBusy} onclick={deleteTests} 'Delete test responses'
+          if testNote {
+            span.kv-dash-muted class={mutedClass} '{testNote}'
+          }
+          if testError {
+            span.kv-dash-error role=alert class="kv:text-ui-danger" '{testError}'
           }
         }
       }

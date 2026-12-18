@@ -193,4 +193,60 @@ describe("readers", () => {
   it("refuses something that is not a zip", async () => {
     await expect(readXlsx(new Uint8Array(100))).rejects.toThrow("Not a zip file");
   });
+
+  /** A one-sheet workbook whose files are deflated; `sheet` is the text of the sheet, `extra` more files of zeros. */
+  const workbook = async (sheet: string, extra: Record<string, number> = {}) => {
+    const enc = new TextEncoder();
+    const deflate = async (data: Uint8Array) =>
+      new Uint8Array(await new Response(new Blob([data as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer());
+    const files: [string, Uint8Array][] = [
+      ["xl/workbook.xml", enc.encode('<workbook><sheets><sheet name="S" r:id="rId1"/></sheets></workbook>')],
+      ["xl/_rels/workbook.xml.rels", enc.encode('<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>')],
+      ["xl/worksheets/sheet1.xml", enc.encode(sheet)],
+      ...Object.entries(extra).map(([name, size]) => [name, new Uint8Array(size)] as [string, Uint8Array]),
+    ];
+    const parts: Uint8Array[] = [];
+    const central: Uint8Array[] = [];
+    let offset = 0;
+    for (const [name, data] of files) {
+      const packed = await deflate(data);
+      const nameBytes = enc.encode(name);
+      const local = new DataView(new ArrayBuffer(30));
+      local.setUint32(0, 0x04034b50, true);
+      local.setUint16(8, 8, true);
+      local.setUint16(26, nameBytes.length, true);
+      const head = new DataView(new ArrayBuffer(46));
+      head.setUint32(0, 0x02014b50, true);
+      head.setUint16(10, 8, true);
+      head.setUint32(20, packed.length, true);
+      head.setUint32(24, data.length, true);
+      head.setUint16(28, nameBytes.length, true);
+      head.setUint32(42, offset, true);
+      parts.push(new Uint8Array(local.buffer), nameBytes, packed);
+      central.push(new Uint8Array(head.buffer), nameBytes);
+      offset += 30 + nameBytes.length + packed.length;
+    }
+    const centralSize = central.reduce((n, c) => n + c.length, 0);
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(10, files.length, true);
+    end.setUint32(12, centralSize, true);
+    end.setUint32(16, offset, true);
+    return new Uint8Array(await new Blob([...parts, ...central, new Uint8Array(end.buffer)] as BlobPart[]).arrayBuffer());
+  };
+
+  it("reads a workbook built by the helper", async () => {
+    const sheets = await readXlsx(await workbook('<sheetData><row r="1"><c r="B1"><v>7</v></c></row></sheetData>'));
+    expect(sheets.get("S")).toEqual([["", "7"]]);
+  });
+
+  it("caps the unpacked size over all the files, not just each one", async () => {
+    const file = await workbook("<sheetData/>", { "a.bin": 12 * 1024 * 1024, "b.bin": 12 * 1024 * 1024 });
+    await expect(readXlsx(file)).rejects.toThrow("too large");
+  });
+
+  it("refuses a sheet that points far outside what a spreadsheet can hold", async () => {
+    await expect(readXlsx(await workbook('<sheetData><row r="2000000"><c r="A2000000"><v>1</v></c></row></sheetData>'))).rejects.toThrow("too large");
+    await expect(readXlsx(await workbook('<sheetData><row r="1"><c r="ZZZZ1"><v>1</v></c></row></sheetData>'))).rejects.toThrow("too large");
+  });
 });

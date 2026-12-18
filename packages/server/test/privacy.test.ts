@@ -107,6 +107,23 @@ describe("masking pii answers", () => {
     app.webhooks.stop();
   });
 
+  it("refuses an ?answer= filter on a pii question (or its other text) without response:read-pii, so it can't be used to guess", async () => {
+    const { send, answer, ready } = setup({}, noPii);
+    await ready;
+    await answer({ name: "Ana Petrova", rating: 5, agree: true });
+    for (const path of ["/surveys/gdpr/responses", "/surveys/gdpr/responses.csv"]) {
+      expect((await send("GET", `${path}?answer=name:Ana%20Petrova`)).status).toBe(403);
+      expect((await send("GET", `${path}?answer=rating:5&answer=name:x`)).status).toBe(403);
+      expect((await send("GET", `${path}?answer=rating:5`)).status).toBe(200);
+    }
+    // An "other" text can't be filtered on at all (the name is not a question id), so it tells nothing either.
+    expect((await (await send("GET", "/surveys/gdpr/responses?answer=name.other:nobody")).json()).total).toBe(1);
+    const allowed = setup();
+    await allowed.ready;
+    await allowed.answer({ name: "Ana Petrova", agree: true });
+    expect((await (await allowed.send("GET", "/surveys/gdpr/responses?answer=name:Ana%20Petrova")).json()).total).toBe(1);
+  });
+
   it("shows them to a caller that may read them", async () => {
     const { send, answer, ready } = setup();
     await ready;

@@ -19,6 +19,9 @@ export const ROLE_ACTIONS: Record<Role, readonly KvestoAction[]> = {
   viewer: ["survey:list", "survey:read", "response:read", "file:read"],
 };
 
+/** Actions over the whole server, not one workspace: only a site role allows them, never a role in a workspace. */
+export const SITE_ACTIONS: ReadonlySet<KvestoAction> = new Set<KvestoAction>(["user:manage", "audit:read"]);
+
 export interface StoredToken {
   id: string;
   name: string;
@@ -118,9 +121,13 @@ export function tokenAuth(options: TokenAuthOptions): Authorize {
     if (found.revokedAt) return deny(c, "This API token was revoked");
     if (found.expiresAt && Date.parse(found.expiresAt) <= now.getTime()) return deny(c, "This API token has expired");
     if (!found.actions.includes(action)) return deny(c, `This token may not ${action}`, 403);
-    // Managing users is for site administrators. Being an owner of a workspace, which anyone can create, is not that.
-    if (found.userId && action === "user:manage") return deny(c, "A token made in a workspace can't manage users", 403);
+    // Managing users and reading the server's audit log are for site administrators. Being an owner of a workspace,
+    // which anyone can create, is not that.
+    if (found.userId && SITE_ACTIONS.has(action)) return deny(c, `A token made in a workspace may not ${action}`, 403);
     if (found.userId && options.workspaces) {
+      // A route of another workspace (its members, its invitations) is out of reach.
+      const target = c.req.param("workspaceId");
+      if (target !== undefined && target !== found.workspaceId) return deny(c, "This token is not for this workspace", 403);
       const store = options.workspaces;
       const user = await store.getUser(found.userId);
       if (!user || user.disabled) return deny(c, "The user who made this token is disabled", 403);

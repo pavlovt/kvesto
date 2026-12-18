@@ -114,6 +114,15 @@ describe("the location question", () => {
     onChange!({ type: "LineString", coordinates: [[1, 2], [3, 4]] } as never);
     expect(view.model.snapshot.answers.route).toEqual({ type: "LineString", coordinates: [[1, 2], [3, 4]] });
   });
+
+  it("destroys the host's map with the survey", () => {
+    const destroy = vi.fn();
+    const mapAdapter: MapAdapter = { mount: () => ({ destroy }) };
+    const { view } = mount(survey(path), { mapAdapter });
+    expect(destroy).not.toHaveBeenCalled();
+    view.destroy();
+    expect(destroy).toHaveBeenCalledOnce();
+  });
 });
 
 describe("the barcode question", () => {

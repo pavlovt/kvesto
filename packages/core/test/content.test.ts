@@ -39,6 +39,8 @@ describe("parseMarkdown", () => {
   it("refuses unsafe link targets", () => {
     expect(parseMarkdown("[x](javascript:alert(1))")).toEqual([{ type: "paragraph", children: [{ type: "text", text: "[x](javascript:alert(1))" }] }]);
     expect(parseMarkdown("[x](JavaScript:alert(1))")[0]).toMatchObject({ children: [{ type: "text" }] });
+    expect(parseMarkdown("[x](\u0001javascript:alert(1))")[0]).toMatchObject({ children: [{ type: "text" }] });
+    expect(parseMarkdown("[x](java\tscript:alert(1))")[0]).toMatchObject({ children: [{ type: "text" }] });
     expect(parseMarkdown("[x](/relative)")[0]).toMatchObject({ children: [{ type: "link", href: "/relative" }] });
   });
 });

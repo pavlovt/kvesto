@@ -1,6 +1,10 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 import { sql } from "drizzle-orm";
+import { onTestFinished } from "vitest";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { createMysqlDb, createPostgresDb, createSqliteDb, drizzleRepository, mysqlRepository, postgresMigrationsFolder, postgresRepository, type DrizzleRepository, type DrizzleRepositoryOptions, type PgDb } from "../src/index.js";
@@ -10,6 +14,13 @@ export interface Backend {
   name: string;
   /** A repository on an empty database. */
   make(options?: DrizzleRepositoryOptions): Promise<DrizzleRepository>;
+  /**
+   * Two repositories on one empty database, as two servers sharing it have: each on its own connection, but for
+   * PGlite (one connection in all) and the `pg` driver test (a pool of one on PGlite's socket).
+   */
+  pair(): Promise<[DrizzleRepository, DrizzleRepository]>;
+  /** One repository per set of options, all on one empty database (servers with different encryption keys, say). */
+  share(options: DrizzleRepositoryOptions[]): Promise<DrizzleRepository[]>;
 }
 
 /** Empties every table, so one Postgres serves a whole test file. */
@@ -35,7 +46,46 @@ async function emptyMysql(db: Awaited<ReturnType<typeof createMysqlDb>>) {
 let pglite: PgDb | undefined;
 let real: Promise<PgDb> | undefined;
 let wire: Promise<PgDb> | undefined;
+let realTwin: Promise<PgDb> | undefined;
 let mysql: ReturnType<typeof createMysqlDb> | undefined;
+let mysqlTwin: ReturnType<typeof createMysqlDb> | undefined;
+
+/** PGlite in-process, emptied. */
+async function pgliteDb() {
+  if (!pglite) {
+    pglite = drizzle(new PGlite(), { schema }) as unknown as PgDb;
+    await migrate(pglite as never, { migrationsFolder: postgresMigrationsFolder });
+  }
+  await empty(pglite);
+  return pglite;
+}
+
+/** PGlite behind a socket, emptied, so the real `pg` driver and `createPostgresDb` (its pool and migrations) are what runs. */
+async function wireDb() {
+  wire ??= (async () => {
+    const server = new PGLiteSocketServer({ db: await PGlite.create(), port: 0, host: "127.0.0.1" });
+    await server.start();
+    const [host, port] = server.getServerConn().split(":");
+    return createPostgresDb({ host, port: Number(port), user: "postgres", database: "postgres", max: 1 });
+  })();
+  const db = await wire;
+  await empty(db);
+  return db;
+}
+
+async function realDb() {
+  real ??= createPostgresDb(process.env.KVESTO_TEST_POSTGRES_URL!);
+  const db = await real;
+  await empty(db);
+  return db;
+}
+
+async function mysqlDb() {
+  mysql ??= createMysqlDb(process.env.KVESTO_TEST_MYSQL_URL!);
+  const db = await mysql;
+  await emptyMysql(db);
+  return db;
+}
 
 /**
  * The databases the repository tests run against: SQLite in memory, Postgres in-process (PGlite), and, when
@@ -43,42 +93,66 @@ let mysql: ReturnType<typeof createMysqlDb> | undefined;
  * `KVESTO_TEST_MYSQL_URL`, a real MySQL server (there is no in-process MySQL to run them against otherwise).
  */
 export const backends: Backend[] = [
-  { name: "sqlite", make: async (options) => drizzleRepository(createSqliteDb(":memory:"), options) },
   {
-    name: "postgres (pglite)",
-    async make(options) {
-      if (!pglite) {
-        pglite = drizzle(new PGlite(), { schema }) as unknown as PgDb;
-        await migrate(pglite as never, { migrationsFolder: postgresMigrationsFolder });
-      }
-      await empty(pglite);
-      return postgresRepository(pglite, options);
+    name: "sqlite",
+    make: async (options) => drizzleRepository(createSqliteDb(":memory:"), options),
+    async pair() {
+      // Two connections to one file (an in-memory database belongs to its connection).
+      const dir = mkdtempSync(join(tmpdir(), "kvesto-pair-"));
+      const dbs = [createSqliteDb(join(dir, "kvesto.db")), createSqliteDb(join(dir, "kvesto.db"))];
+      onTestFinished(() => {
+        for (const db of dbs) db.$client.close();
+        rmSync(dir, { recursive: true, force: true });
+      });
+      return [drizzleRepository(dbs[0]!), drizzleRepository(dbs[1]!)];
+    },
+    async share(options) {
+      const dir = mkdtempSync(join(tmpdir(), "kvesto-share-"));
+      const dbs = options.map(() => createSqliteDb(join(dir, "kvesto.db")));
+      onTestFinished(() => {
+        for (const db of dbs) db.$client.close();
+        rmSync(dir, { recursive: true, force: true });
+      });
+      return dbs.map((db, i) => drizzleRepository(db, options[i]));
     },
   },
   {
-    // PGlite behind a socket, so the real `pg` driver and `createPostgresDb` (its pool and migrations) are what runs.
+    name: "postgres (pglite)",
+    make: async (options) => postgresRepository(await pgliteDb(), options),
+    async pair() {
+      const db = await pgliteDb();
+      return [postgresRepository(db), postgresRepository(db)];
+    },
+    async share(options) {
+      const db = await pgliteDb();
+      return options.map((o) => postgresRepository(db, o));
+    },
+  },
+  {
     name: "postgres (pg driver)",
-    async make(options) {
-      wire ??= (async () => {
-        const server = new PGLiteSocketServer({ db: await PGlite.create(), port: 0, host: "127.0.0.1" });
-        await server.start();
-        const [host, port] = server.getServerConn().split(":");
-        return createPostgresDb({ host, port: Number(port), user: "postgres", database: "postgres", max: 1 });
-      })();
-      const db = await wire;
-      await empty(db);
-      return postgresRepository(db, options);
+    make: async (options) => postgresRepository(await wireDb(), options),
+    async pair() {
+      const db = await wireDb();
+      return [postgresRepository(db), postgresRepository(db)];
+    },
+    async share(options) {
+      const db = await wireDb();
+      return options.map((o) => postgresRepository(db, o));
     },
   },
   ...(process.env.KVESTO_TEST_POSTGRES_URL
     ? [
         {
           name: "postgres (server)",
-          async make(options?: DrizzleRepositoryOptions) {
-            real ??= createPostgresDb(process.env.KVESTO_TEST_POSTGRES_URL!);
-            const db = await real;
-            await empty(db);
-            return postgresRepository(db, options);
+          make: async (options?: DrizzleRepositoryOptions) => postgresRepository(await realDb(), options),
+          async pair(): Promise<[DrizzleRepository, DrizzleRepository]> {
+            const db = await realDb(); // migrated before the second pool starts, so the two don't migrate at once
+            realTwin ??= createPostgresDb(process.env.KVESTO_TEST_POSTGRES_URL!);
+            return [postgresRepository(db), postgresRepository(await realTwin)];
+          },
+          async share(options: DrizzleRepositoryOptions[]) {
+            const db = await realDb();
+            return options.map((o) => postgresRepository(db, o));
           },
         },
       ]
@@ -87,11 +161,15 @@ export const backends: Backend[] = [
     ? [
         {
           name: "mysql (server)",
-          async make(options?: DrizzleRepositoryOptions) {
-            mysql ??= createMysqlDb(process.env.KVESTO_TEST_MYSQL_URL!);
-            const db = await mysql;
-            await emptyMysql(db);
-            return mysqlRepository(db, options);
+          make: async (options?: DrizzleRepositoryOptions) => mysqlRepository(await mysqlDb(), options),
+          async pair(): Promise<[DrizzleRepository, DrizzleRepository]> {
+            const db = await mysqlDb();
+            mysqlTwin ??= createMysqlDb(process.env.KVESTO_TEST_MYSQL_URL!);
+            return [mysqlRepository(db), mysqlRepository(await mysqlTwin)];
+          },
+          async share(options: DrizzleRepositoryOptions[]) {
+            const db = await mysqlDb();
+            return options.map((o) => mysqlRepository(db, o));
           },
         },
       ]

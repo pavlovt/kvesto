@@ -3,7 +3,7 @@
  * current answer. The result is plain text, never HTML.
  */
 import { formatLocation } from "./location.js";
-import { ITEM_CHOICE, OTHER_CHOICE, allQuestions, isCustomQuestion, replacePlaceholders, textOf, type Answers, type LocalizedText, type Question, type Survey } from "@kvesto/schema";
+import { ITEM_CHOICE, OTHER_CHOICE, allQuestions, isCustomQuestion, replacePlaceholders, resolveChoiceLists, textOf, type Answers, type LocalizedText, type Question, type Survey } from "@kvesto/schema";
 
 export interface PipeOptions {
   /** Answers of the current item of a repeating panel, for `{$item.q}`. */
@@ -19,7 +19,8 @@ const questionCache = new WeakMap<Survey, Map<string, Question>>();
 function questionsById(survey: Survey): Map<string, Question> {
   let map = questionCache.get(survey);
   if (!map) {
-    map = new Map(allQuestions(survey).map((q) => [q.id, q]));
+    // Resolved, because a survey straight from `SurveySchema.parse` may still hold `choices: { list }`.
+    map = new Map(allQuestions(resolveChoiceLists(survey)).map((q) => [q.id, q]));
     questionCache.set(survey, map);
   }
   return map;
@@ -61,8 +62,10 @@ export function formatAnswer(question: Question | undefined, value: unknown, pat
   }
   if (question && !isCustomQuestion(question) && "choices" in question) {
     const other = "other" in question ? question.other : undefined;
+    // An unresolved `{ list }` reference has no labels here: show the values.
+    const choices = Array.isArray(question.choices) ? question.choices : [];
     const label = (c: unknown) =>
-      c === OTHER_CHOICE && other ? textOf(other.label) || "Other" : textOf(question.choices.find((x) => x.value === c)?.label) || String(c);
+      c === OTHER_CHOICE && other ? textOf(other.label) || "Other" : textOf(choices.find((x) => x.value === c)?.label) || String(c);
     return Array.isArray(value) ? value.map(label).join(", ") : label(value);
   }
   if (typeof value === "boolean") return yesNo(value, question?.type === "boolean" ? question : undefined);

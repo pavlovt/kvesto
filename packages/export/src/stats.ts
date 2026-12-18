@@ -464,7 +464,7 @@ export function responsesToR(survey: Survey, responses: SurveyResponse[], option
     "\r\n";
   const lines = [
     "# Kvesto export: read the responses, then label them.",
-    `data <- read.csv(${rString(csvName)}, fileEncoding = "UTF-8", stringsAsFactors = FALSE, na.strings = "")`,
+    `data <- read.csv(${rString(csvName)}, fileEncoding = "UTF-8-BOM", stringsAsFactors = FALSE, na.strings = "")`,
   ];
   for (const v of variables) {
     // Text variables: an empty cell is an empty answer, not a missing value.

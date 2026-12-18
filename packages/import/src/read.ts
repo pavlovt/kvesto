@@ -11,10 +11,35 @@ export const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
 const u16 = (b: Uint8Array, at: number) => b[at]! | (b[at + 1]! << 8);
 const u32 = (b: Uint8Array, at: number) => (b[at]! | (b[at + 1]! << 8) | (b[at + 2]! << 16) | (b[at + 3]! << 24)) >>> 0;
 
-async function inflate(data: Uint8Array): Promise<Uint8Array> {
-  const stream = new Blob([data as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-  const out = new Uint8Array(await new Response(stream).arrayBuffer());
-  if (out.byteLength > MAX_IMPORT_BYTES) throw new Error("The file is too large to import");
+/** Rows and columns a sheet can have (Excel's own limits); a reference beyond them is not a real sheet. */
+const MAX_ROWS = 1_048_576;
+const MAX_COLUMNS = 16_384;
+/** Cells in all the rows read, empty ones included: sparse references would otherwise be padded out without bound. */
+const MAX_CELLS = 5_000_000;
+
+const tooLarge = () => new Error("The file is too large to import");
+
+/** Unpack one deflated entry, giving up as soon as it would pass `limit` bytes (a zip bomb never gets that far). */
+async function inflate(data: Uint8Array, limit: number): Promise<Uint8Array> {
+  const reader = new Blob([data as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel();
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, at);
+    at += chunk.byteLength;
+  }
   return out;
 }
 
@@ -33,6 +58,7 @@ export async function unzip(bytes: Uint8Array): Promise<Map<string, Uint8Array>>
   let at = u32(bytes, end + 16);
   const files = new Map<string, Uint8Array>();
   const decoder = new TextDecoder();
+  let budget = MAX_IMPORT_BYTES;
   for (let n = 0; n < count; n++) {
     if (u32(bytes, at) !== 0x02014b50) throw new Error("The zip file is damaged");
     const method = u16(bytes, at + 10);
@@ -46,8 +72,13 @@ export async function unzip(bytes: Uint8Array): Promise<Map<string, Uint8Array>>
     if (u32(bytes, local) !== 0x04034b50) throw new Error("The zip file is damaged");
     const start = local + 30 + u16(bytes, local + 26) + u16(bytes, local + 28);
     const data = bytes.subarray(start, start + size);
-    if (method === 0) files.set(name, data);
-    else if (method === 8) files.set(name, await inflate(data));
+    if (method === 0 || method === 8) {
+      // One budget for the whole archive: many entries that are each small enough still add up.
+      const out = method === 0 ? data : await inflate(data, budget);
+      budget -= out.byteLength;
+      if (budget < 0) throw tooLarge();
+      files.set(name, out);
+    }
     // Other methods (or encrypted entries) are skipped: a spreadsheet never needs them.
   }
   return files;
@@ -77,14 +108,17 @@ const column = (ref: string) => {
 
 function sheetRows(xml: string, shared: string[]): Rows {
   const rows: Rows = [];
+  let total = 0;
   for (const row of xml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)) {
     const r = Number(attr(row[1]!, "r") ?? rows.length + 1) - 1;
+    if (!Number.isInteger(r) || r < 0 || r >= MAX_ROWS) throw tooLarge();
     const cells: string[] = [];
     for (const cell of row[2]!.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
       const head = cell[1]!;
       const body = cell[2] ?? "";
       const ref = attr(head, "r");
       const at = ref ? column(ref) : cells.length;
+      if (at >= MAX_COLUMNS) throw tooLarge();
       const type = attr(head, "t");
       const v = /<v>([\s\S]*?)<\/v>/.exec(body)?.[1];
       let text = "";
@@ -94,8 +128,11 @@ function sheetRows(xml: string, shared: string[]): Rows {
       else if (v !== undefined) text = unescapeXml(v);
       cells[at] = text;
     }
+    total += cells.length;
+    if (total > MAX_CELLS) throw tooLarge();
     rows[r] = Array.from(cells, (c) => c ?? "");
   }
+  if (total + rows.length > MAX_CELLS) throw tooLarge();
   return Array.from(rows, (r) => r ?? []);
 }
 

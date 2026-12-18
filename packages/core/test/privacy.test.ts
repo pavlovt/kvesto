@@ -51,4 +51,31 @@ describe("maskAnswers", () => {
       agree: true,
     });
   });
+
+  it("masks the .other free text of a pii choice question", () => {
+    const withOther = SurveySchema.parse({
+      schemaVersion: 1,
+      id: "other-pii",
+      title: "Other PII",
+      pages: [
+        {
+          id: "p",
+          elements: [
+            {
+              id: "contact",
+              type: "single-choice",
+              title: "How to reach you",
+              pii: true,
+              other: {},
+              choices: [{ value: "none", label: "None" }],
+            },
+          ],
+        },
+      ],
+    });
+    expect(maskAnswers(withOther, { contact: "__other__", "contact.other": "secret@example.test" })).toEqual({
+      contact: "[redacted]",
+      "contact.other": "[redacted]",
+    });
+  });
 });

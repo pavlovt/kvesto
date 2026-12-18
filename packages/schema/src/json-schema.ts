@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { toJSONSchema } from "zod";
 import { SURVEY_SCHEMA_VERSION, SurveySchema } from "./schemas.js";
 
 /** Where the published JSON Schema can be fetched (use it as `"$schema"` in survey files). */
@@ -14,7 +14,7 @@ export const SURVEY_JSON_SCHEMA_URL = "https://cdn.jsdelivr.net/npm/@kvesto/sche
  * `SurveySchema` and `migrateSurvey`.
  */
 export function surveyJsonSchema(): Record<string, unknown> {
-  const schema = z.toJSONSchema(SurveySchema, { io: "input", target: "draft-2020-12" }) as Record<string, unknown>;
+  const schema = toJSONSchema(SurveySchema, { io: "input", target: "draft-2020-12" }) as Record<string, unknown>;
   return {
     $schema: schema.$schema,
     $id: SURVEY_JSON_SCHEMA_URL,

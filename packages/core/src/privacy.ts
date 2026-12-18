@@ -1,5 +1,5 @@
 /** Masking personal data (questions marked `pii`) in responses. */
-import { walkElements, type Answers, type Survey, type SurveyResponse } from "@kvesto/schema";
+import { otherKey, walkElements, type Answers, type Survey, type SurveyResponse } from "@kvesto/schema";
 
 /** What a masked answer shows. */
 export const MASKED = "[redacted]";
@@ -8,7 +8,10 @@ export const MASKED = "[redacted]";
 export function piiQuestions(survey: Survey): Set<string> {
   const ids = new Set<string>();
   walkElements(survey, (el) => {
-    if ("pii" in el && el.pii) ids.add(el.id);
+    if ("pii" in el && el.pii) {
+      ids.add(el.id);
+      if ("other" in el && el.other) ids.add(otherKey(el.id));
+    }
   });
   return ids;
 }

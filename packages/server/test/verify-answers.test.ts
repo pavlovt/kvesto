@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createApp, createSqliteDb, drizzleRepository, openAccess } from "../src/index.js";
+import { createApp, createSqliteDb, drizzleRepository, openAccess, SurveyFullError } from "../src/index.js";
 
 const survey = {
   schemaVersion: 1,
@@ -47,5 +47,86 @@ describe("verifyAnswers", () => {
     // A commit that loses a race refuses the response.
     const racing = await setup({ verify: async () => [], commit: async () => [{ questionId: "code", message: "Used" }] });
     expect((await send(racing, { name: "A" })).status).toBe(400);
+  });
+
+  /** A verifier whose commit uses up the code, as a payment is: the codes in use are in `used`. */
+  const oneUse = () => {
+    const used = new Set<string>();
+    const code = (answers: Record<string, unknown>) => String(answers.code);
+    return {
+      used,
+      verifier: {
+        verify: async (_s: unknown, a: Record<string, unknown>) => (used.has(code(a)) ? [{ questionId: "code", message: "Used" }] : []),
+        commit: async (_s: unknown, a: Record<string, unknown>) => (used.has(code(a)) ? [{ questionId: "code", message: "Used" }] : (used.add(code(a)), [])),
+        release: vi.fn(async (_s: unknown, a: Record<string, unknown>) => void used.delete(code(a))),
+      },
+    };
+  };
+
+  it("gives back what was committed when the response can't be stored", async () => {
+    const { used, verifier } = oneUse();
+    const repository = drizzleRepository(createSqliteDb(":memory:"));
+    const app = createApp({ repository, authorize: openAccess, verifyAnswers: verifier });
+    await app.request("/surveys", { method: "POST", body: JSON.stringify(survey), headers: json });
+    const save = repository.saveResponse;
+    repository.saveResponse = async () => {
+      throw new SurveyFullError();
+    };
+    expect((await send(app, { name: "A", code: "c1" })).status).toBe(409);
+    expect(verifier.release).toHaveBeenCalledTimes(1);
+    expect(used.size).toBe(0); // the code can still be used
+    repository.saveResponse = save;
+    expect((await send(app, { name: "A", code: "c1" })).status).toBe(201);
+    expect([...used]).toEqual(["c1"]);
+    expect(verifier.release).toHaveBeenCalledTimes(1);
+
+    // Completing a draft that can't be stored gives the code back too.
+    const draft = (await (await send(app, { name: "B" }, "partial")).json()) as { id: string; resumeToken: string };
+    const update = repository.updateResponse;
+    repository.updateResponse = async () => {
+      throw new Error("database down");
+    };
+    const complete = () =>
+      app.request(`/surveys/v/responses/${draft.id}`, { method: "PATCH", body: JSON.stringify({ token: draft.resumeToken, answers: { name: "B", code: "c2" }, status: "complete" }), headers: json });
+    expect((await complete()).status).toBe(500);
+    expect([...used]).toEqual(["c1"]);
+    repository.updateResponse = update;
+    expect((await complete()).status).toBe(200);
+    expect([...used]).toEqual(["c1", "c2"]);
+  });
+
+  it("passes the stored answers when a completed response is edited (allowEdit), and none for a new one or a draft", async () => {
+    const verifier = { verify: vi.fn(async () => []), commit: vi.fn(async () => []), release: vi.fn(async () => {}) };
+    const repository = drizzleRepository(createSqliteDb(":memory:"));
+    const app = createApp({ repository, authorize: openAccess, verifyAnswers: verifier });
+    await app.request("/surveys", { method: "POST", body: JSON.stringify({ ...survey, settings: { allowEdit: true } }), headers: json });
+    const first = (await (await send(app, { name: "A", code: "c1" })).json()) as { id: string; resumeToken: string };
+    expect(verifier.verify.mock.calls[0]![2]).toBeUndefined();
+    expect(verifier.commit.mock.calls[0]![2]).toBeUndefined();
+    const edit = () =>
+      app.request(`/surveys/v/responses/${first.id}`, { method: "PATCH", body: JSON.stringify({ token: first.resumeToken, answers: { name: "B", code: "c1" }, status: "complete" }), headers: json });
+    expect((await edit()).status).toBe(200);
+    expect(verifier.verify.mock.calls[1]![2]).toEqual({ name: "A", code: "c1" });
+    expect(verifier.commit.mock.calls[1]![2]).toEqual({ name: "A", code: "c1" });
+    // An edit that can't be stored gives back with the stored answers too, so the verifier keeps what they hold.
+    const update = repository.updateResponse;
+    repository.updateResponse = async () => {
+      throw new Error("database down");
+    };
+    expect((await edit()).status).toBe(500);
+    expect(verifier.release.mock.calls[0]![2]).toEqual({ name: "B", code: "c1" });
+    repository.updateResponse = update;
+    // A draft was never committed, so completing it passes nothing.
+    const draft = (await (await send(app, { name: "C" }, "partial")).json()) as { id: string; resumeToken: string };
+    await app.request(`/surveys/v/responses/${draft.id}`, { method: "PATCH", body: JSON.stringify({ token: draft.resumeToken, answers: { name: "C", code: "c3" }, status: "complete" }), headers: json });
+    expect(verifier.commit.mock.calls.at(-1)![2]).toBeUndefined();
+  });
+
+  it("gives back what earlier verifiers committed when a later commit refuses", async () => {
+    const first = oneUse();
+    const app = await setup([first.verifier, { verify: async () => [], commit: async () => [{ questionId: "name", message: "Taken" }] }]);
+    expect((await send(app, { name: "A", code: "c1" })).status).toBe(400);
+    expect(first.verifier.release).toHaveBeenCalledTimes(1);
+    expect(first.used.size).toBe(0);
   });
 });

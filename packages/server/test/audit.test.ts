@@ -94,6 +94,30 @@ describe("audit log", () => {
     expect(verifyAuditChain([])).toEqual({ ok: true });
   });
 
+  it("records a live editing session, not every change", async () => {
+    const { app, send, repository } = setup();
+    await send("POST", "/surveys", survey);
+    await send("POST", "/surveys", { ...survey, id: "other" });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const live = (id: string, n: number) => send("POST", `/surveys/${id}/live`, { clientId: "c", changeId: `${n}`, ops: [{ op: "survey", key: "title", value: `T${n}` }] });
+      for (let n = 1; n <= 5; n++) expect((await live("aud", n)).status).toBe(200);
+      await live("other", 1);
+      // A refused change is always recorded.
+      expect((await send("POST", "/surveys/aud/live", { clientId: "c", changeId: "x", ops: [{ op: "survey", key: "id", value: "y" }] })).status).toBe(422);
+      vi.setSystemTime(Date.now() + 9 * 60_000);
+      await live("aud", 6);
+      vi.setSystemTime(Date.now() + 2 * 60_000);
+      await live("aud", 7);
+      await app.audit.flush();
+      const entries = (await repository.listAudit({ limit: 100 })).filter((e) => e.path.endsWith("/live"));
+      expect(entries.map((e) => [e.surveyId, e.status])).toEqual([["aud", 200], ["other", 200], ["aud", 422], ["aud", 200]]);
+      expect(await app.audit.verify()).toEqual({ ok: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("can be turned off", async () => {
     const { app, send, repository } = setup({ audit: false });
     await send("GET", "/surveys");

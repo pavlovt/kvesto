@@ -58,6 +58,12 @@ describe("parseExpression", () => {
     expect(() => parseExpression("-".repeat(200) + "1")).toThrow("nested too deeply");
     expect(() => parseExpression("not ".repeat(200) + "true")).toThrow("nested too deeply");
   });
+
+  it("counts only parentheses, calls and unary operators as nesting", () => {
+    expect(() => parseExpression("((((1))))")).not.toThrow();
+    expect(() => parseExpression("iif(iif(iif(iif(1, 2, 3), 2, 3), 2, 3), 2, 3)")).not.toThrow();
+    expect(() => parseExpression("1 + 2 * 3 > 4 and 5 < 6 or not 7")).not.toThrow();
+  });
 });
 
 const survey = (visibleIf: unknown, extra: object[] = []) => ({

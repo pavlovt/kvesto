@@ -256,7 +256,7 @@ describe("R", () => {
     expect(lines[0]).toBe("id,submitted,status,role,likes_x,likes_y,happy,score,age,note,quality_speed,hidden_source,weight");
     expect(lines[1]).toBe("r1,2026-03-01T10:00:00Z,complete,1,1,0,1,4,31,Добре,2,mail,2");
     expect(lines[3]).toBe("r3,2026-03-03T10:00:00Z,complete,,,,1,,,,,,1");
-    expect(script).toContain('data <- read.csv("stats.csv", fileEncoding = "UTF-8"');
+    expect(script).toContain('data <- read.csv("stats.csv", fileEncoding = "UTF-8-BOM"');
     expect(script).toContain('data[["role"]] <- factor(data[["role"]], levels = c(1, 2), labels = c("Developer", "Продуктов мениджър"))');
     expect(script).toContain('attr(data[["score"]], "label") <- "Score"');
     expect(script).toContain("weight");

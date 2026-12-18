@@ -142,7 +142,9 @@ describe("recording question: the recorder", () => {
     $(".kv-recording-start").click();
     await flush();
     vi.advanceTimersByTime(1500);
-    expect($(".kv-recording-status").textContent).toBe("Recording… 0:01 of 0:03");
+    expect($(".kv-recording-timer").textContent).toBe("Recording… 0:01 of 0:03");
+    // The live region is announced once at the start, not on every tick.
+    expect($(".kv-recording-status").textContent).toBe("Recording… 0:00 of 0:03");
     vi.advanceTimersByTime(1600);
     await flush();
     expect(FakeRecorder.instances[0]!.state).toBe("inactive");

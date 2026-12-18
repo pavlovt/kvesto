@@ -30,7 +30,7 @@ export interface SurveyDiff {
 type Loose = Record<string, unknown>;
 
 /** JSON with sorted keys, so equal values compare equal whatever the order they were written in. */
-const canon = (v: unknown): string =>
+export const canon = (v: unknown): string =>
   JSON.stringify(v, (_k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x as Loose).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x));
 
 const differing = (a: Loose, b: Loose, skip: string[] = []): string[] =>

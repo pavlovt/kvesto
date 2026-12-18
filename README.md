@@ -10,8 +10,9 @@ lightweight JavaScript core. Build surveys visually in the editor and explore re
 Storage is just a setting. Keep responses in the browser, plug in your own backend, or use the included Hono server
 with SQLite and documented OpenAPI endpoints. Everything is MIT, including the editor and the dashboard.
 
-> **Status:** early skeleton. The architecture, contracts and tests are in place; features are minimal. See
-> [ROADMAP.md](ROADMAP.md) for what comes next.
+> **Status:** under active development, before 1.0. The survey format, the renderer, the editor, the dashboard and
+> the server (SQLite, Postgres and MySQL) all work and are tested, and minor releases can still change the API. See
+> [CHANGELOG.md](CHANGELOG.md) for what changed and [ROADMAP.md](ROADMAP.md) for what comes next.
 
 **Documentation: https://pavlovt.github.io/kvesto/** (sources in [`docs/guide`](docs/guide)). Try the
 [editor demo](https://pavlovt.github.io/kvesto/demo/).

@@ -39,14 +39,23 @@ describe("the Calendly provider", () => {
     reply.mockResolvedValueOnce(new Response("no", { status: 404 }));
     expect(await p.verify!(BOOKING, {} as never)).toBe(false);
   });
+
+  it("refuses every booking without a token, unless told to trust unchecked ones (M89)", async () => {
+    const reply = vi.fn();
+    const fetch = reply as unknown as typeof globalThis.fetch;
+    expect(await calendly({ fetch }).verify!(BOOKING, {} as never)).toBe(false);
+    expect(await calendly({ fetch, trustUnverifiedBookings: true }).verify!(BOOKING, {} as never)).toBe(true);
+    expect(reply).not.toHaveBeenCalled();
+  });
 });
 
 describe("the booking question", () => {
-  const mount = () => {
+  const mount = (url = "https://calendly.com/me/30min") => {
     registerQuestionType(bookingQuestionType({ provider: calendly() }));
     const target = document.createElement("div");
     document.body.append(target);
-    const model = createSurvey({ survey });
+    const el = { ...survey.pages[0]!.elements[0]!, url };
+    const model = createSurvey({ survey: { ...survey, pages: [{ id: "p", elements: [el] }] } as unknown as Survey });
     renderSurvey(target, model);
     const frame = target.querySelector<HTMLIFrameElement>("iframe.kv-booking-frame")!;
     return { target, model, frame };
@@ -69,6 +78,15 @@ describe("the booking question", () => {
     post(scheduled(), "https://calendly.com", window);
     post({ event: "calendly.profile_page_viewed" }, "https://calendly.com", frame.contentWindow);
     expect(model.getValue("slot")).toBeUndefined();
+  });
+
+  it("takes the booking from the origin of its own widget, on a subdomain too (M89)", () => {
+    const { model, frame } = mount("https://team.calendly.com/me/30min");
+    expect(frame.src).toContain("https://team.calendly.com/me/30min");
+    post(scheduled(), "https://calendly.com", frame.contentWindow);
+    expect(model.getValue("slot")).toBeUndefined();
+    post(scheduled(), "https://team.calendly.com", frame.contentWindow);
+    expect(model.getValue("slot")).toBe(BOOKING);
   });
 
   it("refuses a survey whose widget is on another site, and checks the answer's shape", () => {
@@ -94,6 +112,72 @@ describe("the booking verifier", () => {
     expect(await v.commit(survey, { slot: BOOKING })).toEqual([]);
     expect(await v.commit(survey, { slot: BOOKING })).toEqual([{ questionId: "slot", message: "This booking was already used." }]);
     expect(await v.verify(survey, {})).toEqual([]); // nothing answered: nothing to check
+  });
+
+  it("gives a booking back on release, and when another booking of the response is refused", async () => {
+    const store = memoryBookingStore();
+    const v = bookingVerifier({ provider: { ...calendly(), verify: async () => true }, store });
+    expect(await v.commit(survey, { slot: BOOKING })).toEqual([]);
+    await v.release(survey, { slot: BOOKING });
+    expect(await v.commit(survey, { slot: BOOKING })).toEqual([]); // usable again
+    const OTHER = "BBBBBBBB-1111-2222-3333-444444444444";
+    const two = { ...survey, pages: [{ id: "p", elements: [{ id: "a", type: "x-booking", title: "A", url: "https://calendly.com/me/30min" }, { id: "b", type: "x-booking", title: "B", url: "https://calendly.com/me/30min" }] }] } as unknown as Survey;
+    expect(await v.commit(two, { a: OTHER, b: BOOKING })).toEqual([{ questionId: "b", message: "This booking was already used." }]);
+    expect(await store.claim("call", OTHER)).toBe(true); // the first one was given back
+  });
+
+  it("lets an edited response keep its own booking, and never gives that back (M89)", async () => {
+    const store = memoryBookingStore();
+    const check = vi.fn(async () => true);
+    const v = bookingVerifier({ provider: { ...calendly(), verify: check }, store });
+    expect(await v.commit(survey, { slot: BOOKING })).toEqual([]);
+    // The edit sends the same booking: it is the response's own, not checked or used up again.
+    check.mockClear();
+    expect(await v.verify(survey, { slot: BOOKING }, { slot: BOOKING })).toEqual([]);
+    expect(check).not.toHaveBeenCalled();
+    expect(await v.commit(survey, { slot: BOOKING }, { slot: BOOKING })).toEqual([]);
+    await v.release(survey, { slot: BOOKING }, { slot: BOOKING });
+    expect(await store.claim("call", BOOKING)).toBe(false); // still used
+    // A new booking in the edit is checked and used up, and only that one is given back.
+    const OTHER = "BBBBBBBB-1111-2222-3333-444444444444";
+    expect(await v.verify(survey, { slot: OTHER }, { slot: BOOKING })).toEqual([]);
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(await v.commit(survey, { slot: OTHER }, { slot: BOOKING })).toEqual([]);
+    await v.release(survey, { slot: OTHER }, { slot: BOOKING });
+    expect(await store.claim("call", OTHER)).toBe(true);
+    expect(await store.claim("call", BOOKING)).toBe(false);
+  });
+
+  it("lets an edit keep a booking only on the question that holds it, never on another one (M89)", async () => {
+    const store = memoryBookingStore();
+    const check = vi.fn(async () => true);
+    const v = bookingVerifier({ provider: { ...calendly(), verify: check }, store });
+    const two = { ...survey, pages: [{ id: "p", elements: [{ id: "a", type: "x-booking", title: "A", url: "https://calendly.com/me/30min" }, { id: "b", type: "x-booking", title: "B", url: "https://calendly.com/me/60min" }] }] } as unknown as Survey;
+    const stored = { a: BOOKING };
+    expect(await v.commit(two, stored)).toEqual([]);
+    // The same booking on a second question is checked against that question, and can't be used up twice.
+    check.mockClear();
+    expect(await v.verify(two, { a: BOOKING, b: BOOKING }, stored)).toEqual([]);
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(check).toHaveBeenCalledWith(BOOKING, expect.objectContaining({ id: "b" }));
+    expect(await v.commit(two, { a: BOOKING, b: BOOKING }, stored)).toEqual([{ questionId: "b", message: "This booking was already used." }]);
+    // Nor be moved to it.
+    check.mockClear();
+    expect(await v.verify(two, { b: BOOKING }, stored)).toEqual([]);
+    expect(check).toHaveBeenCalledWith(BOOKING, expect.objectContaining({ id: "b" }));
+    expect(await v.commit(two, { b: BOOKING }, stored)).toEqual([{ questionId: "b", message: "This booking was already used." }]);
+    expect(await store.claim("call", BOOKING)).toBe(false); // still the response's
+    // A new booking on the other question is used up, and only that one is given back.
+    const OTHER = "BBBBBBBB-1111-2222-3333-444444444444";
+    expect(await v.commit(two, { a: BOOKING, b: OTHER }, stored)).toEqual([]);
+    await v.release(two, { a: BOOKING, b: OTHER }, stored);
+    expect(await store.claim("call", OTHER)).toBe(true);
+    expect(await store.claim("call", BOOKING)).toBe(false);
+  });
+
+  it("refuses bookings when Calendly has no token to check them (M89)", async () => {
+    const v = bookingVerifier({ provider: calendly() });
+    expect(await v.verify(survey, { slot: BOOKING })).toEqual([{ questionId: "slot", message: "This booking could not be found." }]);
   });
 
   it("treats a provider that throws as not found", async () => {

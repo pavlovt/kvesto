@@ -3,6 +3,10 @@ import type { ResponseRecord, Target } from "./index.js";
 
 const failure = async (service: string, res: Response) => new Error(`${service} answered ${res.status}: ${(await res.text()).slice(0, 300)}`);
 
+/** How long a request may take before it is given up (a hung service must not block the relay). */
+const DEFAULT_TIMEOUT_MS = 10_000;
+const timeout = (options: { timeoutMs?: number }) => AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+
 /** The answers of a record, without the `id`, `submitted` and `status` columns. */
 const answersOf = (record: ResponseRecord) => record.fields.filter((f) => !["id", "submitted", "status"].includes(f.key));
 
@@ -16,6 +20,8 @@ export interface GoogleSheetsOptions {
    * a current one (tokens expire after an hour), for example from a service account the spreadsheet is shared with.
    */
   accessToken: string | (() => string | Promise<string>);
+  /** Give up on a request after this many milliseconds. Default 10000. */
+  timeoutMs?: number;
   fetch?: typeof fetch;
 }
 
@@ -32,6 +38,7 @@ export function googleSheets(options: GoogleSheetsOptions): Target {
     const token = typeof options.accessToken === "function" ? await options.accessToken() : options.accessToken;
     const res = await f(base + path, {
       method,
+      signal: timeout(options),
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
@@ -63,6 +70,8 @@ export interface SlackOptions {
   webhookUrl: string;
   /** Leave out the answers and only say that a response came in. Default false. */
   answers?: boolean;
+  /** Give up on a request after this many milliseconds. Default 10000. */
+  timeoutMs?: number;
   fetch?: typeof fetch;
 }
 
@@ -101,6 +110,7 @@ export function slack(options: SlackOptions): Target {
     async send(record) {
       const res = await f(options.webhookUrl, {
         method: "POST",
+        signal: timeout(options),
         headers: { "content-type": "application/json" },
         body: JSON.stringify(slackMessage(record, options.answers !== false)),
       });
@@ -114,6 +124,8 @@ export interface AutomationOptions {
   url: string;
   /** Extra request headers, such as a key the tool checks. */
   headers?: Record<string, string>;
+  /** Give up on a request after this many milliseconds. Default 10000. */
+  timeoutMs?: number;
   fetch?: typeof fetch;
 }
 
@@ -145,6 +157,7 @@ export function automation(options: AutomationOptions): Target {
     async send(record) {
       const res = await f(options.url, {
         method: "POST",
+        signal: timeout(options),
         headers: { "content-type": "application/json", ...options.headers },
         body: JSON.stringify(automationPayload(record)),
       });

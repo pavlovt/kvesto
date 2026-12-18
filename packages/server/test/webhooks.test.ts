@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { describe, expect, it, vi } from "vitest";
 import { createApp, createSqliteDb, drizzleRepository, guardOutboundUrl, isPrivateAddress, openAccess, signWebhook, verifyWebhook } from "../src/index.js";
+import { getGuarded } from "../src/outbound.js";
 
 const survey = {
   schemaVersion: 1,
@@ -274,6 +275,67 @@ describe("webhooks", () => {
     } finally {
       server.close();
     }
+  });
+
+  describe("getGuarded (remote choice lists)", () => {
+    const local = { allowHttp: true, allowPrivate: true, resolve: async () => ["127.0.0.1"] };
+    const serve = async (handler: Parameters<typeof createServer>[1]) => {
+      const server = createServer(handler);
+      await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+      return { server, port: (server.address() as { port: number }).port };
+    };
+    const get = (url: string, options: object, maxBytes = 1000) =>
+      getGuarded(new URL(url), { headers: { accept: "application/json" }, signal: AbortSignal.timeout(5000), maxBytes }, options);
+
+    it("connects to the address the resolver gave and returns the status and body", async () => {
+      const seen: (string | undefined)[] = [];
+      const { server, port } = await serve((req, res) => (seen.push(req.headers.host), res.writeHead(200).end('{"a":1}')));
+      try {
+        expect(await get(`http://lists.test:${port}/x`, local)).toEqual({ status: 200, body: '{"a":1}' });
+        expect(seen).toEqual([`lists.test:${port}`]);
+      } finally {
+        server.close();
+      }
+    });
+
+    it("refuses a name that resolves to a private address when the connection is made", async () => {
+      let asked = 0;
+      const resolve = async () => (++asked <= 1 ? ["93.184.216.34"] : ["127.0.0.1"]);
+      await guardOutboundUrl("https://rebind.test/x", { resolve });
+      await expect(get("https://rebind.test/x", { resolve })).rejects.toThrow("private network");
+    });
+
+    it("does not follow a redirect", async () => {
+      const { server, port } = await serve((_req, res) => res.writeHead(302, { location: "http://127.0.0.1:1/elsewhere" }).end());
+      try {
+        expect((await get(`http://lists.test:${port}/x`, local)).status).toBe(302);
+      } finally {
+        server.close();
+      }
+    });
+
+    it("stops reading after the limit instead of loading the whole answer", async () => {
+      let sent = 0;
+      let closed = false;
+      const { server, port } = await serve((req, res) => {
+        res.writeHead(200);
+        req.socket.on("close", () => (closed = true));
+        const timer = setInterval(() => {
+          sent += 1000;
+          if (!res.write("x".repeat(1000))) return;
+          if (sent > 50_000_000) clearInterval(timer);
+        }, 0);
+        req.socket.on("close", () => clearInterval(timer));
+      });
+      try {
+        await expect(get(`http://lists.test:${port}/x`, local, 5000)).rejects.toThrow("too large");
+        await new Promise((r) => setTimeout(r, 50));
+        expect(closed).toBe(true);
+      } finally {
+        server.closeAllConnections();
+        server.close();
+      }
+    });
   });
 
   it("signs with a timestamp that receivers can check for replays", () => {

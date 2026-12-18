@@ -11,7 +11,9 @@ const api = import.meta.env.VITE_KVESTO_API as string | undefined;
  */
 const apiKey = import.meta.env.DEV ? (import.meta.env.VITE_KVESTO_API_KEY as string | undefined) : undefined;
 
-export const storage = api
-  ? httpStorage({ baseUrl: api, ...(apiKey ? { headers: { authorization: `Bearer ${apiKey}` } } : {}) })
-  : localStorageStorage();
+/** The options of the Kvesto server, when there is one: `SurveyResults` needs them for test responses. */
+export const apiOptions = api
+  ? { baseUrl: api, ...(apiKey ? { headers: { authorization: `Bearer ${apiKey}` } } : {}) }
+  : undefined;
+export const storage = apiOptions ? httpStorage(apiOptions) : localStorageStorage();
 export const storageLabel = api ? `API at ${api}` : "this browser (localStorage)";

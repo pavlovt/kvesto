@@ -41,9 +41,9 @@ function compareOrdered(a: unknown, b: unknown): number | null {
 }
 
 function evaluateComparison(c: Comparison, answers: Answers): boolean {
-  let value: unknown = answers[c.question];
+  let value: unknown = Object.hasOwn(answers, c.question) ? answers[c.question] : undefined;
   if (c.row !== undefined) {
-    value = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>)[c.row] : undefined;
+    value = value && typeof value === "object" && !Array.isArray(value) && Object.hasOwn(value, c.row) ? (value as Record<string, unknown>)[c.row] : undefined;
   }
   const empty = isEmptyAnswer(value as AnswerValue | undefined);
   const expected = c.value;

@@ -116,4 +116,15 @@ describe("@kvesto/react", () => {
     expect(target.querySelector(".kv-title")!.textContent).toBe("Second");
     await act(async () => root.unmount());
   });
+
+  it("forwards classes and other render/model options without leaking them onto the wrapper div", async () => {
+    const target = document.createElement("div");
+    const root = createRoot(target);
+    await act(async () => root.render(createElement(Survey, { survey, classes: { "kv-title": "custom-title" }, seed: "s1" })));
+    const wrapper = target.firstElementChild as HTMLDivElement;
+    expect(wrapper.getAttribute("classes")).toBeNull();
+    expect(wrapper.getAttribute("seed")).toBeNull();
+    expect(target.querySelector(".kv-title")!.classList.contains("custom-title")).toBe(true);
+    await act(async () => root.unmount());
+  });
 });

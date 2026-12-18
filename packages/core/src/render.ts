@@ -359,7 +359,16 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
 
   // The review page (`settings.reviewPage`) and the read-only display mode.
   const display = options.mode === "display";
-  const captureHooks = { mapAdapter: options.mapAdapter, scanBarcode: options.scanBarcode, geolocation: options.geolocation };
+  const pageCleanups: (() => void)[] = [];
+  const stopPage = () => {
+    for (const fn of pageCleanups.splice(0)) fn();
+  };
+  const captureHooks = {
+    mapAdapter: options.mapAdapter,
+    scanBarcode: options.scanBarcode,
+    geolocation: options.geolocation,
+    onDestroy: (fn: () => void) => void pageCleanups.push(fn),
+  };
   const reviewPage = Boolean(model.survey.settings?.reviewPage) && !display;
   let reviewing = false;
   let reviewShown = false;
@@ -556,6 +565,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
 
   function renderPage(state: SurveyState) {
     const parts: Node[] = [];
+    stopPage();
     views = [];
     texts = [];
     topNodes = [];
@@ -936,12 +946,20 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
       }
       case "rating": {
         const row = h(doc, "div", { class: "kv-rating", role: "radiogroup", "aria-labelledby": `${qid}-title` });
+        const radios: [number, HTMLInputElement][] = [];
         for (let n = q.min; n <= q.max; n++) {
           const input = h(doc, "input", { type: "radio", name: qid, value: String(n) });
           input.checked = value === n;
           input.addEventListener("change", () => set(n));
+          radios.push([n, input]);
           row.append(h(doc, "label", { class: "kv-rating-item" }, input, ` ${n}`));
         }
+        const prevRating = refresh;
+        refresh = (s) => {
+          prevRating(s);
+          const now = b.get(s);
+          for (const [n, input] of radios) input.checked = now === n;
+        };
         wrap.append(row);
         // What the two ends mean, under the scale.
         if (q.lowLabel || q.highLabel) {
@@ -1547,7 +1565,11 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
       const st = b.states(s);
       for (const [value, el] of rowEls) el.hidden = st?.rows?.hidden.has(value) ?? false;
       for (const [value, el] of headCells) el.hidden = st?.columns?.hidden.has(value) ?? false;
+      const answer = b.get(s);
+      const answers = answer && typeof answer === "object" && !Array.isArray(answer) ? (answer as MatrixAnswer) : {};
       for (const c of cells) {
+        const picked = answers[c.row];
+        c.input.checked = Array.isArray(picked) ? picked.includes(c.column) : picked === c.column;
         c.td.hidden = st?.columns?.hidden.has(c.column) ?? false;
         c.input.disabled = (st?.rows?.disabled.has(c.row) ?? false) || (st?.columns?.disabled.has(c.column) ?? false);
       }
@@ -1561,7 +1583,6 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
       const v = b.get(model.snapshot);
       return v && typeof v === "object" && !Array.isArray(v) ? (v as GridAnswer) : {};
     };
-    const initial = value && typeof value === "object" && !Array.isArray(value) ? (value as GridAnswer) : {};
     const setCell = (row: string, col: string, cell: string | number | boolean | undefined) => {
       const next: GridAnswer = { ...current() };
       const cells = { ...(next[row] ?? {}) };
@@ -1577,11 +1598,11 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     table.append(h(doc, "thead", {}, headRow));
     const body = h(doc, "tbody");
     const addedKeys = (v: AnswerValue | undefined) => (q.addRows && v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v).filter((k) => !q.rows.some((r) => r.value === k)) : []);
-    const renderRow = (row: { value: string; label: string | LocalizedText }, added: boolean) => {
+    const renderRow = (row: { value: string; label: string | LocalizedText }, added: boolean, answers: GridAnswer) => {
       const tr = h(doc, "tr", {}, h(doc, "th", { scope: "row" }, row.label));
       for (const col of q.columns) {
         const label = `${row.label}: ${col.label}`;
-        const cell = initial[row.value]?.[col.value];
+        const cell = answers[row.value]?.[col.value];
         let input: HTMLInputElement | HTMLSelectElement;
         if (col.cellType === "dropdown" || col.cellType === "boolean") {
           const options =
@@ -1628,9 +1649,10 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     const build = (v: AnswerValue | undefined) => {
       const keys = addedKeys(v);
       rendered = keys.join("\n");
+      const answers = v && typeof v === "object" && !Array.isArray(v) ? (v as GridAnswer) : {};
       body.replaceChildren();
-      for (const row of q.rows) renderRow(row, false);
-      keys.forEach((key, i) => renderRow({ value: key, label: labels.gridRow.replace("{n}", String(i + 1)) }, true));
+      for (const row of q.rows) renderRow(row, false, answers);
+      keys.forEach((key, i) => renderRow({ value: key, label: labels.gridRow.replace("{n}", String(i + 1)) }, true, answers));
     };
     build(value);
     table.append(body);
@@ -1797,6 +1819,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     model,
     destroy() {
       stopClasses?.();
+      stopPage();
       unsubscribe();
       root.removeEventListener("submit", onSubmit);
       root.removeEventListener("keydown", onKeydown);

@@ -2,7 +2,7 @@
  * A response as something to read: for the review page before submitting, and for `mode: "display"`.
  * Every answer becomes lines of text, whatever the question type.
  */
-import { OTHER_CHOICE, otherKey, textOf, type Answers, type Page, type Panel, type Question, type RepeatItem, type Survey } from "@kvesto/schema";
+import { OTHER_CHOICE, otherKey, resolveChoiceLists, textOf, type Answers, type Page, type Panel, type Question, type RepeatItem, type Survey } from "@kvesto/schema";
 import type { ItemLogic, SurveyLogic } from "./logic.js";
 import { repeatItems } from "./logic.js";
 import { formatAnswer, formatComputed, pipeText, type PipeOptions } from "./piping.js";
@@ -89,6 +89,8 @@ export function answerLines(q: Question, value: unknown, answers: Answers, label
  * out, the questions of a repeating panel come with each item, and a question not answered has no lines.
  */
 export function reviewPages(survey: Survey, logic: SurveyLogic, labels: ReviewLabels, options: PipeOptions = {}): ReviewPage[] {
+  // A survey straight from `SurveySchema.parse` may still hold `choices: { list }`.
+  survey = resolveChoiceLists(survey);
   const title = (text: unknown, answers: Answers, item?: Answers) =>
     pipeText(textOf(text as string), survey, answers, { ...options, ...(item ? { item } : {}) });
   const entries = (elements: readonly Page["elements"][number][], answers: Answers, source: Answers, item: ItemLogic | undefined, panels: Set<string>, questions: Set<string>, items: Record<string, ItemLogic[]>, raw: Answers | RepeatItem): ReviewEntry[] =>

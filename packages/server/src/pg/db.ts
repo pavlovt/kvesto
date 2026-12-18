@@ -18,7 +18,24 @@ export async function createPostgresDb(connection: string | PoolConfig | Pool): 
   const { drizzle } = await import("drizzle-orm/node-postgres");
   const { migrate } = await import("drizzle-orm/node-postgres/migrator");
   const pool = connection instanceof pg.Pool ? connection : new pg.Pool(typeof connection === "string" ? { connectionString: connection } : connection);
+  // An idle client that loses its connection emits "error" on the pool, and an unhandled one would end the process.
+  if (pool !== connection) pool.on("error", (e) => console.error("[kvesto] Postgres pool error", e));
   const db = drizzle(pool, { schema });
-  await migrate(db, { migrationsFolder: postgresMigrationsFolder });
+  // Drizzle's migrator takes no lock: two servers starting together both try `create schema drizzle`. An advisory lock
+  // makes the second wait and find nothing left to do. The migration runs on the connection that holds it (a pool of
+  // one would otherwise wait for itself).
+  const lock = await pool.connect();
+  try {
+    await lock.query("select pg_advisory_lock(hashtext('kvesto-migrate'))");
+    await migrate(drizzle(lock, { schema }), { migrationsFolder: postgresMigrationsFolder });
+  } finally {
+    // A session lock stays with its connection: one that can't be given back must not return to the pool (where it
+    // would keep holding it and block every later migration), so the connection is closed instead.
+    const failed = await lock.query("select pg_advisory_unlock(hashtext('kvesto-migrate'))").then(
+      () => undefined,
+      (e: unknown) => (e instanceof Error ? e : new Error(String(e))),
+    );
+    lock.release(failed);
+  }
   return db;
 }

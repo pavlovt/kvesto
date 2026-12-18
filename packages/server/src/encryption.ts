@@ -122,6 +122,42 @@ export function mapAnswerValues(answers: Record<string, unknown>, ids: Set<strin
   return walk(answers);
 }
 
+/** How many rows `reencrypt` reads at a time. */
+export const REENCRYPT_PAGE = 500;
+
+/**
+ * The answers with every value under an older key moved to the current one, and plaintext values of `pii` questions
+ * (stored before encryption, or before the question was marked) sealed; `null` when nothing changes. Values under the
+ * current key stay as they are. Text that only looks encrypted is left alone, as when reading.
+ */
+export function rekeyAnswers(enc: Encryption, answers: Record<string, unknown>, pii: Set<string>): Record<string, unknown> | null {
+  let changed = false;
+  const rekey = (v: unknown, strict: boolean): unknown => {
+    if (typeof v === "string") {
+      const id = enc.keyOf(v);
+      if (id === null || id === enc.current) return v;
+      let plain: unknown;
+      try {
+        plain = enc.openValue(v);
+      } catch (e) {
+        if (strict) throw e;
+        return v;
+      }
+      changed = true;
+      return enc.sealValue(plain);
+    }
+    if (Array.isArray(v)) return v.map((x) => rekey(x, strict));
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, rekey(x, strict || pii.has(k))]));
+    return v;
+  };
+  const out = mapAnswerValues(rekey(answers, false) as Record<string, unknown>, pii, (v) => {
+    if (enc.keyOf(v) !== null) return v;
+    changed = true;
+    return enc.sealValue(v);
+  });
+  return changed ? out : null;
+}
+
 /**
  * Every encrypted value in the answers opened, wherever it is (a question may have stopped being `pii`). Under the
  * `pii` question ids a value that can't be opened is an error. Elsewhere it stays as it is: it can be an answer that

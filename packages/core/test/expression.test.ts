@@ -81,6 +81,13 @@ describe("evaluateExpression", () => {
   it("does not let built-ins be replaced", () => {
     expect(ev("sum(1, 2)", {}, { functions: { sum: () => 99 } })).toBe(3);
   });
+
+  it("ignores Object.prototype keys in expression and condition lookups", () => {
+    expect(ev("{constructor}", {})).toBeNull();
+    expect(ev("isEmpty({toString})", {})).toBe(true);
+    expect(evaluateCondition({ question: "constructor", op: "notEmpty" }, {})).toBe(false);
+    expect(evaluateCondition({ question: "m", row: "toString", op: "notEmpty" }, { m: {} })).toBe(false);
+  });
 });
 
 const survey = migrateSurvey({

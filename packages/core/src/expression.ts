@@ -212,8 +212,9 @@ export const BUILTIN_FUNCTIONS: readonly string[] = ["iif", "score", "maxScore",
 
 /** Look up a reference such as `{q}`, `{matrix.row}` or `{$item.q}`. */
 function lookup(node: Extract<ExpressionNode, { type: "ref" }>, answers: Answers, item: Answers | undefined, parent?: Answers): unknown {
-  let v: unknown = (node.scope === "item" ? (item ?? {}) : node.scope === "parent" ? (parent ?? {}) : answers)[node.name];
-  for (const part of node.path) v = isRecord(v) ? v[part] : undefined;
+  const root = node.scope === "item" ? (item ?? {}) : node.scope === "parent" ? (parent ?? {}) : answers;
+  let v: unknown = Object.hasOwn(root, node.name) ? root[node.name] : undefined;
+  for (const part of node.path) v = isRecord(v) && Object.hasOwn(v, part) ? v[part] : undefined;
   return v === undefined ? null : v;
 }
 

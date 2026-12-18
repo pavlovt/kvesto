@@ -57,4 +57,19 @@ describe("<kvesto-survey>", () => {
   it("can be defined twice without throwing", () => {
     expect(defineSurveyElement()).toBe(customElements.get("kvesto-survey"));
   });
+
+  it("disposes the model when the element leaves the page and when it re-renders", async () => {
+    const el = document.createElement("kvesto-survey") as HTMLElement & { survey: unknown; model: { dispose(): void } | null };
+    el.survey = survey;
+    document.body.append(el);
+    await tick();
+    const first = el.model!;
+    const disposeFirst = vi.spyOn(first, "dispose");
+    el.setAttribute("locale", "de");
+    await tick();
+    expect(disposeFirst).toHaveBeenCalledOnce();
+    const disposeSecond = vi.spyOn(el.model!, "dispose");
+    el.remove();
+    expect(disposeSecond).toHaveBeenCalledOnce();
+  });
 });

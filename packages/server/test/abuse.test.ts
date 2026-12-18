@@ -46,6 +46,14 @@ describe("rate limits", () => {
     expect((await answer()).status).toBe(201);
   });
 
+  it("limits the shared report, which reads every response on each call", async () => {
+    const { send, ready } = setup({ rateLimit: { budgets: { admin: { limit: 3, windowSeconds: 60 } } } });
+    await ready; // the first admin request
+    expect((await send("GET", "/reports/shared")).status).not.toBe(429);
+    expect((await send("GET", "/reports/shared")).status).not.toBe(429);
+    expect((await send("GET", "/reports/shared")).status).toBe(429);
+  });
+
   it("ignores X-Forwarded-For unless proxies are trusted, and takes the right hop", () => {
     const c = (xff: string) => ({ req: { header: (n: string) => (n === "x-forwarded-for" ? xff : undefined) }, env: { incoming: { socket: { remoteAddress: "10.0.0.1" } } } }) as never;
     expect(clientAddress(c("6.6.6.6"))).toBe("10.0.0.1");

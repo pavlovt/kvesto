@@ -4,11 +4,13 @@
  * writes. Mount the routes next to the API: `app.route("/", login.routes)`.
  */
 import { createHash, createHmac, createPublicKey, randomBytes, timingSafeEqual, verify, type JsonWebKey } from "node:crypto";
-import { Hono, type Context } from "hono";
+import { OpenAPIHono } from "@hono/zod-openapi";
+import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { RESPONDENT_ACTIONS, type Authorize } from "./auth.js";
 import { ROLE_ACTIONS, type Role } from "./tokens.js";
 import { setActor } from "./audit.js";
+import * as api from "./routes.js";
 
 export interface OidcOptions {
   /** The provider's issuer URL; its `/.well-known/openid-configuration` is read. */
@@ -18,7 +20,10 @@ export interface OidcOptions {
   /** This server's callback URL, registered with the provider (ends in `/auth/callback`). */
   redirectUri: string;
   scopes?: string[];
-  /** The role for a signed-in person, from the ID token's claims (email, groups…); null refuses them. */
+  /**
+   * The role for a signed-in person, from the ID token's claims (email, groups…); null refuses them. An email the
+   * provider hasn't verified is left out of the claims (see `requireVerifiedEmail`).
+   */
   role: (claims: Record<string, unknown>) => Role | null | Promise<Role | null>;
   /** Signs the session cookie: a long random string. */
   sessionSecret: string;
@@ -31,6 +36,12 @@ export interface OidcOptions {
    * editor's.
    */
   trustedOrigins?: string[];
+  /**
+   * The email is trusted (for `role`, the session, and so accepting invitations) unless the provider says
+   * `email_verified: false`. With this set, it must also say `email_verified: true`: for providers that always
+   * send the claim. Default false, since some providers never send it.
+   */
+  requireVerifiedEmail?: boolean;
   fetch?: typeof fetch;
 }
 
@@ -123,7 +134,7 @@ export function sameOriginWrite(c: Context, trusted: readonly string[] = []): bo
   return c.req.header("sec-fetch-site") === "same-origin";
 }
 
-export function oidcLogin(options: OidcOptions): { routes: Hono; authorize: Authorize } {
+export function oidcLogin(options: OidcOptions): { routes: OpenAPIHono; authorize: Authorize } {
   const doFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
   // Without the trailing slash to build URLs; ID tokens are checked against the issuer exactly as configured.
   const issuer = options.issuer.replace(/\/+$/, "");
@@ -138,9 +149,9 @@ export function oidcLogin(options: OidcOptions): { routes: Hono; authorize: Auth
     });
   // `redirectUri` is the address browsers use. Behind a proxy that ends HTTPS, the server's own request URL says http.
   const trusted = [new URL(options.redirectUri).origin, ...(options.trustedOrigins ?? [])];
-  const routes = new Hono();
+  const routes = new OpenAPIHono();
 
-  routes.get("/auth/login", async (c) => {
+  routes.openapi(api.oidcLoginStart, async (c) => {
     const config = await discover();
     const state = b64(randomBytes(16));
     const nonce = b64(randomBytes(16));
@@ -160,7 +171,7 @@ export function oidcLogin(options: OidcOptions): { routes: Hono; authorize: Auth
     return c.redirect(url.toString(), 302);
   });
 
-  routes.get("/auth/callback", async (c) => {
+  routes.openapi(api.oidcCallback, async (c) => {
     const flow = unsigned<{ state: string; nonce: string; verifier: string }>(options.sessionSecret, getCookie(c, FLOW));
     deleteCookie(c, FLOW, { path: "/" });
     const code = c.req.query("code");
@@ -188,11 +199,21 @@ export function oidcLogin(options: OidcOptions): { routes: Hono; authorize: Auth
     } catch (e) {
       return c.json({ error: e instanceof Error ? e.message : "Invalid ID token" }, 401);
     }
+    // Anyone can type any address at some providers: an unverified email must not name the person (an invitation to
+    // that address, an admin list). Some send the claim as a string.
+    const verified = String(claims.email_verified);
+    if (verified === "false" || (options.requireVerifiedEmail && verified !== "true")) {
+      claims = { ...claims };
+      delete claims.email;
+    }
+    // Without a subject every such person would share one account.
+    if (typeof claims.sub !== "string" || !claims.sub) return c.json({ error: "The ID token has no subject" }, 401);
+    const sub = claims.sub;
     const role = await options.role(claims);
     // A provider must not name someone after a local account.
-    if (!role || String(claims.sub).startsWith(LOCAL_SUBJECT)) return c.json({ error: "This account has no access" }, 403);
+    if (!role || sub.startsWith(LOCAL_SUBJECT)) return c.json({ error: "This account has no access" }, 403);
     const session = {
-      sub: String(claims.sub),
+      sub,
       ...(typeof claims.email === "string" ? { email: claims.email } : {}),
       ...(typeof claims.name === "string" ? { name: claims.name } : {}),
       role,
@@ -201,12 +222,12 @@ export function oidcLogin(options: OidcOptions): { routes: Hono; authorize: Auth
     return c.redirect(options.afterLogin ?? "/", 302);
   });
 
-  routes.get("/auth/me", (c) => {
+  routes.openapi(api.oidcMe, (c) => {
     const session = sessionOf(c, options.sessionSecret);
-    return session ? c.json(session) : c.json({ error: "Not signed in" }, 401);
+    return session ? c.json(session, 200) : c.json({ error: "Not signed in" }, 401);
   });
 
-  routes.post("/auth/logout", (c) => {
+  routes.openapi(api.oidcLogout, (c) => {
     if (!sameOriginWrite(c, trusted)) return c.json({ error: "Cross-site request refused" }, 403);
     clearSession(c);
     return c.body(null, 204);

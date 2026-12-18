@@ -1,12 +1,14 @@
 <script lang="ts">
-  import { validatorProblem, type Question, type Validator, type ValidatorType } from "@kvesto/core";
+  import { textOf, validatorProblem, withText, type Question, type Validator, type ValidatorType } from "@kvesto/core";
   import { expressionError } from "../doc/conditions.js";
 
   let {
     question,
     items,
     onchange,
+    defaultLocale = "en",
   }: {
+    defaultLocale?: string;
     /** The question (or grid cell as a question) the rules apply to. */
     question: Question;
     items: Validator[];
@@ -111,7 +113,7 @@
         }
         label class={labelClass} {
           span 'Message'
-          input class={fieldClass} value={v.message ?? ""} placeholder="Default message" oninput={(e) => edit(i, { message: e.currentTarget.value })}
+          input class={fieldClass} value={textOf(v.message, defaultLocale, defaultLocale)} placeholder="Default message" oninput={(e) => edit(i, { message: withText(v.message, defaultLocale, e.currentTarget.value, defaultLocale) })}
         }
       }
     }

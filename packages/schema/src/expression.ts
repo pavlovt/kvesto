@@ -156,7 +156,7 @@ export function parseExpression(text: string): ExpressionNode {
     at++;
   };
   const nested = <T>(fn: () => T): T => {
-    if (++depth > MAX_EXPRESSION_DEPTH) throw new ExpressionError("Expression is nested too deeply", peek().pos);
+    if (++depth >= MAX_EXPRESSION_DEPTH) throw new ExpressionError("Expression is nested too deeply", peek().pos);
     try {
       return fn();
     } finally {
@@ -164,72 +164,71 @@ export function parseExpression(text: string): ExpressionNode {
     }
   };
 
-  const binaryLevel = (next: () => ExpressionNode, match: () => BinaryOperator | null) => (): ExpressionNode =>
-    nested(() => {
-      let left = next();
-      for (let op = match(); op; op = match()) {
-        at++;
-        left = { type: "binary", op, left, right: nested(next) };
-      }
-      return left;
-    });
+  const binaryLevel = (next: () => ExpressionNode, match: () => BinaryOperator | null) => (): ExpressionNode => {
+    let left = next();
+    for (let op = match(); op; op = match()) {
+      at++;
+      left = { type: "binary", op, left, right: next() };
+    }
+    return left;
+  };
 
-  const primary = (): ExpressionNode =>
-    nested(() => {
-      const t = peek();
-      switch (t.kind) {
-        case "num":
-          at++;
-          return { type: "literal", value: t.value };
-        case "str":
-          at++;
-          return { type: "literal", value: t.value };
-        case "ref":
-          at++;
-          return { type: "ref", name: t.parts[0]!, path: t.parts.slice(1), ...(t.scope ? { scope: t.scope } : {}) };
-        case "name": {
-          at++;
-          if (t.value === "true" || t.value === "false") return { type: "literal", value: t.value === "true" };
-          if (t.value === "null") return { type: "literal", value: null };
-          if (["and", "or", "not"].includes(t.value)) throw new ExpressionError(`Unexpected "${t.value}"`, t.pos);
-          if (!isOp("(")) throw new ExpressionError(`Unknown word "${t.value}": put question ids in braces, like {${t.value}}`, t.pos);
-          at++;
-          const args: ExpressionNode[] = [];
-          if (!isOp(")")) {
-            args.push(or());
-            while (isOp(",")) {
-              at++;
-              args.push(or());
-            }
-          }
-          expect(")");
-          return { type: "call", name: t.value, args };
-        }
-        case "op":
-          if (t.value === "(") {
+  // Only parentheses, calls and prefix operators count as nesting (`nested`): the precedence levels are a fixed
+  // number of frames per level, so the stack stays bounded by MAX_EXPRESSION_DEPTH times that.
+  const primary = (): ExpressionNode => {
+    const t = peek();
+    switch (t.kind) {
+      case "num":
+        at++;
+        return { type: "literal", value: t.value };
+      case "str":
+        at++;
+        return { type: "literal", value: t.value };
+      case "ref":
+        at++;
+        return { type: "ref", name: t.parts[0]!, path: t.parts.slice(1), ...(t.scope ? { scope: t.scope } : {}) };
+      case "name": {
+        at++;
+        if (t.value === "true" || t.value === "false") return { type: "literal", value: t.value === "true" };
+        if (t.value === "null") return { type: "literal", value: null };
+        if (["and", "or", "not"].includes(t.value)) throw new ExpressionError(`Unexpected "${t.value}"`, t.pos);
+        if (!isOp("(")) throw new ExpressionError(`Unknown word "${t.value}": put question ids in braces, like {${t.value}}`, t.pos);
+        at++;
+        const args: ExpressionNode[] = [];
+        if (!isOp(")")) {
+          args.push(nested(or));
+          while (isOp(",")) {
             at++;
-            const inner = or();
-            expect(")");
-            return inner;
+            args.push(nested(or));
           }
-          throw new ExpressionError(`Unexpected "${t.value}"`, t.pos);
-        case "end":
-          throw new ExpressionError("Unexpected end of expression", t.pos);
+        }
+        expect(")");
+        return { type: "call", name: t.value, args };
       }
-    });
+      case "op":
+        if (t.value === "(") {
+          at++;
+          const inner = nested(or);
+          expect(")");
+          return inner;
+        }
+        throw new ExpressionError(`Unexpected "${t.value}"`, t.pos);
+      case "end":
+        throw new ExpressionError("Unexpected end of expression", t.pos);
+    }
+  };
 
-  const unary = (): ExpressionNode =>
-    nested(() => {
-      if (isOp("-")) {
-        at++;
-        return { type: "unary", op: "-", arg: unary() };
-      }
-      if (isOp("+")) {
-        at++;
-        return unary();
-      }
-      return primary();
-    });
+  const unary = (): ExpressionNode => {
+    if (isOp("-")) {
+      at++;
+      return nested(() => ({ type: "unary", op: "-", arg: unary() }));
+    }
+    if (isOp("+")) {
+      at++;
+      return nested(unary);
+    }
+    return primary();
+  };
 
   const opOf = (ops: string[]) => () => {
     const t = peek();
@@ -241,14 +240,13 @@ export function parseExpression(text: string): ExpressionNode {
     const t = peek();
     return t.kind === "op" ? (COMPARISON[t.value] ?? null) : null;
   });
-  const not = (): ExpressionNode =>
-    nested(() => {
-      if (isWord("not")) {
-        at++;
-        return { type: "unary", op: "not", arg: not() };
-      }
-      return comparison();
-    });
+  const not = (): ExpressionNode => {
+    if (isWord("not")) {
+      at++;
+      return nested(() => ({ type: "unary", op: "not", arg: not() }));
+    }
+    return comparison();
+  };
   const and = binaryLevel(not, () => (isWord("and") ? "and" : null));
   const or: () => ExpressionNode = binaryLevel(and, () => (isWord("or") ? "or" : null));
 

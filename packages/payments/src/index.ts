@@ -32,8 +32,16 @@ export interface PaymentStore {
   create(payment: Payment): void | Promise<void>;
   get(id: string): Payment | undefined | Promise<Payment | undefined>;
   setStatus(id: string, status: PaymentStatus): void | Promise<void>;
-  /** Marks a payment as used by a response. True for the first caller only, and atomic: two at once never both win. */
+  /**
+   * Marks a paid payment as used by a response. True for the first caller only, and only while the payment is `paid`
+   * (not pending, failed or refunded); atomic, so two at once never both win, and a refund can't slip in between.
+   */
   claim(id: string): boolean | Promise<boolean>;
+  /**
+   * Gives a claimed payment back, when the response that claimed it could not be stored. Optional, but without it
+   * such a payment stays used.
+   */
+  release?(id: string): void | Promise<void>;
 }
 
 /** A store in memory: for tests and development, since it forgets everything on restart. */
@@ -45,10 +53,11 @@ export function memoryPaymentStore(): PaymentStore {
     setStatus: (id, status) => void (payments.has(id) && (payments.get(id)!.status = status)),
     claim(id) {
       const p = payments.get(id);
-      if (!p || p.claimed) return false;
+      if (!p || p.claimed || p.status !== "paid") return false;
       p.claimed = true;
       return true;
     },
+    release: (id) => void (payments.has(id) && (payments.get(id)!.claimed = false)),
   };
 }
 
@@ -322,11 +331,15 @@ export interface Payments {
   handle(request: Request): Promise<Response>;
   /**
    * For `createApp({ verifyAnswers })`: refuses an answer whose payment was not confirmed, or was used already. A
-   * payment is used up (`commit`) only when the whole response is accepted.
+   * payment is used up (`commit`) only when the whole response is accepted and about to be stored, and given back
+   * (`release`, with the store's `release`) when it can't be stored. When a completed response is edited, `stored`
+   * holds its answers now: a question that holds the same payment as there keeps it, not checked or used up again, and
+   * never given back. Any other payment, also one moved to another question, is checked as usual.
    */
   verifier: {
-    verify(survey: Survey, answers: Answers): Promise<Problem[]>;
-    commit(survey: Survey, answers: Answers): Promise<Problem[]>;
+    verify(survey: Survey, answers: Answers, stored?: Answers): Promise<Problem[]>;
+    commit(survey: Survey, answers: Answers, stored?: Answers): Promise<Problem[]>;
+    release(survey: Survey, answers: Answers, stored?: Answers): Promise<void>;
   };
   store: PaymentStore;
 }
@@ -338,6 +351,14 @@ function paid(survey: Survey, answers: Answers): CustomQuestion[] {
   const found: CustomQuestion[] = [];
   walkElements(survey, (el) => void (el.type === PAYMENT_TYPE && answers[el.id] != null && found.push(el as CustomQuestion)));
   return found;
+}
+
+/**
+ * The payment questions whose payment is new: all but those that hold the same payment as in the stored response (an
+ * edited one). A payment moved to, or copied into, another question is new there, so it gets every check.
+ */
+function newlyPaid(survey: Survey, answers: Answers, stored?: Answers): CustomQuestion[] {
+  return paid(survey, answers).filter((q) => stored?.[q.id] == null || String(stored[q.id]) !== String(answers[q.id]));
 }
 
 export function createPayments(options: PaymentsOptions): Payments {
@@ -397,9 +418,9 @@ export function createPayments(options: PaymentsOptions): Payments {
       return json({ error: "Not found" }, 404);
     },
     verifier: {
-      async verify(survey, answers) {
+      async verify(survey, answers, stored) {
         const problems: Problem[] = [];
-        for (const q of paid(survey, answers)) {
+        for (const q of newlyPaid(survey, answers, stored)) {
           const id = answers[q.id];
           const payment = typeof id === "string" ? await store.get(id) : undefined;
           const { amount, currency } = q as { amount?: number; currency?: string };
@@ -411,13 +432,24 @@ export function createPayments(options: PaymentsOptions): Payments {
         }
         return problems;
       },
-      // The claim is atomic, so of two responses sent with one payment at once, only one gets it.
-      async commit(survey, answers) {
-        const problems: Problem[] = [];
-        for (const q of paid(survey, answers)) {
-          if (!(await store.claim(String(answers[q.id])))) problems.push({ questionId: q.id, message: "This payment was already used." });
+      // The claim is atomic, so of two responses sent with one payment at once, only one gets it. When one payment of
+      // the response can't be claimed, those it claimed are given back.
+      async commit(survey, answers, stored) {
+        const claimed: string[] = [];
+        for (const q of newlyPaid(survey, answers, stored)) {
+          const id = String(answers[q.id]);
+          if (await store.claim(id)) {
+            claimed.push(id);
+            continue;
+          }
+          for (const c of claimed) await store.release?.(c);
+          const payment = await store.get(id);
+          return [{ questionId: q.id, message: payment && payment.status !== "paid" ? "The payment was not completed." : "This payment was already used." }];
         }
-        return problems;
+        return [];
+      },
+      async release(survey, answers, stored) {
+        for (const q of newlyPaid(survey, answers, stored)) await store.release?.(String(answers[q.id]));
       },
     },
   };

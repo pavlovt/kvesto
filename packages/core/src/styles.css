@@ -197,6 +197,7 @@
 .kv-recording-live, video.kv-recording-player { @apply w-[min(100%,32rem)] h-auto rounded-kv; background: #000; }
 audio.kv-recording-player { @apply w-[min(100%,24rem)]; }
 .kv-recording-status { @apply m-0 text-[0.9em] opacity-75; }
+.kv-recording-timer { @apply m-0 text-[0.9em] opacity-75 empty:hidden; }
 .kv-recording-choose { @apply text-[0.9em]; }
 .kv-recording-choose input { font: inherit; @apply block mt-1; }
 .kv-progress { @apply flex gap-[0.6rem] items-center text-[0.85em]; }

@@ -232,4 +232,13 @@ describe("slack", () => {
     const api = mockFetch(() => new Response("invalid_payload", { status: 400 }));
     await expect(slack({ webhookUrl: "https://hooks.slack.com/x", fetch: api.fetch }).send(record)).rejects.toThrow("Slack answered 400: invalid_payload");
   });
+
+  it("gives up on a service that never answers", async () => {
+    const hang = ((_url: string, init?: RequestInit) =>
+      new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)))) as unknown as typeof fetch;
+    const record = toRecord({ event: "response.completed", surveyId: "fb", response: response({}) }, survey);
+    await expect(slack({ webhookUrl: "https://hooks.slack.com/x", timeoutMs: 20, fetch: hang }).send(record)).rejects.toThrow();
+    await expect(automation({ url: "https://hooks.zapier.com/x", timeoutMs: 20, fetch: hang }).send(record)).rejects.toThrow();
+    await expect(googleSheets({ spreadsheetId: "s", accessToken: "t", timeoutMs: 20, fetch: hang }).send(record)).rejects.toThrow();
+  });
 });

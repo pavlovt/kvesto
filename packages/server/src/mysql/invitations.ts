@@ -86,8 +86,15 @@ export function invitationStore(db: MysqlDb): InvitationStore {
       const contact = (await db.select().from(contacts).where(eq(contacts.id, invite.contactId)))[0];
       return contact ? { invite: rowInvite(invite), contact: rowContact(contact) } : null;
     },
-    async markStarted(inviteId, at) {
-      await db.update(surveyInvites).set({ startedAt: at }).where(and(eq(surveyInvites.id, inviteId), isNull(surveyInvites.startedAt)));
+    async markStarted(inviteId, at, responseId) {
+      await db
+        .update(surveyInvites)
+        .set({ startedAt: sql`coalesce(${surveyInvites.startedAt}, ${at})`, ...(responseId !== undefined ? { responseId } : {}) })
+        .where(and(eq(surveyInvites.id, inviteId), isNull(surveyInvites.completedAt)));
+    },
+    async findInviteByResponse(surveyId, responseId) {
+      const row = (await db.select().from(surveyInvites).where(and(eq(surveyInvites.surveyId, surveyId), eq(surveyInvites.responseId, responseId), isNull(surveyInvites.completedAt))))[0];
+      return row ? rowInvite(row) : null;
     },
     async markCompleted(inviteId, responseId, at) {
       await db.update(surveyInvites).set({ completedAt: at, responseId, startedAt: sql`coalesce(${surveyInvites.startedAt}, ${at})` }).where(eq(surveyInvites.id, inviteId));

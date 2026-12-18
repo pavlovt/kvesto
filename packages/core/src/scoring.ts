@@ -53,7 +53,7 @@ export function scoreQuestion(question: Question, value: AnswerValue | undefined
     }
     if (multi) {
       const want = new Set(list(expected));
-      const got = list(value);
+      const got = [...new Set(list(value))];
       const right = got.filter((v) => want.has(v)).length;
       const wrong = got.length - right;
       const correct = right === want.size && wrong === 0;
@@ -71,7 +71,7 @@ export function scoreQuestion(question: Question, value: AnswerValue | undefined
     const multi = q.type === "multiple-choice" || q.type === "tags" || (q.type === "image-choice" && Boolean((q as { multiple?: boolean }).multiple));
     const scores = choices.map((c) => c.score ?? 0);
     const max = multi ? scores.filter((s) => s > 0).reduce((a, b) => a + b, 0) : Math.max(0, ...scores);
-    const score = list(value).reduce((sum, v) => sum + scoreOf(v), 0);
+    const score = [...new Set(list(value))].reduce((sum, v) => sum + scoreOf(v), 0);
     return { questionId: q.id, score: round(score), max: round(max) };
   }
   return null;
