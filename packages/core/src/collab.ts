@@ -81,6 +81,8 @@ export interface CommentStorage {
 }
 
 const clone = <T>(v: T): T => structuredClone(v);
+/** An operation's value can hold anything: only objects are pages or elements, the rest is skipped. */
+const isObject = (v: unknown): v is Loose => typeof v === "object" && v !== null && !Array.isArray(v);
 const isPanel = (el: Loose): boolean => el.type === "panel" && Array.isArray(el.elements);
 const pagesOf = (s: Loose): Loose[] => (Array.isArray(s.pages) ? (s.pages as Loose[]) : []);
 
@@ -93,6 +95,7 @@ interface Spot {
 function locate(survey: Loose, id: string): Spot | undefined {
   const search = (list: Loose[]): Spot | undefined => {
     for (const [index, el] of list.entries()) {
+      if (!isObject(el)) continue;
       if (el.id === id) return { el, list, index };
       if (isPanel(el)) {
         const inner = search(el.elements as Loose[]);
@@ -120,7 +123,7 @@ function listOf(survey: Loose, container: OpContainer): Loose[] | undefined {
 
 function insertAfter(list: Loose[], item: Loose, after: string | null): void {
   if (after === null) return void list.unshift(item);
-  const i = list.findIndex((x) => x.id === after);
+  const i = list.findIndex((x) => isObject(x) && x.id === after);
   if (i < 0) list.push(item);
   else list.splice(i + 1, 0, item);
 }
@@ -137,14 +140,14 @@ function patch(target: Loose, props: Record<string, unknown>, unset: string[] = 
 /** Every element id in a subtree, the root included. */
 function subtreeIds(el: Loose, out = new Set<string>()): Set<string> {
   out.add(el.id as string);
-  if (isPanel(el)) for (const c of el.elements as Loose[]) subtreeIds(c, out);
+  if (isPanel(el)) for (const c of el.elements as Loose[]) if (isObject(c)) subtreeIds(c, out);
   return out;
 }
 
 /** A copy of a new element without the children whose ids are already used (they arrive with `place`). */
 function withoutTaken(el: Loose, taken: (id: string) => boolean): Loose {
   if (!isPanel(el)) return el;
-  return { ...el, elements: (el.elements as Loose[]).filter((c) => !taken(c.id as string)).map((c) => withoutTaken(c, taken)) };
+  return { ...el, elements: (el.elements as Loose[]).filter((c) => isObject(c) && !taken(c.id as string)).map((c) => withoutTaken(c, taken)) };
 }
 
 function applyOne(s: Loose, op: SurveyOp): void {
@@ -152,7 +155,7 @@ function applyOne(s: Loose, op: SurveyOp): void {
   switch (op.op) {
     case "survey":
       if (op.key === "pages") {
-        if (Array.isArray(op.value)) s.pages = clone(op.value);
+        if (Array.isArray(op.value)) s.pages = clone(op.value).filter(isObject);
       } else if (op.value === undefined) delete s[op.key];
       else s[op.key] = clone(op.value);
       return;
@@ -167,7 +170,7 @@ function applyOne(s: Loose, op: SurveyOp): void {
       const elements = Array.isArray(value.elements) ? (value.elements as Loose[]) : [];
       const seen = new Set<string>();
       const taken = (id: string) => seen.has(id) || Boolean(locate(s, id)) || !seen.add(id);
-      const kept = elements.filter((e) => !taken(e.id as string)).map((e) => withoutTaken(e, taken));
+      const kept = elements.filter((e) => isObject(e) && !taken(e.id as string)).map((e) => withoutTaken(e, taken));
       if (!Array.isArray(s.pages)) s.pages = [];
       insertAfter(s.pages as Loose[], { ...value, id: op.id, elements: kept }, op.after);
       return;

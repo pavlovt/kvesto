@@ -8,6 +8,28 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ## Unreleased
 
+### Fixed
+
+- `kvesto-server` and the Docker image now delete responses older than their survey's `settings.retentionDays`: at
+  start and then every `KVESTO_PURGE_HOURS` (default 24, `off` to do it yourself). Until now only a host that set
+  `createApp({ purgeEverySeconds })` or called `app.privacy.purge()` got them deleted, so on the stock server they
+  were kept for ever (M89).
+- `kvesto-server` shuts down while an editor is open. A live-editing stream (M67) never ends by itself, so the server
+  waited for it, was stopped by force after 10 seconds and skipped writing the audit log and closing the database.
+  Now the audit log is written first, the streams are ended (`app.live.close()`, new) and idle connections closed.
+- The hosted page's service worker keeps only what a survey needs to open offline: the pages and files under `/s/`
+  and `GET /surveys/{id}`. It used to keep every same-origin GET, so an uploaded file shown as a preview stayed on
+  the device, also a shared one in kiosk mode. The cache is renamed, which deletes what the old worker kept (M52).
+- `applyOps` no longer throws on a child or a page that is not an object (`elements: [null]`): it is skipped, as
+  the function promises. `POST /surveys/{id}/live` answered 500 to such a change (M67).
+- `<SurveyResults>` shows the survey asked for last: when `surveyId` changed while an earlier survey was still
+  loading, the earlier one could arrive later and replace it (M27).
+
+### Docs
+
+- `docs/audit-2026-12-18.md`: a second audit of the code as of 0.4.0, with 19 findings and the order to fix them
+  in. ROADMAP.md no longer calls Kvesto a skeleton or M42–M89 unreleased.
+
 ## [0.4.0] - 2026-12-18
 
 ### Added

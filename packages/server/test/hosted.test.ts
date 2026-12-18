@@ -1,3 +1,4 @@
+import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { createApp, createSqliteDb, drizzleRepository, openAccess } from "../src/index.js";
 
@@ -46,5 +47,39 @@ describe("hosted page and embed script", () => {
     const run = await (await app.request("/s/assets/run.js")).text();
     expect(run).toContain("x-kvesto-invite");
     expect(run).toContain("/unsubscribe");
+  });
+
+  it("keeps only the page, its files and the survey for offline use, never files or responses", async () => {
+    const source = await (await app.request("/s/sw.js")).text();
+    const handlers: Record<string, (e: unknown) => void> = {};
+    const stored: string[] = [];
+    const cache = { addAll: async () => undefined, put: async (r: Request) => void stored.push(new URL(r.url).pathname) };
+    runInNewContext(source, {
+      self: { addEventListener: (type: string, fn: (e: unknown) => void) => void (handlers[type] = fn), skipWaiting: () => undefined, clients: { claim: () => undefined } },
+      caches: { open: async () => cache, keys: async () => [], match: async () => undefined, delete: async () => true },
+      location: new URL("https://kvesto.test/api/s/sw.js"),
+      fetch: async () => new Response("ok"),
+      URL,
+      Response,
+      Promise,
+    });
+    const handled: string[] = [];
+    const visit = async (path: string, init?: RequestInit) => {
+      let answer: Promise<Response> | undefined;
+      handlers.fetch!({ request: new Request(`https://kvesto.test${path}`, init), respondWith: (p: Promise<Response>) => void (answer = p) });
+      if (answer) handled.push(path);
+      await answer;
+      await new Promise((r) => setTimeout(r));
+    };
+    await visit("/api/s/hosted?lang=de");
+    await visit("/api/s/assets/kvesto.js");
+    await visit("/api/surveys/hosted");
+    await visit("/api/surveys/hosted/files/abc123");
+    await visit("/api/surveys/hosted/responses/r1/mine");
+    await visit("/api/reports/shared?token=t");
+    await visit("/api/surveys/hosted", { method: "POST", body: "{}" });
+    await visit("/other/s/hosted");
+    expect(handled).toEqual(["/api/s/hosted?lang=de", "/api/s/assets/kvesto.js", "/api/surveys/hosted"]);
+    expect(stored).toEqual(["/api/s/hosted", "/api/s/assets/kvesto.js", "/api/surveys/hosted"]);
   });
 });

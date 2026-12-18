@@ -15,6 +15,7 @@ import { newSetupCode } from "./local-accounts.js";
 import { oidcLogin, anyAuthorize } from "./oidc.js";
 import { drizzleRepository, type DrizzleRepository } from "./repository.js";
 import { seedSurveys } from "./seed.js";
+import { shutdown } from "./shutdown.js";
 import { ROLES, tokenAuth, type Role } from "./tokens.js";
 import { userAuth } from "./workspaces.js";
 
@@ -159,6 +160,15 @@ if (localAccounts && (await repository.countUsers()) === 0) {
   console.log(`First run: open /app and create the first account with the setup code ${setupCode}`);
 }
 
+// Responses older than their survey's `retentionDays` are deleted at start and then every KVESTO_PURGE_HOURS (default
+// 24; "off" leaves it to you to call the purge).
+const purgeSetting = (process.env.KVESTO_PURGE_HOURS ?? "24").trim().toLowerCase();
+const purgeHours = purgeSetting === "off" ? 0 : Number(purgeSetting);
+if (!(purgeHours >= 0)) {
+  console.error('KVESTO_PURGE_HOURS must be a number of hours or "off"');
+  process.exit(1);
+}
+
 const app = createApp({
   repository,
   ...(authorize ? { authorize } : {}),
@@ -182,10 +192,13 @@ const app = createApp({
   clientAddress: { trustProxy: Number(process.env.KVESTO_TRUST_PROXY ?? 0) || 0 },
   // Uploads no response refers to are deleted after a day, checked every hour.
   uploads: { sweepEverySeconds: 3600 },
+  ...(purgeHours ? { purgeEverySeconds: purgeHours * 3600 } : {}),
   // Webhook retries left waiting by a restart go out even when nobody calls the server.
   webhooks: { pollEverySeconds: 60 },
   ...(process.env.KVESTO_SECRET ? { signingSecret: process.env.KVESTO_SECRET, respondentSecret: process.env.KVESTO_SECRET } : {}),
 });
+
+if (purgeHours) void app.privacy.purge().catch((e) => console.error("[kvesto] purging old responses failed", e));
 
 if (login) app.route("/", login.routes); // /auth/login, /auth/callback, /auth/me, /auth/logout
 
@@ -193,7 +206,7 @@ const server = serve({ fetch: app.fetch, port }, (info) => {
   console.log(`Kvesto on http://localhost:${info.port} (app at /app, API docs at /docs, database ${databaseUrl ? (/^mysql:/i.test(databaseUrl) ? "MySQL" : "Postgres") : dbFile})`);
 });
 
-// Graceful shutdown: stop taking connections, let requests in flight finish, close the database, then exit.
+// Graceful shutdown (see `shutdown`); after 10 seconds the process exits anyway.
 let stopping = false;
 const stop = (signal: string) => {
   if (stopping) return;
@@ -201,13 +214,13 @@ const stop = (signal: string) => {
   console.log(`${signal}: shutting down`);
   const force = setTimeout(() => process.exit(1), 10_000);
   force.unref();
-  server.close(() => {
-    void app.audit.flush().then(async () => {
-      app.webhooks.stop();
-      await closeDatabase();
-      process.exit(0);
-    });
-  });
+  void shutdown(server, app, closeDatabase).then(
+    () => process.exit(0),
+    (e) => {
+      console.error("[kvesto] shutting down failed", e);
+      process.exit(1);
+    },
+  );
 };
 process.on("SIGTERM", () => stop("SIGTERM"));
 process.on("SIGINT", () => stop("SIGINT"));

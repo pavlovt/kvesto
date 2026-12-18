@@ -1,0 +1,93 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { serve } from "@hono/node-server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createApp, createSqliteDb, drizzleRepository, openAccess } from "../src/index.js";
+import { shutdown } from "../src/shutdown.js";
+
+const survey = (settings: Record<string, unknown> = {}) => ({
+  schemaVersion: 1 as const,
+  id: "s",
+  title: "T",
+  settings,
+  pages: [{ id: "p", elements: [{ id: "q", type: "text" as const, title: "Q" }] }],
+});
+
+const cleanup: (() => void)[] = [];
+afterEach(() => cleanup.splice(0).forEach((f) => f()));
+
+const until = async (done: () => boolean, ms: number) => {
+  for (const end = Date.now() + ms; Date.now() < end; ) {
+    if (done()) return true;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return done();
+};
+
+describe("kvesto-server", () => {
+  it("deletes responses older than the survey's retentionDays without being asked", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kvesto-serve-"));
+    const file = join(dir, "kvesto.db");
+    const db = createSqliteDb(file);
+    const repo = drizzleRepository(db);
+    await repo.saveSurvey(survey({ retentionDays: 30 }));
+    await repo.saveResponse("s", { answers: { q: "old" } });
+    await repo.saveResponse("s", { answers: { q: "new" } });
+    const old = new Date(Date.now() - 40 * 86_400_000).toISOString();
+    db.$client.prepare("update responses set created_at = ? where id = (select id from responses limit 1)").run(old);
+    const count = () => (db.$client.prepare("select count(*) as n from responses").get() as { n: number }).n;
+    expect(count()).toBe(2);
+
+    // The command itself, in this process: only the listening is left out, and `process.exit` is watched.
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    for (const [name, value] of Object.entries({ KVESTO_DB: file, KVESTO_API_KEYS: "test-key", KVESTO_APP: "off", KVESTO_DATABASE_URL: "", KVESTO_SURVEYS_DIR: "", KVESTO_PURGE_HOURS: "" })) {
+      if (value) vi.stubEnv(name, value);
+      else vi.stubEnv(name, undefined);
+    }
+    vi.resetModules();
+    vi.doMock("@hono/node-server", () => ({ serve: () => ({ close: (done: () => void) => done() }) }));
+    const before = new Set(process.listeners("SIGTERM"));
+    cleanup.push(() => {
+      for (const l of process.listeners("SIGTERM")) if (!before.has(l)) process.off("SIGTERM", l);
+      for (const l of process.listeners("SIGINT")) if (!before.has(l)) process.off("SIGINT", l);
+      vi.doUnmock("@hono/node-server");
+      vi.unstubAllEnvs();
+      exit.mockRestore();
+      log.mockRestore();
+      db.$client.close();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    });
+    await import("../src/serve.js");
+    expect(await until(() => count() === 1, 5000)).toBe(true);
+    // Its own shutdown closes its database, so the file can be removed.
+    for (const l of process.listeners("SIGTERM")) if (!before.has(l)) (l as (signal: string) => void)("SIGTERM");
+    expect(await until(() => exit.mock.calls.length > 0, 5000)).toBe(true);
+    expect(exit).toHaveBeenCalledWith(0);
+  }, 15_000);
+
+  it("shuts down while an editor's live stream is open, after writing the audit log", async () => {
+    const db = createSqliteDb(":memory:");
+    const app = createApp({ repository: drizzleRepository(db), authorize: openAccess });
+    await app.request("http://kvesto.test/surveys", { method: "POST", body: JSON.stringify(survey()), headers: { "content-type": "application/json" } });
+    const server = await new Promise<ReturnType<typeof serve>>((resolve) => {
+      const s = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" }, () => resolve(s));
+    });
+    cleanup.push(() => (server as unknown as { closeAllConnections(): void }).closeAllConnections());
+    const stream = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/surveys/s/live`);
+    expect(stream.status).toBe(200);
+    const reader = stream.body!.getReader();
+
+    const steps: string[] = [];
+    const flush = app.audit.flush;
+    app.audit.flush = () => flush().then(() => void steps.push("audit"));
+    const done = shutdown(server, app, () => void steps.push("database")).then(() => "closed");
+    expect(await Promise.race([done, new Promise((r) => setTimeout(() => r("still open"), 3000))])).toBe("closed");
+    expect(steps.at(0)).toBe("audit");
+    expect(steps.at(-1)).toBe("database");
+    // The editor's stream was ended, not cut: it reads to its end.
+    for (let part = await reader.read(); !part.done; part = await reader.read());
+  }, 10_000);
+});

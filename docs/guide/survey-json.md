@@ -786,7 +786,8 @@ Text is cut at 255 bytes in `.sav` and 2045 in `.dta`; the CSV that goes with th
 - `settings.anonymous` keeps no respondent id, no hidden fields except `settings.anonymousHidden`, and no client meta.
   The server never stores IP addresses or user agents.
 - `settings.retentionDays` deletes responses and their files that are older, when `app.privacy.purge()` runs
-  (`createApp({ purgeEverySeconds })` runs it on a timer).
+  (`createApp({ purgeEverySeconds })` runs it on a timer; the `kvesto-server` command does at start and then every
+  `KVESTO_PURGE_HOURS`, 24 by default).
 - Every response comes back with a `resumeToken`, with which the respondent can download it
   (`POST …/responses/{id}/mine`) or delete it (`POST …/responses/{id}/forget`). Admins delete with
   `DELETE /surveys/{id}/responses/{responseId}` (`response:delete`), which removes the files too.

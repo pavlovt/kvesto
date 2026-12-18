@@ -52,13 +52,19 @@
       return;
     }
     loading = true;
+    // Another survey may be asked for before this one arrives: an answer that comes late is dropped.
+    let current = true;
     Promise.all([storage.loadSurvey(surveyId), storage.listResponses(surveyId)])
       .then(([s, r]) => {
+        if (!current) return;
         loaded = s ? { survey: s, responses: r } : null;
         error = s ? null : `Survey "${surveyId}" not found.`;
       })
-      .catch((e: Error) => (error = e.message))
-      .finally(() => (loading = false));
+      .catch((e: Error) => current && (error = e.message))
+      .finally(() => current && (loading = false));
+    return () => {
+      current = false;
+    };
   });
 
   const source = $derived(props.survey ?? loaded?.survey ?? null);

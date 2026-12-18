@@ -2579,7 +2579,7 @@ export function createApp(options: CreateAppOptions) {
       const write = (send: () => Promise<unknown>) => void (chain = chain.then(send).catch(() => finish()));
       let epoch = "";
       const sendChange = (change: SequencedChange) => write(() => stream.writeSSE({ event: "change", data: JSON.stringify(change), id: `${epoch}:${change.seq}` }));
-      const sub = live.listen(id, since, sendChange);
+      const sub = live.listen(id, since, sendChange, () => finish());
       epoch = sub.epoch;
       if (sub.reset !== undefined) write(() => stream.writeSSE({ event: "reset", data: JSON.stringify({ seq: sub.reset, epoch }), id: `${epoch}:${sub.reset}` }));
       sub.backlog.forEach(sendChange);
@@ -2753,7 +2753,15 @@ export function createApp(options: CreateAppOptions) {
     /** Check the hash chain over the whole log. */
     verify: () => auditLog?.verify() ?? Promise.resolve({ ok: true as const }),
   };
-  return Object.assign(app, { webhooks: dispatcher, uploads, privacy, audit, invitations: { remind } });
+  return Object.assign(app, {
+    webhooks: dispatcher,
+    uploads,
+    privacy,
+    audit,
+    invitations: { remind },
+    /** `close()` ends every open live-editing stream (M67), which a server does before it shuts down. */
+    live: { close: () => live.close() },
+  });
 }
 
 export type KvestoApp = ReturnType<typeof createApp>;

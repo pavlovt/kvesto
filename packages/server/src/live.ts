@@ -33,6 +33,8 @@ interface Channel {
   /** `clientId` + `changeId` → seq, so a retried change is not applied twice. */
   seen: Map<string, number>;
   listeners: Set<(change: SequencedChange) => void>;
+  /** Ends each listener's stream (see `close`). */
+  closers: Set<() => void>;
   /** Changes are applied one at a time, in seq order. */
   queue: Promise<unknown>;
   touched: number;
@@ -52,7 +54,7 @@ export function liveHub(options: { buffer?: number } = {}) {
       for (const [id, ch] of channels) if (!ch.listeners.size && now - ch.touched > IDLE_MS) channels.delete(id);
     }
     let ch = channels.get(surveyId);
-    if (!ch) channels.set(surveyId, (ch = { epoch: randomBytes(6).toString("base64url"), seq: 0, changes: [], seen: new Map(), listeners: new Set(), queue: Promise.resolve(), touched: now }));
+    if (!ch) channels.set(surveyId, (ch = { epoch: randomBytes(6).toString("base64url"), seq: 0, changes: [], seen: new Map(), listeners: new Set(), closers: new Set(), queue: Promise.resolve(), touched: now }));
     ch.touched = now;
     return ch;
   };
@@ -106,10 +108,14 @@ export function liveHub(options: { buffer?: number } = {}) {
      * when changes after `since` are no longer kept, or `since` is not from this channel's epoch (from before a
      * restart; a bare seq above 0 counts as that too).
      */
-    listen(surveyId: string, since: LivePosition | undefined, listener: (change: SequencedChange) => void): { backlog: SequencedChange[]; reset?: number; epoch: string; stop: () => void } {
+    listen(surveyId: string, since: LivePosition | undefined, listener: (change: SequencedChange) => void, onClose?: () => void): { backlog: SequencedChange[]; reset?: number; epoch: string; stop: () => void } {
       const ch = channel(surveyId);
       ch.listeners.add(listener);
-      const stop = () => void ch.listeners.delete(listener);
+      if (onClose) ch.closers.add(onClose);
+      const stop = () => {
+        ch.listeners.delete(listener);
+        if (onClose) ch.closers.delete(onClose);
+      };
       const epoch = ch.epoch;
       if (since === undefined) return { backlog: [], epoch, stop };
       if (since.epoch === undefined ? since.seq > 0 : since.epoch !== epoch) return { backlog: [], reset: ch.seq, epoch, stop };
@@ -127,6 +133,13 @@ export function liveHub(options: { buffer?: number } = {}) {
       const run = ch.queue.then(async () => ({ value: await load(), seq: ch.seq, epoch: ch.epoch }));
       ch.queue = run.catch(() => undefined);
       return run;
+    },
+    /**
+     * Tell every listener that its stream is over (its `onClose`), for a server that is shutting down: an event stream
+     * never ends by itself, and an open one keeps the server from closing.
+     */
+    close(): void {
+      for (const ch of channels.values()) for (const end of [...ch.closers]) end();
     },
     /** The seq of the last change of a survey (0 before the first). */
     seqOf: (surveyId: string) => channels.get(surveyId)?.seq ?? 0,

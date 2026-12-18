@@ -176,6 +176,28 @@ describe("diffSurvey and applyOps", () => {
     expect(applyOps(base, [{ op: "place", id: "x", container: { panel: "y" }, after: null }])).toEqual(base);
   });
 
+  it("never throws on children or pages that are not objects", () => {
+    const base = { id: "s", pages: [{ id: "p1", elements: [{ type: "text", id: "a" }] }] } as unknown as SurveyInput;
+    const kid = { type: "text", id: "k" };
+    const out = applyOps(base, [
+      { op: "add", id: "pn", value: { type: "panel", elements: [null, 5, kid] }, container: { page: "p1" }, after: "a" },
+      { op: "addPage", id: "p2", value: { elements: [null, { type: "text", id: "z" }] }, after: "p1" },
+      // A question turned into a panel by its fields, with a child that is no element.
+      { op: "element", id: "a", props: { type: "panel", elements: [null] } },
+      { op: "place", id: "k", container: { panel: "a" }, after: null },
+      { op: "remove", id: "z" },
+    ] as unknown as SurveyOp[]) as Loose;
+    expect(out.pages.map((p: Loose) => p.id)).toEqual(["p1", "p2"]);
+    expect(out.pages[0].elements[1]).toEqual({ type: "panel", id: "pn", elements: [] });
+    expect(out.pages[0].elements[0].elements).toEqual([kid, null]);
+    expect(out.pages[1].elements).toEqual([]);
+    const replaced = applyOps(base, [
+      { op: "survey", key: "pages", value: [null, { id: "p9", elements: [] }] },
+      { op: "page", id: "p9", props: { title: "x" } },
+    ] as unknown as SurveyOp[]) as Loose;
+    expect(replaced.pages).toEqual([{ id: "p9", elements: [], title: "x" }]);
+  });
+
   it("replaces the pages when ids are duplicated", () => {
     const before = feedbackSurvey as Loose;
     const after = structuredClone(before);

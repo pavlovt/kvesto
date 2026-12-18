@@ -128,9 +128,18 @@ export const RUN_JS = `(function () {
 /**
  * The service worker of the hosted page (`/s/sw.js`, scope `/s/`): after the first visit a survey opens
  * without a connection. Same-origin GET requests only, network first, with the last good copy as the fallback.
- * Requests that carry credentials (an Authorization header) and every non-GET request pass through untouched.
+ * Only what a survey needs to open is kept: the pages and files under `/s/` and the survey itself
+ * (`/surveys/{id}`). Everything else (uploaded files, responses, reports), requests that carry credentials (an
+ * Authorization header) and every non-GET request pass through untouched, so nothing a respondent sent or saw stays
+ * on a shared device. The cache's name changes when what may be in it does: the old one is deleted on activation.
  */
-export const SW_JS = `var CACHE = "kvesto-hosted-1";
+export const SW_JS = `var CACHE = "kvesto-hosted-2";
+var ROOT = new URL("..", location.href).pathname;
+function kept(path) {
+  if (path.indexOf(ROOT + "s/") === 0) return true;
+  var surveys = ROOT + "surveys/";
+  return path.indexOf(surveys) === 0 && path.length > surveys.length && path.indexOf("/", surveys.length) < 0;
+}
 var FILES = ["assets/kvesto.js", "assets/kvesto.css", "assets/page.css", "assets/run.js"];
 self.addEventListener("install", function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES); }).then(function () { return self.skipWaiting(); }));
@@ -142,7 +151,8 @@ self.addEventListener("activate", function (e) {
 });
 self.addEventListener("fetch", function (e) {
   var r = e.request;
-  if (r.method !== "GET" || r.headers.has("authorization") || new URL(r.url).origin !== location.origin) return;
+  var url = new URL(r.url);
+  if (r.method !== "GET" || r.headers.has("authorization") || url.origin !== location.origin || !kept(url.pathname)) return;
   e.respondWith(fetch(r).then(function (res) {
     if (res.ok) { var copy = res.clone(); caches.open(CACHE).then(function (c) { return c.put(r, copy); }); }
     return res;
