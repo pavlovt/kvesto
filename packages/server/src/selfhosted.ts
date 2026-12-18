@@ -304,11 +304,13 @@ function publish(id) {
 // Through start(), so workspaces made or left on the way are up to date.
 function back() { return el("button", { text: "Back to surveys", onclick: start }); }
 
+// The draft, edited live with the other editors of the survey (M67); when the server says this editor fell behind, the
+// draft is loaded again into a fresh editor.
 function edit(id) {
-  api("GET", "surveys/" + encodeURIComponent(id) + "?draft=true").then(function (r) {
-    if (!r.ok) return alert("Could not open the survey (HTTP " + r.status + ").");
-    return r.json().then(editor);
-  });
+  storage().loadDraft(id).then(function (survey) {
+    if (!survey) return alert("This survey doesn't exist any more.");
+    editor(survey, true);
+  }, function (e) { alert("Could not open the survey (" + e.message + ")."); });
 }
 
 // A blank survey or one of the starter templates (M64), each with an id of its own: saving writes to that id.
@@ -327,16 +329,27 @@ function newSurvey() {
   shell(el("div", { class: "app-card" }, [el("h2", { text: "New survey" }), el("ul", { class: "app-choices" }, choices)]), false, back());
 }
 
-function editor(survey) {
+// "stored": the survey is on the server (a draft from edit()), so it has comments and is edited live. Not with an
+// admin key: the live event stream is an EventSource, which sends the session cookie but no key.
+function editor(survey, stored) {
   shell(el("div", { id: "editor" }), true, back());
+  var live = stored && !sessionStorage.getItem(KEY) ? K.liveSync({ baseUrl: location.origin, surveyId: survey.id, headers: headers }) : undefined;
   state.mounted = mountEditor(document.getElementById("editor"), {
     survey: survey,
     storage: storage(),
     library: storage(),
+    comments: stored ? storage() : undefined,
+    live: live && {
+      send: function (change) { return live.send(change); },
+      subscribe: function (listener, onReset) {
+        return live.subscribe(listener, function () { if (onReset) onReset(); edit(survey.id); });
+      },
+    },
     publicUrl: location.origin + location.pathname.replace(/app\/?$/, "").replace(/\/$/, ""),
     onsave: function (saved) {
-      // A new survey created inside a workspace stays in it: the server assigns it on first save.
-      void saved;
+      // A new survey created inside a workspace stays in it: the server assigns it on first save. Once there, it is
+      // opened again from the server, to edit it live.
+      if (!stored) edit(saved.id);
     },
   });
 }

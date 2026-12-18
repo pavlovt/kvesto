@@ -45,6 +45,53 @@ test("New survey offers a blank one and the templates, and never overwrites an e
   await page.close();
 });
 
+test("two editors of one survey see each other's edits, and each other's comments after a reload (M67)", async () => {
+  const id = "live-e2e";
+  const put = await app.request(`${base}/surveys/${id}`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ schemaVersion: 1, id, title: "Together", pages: [{ id: "p1", elements: [] }] }),
+  });
+  assert.ok(put.ok);
+  const context = await browser.newContext();
+  const errors = [];
+  const open = async () => {
+    const page = await context.newPage();
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(`${base}/app`);
+    await page.getByRole("row", { name: /Together/ }).getByRole("button", { name: "Edit" }).click();
+    await page.getByText("Live", { exact: true }).waitFor();
+    return page;
+  };
+  const json = (page) => page.getByLabel("Survey JSON").inputValue().then(JSON.parse);
+  const names = (survey) => survey.pages[0].elements.map((e) => e.type).sort();
+  try {
+    const a = await open();
+    const b = await open();
+    await a.getByRole("button", { name: "text", exact: true }).click();
+    await b.getByRole("button", { name: "rating", exact: true }).click();
+    for (const page of [a, b]) await page.getByRole("tab", { name: "JSON" }).click();
+    // Both end with both questions, the same survey.
+    for (const page of [a, b]) {
+      await page.waitForFunction(() => JSON.parse(document.querySelector('[aria-label="Survey JSON"]').value).pages[0].elements.length === 2);
+    }
+    assert.deepEqual(names(await json(a)), ["rating", "text"]);
+    assert.deepEqual(await json(a), await json(b));
+
+    await a.getByRole("tab", { name: "Comments" }).click();
+    await a.locator(".kv-comments-text").fill("Is the rating scale right?");
+    await a.getByRole("button", { name: "Add comment" }).click();
+    await a.getByText("Is the rating scale right?").waitFor();
+    await b.reload();
+    await b.getByRole("row", { name: /Together/ }).getByRole("button", { name: "Edit" }).click();
+    await b.getByRole("tab", { name: "Comments" }).click();
+    await b.getByText("Is the rating scale right?").waitFor();
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+});
+
 test("a signed-in user makes a workspace, invites someone and creates a survey in it", async () => {
   const secret = "session-secret-for-the-app-test";
   const repository = drizzleRepository(createSqliteDb(":memory:"));

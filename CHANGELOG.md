@@ -37,6 +37,10 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - Comments (M67): the editor's Comments tab (`comments` option) holds comments on an element or the survey, with
   replies, resolve and reopen, and delete, and the property panel shows the selected element's open comments.
   `httpStorage` gets `listComments`, `addComment`, `updateComment` and `removeComment`.
+- Editing together in the apps (M67): the self-hosted `/app` and the editor app (with `VITE_KVESTO_API`, the survey
+  in `?survey=<id>`) open the survey's draft, edit it live with its other editors and show the Comments tab. A new
+  survey goes live once it is saved. When the server resets the live channel, the draft is loaded again into a fresh
+  editor. Live editing is off when the app signs in with an API key, because the event stream can't send it.
 
 - MySQL (M68): `createMysqlDb` and `mysqlRepository` keep everything the SQLite and Postgres repositories do in MySQL
   8.0.13 or newer (JSON as `json`, files as `longblob`, case-sensitive `utf8mb4_bin` tables, migrations in
