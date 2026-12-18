@@ -26,6 +26,41 @@ const until = async (done: () => boolean, ms: number) => {
   return done();
 };
 
+/** The command itself, in this process: only the listening is left out, and `process.exit` is watched. */
+async function command(file: string, env: Record<string, string> = {}) {
+  const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+  const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  for (const [name, value] of Object.entries({ KVESTO_DB: file, KVESTO_API_KEYS: "test-key", KVESTO_APP: "off", KVESTO_DATABASE_URL: "", KVESTO_SURVEYS_DIR: "", KVESTO_PURGE_HOURS: "", KVESTO_SECRET: "", ...env })) {
+    if (value) vi.stubEnv(name, value);
+    else vi.stubEnv(name, undefined);
+  }
+  vi.resetModules();
+  vi.doMock("@hono/node-server", () => ({ serve: () => ({ close: (done: () => void) => done() }) }));
+  const before = new Set(process.listeners("SIGTERM"));
+  const restore = () => {
+    for (const l of process.listeners("SIGTERM")) if (!before.has(l)) process.off("SIGTERM", l);
+    for (const l of process.listeners("SIGINT")) if (!before.has(l)) process.off("SIGINT", l);
+    vi.doUnmock("@hono/node-server");
+    vi.unstubAllEnvs();
+    exit.mockRestore();
+    log.mockRestore();
+  };
+  cleanup.push(restore);
+  await import("../src/serve.js");
+  return {
+    exit,
+    logged: () => log.mock.calls.map((c) => String(c[0])),
+    /** Its own shutdown, which closes its database. */
+    async stop() {
+      for (const l of process.listeners("SIGTERM")) if (!before.has(l)) (l as (signal: string) => void)("SIGTERM");
+      const stopped = await until(() => exit.mock.calls.length > 0, 5000);
+      const code = exit.mock.calls[0]?.[0];
+      restore();
+      return stopped ? code : "still running";
+    },
+  };
+}
+
 describe("kvesto-server", () => {
   it("deletes responses older than the survey's retentionDays without being asked", async () => {
     const dir = mkdtempSync(join(tmpdir(), "kvesto-serve-"));
@@ -40,33 +75,44 @@ describe("kvesto-server", () => {
     const count = () => (db.$client.prepare("select count(*) as n from responses").get() as { n: number }).n;
     expect(count()).toBe(2);
 
-    // The command itself, in this process: only the listening is left out, and `process.exit` is watched.
-    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
-    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-    for (const [name, value] of Object.entries({ KVESTO_DB: file, KVESTO_API_KEYS: "test-key", KVESTO_APP: "off", KVESTO_DATABASE_URL: "", KVESTO_SURVEYS_DIR: "", KVESTO_PURGE_HOURS: "" })) {
-      if (value) vi.stubEnv(name, value);
-      else vi.stubEnv(name, undefined);
-    }
-    vi.resetModules();
-    vi.doMock("@hono/node-server", () => ({ serve: () => ({ close: (done: () => void) => done() }) }));
-    const before = new Set(process.listeners("SIGTERM"));
     cleanup.push(() => {
-      for (const l of process.listeners("SIGTERM")) if (!before.has(l)) process.off("SIGTERM", l);
-      for (const l of process.listeners("SIGINT")) if (!before.has(l)) process.off("SIGINT", l);
-      vi.doUnmock("@hono/node-server");
-      vi.unstubAllEnvs();
-      exit.mockRestore();
-      log.mockRestore();
       db.$client.close();
       rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     });
-    await import("../src/serve.js");
+    const server = await command(file);
     expect(await until(() => count() === 1, 5000)).toBe(true);
     // Its own shutdown closes its database, so the file can be removed.
-    for (const l of process.listeners("SIGTERM")) if (!before.has(l)) (l as (signal: string) => void)("SIGTERM");
-    expect(await until(() => exit.mock.calls.length > 0, 5000)).toBe(true);
-    expect(exit).toHaveBeenCalledWith(0);
+    expect(await server.stop()).toBe(0);
   }, 15_000);
+
+  it("makes a secret once and keeps it when KVESTO_SECRET is not set", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kvesto-serve-"));
+    const file = join(dir, "kvesto.db");
+    const db = createSqliteDb(file);
+    cleanup.push(() => {
+      db.$client.close();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    });
+    const kept = () => (db.$client.prepare("select value from settings where key = 'secret'").get() as { value: string } | undefined)?.value;
+
+    const first = await command(file);
+    const secret = kept();
+    expect(secret).toMatch(/^[\w-]{43}$/);
+    expect(first.logged().filter((l) => l.includes("KVESTO_SECRET"))).toHaveLength(1);
+    expect(first.logged().join("\n")).not.toContain(secret);
+    expect(await first.stop()).toBe(0);
+
+    const second = await command(file);
+    expect(kept()).toBe(secret);
+    expect(await second.stop()).toBe(0);
+
+    // A secret that is given is used, and none is made.
+    db.$client.prepare("delete from settings").run();
+    const given = await command(file, { KVESTO_SECRET: "a-long-secret-from-the-environment" });
+    expect(kept()).toBeUndefined();
+    expect(given.logged().filter((l) => l.includes("KVESTO_SECRET"))).toHaveLength(0);
+    expect(await given.stop()).toBe(0);
+  }, 20_000);
 
   it("shuts down while an editor's live stream is open, after writing the audit log", async () => {
     const db = createSqliteDb(":memory:");

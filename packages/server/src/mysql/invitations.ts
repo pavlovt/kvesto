@@ -4,7 +4,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
-import type { Channel, Contact, Invite, InvitationStore } from "../invitations.js";
+import type { Contact, Invite, InvitationStore } from "../invitations.js";
 import type { MysqlDb } from "./db.js";
 import { contactLists, contacts, surveyInvites } from "./schema.js";
 

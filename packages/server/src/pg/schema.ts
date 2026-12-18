@@ -1,6 +1,6 @@
 /** The Postgres schema: the same tables and columns as `../db/schema.ts` (SQLite), with JSON as `jsonb` and files as `bytea`. */
 import { sql } from "drizzle-orm";
-import { bigint, boolean, customType, index, integer, jsonb, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core";
+import { bigint, boolean, customType, index, integer, jsonb, pgTable, primaryKey, text, uniqueIndex } from "drizzle-orm/pg-core";
 import type { Answers, Survey } from "@kvesto/schema";
 
 /** `bytea`, read as a `Uint8Array` (node-postgres gives a Buffer, PGlite a Uint8Array). */
@@ -390,4 +390,36 @@ export const surveyInvites = pgTable(
     responseId: text("response_id"),
   },
   (t) => [uniqueIndex("survey_invites_contact_idx").on(t.surveyId, t.contactId), index("survey_invites_list_idx").on(t.listId)],
+);
+
+/** Values the server keeps for itself (M90): the secret it made when none was given. */
+export const settings = pgTable("settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+});
+
+/**
+ * Checkouts of `@kvesto/payments` (M90): what the provider said about each, and whether a response has used it. No
+ * personal data, and kept when the survey is deleted, so a payment that was made is never forgotten.
+ */
+export const payments = pgTable("payments", {
+  id: text("id").primaryKey(),
+  surveyId: text("survey_id").notNull(),
+  questionId: text("question_id").notNull(),
+  amount: bigint("amount", { mode: "number" }).notNull(),
+  currency: text("currency").notNull(),
+  status: text("status").notNull(),
+  claimed: boolean("claimed").notNull().default(false),
+  createdAt: text("created_at").notNull(),
+});
+
+/** Bookings of `@kvesto/scheduling` that a response has used (M90): one response each. */
+export const bookings = pgTable(
+  "bookings",
+  {
+    surveyId: text("survey_id").notNull(),
+    bookingId: text("booking_id").notNull(),
+    claimedAt: text("claimed_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.surveyId, t.bookingId] })],
 );

@@ -12,6 +12,7 @@ import type { AuditStore } from "./audit.js";
 import type { FileStore } from "./file-store.js";
 import { workspaceStore, type LocalAccountStore, type WorkspaceStore } from "./workspaces.js";
 import { invitationStore, type InvitationStore } from "./invitations.js";
+import { durableStores, type DurableStores } from "./stores.js";
 import type { KvestoAction } from "./auth.js";
 import type { KvestoDb } from "./db/sqlite.js";
 
@@ -361,7 +362,7 @@ export interface ReviewStore {
   originalAnswers(surveyId: string): Promise<Map<string, Answers>>;
 }
 
-export type DrizzleRepository = SurveyRepository & Required<Pick<SurveyRepository, "listComments" | "getComment" | "addComment" | "updateComment" | "removeComment">> & TokenStore & AuditStore & WorkspaceStore & LocalAccountStore & LibraryStore & ReportStore & ReviewStore & InvitationStore & {
+export type DrizzleRepository = SurveyRepository & Required<Pick<SurveyRepository, "listComments" | "getComment" | "addComment" | "updateComment" | "removeComment">> & TokenStore & AuditStore & WorkspaceStore & LocalAccountStore & LibraryStore & ReportStore & ReviewStore & InvitationStore & DurableStores & {
   listSurveysScoped(scope: SurveyScope): Promise<SurveySummary[]>;
   /**
    * Encrypt everything again with the current key (and encrypt what was stored before encryption was on, or
@@ -464,6 +465,7 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
   const repo: DrizzleRepository = {
     ...workspaceStore(db),
     ...invitationStore(db),
+    ...durableStores(db),
     async listLibraryItems(workspaceId) {
       const rows = await db
         .select()

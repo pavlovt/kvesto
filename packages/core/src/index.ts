@@ -54,6 +54,7 @@ export type { SurveyVersionInfo, VersionStorage } from "./versions.js";
 export {
   applyOps,
   diffSurvey,
+  MAX_LIVE_OPS,
   type CommentStorage,
   type LiveChange,
   type OpContainer,

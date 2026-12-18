@@ -23,7 +23,7 @@ import { createPayments, paymentQuestionType, stripe } from "@kvesto/payments";
 const payments = createPayments({
   provider: stripe({ secretKey, webhookSecret, successUrl: "https://example.com/thanks", cancelUrl: "https://example.com/survey" }),
   loadSurvey: (id) => repository.loadSurvey(id),
-  store, // a durable PaymentStore: see below
+  store: repository.payments, // durable, in the server's database: see below
 });
 
 const api = createApp({ repository, questionTypes: [paymentQuestionType()], verifyAnswers: payments.verifier });
@@ -64,9 +64,11 @@ is set only when it is, so a required payment blocks the next page until then.
 
 ## Stores and providers
 
-`PaymentStore` keeps the payments. `memoryPaymentStore()` is the default and forgets everything on restart, so use a
-durable store (a table with `create`, `get`, `setStatus`, an atomic `claim` that takes only a `paid`, unclaimed
-payment, and `release`, which gives a claimed one back) before taking real payments. Without `release` a payment
+`PaymentStore` keeps the payments. `memoryPaymentStore()` is the default and forgets everything on restart (it warns
+once when `NODE_ENV=production`), so use a durable store before taking real payments. The repository of
+`@kvesto/server` has one, `repository.payments`, on all three databases. Your own needs `create`, `get`,
+`setStatus`, an atomic `claim` that takes only a `paid`, unclaimed payment, and `release`, which gives a claimed one
+back. Without `release` a payment
 claimed by a response that then fails to be stored stays used.
 
 A `PaymentProvider` has `createCheckout` and `readWebhook` (verify the signature, then say which checkout is

@@ -6,16 +6,37 @@
  */
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { BUILTIN_LOCALES } from "@kvesto/core";
 
 const require = createRequire(import.meta.url);
 let assets: { js: string; css: string } | null = null;
-/** The browser bundle and stylesheet, read once from the `kvesto` package. */
+/**
+ * The browser bundle and stylesheet, read once from the `kvesto` package. The bundle is the runner: what filling in
+ * a survey needs, with English only (well under half of the full bundle). The page adds its language with
+ * `hostedLocale`.
+ */
 export function hostedAssets(): { js: string; css: string } {
   assets ??= {
-    js: readFileSync(require.resolve("kvesto/browser"), "utf8"),
+    js: readFileSync(require.resolve("kvesto/browser-runner"), "utf8"),
     css: readFileSync(require.resolve("kvesto/styles.css"), "utf8"),
   };
   return assets;
+}
+
+let full: string | null = null;
+/** The full browser bundle (templates, every language), which the app page uses. */
+export function fullBundle(): string {
+  return (full ??= readFileSync(require.resolve("kvesto/browser"), "utf8"));
+}
+
+/** The languages the page can add to the runner: the built-in ones but English, which the runner has. */
+export const HOSTED_LOCALES = BUILTIN_LOCALES.filter((l) => l !== "en");
+const locales = new Map<string, string>();
+/** The script that adds one of `HOSTED_LOCALES` to the runner, read once from the `kvesto` package. */
+export function hostedLocale(locale: string): string {
+  let js = locales.get(locale);
+  if (js === undefined) locales.set(locale, (js = readFileSync(require.resolve(`kvesto/browser-locales/${locale}`), "utf8")));
+  return js;
 }
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -61,7 +82,10 @@ export const PAGE_CSS = `body { margin: 0; padding: 1rem; font: 16px/1.5 system-
 /**
  * Starts the survey on the hosted page: loads it from this API, takes the
  * locale (?lang=), layout (?layout=), theme (?theme=) and declared hidden
- * fields from the URL, and talks to the embedding page.
+ * fields from the URL, and talks to the embedding page. The runner bundle
+ * has English only: the labels of another built-in language are loaded
+ * (`assets/locale-<l>.js`) before the survey is shown, and when that fails
+ * the survey is shown anyway, with English labels.
  */
 export const RUN_JS = `(function () {
   var K = window.Kvesto;
@@ -100,20 +124,29 @@ export const RUN_JS = `(function () {
   var post = function (message) { if (window.parent !== window) window.parent.postMessage(message, "*"); };
   storage.loadSurvey(id).then(function (survey) {
     if (!survey) return;
+    var locale = K.detectLocale(survey, { url: location.href, languages: navigator.languages });
+    var lang = locale.toLowerCase().split("-")[0];
+    if (lang === "en" || K.BUILTIN_LOCALES.indexOf(lang) < 0) return start(survey, locale);
+    var pack = document.createElement("script");
+    pack.src = "assets/locale-" + lang + ".js";
+    pack.onload = pack.onerror = function () { start(survey, locale); };
+    document.head.appendChild(pack);
+  });
+  function start(survey, locale) {
     document.title = typeof survey.title === "string" ? survey.title : document.title;
     var layout = params.get("layout");
     var theme = params.get("theme");
     K.mountSurvey(document.getElementById("kvesto"), {
       survey: survey,
       storage: storage,
-      locale: K.detectLocale(survey, { url: location.href, languages: navigator.languages }),
+      locale: locale,
       hiddenFromUrl: location.href,
       layout: layout === "question" || layout === "page" ? layout : undefined,
       theme: theme || undefined,
       mode: params.get("mode") === "kiosk" ? "kiosk" : undefined,
       onComplete: function () { post({ type: "kvesto:complete", surveyId: id }); }
     });
-    document.documentElement.lang = K.detectLocale(survey, { url: location.href, languages: navigator.languages });
+    document.documentElement.lang = locale;
     // Only the height and the survey id ever leave the frame, never answers.
     var last = 0;
     new ResizeObserver(function () {
@@ -121,7 +154,7 @@ export const RUN_JS = `(function () {
       var h = Math.ceil(document.body.getBoundingClientRect().height);
       if (h !== last) { last = h; post({ type: "kvesto:resize", surveyId: id, height: h }); }
     }).observe(document.body);
-  });
+  }
 })();
 `;
 

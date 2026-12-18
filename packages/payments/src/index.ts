@@ -361,7 +361,15 @@ function newlyPaid(survey: Survey, answers: Answers, stored?: Answers): CustomQu
   return paid(survey, answers).filter((q) => stored?.[q.id] == null || String(stored[q.id]) !== String(answers[q.id]));
 }
 
+let warned = false;
+/** These packages have no Node types, and their question type also runs in the browser, where there is no `process`. */
+const inProduction = () => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.NODE_ENV === "production";
+
 export function createPayments(options: PaymentsOptions): Payments {
+  if (!options.store && !warned && inProduction()) {
+    warned = true;
+    console.warn("[kvesto] payments are kept in memory and forgotten at a restart: give createPayments a durable `store` (the repository of @kvesto/server has one: `repository.payments`)");
+  }
   const store = options.store ?? memoryPaymentStore();
 
   async function checkout(request: Request): Promise<Response> {

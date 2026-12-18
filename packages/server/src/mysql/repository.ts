@@ -22,6 +22,7 @@ import type { StoredToken } from "../tokens.js";
 import { apiTokens, auditLog, comments, contactLists, contacts, files, libraryItems, locks, quotaHits, reports, responseReviews, responseRevisions, responses, surveyInvites, surveys, surveyVersions, webhookDeliveries, webhooks } from "./schema.js";
 import { workspaceStore } from "./workspaces.js";
 import { invitationStore } from "./invitations.js";
+import { durableStores } from "./stores.js";
 import { affected, type MysqlDb } from "./db.js";
 
 /** The survey's title in its default locale, for listings. */
@@ -172,6 +173,7 @@ export function mysqlRepository(db: MysqlDb, options: DrizzleRepositoryOptions =
   const repo: DrizzleRepository = {
     ...workspaceStore(db),
     ...invitationStore(db),
+    ...durableStores(db),
     async listLibraryItems(workspaceId) {
       const rows = await db
         .select()

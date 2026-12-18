@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import type { Context } from "hono";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { Scalar } from "@scalar/hono-api-reference";
@@ -78,7 +79,7 @@ import { QuotaFullError, ResponseCompleteError, SurveyFullError, type QuotaLimit
 import * as routes from "./routes.js";
 import { getGuarded, guardOutboundUrl, OutboundUrlError, readCapped } from "./outbound.js";
 import { APP_CSP, APP_CSS, APP_JS, appBundles, appPage } from "./selfhosted.js";
-import { EMBED_JS, HOSTED_CSP, hostedAssets, hostedPage, PAGE_CSS, RUN_JS, SW_JS } from "./hosted.js";
+import { EMBED_JS, HOSTED_CSP, fullBundle, hostedAssets, hostedLocale, hostedPage, PAGE_CSS, RUN_JS, SW_JS } from "./hosted.js";
 import { checkUploadType, fileUrlValid, imageSize, mediaDuration, safeFileName, signFileUrl } from "./uploads.js";
 import { ROLE_ACTIONS, newToken, type TokenStore } from "./tokens.js";
 import { isUniqueViolation, roleCovers, roleOf, slugOf, userOf, workspaceOf, type LocalAccountStore, type User, type WorkspaceStore } from "./workspaces.js";
@@ -109,6 +110,12 @@ export interface UploadOptions {
   scanFile?: (file: { name: string; type: string; size: number; surveyId: string; questionId: string }, bytes: Uint8Array) => boolean | string | Promise<boolean | string>;
   /** Hand out signed file URLs that stop working after this many seconds, instead of permanent ones. */
   signedUrls?: { ttlSeconds: number };
+}
+
+/** What `createApp({ logger })` takes: `console` fits, and so do pino, winston and the like. */
+export interface Logger {
+  error(...args: unknown[]): void;
+  warn(...args: unknown[]): void;
 }
 
 export interface CreateAppOptions {
@@ -179,6 +186,11 @@ export interface CreateAppOptions {
   };
   /** Largest accepted upload in bytes, whatever a question allows. Default 10 MB. */
   maxFileSize?: number;
+  /**
+   * Where the app writes its warnings and errors (a failed request, a webhook or an email that could not be sent).
+   * Default `console`. Each call gets a message that starts with `[kvesto]`, and often the error after it.
+   */
+  logger?: Logger;
   /**
    * Who may do what. Called before every API action (not for /health or the docs).
    * Use `apiKeyAuth({ keys })`, or your own check. Without it every request is
@@ -286,7 +298,7 @@ const BROWSER_ID = /^[A-Za-z0-9_-]{16,64}$/;
 
 /** The routes respondents use, which any site may call (`cors`). Everything else is an admin route (`adminCors`). */
 const PUBLIC_ROUTES: [string, RegExp][] = [
-  ["GET", /\/health$/],
+  ["GET", /\/health(\/ready)?$/],
   ["GET", /\/surveys\/[^/]+$/],
   ["POST", /\/surveys\/[^/]+\/responses$/],
   ["PATCH", /\/surveys\/[^/]+\/responses\/[^/]+$/],
@@ -497,9 +509,13 @@ const INLINE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/web
  * given a compatible repository.
  */
 export function createApp(options: CreateAppOptions) {
+  const log = options.logger ?? console;
   const repo = options.repository;
   const live = liveHub();
-  const dispatcher = createWebhookDispatcher(repo, options.webhooks);
+  /** Event streams one survey may have at a time, and changes one of them may have waiting to be sent. */
+  const LIVE_MAX_STREAMS = 100;
+  const LIVE_MAX_WAITING = 1000;
+  const dispatcher = createWebhookDispatcher(repo, options.webhooks, log);
   /** Tell webhooks and `onResponse` about a stored response, without delaying the reply. */
   const notify = (survey: Survey, response: SurveyResponse) => {
     const event: WebhookEvent = response.status === "partial" ? "response.updated" : "response.completed";
@@ -507,13 +523,13 @@ export function createApp(options: CreateAppOptions) {
       try {
         await options.onResponse?.(event, response, survey);
       } catch (e) {
-        console.error("[kvesto] onResponse failed", e);
+        log.error("[kvesto] onResponse failed", e);
       }
       try {
         // Webhooks never carry `pii` answers: receivers can fetch them with a key that may read them.
         await dispatcher.emit(survey, event, maskResponse(survey, response));
       } catch (e) {
-        console.error("[kvesto] queuing webhooks failed", e);
+        log.error("[kvesto] queuing webhooks failed", e);
       }
     })();
   };
@@ -528,7 +544,7 @@ export function createApp(options: CreateAppOptions) {
         try {
           await send(m);
         } catch (e) {
-          console.error("[kvesto] sending an email failed", e);
+          log.error("[kvesto] sending an email failed", e);
         }
       }
     })();
@@ -599,7 +615,7 @@ export function createApp(options: CreateAppOptions) {
   app.onError((err, c) => {
     if (err instanceof HTTPException) return err.getResponse();
     const id = c.get("requestId");
-    console.error(`[kvesto] request ${id} failed:`, err);
+    log.error(`[kvesto] request ${id} failed:`, err);
     return c.json({ error: "Internal server error", requestId: id }, 500);
   });
 
@@ -621,7 +637,7 @@ export function createApp(options: CreateAppOptions) {
   const publicCors = options.cors ?? "*";
   const adminCors = options.adminCors ?? false;
   if (adminCors !== false && originIn(adminCors, "") === "*") {
-    console.warn(
+    log.warn(
       "[kvesto] adminCors allows any origin: any website can call the admin API from a browser that has a key. " +
         "List your editor's and dashboard's origins instead.",
     );
@@ -642,7 +658,7 @@ export function createApp(options: CreateAppOptions) {
 
   // The audit log: after each admin request, one entry with who, what, the outcome and where from.
   const auditStore = options.audit !== false && "appendAudit" in repo ? (repo as unknown as AuditStore) : null;
-  const auditLog = auditStore ? createAuditLog(auditStore, options.audit ? options.audit.onAudit : undefined) : null;
+  const auditLog = auditStore ? createAuditLog(auditStore, options.audit ? options.audit.onAudit : undefined, log) : null;
   // Live co-editing sends a change per keystroke: its accepted changes are recorded as a session, the first one per
   // person and survey and then at most one every 10 minutes (refused ones always). Kept in this process.
   const LIVE_AUDIT_MS = 10 * 60 * 1000;
@@ -677,7 +693,7 @@ export function createApp(options: CreateAppOptions) {
           requestId: c.get("requestId"),
         });
       } catch (e) {
-        console.error("[kvesto] writing the audit log failed", e);
+        log.error("[kvesto] writing the audit log failed", e);
       }
     });
   }
@@ -884,7 +900,7 @@ export function createApp(options: CreateAppOptions) {
     },
   };
   if (options.purgeEverySeconds) {
-    const timer = setInterval(() => void privacy.purge().catch((e) => console.error("[kvesto] purging old responses failed", e)), options.purgeEverySeconds * 1000);
+    const timer = setInterval(() => void privacy.purge().catch((e) => log.error("[kvesto] purging old responses failed", e)), options.purgeEverySeconds * 1000);
     (timer as { unref?: () => void }).unref?.();
   }
   const uploads = {
@@ -892,7 +908,7 @@ export function createApp(options: CreateAppOptions) {
     sweep: () => repo.deleteOrphanFiles(new Date(Date.now() - (options.uploads?.orphanAfterSeconds ?? 86_400) * 1000).toISOString()),
   };
   if (options.uploads?.sweepEverySeconds) {
-    const timer = setInterval(() => void uploads.sweep().catch((e) => console.error("[kvesto] removing unused uploads failed", e)), options.uploads.sweepEverySeconds * 1000);
+    const timer = setInterval(() => void uploads.sweep().catch((e) => log.error("[kvesto] removing unused uploads failed", e)), options.uploads.sweepEverySeconds * 1000);
     (timer as { unref?: () => void }).unref?.();
   }
 
@@ -951,7 +967,7 @@ export function createApp(options: CreateAppOptions) {
   app.on("POST", "/surveys/:id/contact-lists", tooLarge(Math.max(jsonBytes, 4 * 1024 * 1024)));
 
   if (!options.authorize) {
-    console.warn(
+    log.warn(
       "[kvesto] createApp() has no `authorize` option: anyone can edit surveys and read responses. " +
         "Use apiKeyAuth({ keys }) or your own check before exposing this server.",
     );
@@ -1038,6 +1054,15 @@ export function createApp(options: CreateAppOptions) {
   guard("GET", "/surveys/:id/files/:fileId", "file:read");
 
   app.openapi(routes.health, (c) => c.json({ status: "ok" as const }, 200));
+  // One cheap query. A failure is the answer, not a log line: this is asked every few seconds.
+  app.openapi(routes.ready, async (c) => {
+    try {
+      await repo.surveyExists("");
+      return c.json({ status: "ok" as const }, 200);
+    } catch {
+      return c.json({ error: "The database does not answer" }, 503);
+    }
+  });
 
   // ── The audit log ──
   const NO_AUDIT = { error: "This repository has no audit log" };
@@ -1166,7 +1191,7 @@ export function createApp(options: CreateAppOptions) {
     if (options.sendMail) {
       const send = options.sendMail;
       void Promise.resolve(send({ to: invitation.email, subject: `You are invited to ${workspace.name}`, text: `You were invited to the workspace "${workspace.name}" as ${invitation.role}.\n\nAccept the invitation (sign in with this email address): ${link}\n\nThe link works once and expires on ${invitation.expiresAt.slice(0, 10)}.` })).catch((e) =>
-        console.error("[kvesto] sending an invitation failed", e),
+        log.error("[kvesto] sending an invitation failed", e),
       );
     }
     return c.json({ invitation, token, link }, 201);
@@ -1323,7 +1348,7 @@ export function createApp(options: CreateAppOptions) {
       if (options.sendMail) {
         const send = options.sendMail;
         void Promise.resolve(send({ to: reset.email, subject: "Set a new password", text: `Set a new password for your account: ${link}\n\nThe link works once and expires on ${reset.expiresAt.slice(0, 16).replace("T", " ")} UTC.` })).catch((e) =>
-          console.error("[kvesto] sending a password reset failed", e),
+          log.error("[kvesto] sending a password reset failed", e),
         );
       }
       return c.json({ link, expiresAt: reset.expiresAt }, 201);
@@ -1471,7 +1496,7 @@ export function createApp(options: CreateAppOptions) {
         try {
           await v.release?.(survey, answers, stored);
         } catch (e) {
-          console.error("[kvesto] verifyAnswers release failed", e);
+          log.error("[kvesto] verifyAnswers release failed", e);
         }
       }
     };
@@ -2114,7 +2139,7 @@ export function createApp(options: CreateAppOptions) {
         await dispatcher.emit(survey, "response.reviewed", maskResponse(survey, response), { review: shown });
         await options.onResponse?.("response.reviewed", response, survey);
       } catch (e) {
-        console.error("[kvesto] announcing a review failed", e);
+        log.error("[kvesto] announcing a review failed", e);
       }
     })();
   };
@@ -2129,7 +2154,7 @@ export function createApp(options: CreateAppOptions) {
         try {
           await send({ to, subject: `Waiting for your decision: ${textOf(survey.title)}`.replace(/[\r\n]+/g, " ").slice(0, 200), text: `A response is waiting for your decision (${step.name}).\n\n${link}\n` });
         } catch (e) {
-          console.error("[kvesto] sending an email failed", e);
+          log.error("[kvesto] sending an email failed", e);
         }
       }
     })();
@@ -2221,7 +2246,7 @@ export function createApp(options: CreateAppOptions) {
     if (decision === "approve") askApprovers(c, hit.survey, hit.response, outcome.after);
     if (reply && options.sendMail) {
       const send = options.sendMail;
-      void Promise.resolve(send({ to: reply.to, subject: `About your response to ${textOf(hit.survey.title)}`.replace(/[\r\n]+/g, " ").slice(0, 200), text: reply.message })).catch((e) => console.error("[kvesto] sending an email failed", e));
+      void Promise.resolve(send({ to: reply.to, subject: `About your response to ${textOf(hit.survey.title)}`.replace(/[\r\n]+/g, " ").slice(0, 200), text: reply.message })).catch((e) => log.error("[kvesto] sending an email failed", e));
     }
     reviewed(hit.survey, hit.response, next);
     return c.json(reviewView(hit.survey, hit.response, next), 200);
@@ -2323,7 +2348,7 @@ export function createApp(options: CreateAppOptions) {
       await send({ channel, to, ...(channel === "email" ? { subject: oneLineText(subject) } : {}), text: fillMessage(message, { link, name: contact.name, unsubscribe: unsubscribeUrl }), link, unsubscribeUrl });
       return { id: t.id, hash: t.hash };
     } catch (e) {
-      console.error("[kvesto] sending an invitation failed", e);
+      log.error("[kvesto] sending an invitation failed", e);
       return null;
     }
   };
@@ -2569,6 +2594,8 @@ export function createApp(options: CreateAppOptions) {
   app.openapi(routes.liveChanges, async (c) => {
     const { id } = c.req.valid("param");
     if (!(await repo.surveyExists(id))) return c.json({ error: "Survey not found" }, 404);
+    // Every stream is a connection held open: far more than a survey has editors is a mistake or an attack.
+    if (live.listening(id) >= LIVE_MAX_STREAMS) return c.json({ error: "Too many editors follow this survey; try again shortly" }, 429, { "retry-after": "30" });
     // A reconnecting EventSource names the last change it got (`<epoch>:<seq>`, the event id): it wins over `since`.
     const since = parseLivePosition(c.req.header("last-event-id")) ?? parseLivePosition(c.req.valid("query").since);
     c.header("X-Accel-Buffering", "no");
@@ -2576,7 +2603,16 @@ export function createApp(options: CreateAppOptions) {
       let chain: Promise<unknown> = Promise.resolve();
       let finish!: () => void;
       const closed = new Promise<void>((resolve) => (finish = resolve));
-      const write = (send: () => Promise<unknown>) => void (chain = chain.then(send).catch(() => finish()));
+      // A reader too slow for the changes is cut off instead of having them pile up here: it reconnects and gets what
+      // it missed, or a reset.
+      let waiting = 0;
+      const write = (send: () => Promise<unknown>) => {
+        if (++waiting > LIVE_MAX_WAITING) return finish();
+        chain = chain
+          .then(send)
+          .catch(() => finish())
+          .finally(() => waiting--);
+      };
       let epoch = "";
       const sendChange = (change: SequencedChange) => write(() => stream.writeSSE({ event: "change", data: JSON.stringify(change), id: `${epoch}:${change.seq}` }));
       const sub = live.listen(id, since, sendChange, () => finish());
@@ -2585,7 +2621,15 @@ export function createApp(options: CreateAppOptions) {
       sub.backlog.forEach(sendChange);
       stream.onAbort(finish);
       c.req.raw.signal.addEventListener("abort", () => finish());
-      const heartbeat = setInterval(() => write(() => stream.write(": keep-alive\n\n")), 25_000);
+      // With each keep-alive the access is checked again: someone removed from the workspace, disabled or signed out
+      // stops seeing the draft within that time, not when they close the tab.
+      const heartbeat = setInterval(() => {
+        write(() => stream.write(": keep-alive\n\n"));
+        void Promise.resolve(authorize(c, { action: "survey:write", surveyId: id })).then(
+          (verdict) => verdict !== true && finish(),
+          () => finish(),
+        );
+      }, 25_000);
       await closed;
       clearInterval(heartbeat);
       sub.stop();
@@ -2630,10 +2674,21 @@ export function createApp(options: CreateAppOptions) {
     "x-content-type-options": "nosniff",
     "referrer-policy": "strict-origin-when-cross-origin",
   };
+  // The scripts and stylesheets are the same until the server restarts, and some are large: each is compressed once,
+  // and has an ETag, so a browser that has it is told so (304) instead of being sent it again.
+  const packed = new Map<string, { etag: string; gzip: Uint8Array }>();
+  const sendAsset = (c: Context, name: string, body: string, type: string, cacheControl: string) => {
+    let known = packed.get(name);
+    if (!known) packed.set(name, (known = { etag: `"${createHash("sha256").update(body).digest("base64url").slice(0, 22)}"`, gzip: gzipSync(body) }));
+    const headers = { ...hostedHeaders, "content-type": `${type}; charset=utf-8`, "cache-control": cacheControl, etag: known.etag, vary: "Accept-Encoding" };
+    const has = (c.req.header("if-none-match") ?? "").split(",").map((t) => t.trim().replace(/^W\//, ""));
+    if (has.includes(known.etag) || has.includes("*")) return c.body(null, 304, headers);
+    // `gzip;q=0` says "not gzip".
+    const gzip = (c.req.header("accept-encoding") ?? "").split(",").some((e) => /^gzip(;(?!q=0(\.0*)?$).*)?$/.test(e.replace(/\s/g, "").toLowerCase()));
+    return gzip ? c.body(known.gzip as Uint8Array<ArrayBuffer>, 200, { ...headers, "content-encoding": "gzip" }) : c.body(body, 200, headers);
+  };
   // Registered before /s/{id}, so "embed.js" is never read as a survey id.
-  app.openapi(routes.embedScript, (c) =>
-    c.body(EMBED_JS, 200, { ...hostedHeaders, "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=300" }),
-  );
+  app.openapi(routes.embedScript, (c) => sendAsset(c, "s/embed.js", EMBED_JS, "text/javascript", "public, max-age=300"));
   app.openapi(routes.swScript, (c) =>
     // The worker fetches this server's own pages, so the default `default-src 'none'` would block it.
     c.body(SW_JS, 200, { ...hostedHeaders, "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", "content-security-policy": "default-src 'none'; connect-src 'self'" }),
@@ -2641,9 +2696,10 @@ export function createApp(options: CreateAppOptions) {
   app.openapi(routes.hostedAsset, (c) => {
     const { file } = c.req.valid("param");
     const { js, css } = hostedAssets();
+    const locale = /^locale-(.+)\.js$/.exec(file)?.[1];
     const [body, type] =
-      file === "kvesto.js" ? [js, "text/javascript"] : file === "run.js" ? [RUN_JS, "text/javascript"] : file === "kvesto.css" ? [css, "text/css"] : [PAGE_CSS, "text/css"];
-    return c.body(body, 200, { ...hostedHeaders, "content-type": `${type}; charset=utf-8`, "cache-control": "public, max-age=300" });
+      locale ? [hostedLocale(locale), "text/javascript"] : file === "kvesto.js" ? [js, "text/javascript"] : file === "run.js" ? [RUN_JS, "text/javascript"] : file === "kvesto.css" ? [css, "text/css"] : [PAGE_CSS, "text/css"];
+    return sendAsset(c, `s/${file}`, body, type, "public, max-age=300");
   });
   app.openapi(routes.shortLink, async (c) => {
     const { id } = c.req.valid("param");
@@ -2680,8 +2736,8 @@ export function createApp(options: CreateAppOptions) {
       if (!bundles) return c.body(NO_APP, 501, { "content-type": "text/plain; charset=utf-8" });
       const { file } = c.req.valid("param");
       const [body, type] =
-        file === "app.js" ? [APP_JS, "text/javascript"] : file === "app.css" ? [APP_CSS, "text/css"] : file === "editor.js" ? [bundles.editor, "text/javascript"] : [bundles.dashboard, "text/javascript"];
-      return c.body(body, 200, { ...hostedHeaders, "content-type": `${type}; charset=utf-8`, "cache-control": "no-cache" });
+        file === "app.js" ? [APP_JS, "text/javascript"] : file === "kvesto.js" ? [fullBundle(), "text/javascript"] : file === "app.css" ? [APP_CSS, "text/css"] : file === "editor.js" ? [bundles.editor, "text/javascript"] : [bundles.dashboard, "text/javascript"];
+      return sendAsset(c, `app/${file}`, body, type, "no-cache");
     });
   }
 
@@ -2711,7 +2767,7 @@ export function createApp(options: CreateAppOptions) {
 
   app.openapi(routes.listResponses, async (c) => {
     const { id } = c.req.valid("param");
-    const { limit, offset, status } = c.req.valid("query");
+    const { limit, offset } = c.req.valid("query");
     if (!(await repo.surveyExists(id))) return c.json({ error: "Survey not found" }, 404);
     const { cursor } = c.req.valid("query");
     // `?hidden=name:value` and `?answer=question:value` (repeatable), dates and status.

@@ -74,7 +74,7 @@ const POLL_MS = 60_000;
 
 const DEFAULT_DELAYS = [10_000, 60_000, 300_000, 1_800_000, 7_200_000];
 
-export function createWebhookDispatcher(repo: SurveyRepository, options: WebhookOptions = {}): WebhookDispatcher {
+export function createWebhookDispatcher(repo: SurveyRepository, options: WebhookOptions = {}, log: Pick<Console, "error"> = console): WebhookDispatcher {
   const delays = options.retryDelays ?? DEFAULT_DELAYS;
   const custom = options.fetch;
   const post = async (url: URL, request: { headers: Record<string, string>; body: string; signal: AbortSignal }) =>
@@ -153,7 +153,7 @@ export function createWebhookDispatcher(repo: SurveyRepository, options: Webhook
   /** A kick nobody waits for: a failure (say the database is down) is logged, never left unhandled. */
   function background() {
     lastPoll = Date.now();
-    kick().catch((e) => console.error("[kvesto] delivering webhooks failed", e));
+    kick().catch((e) => log.error("[kvesto] delivering webhooks failed", e));
   }
 
   /** One run at a time; a kick during a run makes it go round once more. */

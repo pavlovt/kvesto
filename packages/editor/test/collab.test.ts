@@ -240,6 +240,37 @@ describe("collaborate", () => {
     expect(server.log.length).toBeLessThan(3);
   });
 
+  it("sends what was typed into one field meanwhile as one operation", async () => {
+    const server = racingServer(base());
+    const doc = new SurveyDocument(base());
+    collaborate(doc, server.adapter(), { clientId: "a" });
+    let title = "A";
+    for (let i = 0; i < 200; i++) doc.updateElement("a", { title: (title += "x") });
+    doc.updateElement("a", { description: "D" });
+    doc.updateSurvey({ title: "S1" });
+    doc.updateSurvey({ title: "S2" });
+    while (await server.take(() => 0));
+    expect(doc.survey).toEqual(server.state());
+    expect((server.state().pages[0]!.elements[0] as { title: string }).title).toBe(title);
+    expect(server.log.length).toBe(2);
+    expect(server.log[1]!.ops).toEqual([
+      { op: "element", id: "a", props: { title, description: "D" } },
+      { op: "survey", key: "title", value: "S2" },
+    ]);
+  });
+
+  it("never puts more operations in one change than the server takes", async () => {
+    const server = racingServer(base());
+    const doc = new SurveyDocument(base());
+    collaborate(doc, server.adapter(), { clientId: "a" });
+    // A long stretch with no answer from the server: edits that can't be merged, to two questions in turn.
+    for (let i = 0; i < 2500; i++) doc.updateElement(i % 2 ? "a" : "b", { title: `T${i}` });
+    while (await server.take(() => 0));
+    expect(Math.max(...server.log.map((c) => c.ops.length))).toBeLessThanOrEqual(1000);
+    expect(server.log.reduce((n, c) => n + c.ops.length, 0)).toBe(2500);
+    expect(doc.survey).toEqual(server.state());
+  });
+
   it("retries a change that can't reach the server, and drops one the server refuses", async () => {
     const server = racingServer(base());
     const doc = new SurveyDocument(base());

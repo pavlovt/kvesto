@@ -141,6 +141,8 @@ export function liveHub(options: { buffer?: number } = {}) {
     close(): void {
       for (const ch of channels.values()) for (const end of [...ch.closers]) end();
     },
+    /** How many listeners a survey has now. */
+    listening: (surveyId: string) => channels.get(surveyId)?.listeners.size ?? 0,
     /** The seq of the last change of a survey (0 before the first). */
     seqOf: (surveyId: string) => channels.get(surveyId)?.seq ?? 0,
     /** The epoch of a survey's channel (made when it is first used). */

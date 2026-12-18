@@ -18,6 +18,7 @@ From a checkout of this repository, `pnpm dev:server` does the same.
 | Method | Path | |
 | --- | --- | --- |
 | GET | `/health` | Health check |
+| GET | `/health/ready` | Readiness check: 503 while the database does not answer |
 | GET, POST | `/surveys` | List / create surveys |
 | GET, PUT, DELETE | `/surveys/{id}` | Read / create-or-replace / delete a survey |
 | GET, POST | `/surveys/{id}/responses` | List / submit responses. Lists take `limit` with `cursor` (from `nextCursor`) or `offset`, and filter with `status`, `from`, `to`, `answer=q:value` and `hidden=name:value`. |

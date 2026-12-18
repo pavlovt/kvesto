@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { blob, index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { blob, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type { Answers, Survey } from "@kvesto/schema";
 
 export const surveys = sqliteTable("surveys", {
@@ -382,4 +382,36 @@ export const surveyInvites = sqliteTable(
     responseId: text("response_id"),
   },
   (t) => [uniqueIndex("survey_invites_contact_idx").on(t.surveyId, t.contactId), index("survey_invites_list_idx").on(t.listId)],
+);
+
+/** Values the server keeps for itself (M90): the secret it made when none was given. */
+export const settings = sqliteTable("settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+});
+
+/**
+ * Checkouts of `@kvesto/payments` (M90): what the provider said about each, and whether a response has used it. No
+ * personal data, and kept when the survey is deleted, so a payment that was made is never forgotten.
+ */
+export const payments = sqliteTable("payments", {
+  id: text("id").primaryKey(),
+  surveyId: text("survey_id").notNull(),
+  questionId: text("question_id").notNull(),
+  amount: integer("amount").notNull(),
+  currency: text("currency").notNull(),
+  status: text("status").notNull(),
+  claimed: integer("claimed", { mode: "boolean" }).notNull().default(false),
+  createdAt: text("created_at").notNull(),
+});
+
+/** Bookings of `@kvesto/scheduling` that a response has used (M90): one response each. */
+export const bookings = sqliteTable(
+  "bookings",
+  {
+    surveyId: text("survey_id").notNull(),
+    bookingId: text("booking_id").notNull(),
+    claimedAt: text("claimed_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.surveyId, t.bookingId] })],
 );

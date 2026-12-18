@@ -9,11 +9,9 @@ import { ROLES, type Role } from "../tokens.js";
 import type {
   Invitation,
   LocalAccountStore,
-  Member,
   RegisterResult,
   ResetResult,
   User,
-  Workspace,
   WorkspaceStore,
 } from "../workspaces.js";
 import { isUniqueViolation } from "../workspaces.js";

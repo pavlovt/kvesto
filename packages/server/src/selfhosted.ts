@@ -45,7 +45,7 @@ export function appPage(title: string): string {
 </head>
 <body>
 <div id="app"></div>
-<script src="s/assets/kvesto.js"></script>
+<script src="app/assets/kvesto.js"></script>
 <script type="module" src="app/assets/app.js"></script>
 </body>
 </html>

@@ -261,6 +261,16 @@ The repository tests (`test/repository.test.ts`) run on SQLite, on Postgres in P
 with `KVESTO_TEST_POSTGRES_URL` or `KVESTO_TEST_MYSQL_URL` set, on a Postgres or MySQL server (CI starts each in a
 container). There is no in-process MySQL, so without those variables they do not run on MySQL. Run the two files with `--no-file-parallelism` when a server is set: they share its database.
 
+Every repository also keeps what the add-on packages must not forget: `repository.payments` is the `store` of
+`createPayments` (`@kvesto/payments`) and `repository.bookings` the `store` of `bookingVerifier`
+(`@kvesto/scheduling`). Payments are kept when their survey is deleted; they hold no personal data.
+
+## Health and logs
+
+`GET /health` says the process is up. `GET /health/ready` also runs one small query and answers 503 while the
+database does not answer: use it as the readiness probe. Warnings and errors go to `console`, or to
+`createApp({ logger })`: any object with `error(...args)` and `warn(...args)`, which pino, winston and the like have.
+
 ## Mount it in your own Hono app
 
 ```ts
@@ -275,6 +285,7 @@ plugged in without touching the routes. Migrations run automatically when `creat
 | Method | Path | |
 | --- | --- | --- |
 | GET | `/health` | Health check |
+| GET | `/health/ready` | Readiness check: 503 while the database does not answer |
 | GET, POST | `/surveys` | List / create surveys |
 | GET, PUT, DELETE | `/surveys/{id}` | Read / create-or-replace / delete a survey |
 | GET, POST | `/surveys/{id}/responses` | List (paginated) / submit responses |

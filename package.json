@@ -12,6 +12,7 @@
     "build": "pnpm -r --workspace-concurrency=1 run build",
     "test": "pnpm -r run test",
     "typecheck": "pnpm -r run typecheck",
+    "lint": "oxlint --deny-warnings packages apps scripts",
     "dev:server": "pnpm --filter @kvesto/server dev",
     "dev:editor": "pnpm --filter @kvesto/editor-app dev",
     "dev:dashboard": "pnpm --filter @kvesto/dashboard-app dev",
@@ -21,6 +22,7 @@
   },
   "devDependencies": {
     "@braceml/svelte": "^0.7.0",
+    "oxlint": "1.98.0",
     "svelte": "^5.59.2",
     "typescript": "5.9.3"
   }

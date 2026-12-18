@@ -78,7 +78,7 @@ Everything is configured with environment variables.
 | `KVESTO_DATABASE_URL` | none | `postgres://user:password@host/db` or `mysql://user:password@host/db` keeps the data in Postgres or MySQL instead (the `KVESTO_DB` file is not used). See [Postgres](#postgres) and [MySQL](#mysql) |
 | `KVESTO_SURVEYS_DIR` | none | A folder of survey JSON files. Each one the database doesn't have yet is added at start, and none is ever changed after that |
 | `KVESTO_API_KEYS` | none | Comma-separated admin keys. With neither this nor sign-in, **anyone can edit surveys**: only for localhost |
-| `KVESTO_SECRET` | random per start | Signs sessions, start tokens and respondent ids. Set it so they survive a restart |
+| `KVESTO_SECRET` | made once, kept in the database | Signs sessions, start tokens, file links and respondent ids. Sign-in needs it set; without it the server makes one at the first start, keeps it in the database and uses it for everything but sessions |
 | `KVESTO_PUBLIC_URL` | the request's address | The address people open it at: used in emails and links, and for the sign-in callback |
 | `KVESTO_APP` | on | `off` turns the app at `/app` off (API and survey pages only) |
 | `KVESTO_OIDC_ISSUER`, `KVESTO_OIDC_CLIENT_ID`, `KVESTO_OIDC_CLIENT_SECRET` | none | Sign-in with OpenID Connect (needs `KVESTO_SECRET` and `KVESTO_PUBLIC_URL`) |
@@ -97,7 +97,8 @@ Everything is configured with environment variables.
 | `KVESTO_PURGE_HOURS` | `24` | How often responses older than their survey's `retentionDays` are deleted (also at start); `off` never deletes them |
 
 Put it behind HTTPS (a reverse proxy such as Caddy or nginx): the session cookie is `Secure`. `/health` answers 200
-for a load balancer, and `SIGTERM` stops it gracefully: it stops taking connections, lets requests finish, and
+while the process is up, `/health/ready` answers 200 only while the database answers too (503 otherwise: point a
+load balancer or a readiness probe at it), and `SIGTERM` stops it gracefully: it stops taking connections, lets requests finish, and
 closes the database.
 
 ## Backups

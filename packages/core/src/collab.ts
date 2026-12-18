@@ -34,6 +34,9 @@ export type SurveyOp =
   | { op: "remove"; id: string }
   | { op: "place"; id: string; container: OpContainer; after: string | null };
 
+/** The most operations one `LiveChange` may hold: the server refuses a longer one, so a sender starts another. */
+export const MAX_LIVE_OPS = 1000;
+
 /** A batch of operations from one editor (one command, undo or redo). */
 export interface LiveChange {
   /** The editor session that made it. */

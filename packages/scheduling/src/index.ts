@@ -178,6 +178,10 @@ export function memoryBookingStore(): BookingStore {
 
 type Problem = { questionId: string; message: string };
 
+let warned = false;
+/** These packages have no Node types, and their question type also runs in the browser, where there is no `process`. */
+const inProduction = () => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.NODE_ENV === "production";
+
 /**
  * For `createApp({ verifyAnswers })`: asks the provider whether each booking exists, and lets a booking belong to one
  * response only (it is used up when the whole response is accepted and about to be stored, and given back when it
@@ -186,6 +190,10 @@ type Problem = { questionId: string; message: string };
  * to another question, is checked as usual.
  */
 export function bookingVerifier(options: { provider: BookingProvider; store?: BookingStore }) {
+  if (!options.store && !warned && inProduction()) {
+    warned = true;
+    console.warn("[kvesto] used bookings are kept in memory and forgotten at a restart: give bookingVerifier a durable `store` (the repository of @kvesto/server has one: `repository.bookings`)");
+  }
   const store = options.store ?? memoryBookingStore();
   const booked = (survey: Survey, answers: Answers) => {
     const found: CustomQuestion[] = [];

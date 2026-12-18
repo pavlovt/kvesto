@@ -66,7 +66,10 @@ function decode(m: boolean[][]): string {
   for (let i = 0; i < ec; i++) blocks.forEach((_, b) => parity[b]!.push(words[at++]!));
   const exp: number[] = [];
   const log: number[] = [];
-  for (let i = 0, x = 1; i < 255; i++, x = x & 0x80 ? (x << 1) ^ 0x11d : x << 1) (exp[i] = x), (log[x] = i);
+  for (let i = 0, x = 1; i < 255; i++, x = x & 0x80 ? (x << 1) ^ 0x11d : x << 1) {
+    exp[i] = x;
+    log[x] = i;
+  }
   blocks.forEach((_, b) => {
     const poly = [...data[b]!, ...parity[b]!];
     for (let j = 0; j < ec; j++) {

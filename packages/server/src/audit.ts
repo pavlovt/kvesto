@@ -82,7 +82,7 @@ export function actorOf(c: Context): string | undefined {
  * Appends entries one at a time, so the chain stays in order: in this process with a queue, and across servers
  * sharing the database with the store's `appendNextAudit`, when it has one.
  */
-export function createAuditLog(store: AuditStore, onAudit?: (entry: AuditEntry) => void | Promise<void>) {
+export function createAuditLog(store: AuditStore, onAudit?: (entry: AuditEntry) => void | Promise<void>, log: Pick<Console, "error"> = console) {
   let queue: Promise<unknown> = Promise.resolve();
   const next = (input: AuditInput) => (tail: { hash: string | null; seq: number }): AuditEntry => {
     const entry = { ...input, seq: tail.seq, hash: "" };
@@ -101,7 +101,7 @@ export function createAuditLog(store: AuditStore, onAudit?: (entry: AuditEntry) 
         try {
           await onAudit?.(entry);
         } catch (e) {
-          console.error("[kvesto] onAudit failed", e);
+          log.error("[kvesto] onAudit failed", e);
         }
         return entry;
       });

@@ -8,12 +8,15 @@
  *
  * One change is on its way at a time: the edits made meanwhile are sent together as the next change once the server
  * stored the one before (a POST that overtook an earlier one would otherwise be stored first). An adapter whose `send`
- * returns nothing (no promise) is taken to keep its changes in order itself, and gets each change at once.
+ * returns nothing (no promise) is taken to keep its changes in order itself, and gets each change at once. Edits that
+ * wait are kept short: an edit to the fields its predecessor edited becomes part of it (typing is one operation, not
+ * one per keystroke), and a change that would hold more than `MAX_LIVE_OPS` operations, which the server refuses, is
+ * followed by another. Only a single edit of more operations than that is still sent whole.
  *
  * Undo history stays local: undo and redo only revert or repeat this editor's own commands, sent as the difference
  * they make, so they don't wipe other editors' changes.
  */
-import { applyOps, diffSurvey, type LiveChange, type SequencedChange, type SurveyInput, type SyncAdapter } from "@kvesto/core";
+import { applyOps, diffSurvey, MAX_LIVE_OPS, type LiveChange, type SequencedChange, type SurveyInput, type SurveyOp, type SyncAdapter } from "@kvesto/core";
 import type { SurveyDocument } from "./document.js";
 
 /**
@@ -41,6 +44,23 @@ function randomId(): string {
   return c?.randomUUID ? c.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+/**
+ * Add an edit's operations to those waiting. One that sets fields of the page or element the last operation set
+ * fields of, or the survey field it set, is merged into it: the result is the same and the order is kept.
+ */
+function addOps(ops: SurveyOp[], more: SurveyOp[]): void {
+  for (const op of more) {
+    const last = ops.at(-1);
+    if (last?.op === "survey" && op.op === "survey" && last.key === op.key) ops[ops.length - 1] = op;
+    else if (last && (op.op === "element" || op.op === "page") && last.op === op.op && last.id === op.id) {
+      const props = { ...last.props, ...op.props };
+      for (const k of op.unset ?? []) delete props[k];
+      const unset = [...new Set([...(last.unset ?? []).filter((k) => !(k in op.props)), ...(op.unset ?? [])])];
+      ops[ops.length - 1] = { op: op.op, id: op.id, props, ...(unset.length ? { unset } : {}) };
+    } else ops.push(op);
+  }
+}
+
 /** A refusal is final; anything else (no network, a 5xx, a timeout, too many requests) is worth sending again. */
 function refused(error: unknown): boolean {
   const status = (error as { status?: unknown } | null)?.status;
@@ -53,9 +73,9 @@ export function collaborate(doc: SurveyDocument, adapter: SyncAdapter, options: 
   let base: SurveyInput = doc.survey;
   /** Our changes the server hasn't echoed yet, oldest first. */
   let pending: LiveChange[] = [];
-  /** The change on its way to the server, and the one collecting the edits made meanwhile (the last of `pending`). */
+  /** The change on its way to the server, and those waiting for it (the last of `pending`): the newest collects the edits made meanwhile. */
   let sending: LiveChange | null = null;
-  let queued: LiveChange | null = null;
+  const waiting: LiveChange[] = [];
   let counter = 0;
   let stopped = false;
   let failures = 0;
@@ -104,17 +124,21 @@ export function collaborate(doc: SurveyDocument, adapter: SyncAdapter, options: 
     pump();
   };
   const pump = () => {
-    if (stopped || sending || !queued) return;
-    sending = queued;
-    queued = null;
+    if (stopped || sending || !waiting.length) return;
+    sending = waiting.shift()!;
     attempt(sending);
   };
 
   const stopEdits = doc.onEdit((before, after) => {
     const ops = diffSurvey(before, after);
     if (!ops.length) return;
-    if (queued) queued.ops.push(...ops);
-    else pending.push((queued = { clientId, changeId: `${++counter}`, ops }));
+    let last = waiting.at(-1);
+    if (!last || last.ops.length + ops.length > MAX_LIVE_OPS) {
+      last = { clientId, changeId: `${++counter}`, ops: [] };
+      waiting.push(last);
+      pending.push(last);
+    }
+    addOps(last.ops, ops);
     pump();
   });
 

@@ -512,6 +512,40 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
     expect(await repo.reencrypt()).toEqual({ responses: 0, files: 0 });
   });
 
+  it("keeps a setting: the first value given stays", async () => {
+    const repo = await make();
+    expect(await repo.setting("secret", "first")).toBe("first");
+    expect(await repo.setting("secret", "second")).toBe("first");
+    expect(await repo.setting("other", "x")).toBe("x");
+    expect(new Set(await Promise.all([1, 2, 3, 4].map((n) => repo.setting("raced", `v${n}`)))).size).toBe(1);
+  });
+
+  it("keeps payments: one response can claim one that is paid, once", async () => {
+    const repo = await make();
+    const payment = { id: "cs_1", surveyId: "s", questionId: "pay", amount: 1500, currency: "eur", status: "pending" as const, claimed: false, createdAt: "2026-12-18T10:00:00.000Z" };
+    await repo.payments.create(payment);
+    expect(await repo.payments.get("cs_1")).toEqual(payment);
+    expect(await repo.payments.get("nope")).toBeUndefined();
+    expect(await repo.payments.claim("cs_1")).toBe(false); // not paid yet
+    await repo.payments.setStatus("cs_1", "paid");
+    expect((await Promise.all([1, 2, 3, 4].map(() => repo.payments.claim("cs_1")))).filter(Boolean)).toHaveLength(1);
+    expect(await repo.payments.get("cs_1")).toMatchObject({ status: "paid", claimed: true });
+    await repo.payments.release("cs_1");
+    await repo.payments.setStatus("cs_1", "refunded");
+    expect(await repo.payments.claim("cs_1")).toBe(false);
+    expect(await repo.payments.claim("nope")).toBe(false);
+  });
+
+  it("keeps bookings: each belongs to the first response that claims it", async () => {
+    const repo = await make();
+    expect((await Promise.all([1, 2, 3, 4].map(() => repo.bookings.claim("s", "b1")))).filter(Boolean)).toHaveLength(1);
+    expect(await repo.bookings.claim("s", "b2")).toBe(true);
+    expect(await repo.bookings.claim("other", "b1")).toBe(true);
+    await repo.bookings.release("s", "b1");
+    expect(await repo.bookings.claim("s", "b1")).toBe(true);
+    expect(await repo.bookings.claim("s", "b1")).toBe(false);
+  });
+
   describe("key rotation", () => {
     const k1 = Buffer.alloc(32, 1).toString("base64");
     const k2 = Buffer.alloc(32, 2).toString("base64");

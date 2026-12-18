@@ -74,6 +74,7 @@ Requires Node 22.12+ (the server needs it) and pnpm 10.
 pnpm install
 pnpm build        # all packages and apps
 pnpm typecheck
+pnpm lint
 pnpm test         # schema, core (incl. DOM rendering) and API tests
 pnpm dev:server   # API on :3000
 pnpm dev:editor   # editor on :5173

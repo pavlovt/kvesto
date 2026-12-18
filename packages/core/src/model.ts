@@ -38,7 +38,7 @@ import { SEED_PATTERN, hasRandomization, newSeed, randomizeSurvey } from "./rand
 import { message } from "./i18n.js";
 import { checkQuestionTypes } from "./question-types.js";
 import { scoreSurvey, type SurveyScore } from "./scoring.js";
-import { defaultAnswer, itemKey, itemKeyOf, validateAnswer, validateFile, validateRepeat, validationTargets, type ItemPath } from "./validate.js";
+import { defaultAnswer, itemKeyOf, validateAnswer, validateFile, validateRepeat, validationTargets, type ItemPath } from "./validate.js";
 import type { CustomValidators } from "./validators.js";
 
 export interface CreateSurveyOptions {

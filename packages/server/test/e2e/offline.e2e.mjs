@@ -66,6 +66,27 @@ test("a survey opened once loads without a connection, and an offline response i
   await context.close();
 });
 
+test("a survey in another language gets that language's labels, also without a connection", async () => {
+  await app.request("/surveys", {
+    method: "POST",
+    body: JSON.stringify({ ...survey, id: "deutsch", defaultLocale: "en", locales: ["en", "de"] }),
+    headers: { "content-type": "application/json" },
+  });
+  const context = await browser.newContext();
+  const page = await openOnce(context, `${base}/s/deutsch?lang=de`);
+  await page.getByRole("button", { name: "Absenden" }).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.lang), "de");
+  await context.setOffline(true);
+  await page.reload();
+  await page.getByRole("button", { name: "Absenden" }).waitFor();
+  // English needs no extra file.
+  const english = await context.newPage();
+  await context.setOffline(false);
+  await english.goto(`${base}/s/deutsch`);
+  await english.getByRole("button", { name: "Submit" }).waitFor();
+  await context.close();
+});
+
 test("kiosk mode starts over with an empty form after a response", async () => {
   const context = await browser.newContext();
   const page = await context.newPage();

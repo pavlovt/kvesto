@@ -1,5 +1,7 @@
 import { createRoute, z } from "@hono/zod-openapi";
+import { MAX_LIVE_OPS } from "@kvesto/core";
 import { ConditionSchema } from "@kvesto/schema";
+import { HOSTED_LOCALES } from "./hosted.js";
 import {
   DeleteTestQuery,
   DeleteTestResult,
@@ -62,6 +64,15 @@ export const health = createRoute({
   tags: ["System"],
   summary: "Health check",
   responses: { 200: json(z.object({ status: z.literal("ok") }), "Service is up") },
+});
+
+export const ready = createRoute({
+  method: "get",
+  path: "/health/ready",
+  tags: ["System"],
+  summary: "Readiness check: the database answers",
+  description: "For a load balancer or an orchestrator: 503 while the database can't be reached, so no traffic is sent here.",
+  responses: { 200: json(z.object({ status: z.literal("ok") }), "Ready for requests"), 503: error("The database does not answer") },
 });
 
 export const listSurveys = createRoute({
@@ -574,7 +585,9 @@ export const hostedAsset = createRoute({
   summary: "Files the survey page loads",
   request: {
     params: z.object({
-      file: z.enum(["kvesto.js", "kvesto.css", "page.css", "run.js"]).openapi({ param: { name: "file", in: "path" } }),
+      file: z
+        .enum(["kvesto.js", "kvesto.css", "page.css", "run.js", ...HOSTED_LOCALES.map((l) => `locale-${l}.js`)])
+        .openapi({ param: { name: "file", in: "path" }, description: "`locale-<l>.js` adds a language's labels to `kvesto.js`, which has English only" }),
     }),
   },
   responses: { 200: text("text/plain", "The file") },
@@ -1069,7 +1082,7 @@ export const appAsset = createRoute({
   path: "/app/assets/{file}",
   tags: ["App"],
   summary: "Files the app page loads",
-  request: { params: z.object({ file: z.enum(["app.js", "app.css", "editor.js", "dashboard.js"]).openapi({ param: { name: "file", in: "path" } }) }) },
+  request: { params: z.object({ file: z.enum(["app.js", "app.css", "kvesto.js", "editor.js", "dashboard.js"]).openapi({ param: { name: "file", in: "path" } }) }) },
   responses: { 200: text("text/plain", "The file"), 501: text("text/plain", "The editor and dashboard packages are not installed") },
 });
 
@@ -1529,7 +1542,7 @@ export const SurveyOpSchema = z
   ])
   .openapi("SurveyOp", { description: "One change to a survey, by page and element id (see `applyOps` in `@kvesto/core`)" });
 const LiveChange = z
-  .object({ clientId: z.string().min(1).max(200), changeId: z.string().min(1).max(200), ops: z.array(SurveyOpSchema).max(1000) })
+  .object({ clientId: z.string().min(1).max(200), changeId: z.string().min(1).max(200), ops: z.array(SurveyOpSchema).max(MAX_LIVE_OPS) })
   .openapi("LiveChange");
 
 export const sendLiveChange = createRoute({
@@ -1574,6 +1587,7 @@ export const liveChanges = createRoute({
       description: "Server-sent events",
     },
     404: error("Survey not found"),
+    429: error("The survey already has as many streams as it may have"),
     ...refused,
   },
 });

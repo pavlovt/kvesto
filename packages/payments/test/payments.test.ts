@@ -287,4 +287,35 @@ describe("payments", () => {
     await payments.handle(new Request("https://x/webhook", { method: "POST", body: JSON.stringify({ id, status: "refunded" }) }));
     expect((await store.get(id))!.status).toBe("refunded");
   });
+
+  it("with the server's store, a restart forgets no payment (M90)", async () => {
+    const repository = drizzleRepository(createSqliteDb(":memory:"));
+    const { provider } = mockStripe();
+    const before = createPayments({ provider, store: repository.payments, loadSurvey: () => survey });
+    const { id } = (await (await checkout(before, { surveyId: "shop", questionId: "fee" })).json()) as { id: string };
+    const paid = event("checkout.session.completed", { id, payment_status: "paid", amount_total: 1500, currency: "eur" });
+    expect((await hook(before, paid)).status).toBe(200);
+
+    const after = createPayments({ provider, store: repository.payments, loadSurvey: () => survey });
+    expect(await after.verifier.verify(survey, { name: "Ann", fee: id })).toEqual([]);
+    expect(await after.verifier.commit(survey, { name: "Ann", fee: id })).toEqual([]);
+    expect(await after.verifier.commit(survey, { name: "Bob", fee: id })).toHaveLength(1); // one response only
+  });
+
+  it("warns once when payments are kept in memory in production (M90)", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      const { provider } = mockStripe();
+      createPayments({ provider, store: memoryPaymentStore(), loadSurvey: () => survey });
+      expect(warn).not.toHaveBeenCalled();
+      createPayments({ provider, loadSurvey: () => survey });
+      createPayments({ provider, loadSurvey: () => survey });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]![0])).toContain("memory");
+    } finally {
+      vi.unstubAllEnvs();
+      warn.mockRestore();
+    }
+  });
 });

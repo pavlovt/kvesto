@@ -556,6 +556,44 @@ describe("access control", () => {
   });
 });
 
+describe("health and logging (M90)", () => {
+  it("says it is ready only while the database answers", async () => {
+    const repository = drizzleRepository(createSqliteDb(":memory:"));
+    const logged: unknown[][] = [];
+    const app = createApp({ repository, authorize: apiKeyAuth({ keys: ["k"] }), logger: { error: (...a) => void logged.push(a), warn: () => undefined } });
+    const ready = await app.request("/health/ready"); // no key needed, like /health
+    expect(ready.status).toBe(200);
+    expect(await ready.json()).toEqual({ status: "ok" });
+
+    repository.surveyExists = async () => {
+      throw new Error("database down");
+    };
+    const down = await app.request("/health/ready");
+    expect(down.status).toBe(503);
+    expect(await down.json()).toMatchObject({ error: "The database does not answer" });
+    expect((await app.request("/health")).status).toBe(200); // the process itself is still up
+    expect(JSON.stringify(logged)).not.toContain("database down"); // asked every few seconds: not a log line each time
+  });
+
+  it("writes its log lines to the logger it was given", async () => {
+    const errors: unknown[][] = [];
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const repository = drizzleRepository(createSqliteDb(":memory:"));
+      const app = createApp({ repository, authorize: openAccess, logger: { error: (...a) => void errors.push(a), warn: () => undefined } });
+      repository.listSurveys = async () => {
+        throw new Error("database down");
+      };
+      expect((await app.request("/surveys")).status).toBe(500);
+      expect(errors).toHaveLength(1);
+      expect(String(errors[0]![0])).toMatch(/^\[kvesto\] request .+ failed/);
+      expect(quiet).not.toHaveBeenCalled();
+    } finally {
+      quiet.mockRestore();
+    }
+  });
+});
+
 describe("documentation", () => {
   it("serves an OpenAPI 3.1 document covering every route", async () => {
     const res = await send("GET", "/openapi.json");
@@ -565,6 +603,7 @@ describe("documentation", () => {
     expect(Object.keys(doc.paths).sort()).toEqual(
       [
         "/health",
+        "/health/ready",
         "/audit",
         "/audit.csv",
         "/tokens",
@@ -1711,6 +1750,41 @@ describe("comments and live editing with users and workspaces", () => {
     const [event] = await readEvents(stream, 1);
     expect(event).toMatchObject({ event: "change", id: expect.stringMatching(/^[\w-]+:1$/) });
     expect(JSON.parse(event!.data)).toEqual({ clientId: "a", changeId: "1", ops: [{ op: "survey", key: "title", value: "Renamed" }], seq: 1 });
+  });
+
+  it("ends an editor's stream once they are no longer allowed to see the draft", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const { app, team } = setup();
+      const { owner, people, ws } = await team("ann", "s", { bob: "editor", eve: "editor" });
+      const open = (who: string) => app.request(`${ORIGIN}/surveys/s/live?since=0`, { headers: { cookie: cookieFor(who).cookie } });
+      const [bobs, eves] = [await open("bob"), await open("eve")];
+      const bob = ((await (await people.bob!("GET", "/me")).json()) as { user: { id: string } }).user.id;
+      expect((await owner("DELETE", `/workspaces/${ws}/members/${bob}`)).status).toBe(204);
+      // Access is checked again with each keep-alive.
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect((await owner("POST", "/surveys/s/live", { clientId: "a", changeId: "1", ops: [{ op: "survey", key: "title", value: "After" }] })).status).toBe(200);
+      expect(await readEvents(bobs, 1)).toEqual([]);
+      expect(await readEvents(eves, 1)).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("takes a limited number of streams per survey", async () => {
+    const { app, team } = setup();
+    await team("ann", "s");
+    const open = () => app.request(`${ORIGIN}/surveys/s/live`, { headers: { cookie: cookieFor("ann").cookie } });
+    const streams = [];
+    for (let i = 0; i < 100; i++) streams.push(await open());
+    expect(streams.every((r) => r.status === 200)).toBe(true);
+    const refused = await open();
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("retry-after")).toBe("30");
+    // One that ends makes room.
+    await streams[0]!.body!.cancel();
+    await new Promise((r) => setTimeout(r, 20));
+    expect((await open()).status).toBe(200);
   });
 });
 

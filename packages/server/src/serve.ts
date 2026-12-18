@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { serve } from "@hono/node-server";
@@ -169,6 +170,15 @@ if (!(purgeHours >= 0)) {
   process.exit(1);
 }
 
+// Start tokens, signed file links and the "one response per person" hashes need a secret that outlives a restart and
+// is the same on every instance. Without KVESTO_SECRET one is made once and kept in the database. (Sign-in still
+// needs KVESTO_SECRET: a session must not be signed with a key that lies next to the data.)
+let tokenSecret = secret;
+if (!tokenSecret) {
+  tokenSecret = await repository.setting("secret", randomBytes(32).toString("base64url"));
+  console.log("KVESTO_SECRET is not set: using a secret kept in the database (made at the first start)");
+}
+
 const app = createApp({
   repository,
   ...(authorize ? { authorize } : {}),
@@ -195,7 +205,8 @@ const app = createApp({
   ...(purgeHours ? { purgeEverySeconds: purgeHours * 3600 } : {}),
   // Webhook retries left waiting by a restart go out even when nobody calls the server.
   webhooks: { pollEverySeconds: 60 },
-  ...(process.env.KVESTO_SECRET ? { signingSecret: process.env.KVESTO_SECRET, respondentSecret: process.env.KVESTO_SECRET } : {}),
+  signingSecret: tokenSecret,
+  respondentSecret: tokenSecret,
 });
 
 if (purgeHours) void app.privacy.purge().catch((e) => console.error("[kvesto] purging old responses failed", e));

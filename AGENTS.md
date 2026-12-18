@@ -1,6 +1,6 @@
 # Notes for AI agents working on Kvesto
 
-- Monorepo: pnpm workspaces. `pnpm build`, `pnpm typecheck`, `pnpm test` at the root. Packages must be built before
+- Monorepo: pnpm workspaces. `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test` at the root. Packages must be built before
   dependants typecheck (the root `build` runs them in order).
 - `@kvesto/schema` is the single source of truth for the survey JSON format. Change it there; the core, the server
   and the OpenAPI spec all use the same Zod schemas. Breaking format changes bump `SURVEY_SCHEMA_VERSION` and add a

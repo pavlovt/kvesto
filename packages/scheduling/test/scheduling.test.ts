@@ -184,4 +184,20 @@ describe("the booking verifier", () => {
     const v = bookingVerifier({ provider: { ...calendly(), verify: async () => { throw new Error("down"); } } });
     expect(await v.verify(survey, { slot: BOOKING })).toHaveLength(1);
   });
+
+  it("warns once when bookings are kept in memory in production (M90)", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      bookingVerifier({ provider: calendly(), store: memoryBookingStore() });
+      expect(warn).not.toHaveBeenCalled();
+      bookingVerifier({ provider: calendly() });
+      bookingVerifier({ provider: calendly() });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]![0])).toContain("memory");
+    } finally {
+      vi.unstubAllEnvs();
+      warn.mockRestore();
+    }
+  });
 });

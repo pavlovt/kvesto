@@ -21,7 +21,7 @@ registerQuestionType(bookingQuestionType({ provider: calendly() }));
 // Server
 import { bookingVerifier } from "@kvesto/scheduling";
 const provider = calendly({ token: process.env.CALENDLY_TOKEN, eventTypes: ["https://api.calendly.com/event_types/…"] });
-createApp({ repository, questionTypes: [bookingQuestionType({ provider })], verifyAnswers: bookingVerifier({ provider, store }) });
+createApp({ repository, questionTypes: [bookingQuestionType({ provider })], verifyAnswers: bookingVerifier({ provider, store: repository.bookings }) });
 ```
 
 - The widget's `url` must be https on the provider's own site, so a survey can't embed another page.
@@ -35,8 +35,9 @@ createApp({ repository, questionTypes: [bookingQuestionType({ provider })], veri
   unchecked, so a made-up one passes and only reuse is stopped. Use it only in development or where a fake booking
   does no harm.
 - A booking is used up when the whole response is accepted and about to be stored, and given back if it can't be
-  stored after all. `memoryBookingStore()` forgets on restart: use a durable `BookingStore` (an atomic
-  `claim(surveyId, bookingId)`, and `release(surveyId, bookingId)` to give one back) in production.
+  stored after all. `memoryBookingStore()` forgets on restart (and warns once when `NODE_ENV=production`): in
+  production use a durable `BookingStore`, such as `repository.bookings` of `@kvesto/server`, or your own (an atomic
+  `claim(surveyId, bookingId)`, and `release(surveyId, bookingId)` to give one back).
 - With `settings.allowEdit`, an edit of a completed response keeps the booking each question already has: when a
   question sends the same booking as before, it isn't checked or used up again, and isn't given back if the edit can't be
   stored. Any other booking in the edit is checked as usual, also one moved from, or copied from, another question.

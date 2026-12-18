@@ -8,7 +8,41 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ## Unreleased
 
+### Added
+
+- Durable stores for payments and bookings (M90): the repository of `@kvesto/server` has `repository.payments` for
+  `createPayments({ store })` and `repository.bookings` for `bookingVerifier({ store })`, on SQLite, Postgres and
+  MySQL (new tables `payments` and `bookings`, one migration each). A restart no longer forgets a payment that was
+  made or a booking that was used. Without a `store`, both packages warn once when `NODE_ENV=production`.
+- `GET /health/ready` (M90) answers 200 while the database answers and 503 when it does not, for a load balancer or
+  an orchestrator. `/health` stays a check of the process alone.
+- `createApp({ logger })` (M90): where the app writes its warnings and errors, `console` by default.
+
+### Changed
+
+- `kvesto-server` without `KVESTO_SECRET` (M90) makes a secret once, keeps it in the database (new table
+  `settings`) and says so at start, so start tokens and signed file links survive a restart and work across
+  instances, and the "one response per person" hashes are no longer made with a fixed key. Those hashes change
+  once on such a server: someone who answered before the update can answer one more time. Sign-in still needs
+  `KVESTO_SECRET`.
+- The hosted page (`/s/{id}`) loads the runner bundle: `/s/assets/kvesto.js` is now `kvesto.runner.min.js` (307 KB)
+  instead of the full bundle (789 KB). The labels of the respondent's language come from a new
+  `/s/assets/locale-<l>.js`, loaded before the survey is shown and kept for offline use; English needs none. The
+  app page keeps the full bundle, now at `/app/assets/kvesto.js` (M89).
+- The server sends its scripts and stylesheets (`/s/assets/*`, `/s/embed.js`, `/app/assets/*`) gzipped when the
+  browser takes gzip, and with an `ETag`, so one the browser already has is answered with 304. `/app` used to send
+  1.5 MB of script on every load, uncompressed (M89).
+- Live co-editing (M67): `GET /surveys/{id}/live` checks the reader's access again with every keep-alive (25
+  seconds), so someone removed from the workspace, disabled or signed out stops seeing the draft then, not when
+  they close the tab. A survey takes at most 100 streams at a time (429 with `Retry-After` after that), and a reader
+  that falls 1,000 messages behind is cut off and reconnects.
+
 ### Fixed
+
+- Live co-editing (M67): edits made while a change is on its way no longer pile up as one operation per keystroke.
+  An edit to the fields its predecessor edited becomes part of it, and a change that would pass the server's limit
+  of 1,000 operations (`MAX_LIVE_OPS`, new in core) is followed by another. Until now a long stretch without a
+  connection ended in one change the server refused, and the editor dropped all of it.
 
 - `kvesto-server` and the Docker image now delete responses older than their survey's `settings.retentionDays`: at
   start and then every `KVESTO_PURGE_HOURS` (default 24, `off` to do it yourself). Until now only a host that set
@@ -24,6 +58,14 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   the function promises. `POST /surveys/{id}/live` answered 500 to such a change (M67).
 - `<SurveyResults>` shows the survey asked for last: when `surveyId` changed while an earlier survey was still
   loading, the earlier one could arrive later and replace it (M27).
+
+### Infrastructure
+
+- A linter (M90): `pnpm lint` runs oxlint over the packages, apps and scripts, and CI fails on any warning. It
+  found five unused imports and variables, now removed.
+- CI builds, type-checks and tests on Node 22, 24 and 26 (the browser tests and the dependency audit run once, on
+  22). `@kvesto/core`'s tests run without Node's own `localStorage`, which from Node 25 on hid the test
+  environment's and failed six of them.
 
 ### Docs
 

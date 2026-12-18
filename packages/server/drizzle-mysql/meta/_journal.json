@@ -29,6 +29,13 @@
       "when": 1797579401774,
       "tag": "0003_broad_shadow_king",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1797597058696,
+      "tag": "0004_pretty_loa",
+      "breakpoints": true
     }
   ]
 }
