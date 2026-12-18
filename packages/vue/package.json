@@ -53,7 +53,7 @@
   },
   "devDependencies": {
     "happy-dom": "21.0.4",
-    "typescript": "5.9.3",
+    "typescript": "7.0.2",
     "vitest": "3.2.7",
     "vue": "3.5.13"
   }
