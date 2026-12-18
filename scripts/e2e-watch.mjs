@@ -2,13 +2,39 @@
 // error or wrote an error to the console, which is also where a browser reports what a Content Security Policy
 // blocked. Use: `browser = watched(await playwright.chromium.launch())` and `afterEach(noPageErrors)`.
 import assert from "node:assert/strict";
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 
 const problems = [];
 const seen = new WeakSet();
+// A trace (screenshots, DOM snapshots, network) is recorded for every context and kept only for a test that failed:
+// open it with `npx playwright show-trace <file>`. CI uploads the folder.
+const TRACES = join(process.cwd(), "test-results", "traces");
+const open = new Set();
+const traces = [];
+let counter = 0;
+async function stopTrace(context) {
+  open.delete(context);
+  const path = join(TRACES, `${Date.now()}-${counter++}.zip`);
+  try {
+    await context.tracing.stop({ path });
+    traces.push(path);
+  } catch {
+    // the context is already gone
+  }
+}
 
 function watch(context) {
   if (seen.has(context)) return;
   seen.add(context);
+  mkdirSync(TRACES, { recursive: true });
+  open.add(context);
+  context.tracing.start({ screenshots: true, snapshots: true }).catch(() => open.delete(context));
+  const close = context.close.bind(context);
+  context.close = async (options) => {
+    if (open.has(context)) await stopTrace(context);
+    return close(options);
+  };
   context.on("weberror", (e) => problems.push(`uncaught error: ${e.error().message}`));
   context.on("console", (m) => {
     // The browser's own note about a request that failed or was answered with an error status: tests cause those on purpose.
@@ -33,7 +59,13 @@ export function watched(browser) {
   return browser;
 }
 
-/** For `afterEach`: fails the test that just ran when its pages had errors. */
-export function noPageErrors() {
-  assert.deepEqual(problems.splice(0), [], "a page had errors");
+/** For `afterEach`: fails the test that just ran when its pages had errors, and keeps the traces of a failed test. */
+export async function noPageErrors(t) {
+  for (const context of [...open]) await stopTrace(context);
+  const found = problems.splice(0);
+  const failed = found.length > 0 || t?.passed === false;
+  const files = traces.splice(0);
+  if (failed) console.error(`traces of the failed test: ${files.join(", ")}`);
+  else for (const f of files) rmSync(f, { force: true });
+  assert.deepEqual(found, [], "a page had errors");
 }

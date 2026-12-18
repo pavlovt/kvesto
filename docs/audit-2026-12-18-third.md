@@ -10,7 +10,19 @@ written for M90 (summary route, metrics, split routes), and the small packages (
 > **Status, 2026-12-18:** fixed, each with a test (see `## Unreleased` in the changelog, M91): T1 (refused at save;
 > suggestions 2 and 3 are open), T2, T5, T7, T12, and harness points 2 and 5. Harness point 5 found one more thing at
 > once: Zod's test for `new Function` was reported as a Content Security Policy violation by Firefox on every hosted
-> page and in `/app`; fixed in `@kvesto/schema`. Open: T3, T4, T6, T8 to T11, T13, T14 and the Playwright gaps.
+> page and in `/app`; fixed in `@kvesto/schema`.
+>
+> **Second batch, same day:** T1 suggestion 2 (`GET /capabilities`, the editor greys out what the server cannot do), T3
+> (`/docs` off by default, own CSP; the pinned script version was not tried in a browser), T6, T8 (leave confirmation,
+> addresses; the language choice and the delete, search and "unpublished changes" mark of the list are not done), T9
+> (bundles loaded on demand; hashed file names are not done), T10 (per-address limit, `reset-password`; no second
+> factor), T11, T13 (`seen`, `dialogLabels`; the Google Sheets header race is not fixed), traces of failed browser
+> tests and three new browser tests (leave confirmation and addresses, the whole path of a survey, a phone).
+> **T4 is partly done:** one shared computation per report and one per summary in flight, and yielding between pages;
+> a single fold over the responses and a streamed CSV (its columns depend on all responses) are not. **Not done:** T1
+> suggestion 3 (SMTP and a CAPTCHA provider in the stock server), T14 (a release decision), and the rest of the
+> Playwright list (every question type, keyboard and axe, real file upload, sign-in and wrong password, the dashboard
+> filter and CSV download, the embed slide-in).
 
 ## Verdict
 

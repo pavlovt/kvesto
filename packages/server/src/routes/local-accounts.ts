@@ -38,7 +38,13 @@ export function registerLocalAccounts(app: OpenAPIHono, ctx: AppContext): void {
     // Guessing is limited whether or not `rateLimit` is on: per address, and per account being guessed at.
     const attempt = async (c: Context, subject?: string) => {
       const counted = [{ ...(await spamStore.hit(`password:${ipOf(c)}`, 900_000)), limit: 30 }];
-      if (subject) counted.push({ ...(await spamStore.hit(`password-for:${createHash("sha256").update(subject).digest("hex")}`, 900_000)), limit: 10 });
+      if (subject) {
+        // One address can use up its own tries at an account without locking the account for everyone else; the
+        // account has a higher limit over all addresses (audit T10).
+        const account = createHash("sha256").update(subject).digest("hex");
+        counted.push({ ...(await spamStore.hit(`password-for:${account}:${ipOf(c)}`, 900_000)), limit: 10 });
+        counted.push({ ...(await spamStore.hit(`password-for:${account}`, 900_000)), limit: 100 });
+      }
       const over = counted.find((h) => h.count > h.limit);
       return over ? { "retry-after": String(Math.max(1, Math.ceil((over.resetAt - Date.now()) / 1000))) } : null;
     };

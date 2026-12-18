@@ -43,6 +43,8 @@ export type InterceptOptions = {
   surveyOptions?: (survey: Survey) => CreateSurveyOptions & RenderOptions;
   /** Show the survey yourself. Return a function that removes it. The default is a `<dialog>`. */
   show?: (ctx: InterceptShowContext) => (() => void) | void;
+  /** The default dialog's own texts, for a page that isn't in English (the survey inside has its own locale). */
+  dialogLabels?: { close?: string; neverAgain?: string };
   /** Where the default dialog goes. Default `document.body`. */
   container?: HTMLElement;
   now?: () => number;
@@ -245,7 +247,7 @@ function defaultShow(options: InterceptOptions, allowNeverAgain: boolean) {
     const close = document.createElement("button");
     close.type = "button";
     close.className = "kv-intercept-close";
-    close.setAttribute("aria-label", "Close");
+    close.setAttribute("aria-label", options.dialogLabels?.close ?? "Close");
     close.textContent = "×";
     close.addEventListener("click", () => ctx.dismiss());
     bar.append(close);
@@ -253,7 +255,7 @@ function defaultShow(options: InterceptOptions, allowNeverAgain: boolean) {
       const never = document.createElement("button");
       never.type = "button";
       never.className = "kv-intercept-never";
-      never.textContent = "Don't show again";
+      never.textContent = options.dialogLabels?.neverAgain ?? "Don't show again";
       never.addEventListener("click", () => ctx.neverAgain());
       bar.append(never);
     }

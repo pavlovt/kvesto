@@ -80,14 +80,16 @@ code { background: #eee; padding: .1rem .3rem; border-radius: .25rem; }
  * textContent, never as markup.
  */
 export const APP_JS = String.raw`
-import { mountEditor } from "./editor.js";
-import { mountDashboard, mountSharedReport } from "./dashboard.js";
+// Loaded when a screen needs them (the list and the sign-in need neither), and only once.
+function editorBundle() { return import("./editor.js"); }
+function dashboardBundle() { return import("./dashboard.js"); }
 
 var K = window.Kvesto;
 var root = document.getElementById("app");
 var KEY = "kvesto-admin-key";
 var INVITE = "kvesto-invitation";
-var state = { workspace: "", me: null, workspaces: [], mounted: null, options: { password: false } };
+var state = { workspace: "", me: null, workspaces: [], mounted: null, options: { password: false }, dirty: false, here: location.hash };
+var LEAVE = "Leave without saving? The changes to this survey are lost.";
 
 function el(tag, props, children) {
   var node = document.createElement(tag);
@@ -114,7 +116,32 @@ function api(method, path, body) {
 }
 function storage() { return K.httpStorage({ baseUrl: location.origin, headers: headers }); }
 
+// Whether it is fine to leave the editor: a survey that is not on the server yet, or one edited with an admin key
+// (no live editing there), is lost if not saved.
+function okToLeave() { return !state.dirty || confirm(LEAVE); }
+window.addEventListener("beforeunload", function (event) { if (state.dirty) event.preventDefault(); });
+
+// Where a screen can be linked to: #/edit/{id} and #/results/{id}. Back and Forward go through popstate.
+function at(hash) {
+  if (location.hash !== hash) history.pushState(null, "", hash || location.pathname + location.search);
+  state.here = hash;
+}
+function open(hash) {
+  var m = /^#\/(edit|results)\/([^/]+)$/.exec(hash);
+  if (!m) return false;
+  (m[1] === "edit" ? edit : results)(decodeURIComponent(m[2]));
+  return true;
+}
+window.addEventListener("popstate", function () {
+  if (!okToLeave()) return history.pushState(null, "", state.here || location.pathname + location.search);
+  state.dirty = false;
+  state.here = location.hash;
+  if (!document.querySelector(".app-bar")) return; // still on a sign-in screen
+  if (!open(location.hash)) list();
+});
+
 function clear() {
+  state.dirty = false;
   if (state.mounted) { state.mounted.destroy(); state.mounted = null; }
   root.replaceChildren();
 }
@@ -151,7 +178,7 @@ function form(fields, button, send, done) {
 
 // Signed in: back to the app's own address, so links built from it are right, and carry on.
 function enter() {
-  history.replaceState(null, "", "app");
+  if (!/^#\/(edit|results)\//.test(location.hash)) history.replaceState(null, "", "app");
   start();
 }
 
@@ -237,13 +264,18 @@ function bar(extra, noSelect) {
     if (w.id === state.workspace) o.selected = true;
     select.append(o);
   });
-  select.addEventListener("change", function () { state.workspace = select.value; list(); });
+  select.addEventListener("change", function () {
+    if (!okToLeave()) { select.value = state.workspace; return; }
+    state.workspace = select.value;
+    at("");
+    list();
+  });
   var who = state.me ? (state.me.user.name || state.me.user.email || "You") : "Admin key";
   return el("header", { class: "app-bar" }, [
     el("h1", { text: "Kvesto" }),
     state.me && !noSelect ? select : null,
     state.me && !noSelect ? el("button", { text: "New workspace", onclick: newWorkspace }) : null,
-    state.me ? el("button", { text: "Team", onclick: team }) : null,
+    state.me ? el("button", { text: "Team", onclick: function () { if (okToLeave()) { at(""); team(); } } }) : null,
     extra,
     el("span", { class: "app-muted", text: who }),
     el("button", { text: "Sign out", onclick: signOut }),
@@ -251,6 +283,8 @@ function bar(extra, noSelect) {
 }
 
 function signOut() {
+  if (!okToLeave()) return;
+  state.dirty = false;
   sessionStorage.removeItem(KEY);
   // Whichever way they signed in; the one that isn't there answers 404.
   Promise.all([api("POST", "auth/logout"), api("POST", "auth/local/logout")]).finally(function () { location.reload(); });
@@ -308,11 +342,18 @@ function publish(id) {
 }
 
 // Through start(), so workspaces made or left on the way are up to date.
-function back() { return el("button", { text: "Back to surveys", onclick: start }); }
+function back() {
+  return el("button", { text: "Back to surveys", onclick: function () {
+    if (!okToLeave()) return;
+    at("");
+    start();
+  } });
+}
 
 // The draft, edited live with the other editors of the survey (M67); when the server says this editor fell behind, the
 // draft is loaded again into a fresh editor.
 function edit(id) {
+  at("#/edit/" + encodeURIComponent(id));
   storage().loadDraft(id).then(function (survey) {
     if (!survey) return alert("This survey doesn't exist any more.");
     editor(survey, true);
@@ -338,10 +379,21 @@ function newSurvey() {
 // "stored": the survey is on the server (a draft from edit()), so it has comments and is edited live. Not with an
 // admin key: the live event stream is an EventSource, which sends the session cookie but no key.
 function editor(survey, stored) {
-  shell(el("div", { id: "editor" }), true, back());
+  var host = el("div", { id: "editor" });
+  shell(host, true, back());
+  // What the server can honour (CAPTCHA, email), so the editor greys out the settings that would not work; when it
+  // can't be asked, nothing is greyed out.
+  api("GET", "capabilities").then(function (r) { return r.ok ? r.json() : undefined; }, function () {}).then(function (caps) {
+    return editorBundle().then(function (m) {
+      if (document.getElementById("editor") === host) mountIn(m.mountEditor, survey, stored, caps);
+    });
+  });
+}
+function mountIn(mountEditor, survey, stored, caps) {
   var live = stored && !sessionStorage.getItem(KEY) ? K.liveSync({ baseUrl: location.origin, surveyId: survey.id, headers: headers }) : undefined;
   state.mounted = mountEditor(document.getElementById("editor"), {
     survey: survey,
+    capabilities: caps,
     storage: storage(),
     library: storage(),
     comments: stored ? storage() : undefined,
@@ -352,7 +404,9 @@ function editor(survey, stored) {
       },
     },
     publicUrl: location.origin + location.pathname.replace(/app\/?$/, "").replace(/\/$/, ""),
+    onchange: function () { state.dirty = !stored || Boolean(sessionStorage.getItem(KEY)); },
     onsave: function (saved) {
+      state.dirty = false;
       // A new survey created inside a workspace stays in it: the server assigns it on first save. Once there, it is
       // opened again from the server, to edit it live.
       if (!stored) edit(saved.id);
@@ -369,10 +423,13 @@ function dashboard(extra) {
     workspaceId: state.workspace,
     onworkspace: function (id) { state.workspace = id; },
   };
-  state.mounted = mountDashboard(document.getElementById("results"), Object.assign(props, extra));
+  var host = document.getElementById("results");
+  dashboardBundle().then(function (m) {
+    if (document.getElementById("results") === host) state.mounted = m.mountDashboard(host, Object.assign(props, extra));
+  });
 }
 
-function results(id) { dashboard({ surveyId: id }); }
+function results(id) { at("#/results/" + encodeURIComponent(id)); dashboard({ surveyId: id }); }
 function team() { dashboard({ section: "workspaces" }); }
 
 function start() {
@@ -382,6 +439,13 @@ function start() {
     if (options.setupNeeded && !sessionStorage.getItem(KEY)) return setupScreen();
     return who();
   }).catch(unreachable);
+}
+
+// The first screen after signing in: the one the address names (a reload, a link), else the list.
+function landing() {
+  var hash = state.here;
+  state.here = "";
+  if (!hash || !open(hash)) list();
 }
 
 function who() {
@@ -395,11 +459,11 @@ function who() {
       state.workspaces = me.workspaces;
       if (!me.workspaces.some(function (w) { return w.id === state.workspace; })) state.workspace = "";
       if (!state.workspace && me.workspaceOnly && me.workspaces.length) state.workspace = me.workspaces[0].id;
-      list();
+      landing();
     });
     // An admin key (or a server with no user records) has no "me".
     state.me = null;
-    list();
+    landing();
   });
 }
 
@@ -414,7 +478,7 @@ if (invited) {
 if (shared) {
   // A shared report: numbers only, opened with its own token, no sign-in.
   root.append(el("main", { class: "app-main" }, [el("div", { id: "report" })]));
-  mountSharedReport(document.getElementById("report"), { baseUrl: location.origin, token: shared[1] });
+  dashboardBundle().then(function (m) { m.mountSharedReport(document.getElementById("report"), { baseUrl: location.origin, token: shared[1] }); });
 } else if (reset) {
   state.options = { password: true };
   history.replaceState(null, "", "app");

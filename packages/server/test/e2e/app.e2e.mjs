@@ -48,6 +48,51 @@ test("New survey offers a blank one and the templates, and never overwrites an e
   await page.close();
 });
 
+test("a survey that is not saved yet is not lost without a question (audit T8)", async () => {
+  const page = await browser.newPage();
+  await page.goto(`${base}/app`);
+  await page.getByRole("button", { name: "New survey" }).click();
+  await page.getByRole("button", { name: "Blank survey" }).click();
+  await page.getByRole("textbox", { name: /title/i }).first().fill("Changed before saving");
+  const asked = [];
+  page.on("dialog", (d) => (asked.push(d.message()), d.dismiss()));
+  await page.getByRole("button", { name: "Back to surveys" }).click();
+  assert.equal(asked.length, 1);
+  assert.match(asked[0], /Leave without saving/);
+  assert.equal(await page.getByRole("button", { name: "Save", exact: true }).count(), 1); // still in the editor
+  page.removeAllListeners("dialog");
+  page.on("dialog", (d) => d.accept());
+  await page.getByRole("button", { name: "Back to surveys" }).click();
+  await page.getByRole("button", { name: "New survey" }).waitFor();
+  await page.close();
+});
+
+test("an editor and a results page have an address: reload keeps them, Back returns to the list (audit T8)", async () => {
+  const id = "route-e2e";
+  const put = await app.request(`${base}/surveys/${id}`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ schemaVersion: 1, id, title: "Linked", pages: [{ id: "p1", elements: [] }] }),
+  });
+  assert.ok(put.ok);
+  const page = await browser.newPage();
+  await page.goto(`${base}/app#/edit/${id}`);
+  await page.getByRole("button", { name: "Save", exact: true }).waitFor();
+  await page.reload();
+  await page.getByRole("button", { name: "Save", exact: true }).waitFor();
+  assert.ok(page.url().endsWith(`#/edit/${id}`));
+  await page.goBack().catch(() => {});
+  await page.goto(`${base}/app`);
+  await page.getByRole("button", { name: "Results" }).first().waitFor();
+  await page.getByRole("row", { name: /Linked/ }).getByRole("button", { name: "Results" }).click();
+  assert.ok(page.url().endsWith(`#/results/${id}`));
+  await page.goBack();
+  await page.getByRole("button", { name: "New survey" }).waitFor();
+  await page.goForward();
+  await page.getByRole("button", { name: "Back to surveys" }).waitFor();
+  await page.close();
+});
+
 test("the app says when the server can't be reached, and Try again carries on", async () => {
   const page = await browser.newPage();
   await page.route("**/auth/options", (route) => route.abort());
@@ -96,8 +141,8 @@ test("two editors of one survey see each other's edits, and each other's comment
     await a.locator(".kv-comments-text").fill("Is the rating scale right?");
     await a.getByRole("button", { name: "Add comment" }).click();
     await a.getByText("Is the rating scale right?").waitFor();
-    await b.reload();
-    await b.getByRole("row", { name: /Together/ }).getByRole("button", { name: "Edit" }).click();
+    await b.reload(); // the address names the survey, so the reload stays in its editor
+    await b.getByText("Live", { exact: true }).waitFor();
     await b.getByRole("tab", { name: "Comments" }).click();
     await b.getByText("Is the rating scale right?").waitFor();
     assert.deepEqual(errors, []);

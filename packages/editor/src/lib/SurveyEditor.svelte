@@ -54,6 +54,8 @@
      * an email address or user id that is not one of them. Approvers are stored by email when the member has one.
      */
     members?: ApproverCandidate[];
+    /** What the server behind the editor can honour (`GET /capabilities`); false disables the matching settings. */
+    capabilities?: { challenge?: boolean; mail?: boolean };
     /**
      * Machine translation for the Translations tab, e.g. a call to an AI model:
      * gets texts by key and returns translations by key. Drafts are marked for
@@ -99,7 +101,7 @@
   import SharePanel from "./panels/SharePanel.svelte";
   import { OutlineDrag } from "./panels/drag.svelte.js";
 
-  let { survey = starterSurvey, storage, onchange, onsave, preview = true, view = "design", translate, generate, theme = "light", publicUrl, library, versions, comments, live, actions, members, labels }: SurveyEditorProps =
+  let { survey = starterSurvey, storage, onchange, onsave, preview = true, view = "design", translate, generate, theme = "light", publicUrl, library, versions, comments, live, actions, members, capabilities, labels }: SurveyEditorProps =
     $props();
   const t = useLabels(() => labels);
   // The document names its undo steps in English; the toolbar shows them in the labels' language.
@@ -543,6 +545,7 @@
             docState={docState}
             actions={actions}
             members={members}
+            capabilities={capabilities}
             commentCount={comments ? selectedComments : undefined}
             oncomments={() => ((tab = "comments"), void loadComments())}
           )

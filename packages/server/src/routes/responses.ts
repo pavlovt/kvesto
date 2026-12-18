@@ -37,8 +37,9 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
   const mail = (c: Context, survey: Survey, response: SurveyResponse) => {
     const send = options.sendMail;
     if (!send || (!survey.settings?.notify && !survey.settings?.autoresponder)) return;
-    const origin = (options.publicUrl ?? new URL(c.req.url).origin).replace(/\/$/, "");
-    const link = `${origin}/surveys/${encodeURIComponent(survey.id)}/responses/${encodeURIComponent(response.id)}`;
+    // Only from `publicUrl`: a respondent made this request, and their Host header must not end up in a mail to the owners.
+    const origin = options.publicUrl?.replace(/\/$/, "");
+    const link = origin ? `${origin}/surveys/${encodeURIComponent(survey.id)}/responses/${encodeURIComponent(response.id)}` : undefined;
     void (async () => {
       for (const m of responseMails(survey, response, link)) {
         try {

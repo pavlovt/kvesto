@@ -106,12 +106,18 @@ export interface RelayOptions {
   locale?: string;
   /** How old a signature may be. Default 300 seconds. */
   toleranceSeconds?: number;
+  /**
+   * Remembers which target got which delivery, so a retry after one target failed goes only to the targets that
+   * have not got it yet (instead of the same row twice in a sheet). Keys are `<Kvesto-Delivery id>:<target name>`.
+   * Any set will do: a `Set`, a KV namespace, a table. Without it a retry goes to every target again.
+   */
+  seen?: { has(key: string): boolean | Promise<boolean>; add(key: string): unknown };
 }
 
 /**
  * A handler for the URL a Kvesto webhook calls: `(request) => Promise<Response>`. It refuses a request without a
  * valid signature (401) and answers 502 when a target fails, so Kvesto retries the delivery later (a retry goes to
- * every target again). Mount it in any framework that speaks `Request` and `Response`, such as Hono:
+ * every target again unless `seen` is given). Mount it in any framework that speaks `Request` and `Response`, such as Hono:
  * `app.post("/kvesto", (c) => relay(c.req.raw))`.
  */
 export function createRelay(options: RelayOptions): (request: Request) => Promise<Response> {
@@ -133,7 +139,15 @@ export function createRelay(options: RelayOptions): (request: Request) => Promis
     const survey = typeof options.survey === "function" ? await options.survey(payload.surveyId) : options.survey;
     if (survey && survey.id !== payload.surveyId) return reply(400, { error: `This relay is for the survey "${survey.id}"` });
     const record = toRecord(payload, survey, { locale: options.locale, deliveryId: request.headers.get("kvesto-delivery") ?? undefined });
-    const results = await Promise.allSettled(options.targets.map((t) => t.send(record)));
+    const { seen } = options;
+    const results = await Promise.allSettled(
+      options.targets.map(async (t) => {
+        const key = record.deliveryId && seen ? `${record.deliveryId}:${t.name}` : undefined;
+        if (key && (await seen!.has(key))) return;
+        await t.send(record);
+        if (key) await seen!.add(key);
+      }),
+    );
     const failed = results.flatMap((r, i) => (r.status === "rejected" ? [`${options.targets[i]!.name}: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`] : []));
     return failed.length ? reply(502, { error: "Sending failed", failed }) : reply(200, { sent: options.targets.map((t) => t.name) });
   };

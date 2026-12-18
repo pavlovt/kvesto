@@ -34,10 +34,11 @@ describe("audit log", () => {
       await app.audit.flush();
       const entries = await repository.listAudit({ after: 0, limit: 1000 });
       const mine = entries.slice(before).filter((e) => e.method === method && e.path === path);
-      expect([method, path, mine.length]).toEqual([method, path, 1]);
+      // A scrape of /metrics that works is not written (a monitor asks every few seconds); a refused one is.
+      expect([method, path, mine.length]).toEqual([method, path, path === "/metrics" ? 0 : 1]);
     }
     const total = (await repository.listAudit({ limit: 1000 })).length;
-    expect(total - before).toBe(admin.length);
+    expect(total - before).toBe(admin.length - 1);
     // Respondent routes write nothing.
     await send("GET", "/surveys/aud");
     await send("POST", "/surveys/aud/responses", { answers: { q: "x" } });

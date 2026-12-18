@@ -12,3 +12,4 @@ coverage/
 .release/
 .braceml-package/
 coverage.log
+test-results/

@@ -669,14 +669,29 @@ describe("metrics (M90)", () => {
     expect(text).toMatch(/^kvesto_webhook_deliveries_waiting 0$/m);
     expect(text).toMatch(/^kvesto_webhook_deliveries_failed_total 0$/m);
     expect(text).toMatch(/^kvesto_uptime_seconds \d+$/m);
-    // Like every admin request, each scrape is in the audit log.
+    // How long requests took, by route pattern (audit T11).
+    expect(text).toMatch(/^# TYPE kvesto_request_duration_seconds histogram$/m);
+    expect(text).toMatch(/^kvesto_request_duration_seconds_bucket\{route="\/tokens",le="\+Inf"\} 1$/m);
+    expect(text).toMatch(/^kvesto_request_duration_seconds_count\{route="\/tokens"\} 1$/m);
+    // Refused scrapes are in the audit log, successful ones are not: a monitor asks every few seconds.
     await app.audit.flush();
     const audit = (await (await get("/audit", "admin-key")).json()) as { items: { path: string; status: number }[] };
-    expect(audit.items.filter((e) => e.path === "/metrics").map((e) => e.status)).toEqual([401, 403, 200]);
+    expect(audit.items.filter((e) => e.path === "/metrics").map((e) => e.status)).toEqual([401, 403]);
   });
 });
 
 describe("documentation", () => {
+  it("says which optional services it has, so the editor can grey out what would not work (audit T1)", async () => {
+    expect(await (await send("GET", "/capabilities")).json()).toEqual({ challenge: false, mail: false, messages: false });
+    app = createApp({
+      repository: drizzleRepository(createSqliteDb(":memory:")),
+      authorize: openAccess,
+      verifyChallenge: () => true,
+      sendMail: async () => {},
+    });
+    expect(await (await send("GET", "/capabilities")).json()).toEqual({ challenge: true, mail: true, messages: true });
+  });
+
   it("gives the package's version in the OpenAPI document", async () => {
     const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
     expect((await (await send("GET", "/openapi.json")).json()).info.version).toBe(version);
@@ -692,6 +707,7 @@ describe("documentation", () => {
         "/health",
         "/health/ready",
         "/metrics",
+        "/capabilities",
         "/audit",
         "/audit.csv",
         "/tokens",
@@ -772,6 +788,22 @@ describe("documentation", () => {
     const res = await send("GET", "/docs");
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toMatch(/text\/html/);
+  });
+
+  it("pins the docs script to a version and allows only it, with a nonce, in the Content Security Policy (audit T3)", async () => {
+    const res = await send("GET", "/docs");
+    const html = await res.text();
+    const script = /<script src="([^"]+)"/.exec(html)?.[1];
+    expect(script).toMatch(/@scalar\/api-reference@\d+\.\d+\.\d+/);
+    const csp = res.headers.get("content-security-policy")!;
+    const nonce = /nonce-([\w-]+)/.exec(csp)?.[1];
+    expect(nonce).toBeTruthy();
+    expect(html).toContain(`nonce="${nonce}"`);
+    expect(csp).toContain(new URL(script!).origin);
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).not.toMatch(/script-src[^;]*unsafe-inline/);
+    // A new nonce for every page.
+    expect(/nonce-([\w-]+)/.exec((await send("GET", "/docs")).headers.get("content-security-policy")!)?.[1]).not.toBe(nonce);
   });
 });
 
@@ -1433,6 +1465,18 @@ describe("emails and editing a submitted response", () => {
     expect(thanks.text).toContain("We got it, Ana.");
     expect(thanks.text).toContain("Email: ana@example.com");
     expect(mails).toHaveLength(2);
+  });
+
+  it("never builds the link in the owners' mail from the request's Host header (audit T6)", async () => {
+    const mails: { to: string; text: string }[] = [];
+    app = createApp({ repository: drizzleRepository(createSqliteDb(":memory:")), authorize: openAccess, sendMail: ((m: { to: string; text: string }) => void mails.push(m)) as never });
+    expect((await send("POST", "/surveys", mailing)).status).toBe(201);
+    const res = await app.request("http://evil.example/surveys/mailing/responses", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ answers: { name: "Ana" } }) });
+    expect(res.status).toBe(201);
+    await flush();
+    const owner = mails.find((m) => m.to === "owner@example.com")!;
+    expect(owner.text).not.toContain("evil.example");
+    expect(owner.text).toContain("Name: Ana");
   });
 
   it("sends nothing for a draft, and once when the draft is completed", async () => {

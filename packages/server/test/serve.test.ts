@@ -85,6 +85,37 @@ describe("kvesto-server", () => {
     expect(await server.stop()).toBe(0);
   }, 15_000);
 
+  it("prints a reset link for a local account with `reset-password <email>`, and refuses an unknown email (audit T10)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kvesto-serve-"));
+    const file = join(dir, "kvesto.db");
+    const db = createSqliteDb(file);
+    const repo = drizzleRepository(db);
+    const owner = await repo.createFirstOwner({ email: "ana@example.com", name: null, passwordHash: "x" }, new Date().toISOString());
+    expect(owner).toBeTruthy();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const argv = process.argv;
+    cleanup.push(() => {
+      process.argv = argv;
+      errors.mockRestore();
+      db.$client.close();
+      // The second command's server was never shut down, so its database file may stay locked on Windows.
+      try {
+        rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      } catch {
+        // Left in the temporary folder.
+      }
+    });
+    process.argv = [argv[0]!, "serve.js", "reset-password", "Ana@Example.com"];
+    const known = await command(file, { KVESTO_PUBLIC_URL: "https://forms.example.com/" });
+    expect(known.logged().some((l) => /^https:\/\/forms\.example\.com\/app#reset=.+\nThe link works once/.test(l))).toBe(true);
+    expect(known.exit).toHaveBeenCalledWith(0);
+    await known.stop();
+    process.argv = [argv[0]!, "serve.js", "reset-password", "nobody@example.com"];
+    const unknown = await command(file);
+    expect(unknown.exit).toHaveBeenCalledWith(1);
+    expect(errors.mock.calls.map((c) => String(c[0])).join("\n")).toContain("There is no local account for nobody@example.com");
+  }, 20_000);
+
   it.each([
     ["KVESTO_SESSION_HOURS", "abc"],
     ["KVESTO_SESSION_HOURS", "0"],

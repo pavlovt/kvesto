@@ -111,6 +111,14 @@ describe("@kvesto/intercept", () => {
     expect(first.filter(Boolean).length).toBeLessThan(45);
   });
 
+  it("takes the dialog's own texts from dialogLabels", async () => {
+    const page = setup({ surveys: [survey("a", { triggers: [{ type: "event", name: "e" }], allowNeverAgain: true })], dialogLabels: { close: "Schließen", neverAgain: "Nicht mehr zeigen" } });
+    await page.track("e");
+    expect(dialogs()[0]!.querySelector(".kv-intercept-close")!.getAttribute("aria-label")).toBe("Schließen");
+    expect(dialogs()[0]!.querySelector(".kv-intercept-never")!.textContent).toBe("Nicht mehr zeigen");
+    page.destroy();
+  });
+
   it("never shows again after 'Don't show again', and after a completed response", async () => {
     const storage = memory();
     const rules = { triggers: [{ type: "event", name: "e" }], allowNeverAgain: true };

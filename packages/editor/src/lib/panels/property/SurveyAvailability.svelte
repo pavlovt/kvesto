@@ -8,7 +8,9 @@
     tx,
     textValue,
     setSetting,
+    capabilities,
   }: {
+    capabilities?: { challenge?: boolean; mail?: boolean };
     docState: DocumentState;
     tx: (v: unknown) => string;
     textValue: (old: unknown, value: unknown) => unknown;
@@ -89,12 +91,12 @@
     span '{t("props.respondentsCanEditA")}'
   }
   label class={labelClass} {
-    span '{t("props.emailNewResponsesTo")}'
-    input class={fieldClass} type=text value={notifyTo()} onchange={(e) => setNotify({ to: e.currentTarget.value.split(",").map((a) => a.trim()).filter(Boolean) })}
+    span '{t("props.emailNewResponsesTo")}{capabilities?.mail === false ? " " + t("props.notOnThisServer") : ""}'
+    input class={fieldClass} type=text disabled={capabilities?.mail === false} value={notifyTo()} onchange={(e) => setNotify({ to: e.currentTarget.value.split(",").map((a) => a.trim()).filter(Boolean) })}
   }
   label class={labelClass} {
     span '{t("props.thankYouEmailTo")}'
-    select class={fieldClass} value={surveySettings.autoresponder?.question ?? ""} onchange={(e) => setAuto(e.currentTarget.value ? { question: e.currentTarget.value } : undefined)} {
+    select class={fieldClass} disabled={capabilities?.mail === false} value={surveySettings.autoresponder?.question ?? ""} onchange={(e) => setAuto(e.currentTarget.value ? { question: e.currentTarget.value } : undefined)} {
       option value="" '{t("props.nobody")}'
       each emailQuestions as q (q.id) {
         option value={q.id} '{q.title}'
@@ -152,8 +154,8 @@
     span '{t("props.honeypotRefuseResponsesThat")}'
   }
   label.kv-props-check class={checkClass} {
-    input type=checkbox checked={Boolean(antiSpam.challenge)} onchange={(e) => setAntiSpam("challenge", e.currentTarget.checked || undefined)}
-    span '{t("props.requireACaptchaChecked")}'
+    input type=checkbox disabled={capabilities?.challenge === false} checked={Boolean(antiSpam.challenge)} onchange={(e) => setAntiSpam("challenge", e.currentTarget.checked || undefined)}
+    span '{t("props.requireACaptchaChecked")}{capabilities?.challenge === false ? " " + t("props.notOnThisServer") : ""}'
   }
   label class={labelClass} {
     span '{t("props.minimumSecondsToAnswer")}'

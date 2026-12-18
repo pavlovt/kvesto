@@ -174,6 +174,26 @@ export function createContext(app: OpenAPIHono, options: CreateAppOptions) {
     return named && !(await canReadPii(c, survey.id));
   };
 
+  /**
+   * One computation for everyone who asks for the same thing together, kept for `ttlMs` after it finishes (audit T4):
+   * a shared report opened by a hundred people reads the responses once. A failure is not kept. Per process.
+   */
+  const kept = new Map<string, { until: number; value: Promise<unknown> }>();
+  const memo = <T>(key: string, ttlMs: number, compute: () => Promise<T>): Promise<T> => {
+    const now = Date.now();
+    const hit = kept.get(key);
+    if (hit && hit.until > now) return hit.value as Promise<T>;
+    for (const [k, v] of kept) if (v.until <= now) kept.delete(k);
+    if (kept.size >= 200) kept.delete(kept.keys().next().value!);
+    const entry = { until: Number.POSITIVE_INFINITY, value: compute() };
+    kept.set(key, entry);
+    entry.value.then(
+      () => void (entry.until = Date.now() + ttlMs),
+      () => void (kept.get(key) === entry && kept.delete(key)),
+    );
+    return entry.value as Promise<T>;
+  };
+
   const hostedHeaders = {
     "x-content-type-options": "nosniff",
     "referrer-policy": "strict-origin-when-cross-origin",
@@ -218,6 +238,7 @@ export function createContext(app: OpenAPIHono, options: CreateAppOptions) {
     piiFilterRefused,
     hostedHeaders,
     sendAsset,
+    memo,
   };
 }
 

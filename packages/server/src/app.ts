@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import type { Context } from "hono";
 import { OpenAPIHono } from "@hono/zod-openapi";
@@ -5,6 +6,7 @@ import { Scalar } from "@scalar/hono-api-reference";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
+import { routePath } from "hono/route";
 import { secureHeaders } from "hono/secure-headers";
 import {
   answerLimitIssues,
@@ -134,8 +136,12 @@ export interface CreateAppOptions {
   audit?: false | { onAudit?: (entry: AuditEntry) => void | Promise<void> };
   /** Run `app.privacy.purge()` (deleting responses older than each survey's `retentionDays`) this often, in seconds. */
   purgeEverySeconds?: number;
-  /** Serve /openapi.json and the /docs UI. Default true. */
-  docs?: boolean;
+  /**
+   * Serve /openapi.json and the /docs UI. Default true. The UI is a script from a CDN, so `/docs` gets a Content
+   * Security Policy that allows only that script (with a nonce for the page's own); `{ script }` replaces the
+   * pinned address, for example with a copy on your own origin. `kvesto-server` leaves it off unless `KVESTO_DOCS=on`.
+   */
+  docs?: boolean | { script?: string };
   /**
    * Serve the self-hosted app at `/app`: the survey list, the editor and the results in one page, on this origin
    * (needs `@kvesto/editor` and `@kvesto/dashboard` installed next to the server). Default false.
@@ -281,6 +287,9 @@ const PUBLIC_ROUTES: [string, RegExp][] = [
   // An invitation's unsubscribe token (M56) allows it.
   ["POST", /\/surveys\/[^/]+\/unsubscribe$/],
 ];
+/** The API reference UI, at an exact version: what `/docs` loads is the same every time. */
+const DOCS_SCRIPT = "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.25.122";
+
 export function isRespondentRoute(method: string, path: string): boolean {
   const m = method === "HEAD" ? "GET" : method;
   return PUBLIC_ROUTES.some(([pm, re]) => pm === m && re.test(path));
@@ -360,11 +369,24 @@ export function createApp(options: CreateAppOptions) {
   const startedAt = Date.now();
   const byStatus: Record<string, number> = { "2xx": 0, "3xx": 0, "4xx": 0, "5xx": 0 };
   let rateLimited = 0;
+  // How long requests took, by route pattern (not by address: the number of routes is fixed).
+  const BUCKETS = [0.01, 0.05, 0.1, 0.5, 1, 5];
+  const durations = new Map<string, { buckets: number[]; sum: number; count: number }>();
   app.use("*", async (c, next) => {
+    const began = performance.now();
     await next();
     const status = `${Math.floor(c.res.status / 100)}xx`;
     byStatus[status] = (byStatus[status] ?? 0) + 1;
     if (c.res.status === 429) rateLimited++;
+    const pattern = routePath(c, -1);
+    const route = pattern === "/*" || pattern === "*" ? "unmatched" : pattern;
+    const seconds = (performance.now() - began) / 1000;
+    const entry = durations.get(route) ?? (durations.size < 200 ? durations.set(route, { buckets: BUCKETS.map(() => 0), sum: 0, count: 0 }).get(route) : undefined);
+    if (entry) {
+      BUCKETS.forEach((le, i) => void (seconds <= le && entry.buckets[i]!++));
+      entry.sum += seconds;
+      entry.count++;
+    }
   });
   const metrics = async (): Promise<KvestoMetrics> => ({
     requests: { total: Object.values(byStatus).reduce((a, b) => a + b, 0), byStatus: { ...byStatus } },
@@ -382,8 +404,8 @@ export function createApp(options: CreateAppOptions) {
     const path = c.req.path;
     h.set("Cross-Origin-Resource-Policy", isRespondentRoute(c.req.method, path) ? "cross-origin" : "same-origin");
     if (!/\/s\/[^/]+(?:\/[^/]+)?$/.test(path)) h.set("X-Frame-Options", "DENY");
-    // The API reference page loads its UI from a CDN, so it keeps its own defaults.
-    if (!h.has("content-security-policy") && !/\/docs$/.test(path)) h.set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+    // The API reference page sets its own policy (it loads its UI from a CDN).
+    if (!h.has("content-security-policy")) h.set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
     const https = new URL(c.req.url).protocol === "https:" || c.req.header("x-forwarded-proto") === "https";
     if (https) h.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   });
@@ -431,6 +453,8 @@ export function createApp(options: CreateAppOptions) {
       await next();
       const action = (c as unknown as { get(k: string): unknown }).get("kvestoAction") as string | undefined;
       if (!action || isRespondentRoute(c.req.method, c.req.path)) return;
+      // A monitor asks every few seconds: the refused scrapes are worth a row, the ones that worked are not.
+      if (c.req.path === "/metrics" && c.res.ok) return;
       const actor = actorOf(c) ?? "unknown";
       const surveyId = c.req.path.match(/\/surveys\/([^/]+)/)?.[1]?.replace(/\.csv$/, "") ?? null;
       if (c.req.method === "POST" && /^\/surveys\/[^/]+\/live$/.test(c.req.path) && c.res.ok && liveSessionSeen(actor, surveyId)) return;
@@ -582,6 +606,7 @@ export function createApp(options: CreateAppOptions) {
   guard("POST", "/tokens", "token:manage");
   guard("GET", "/tokens", "token:manage");
   guard("DELETE", "/tokens/:tokenId", "token:manage");
+  guard("GET", "/capabilities", "survey:list");
   guard("GET", "/me", "workspace:list");
   guard("GET", "/users", "user:manage");
   guard("PUT", "/users/:userId/disabled", "user:manage");
@@ -652,6 +677,14 @@ export function createApp(options: CreateAppOptions) {
       "# HELP kvesto_webhook_deliveries_failed_total Webhook deliveries this process gave up on.",
       "# TYPE kvesto_webhook_deliveries_failed_total counter",
       `kvesto_webhook_deliveries_failed_total ${m.webhooks.failed}`,
+      "# HELP kvesto_request_duration_seconds How long requests took, by route pattern.",
+      "# TYPE kvesto_request_duration_seconds histogram",
+      ...[...durations].flatMap(([route, d]) => [
+        ...BUCKETS.map((le, i) => `kvesto_request_duration_seconds_bucket{route="${route}",le="${le}"} ${d.buckets[i]}`),
+        `kvesto_request_duration_seconds_bucket{route="${route}",le="+Inf"} ${d.count}`,
+        `kvesto_request_duration_seconds_sum{route="${route}"} ${d.sum.toFixed(6)}`,
+        `kvesto_request_duration_seconds_count{route="${route}"} ${d.count}`,
+      ]),
       "# HELP kvesto_uptime_seconds Seconds since this process started.",
       "# TYPE kvesto_uptime_seconds gauge",
       `kvesto_uptime_seconds ${m.uptimeSeconds}`,
@@ -716,7 +749,16 @@ export function createApp(options: CreateAppOptions) {
         license: { name: "MIT", url: "https://opensource.org/licenses/MIT" },
       },
     });
-    app.get("/docs", Scalar({ url: "openapi.json", pageTitle: "Kvesto API" }));
+    const script = (typeof options.docs === "object" && options.docs.script) || DOCS_SCRIPT;
+    app.get("/docs", async (c, next) => {
+      const nonce = randomBytes(16).toString("base64url");
+      const from = new URL(script, c.req.url).origin;
+      c.header(
+        "Content-Security-Policy",
+        `default-src 'none'; script-src 'nonce-${nonce}' ${from}; style-src 'unsafe-inline' ${from}; font-src ${from} data:; img-src data: https:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+      );
+      return Scalar({ url: "openapi.json", pageTitle: "Kvesto API", cdn: script, nonce })(c, next);
+    });
   }
 
   // `app.webhooks.flush()` sends what is due now (tests, graceful shutdown); `stop()` ends the retry timers.

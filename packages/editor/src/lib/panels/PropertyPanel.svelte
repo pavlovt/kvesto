@@ -30,7 +30,10 @@
     members = [],
     commentCount,
     oncomments,
+    capabilities,
   }: {
+    /** What the server behind the editor can honour; false disables the matching settings. */
+    capabilities?: { challenge?: boolean; mail?: boolean };
     doc: SurveyDocument;
     docState: DocumentState;
     actions?: string[];
@@ -225,7 +228,7 @@
         }
       }
       SurveyTargeting docState={view} setSetting={setSetting}
-      SurveyAvailability docState={view} tx={tx} textValue={textValue} setSetting={setSetting}
+      SurveyAvailability docState={view} tx={tx} textValue={textValue} setSetting={setSetting} capabilities={capabilities}
       SurveyScreens doc={doc} docState={view} tx={tx} textValue={textValue}
       label class={labelClass} {
         span '{t("props.redirectHosts")}'

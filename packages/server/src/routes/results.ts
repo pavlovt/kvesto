@@ -7,7 +7,7 @@ import type { AppContext } from "../context.js";
 
 /** The CSV export and the summary of a survey's responses. */
 export function registerResults(app: OpenAPIHono, ctx: AppContext): void {
-  const { repo, originOfRequest, resignFiles, canReadPii, piiFilterRefused } = ctx;
+  const { repo, originOfRequest, resignFiles, canReadPii, piiFilterRefused, memo } = ctx;
   app.openapi(routes.exportResponses, async (c) => {
     const { id } = c.req.valid("param");
     const query = c.req.valid("query");
@@ -23,6 +23,7 @@ export function registerResults(app: OpenAPIHono, ctx: AppContext): void {
       all.push(...page.map((r) => resignFiles(pii.size ? maskResponse(survey, r, pii) : r, originOfRequest(c))));
       if (page.length < 500) break;
       after = page.at(-1)!;
+      await new Promise((resolve) => setImmediate(resolve));
     }
     if (query.answers_as === "original" && "originalAnswers" in repo) {
       const originals = await (repo as unknown as ReviewStore).originalAnswers(id);
@@ -47,6 +48,10 @@ export function registerResults(app: OpenAPIHono, ctx: AppContext): void {
     const filter = filterOf(c, query);
     if (await piiFilterRefused(c, survey, filter.answers)) return c.json(PII_FILTER, 403);
     const pii = (await canReadPii(c, id)) ? new Set<string>() : piiQuestions(survey);
+    // The same summary asked for together (a dashboard opened by several people) is computed once; nothing is kept after
+    // it is sent, so a response that has just arrived is in the next one.
+    const key = `summary:${id}:${pii.size ? "masked" : "all"}:${originOfRequest(c)}:${new URL(c.req.url).search}`;
+    const body = await memo(key, 0, async () => {
     // A page at a time, keeping only what the summary needs. Every status is read: the completion figures count the partial ones too.
     const read: SurveyResponse[] = [];
     const hidden = new Map<string, Set<string>>();
@@ -64,21 +69,21 @@ export function registerResults(app: OpenAPIHono, ctx: AppContext): void {
       }
       if (page.length < 500) break;
       after = page.at(-1)!;
+      await new Promise((resolve) => setImmediate(resolve));
     }
     // The server lists the newest first; summarizing oldest first makes `samples` the latest answers.
     read.reverse();
     const matching = filter.status === "all" ? read : read.filter((r) => (r.status ?? "complete") === filter.status);
-    return c.json(
-      {
+    return {
         total: matching.length,
         questions: summarizeResponses(survey, matching, 5, query.locale),
         completion: completionStats(survey, read, query.locale),
         scores: survey.settings?.quiz ? quizScores(matching) : null,
         flagged,
         hidden: Object.fromEntries([...hidden].map(([name, values]) => [name, [...values].sort()])),
-      } as never,
-      200,
-    );
+      };
+    });
+    return c.json(body as never, 200);
   });
 }
 

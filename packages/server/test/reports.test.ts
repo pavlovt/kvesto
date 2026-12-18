@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createApp, createSqliteDb, drizzleRepository, tokenAuth } from "../src/index.js";
 
 const ADMIN = "admin-key-for-report-tests";
@@ -39,6 +39,26 @@ async function setup() {
 }
 
 describe("shared reports (M61)", () => {
+  it("computes a report once for people who open it together, and for a few seconds after (audit T4)", async () => {
+    const repository = drizzleRepository(createSqliteDb(":memory:"));
+    const read = vi.spyOn(repository, "listResponsesPage");
+    const app = createApp({ repository, authorize: tokenAuth({ store: repository, adminKeys: [ADMIN] }) });
+    const send = (method: string, path: string, body?: unknown, token = ADMIN) =>
+      app.request(`http://x.test${path}`, { method, ...(body !== undefined ? { body: JSON.stringify(body) } : {}), headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) } });
+    await send("POST", "/surveys", survey);
+    for (let i = 0; i < 4; i++) await send("POST", "/surveys/poll/responses", { answers: { team: "a", mood: "up" } }, "");
+    const report = await (await send("POST", "/surveys/poll/reports", { name: "Weekly", config: {} })).json();
+    read.mockClear();
+    const bodies = await Promise.all(Array.from({ length: 5 }, async () => (await send("GET", "/reports/shared", undefined, report.token)).json()));
+    expect(bodies.every((b) => JSON.stringify(b) === JSON.stringify(bodies[0]))).toBe(true);
+    expect(read).toHaveBeenCalledTimes(1);
+    await send("GET", "/reports/shared", undefined, report.token);
+    expect(read).toHaveBeenCalledTimes(1);
+    // A revoked report is refused at once, whatever was kept.
+    await send("DELETE", `/surveys/poll/reports/${report.id}`);
+    expect((await send("GET", "/reports/shared", undefined, report.token)).status).toBe(401);
+  });
+
   it("shows numbers behind a token, never answers or personal data, and hides small groups", async () => {
     const { send, make } = await setup();
     const report = await make();

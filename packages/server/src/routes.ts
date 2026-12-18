@@ -89,6 +89,18 @@ export const metrics = createRoute({
   responses: { 200: { content: { "text/plain": { schema: z.string() } }, description: "Prometheus text format 0.0.4" }, ...refused },
 });
 
+export const capabilities = createRoute({
+  method: "get",
+  path: "/capabilities",
+  ...admin,
+  tags: ["System"],
+  summary: "What this server can do beyond storing surveys",
+  description:
+    "Which optional services are wired in: a CAPTCHA check (`challenge`), email (`mail`: notifications and the autoresponder) " +
+    "and the sending of reminders and invitations (`messages`). The editor greys out the settings that would not work.",
+  responses: { ...refused, 200: json(z.object({ challenge: z.boolean(), mail: z.boolean(), messages: z.boolean() }), "The services this server has") },
+});
+
 export const listSurveys = createRoute({
   method: "get",
   path: "/surveys",

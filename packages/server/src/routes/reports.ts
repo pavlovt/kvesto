@@ -8,7 +8,7 @@ import type { AppContext } from "../context.js";
 
 /** Shared reports: numbers only, behind a token that opens one report. */
 export function registerReports(app: OpenAPIHono, ctx: AppContext): void {
-  const { repo } = ctx;
+  const { repo, memo } = ctx;
   const reportStore = "createReport" in repo ? (repo as unknown as ReportStore) : null;
   const NO_REPORTS = { error: "This repository doesn't store reports" };
   app.openapi(routes.createReport, async (c) => {
@@ -45,14 +45,20 @@ export function registerReports(app: OpenAPIHono, ctx: AppContext): void {
     if (!parsed || !found || !parsed.matches(found.hash) || found.revokedAt || (found.expiresAt && Date.parse(found.expiresAt) <= Date.now())) return refuse();
     const survey = await repo.loadSurvey(found.surveyId);
     if (!survey) return refuse();
-    const all: SurveyResponse[] = [];
-    for (let after: { createdAt: string; id: string } | undefined; ; ) {
-      const page = await repo.listResponsesPage(found.surveyId, { limit: 500, offset: 0, status: "all", ...(after ? { after } : {}) });
-      all.push(...page);
-      if (page.length < 500) break;
-      after = page.at(-1)!;
-    }
-    const minimum = Math.max(survey.settings?.reportMinimum ?? DEFAULT_REPORT_MINIMUM, found.minimum ?? 1);
-    return c.json(buildReport(survey, all, found.config as ReportConfig, minimum) as never, 200, { "cache-control": "no-store", "x-content-type-options": "nosniff" });
+    // The token was checked above, on every request; only the numbers are shared between people, for 15 seconds.
+    const report = await memo(`report:${found.id}`, 15_000, async () => {
+      const all: SurveyResponse[] = [];
+      for (let after: { createdAt: string; id: string } | undefined; ; ) {
+        const page = await repo.listResponsesPage(found.surveyId, { limit: 500, offset: 0, status: "all", ...(after ? { after } : {}) });
+        all.push(...page);
+        if (page.length < 500) break;
+        after = page.at(-1)!;
+        // Other requests get their turn between pages.
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      const minimum = Math.max(survey.settings?.reportMinimum ?? DEFAULT_REPORT_MINIMUM, found.minimum ?? 1);
+      return buildReport(survey, all, found.config as ReportConfig, minimum);
+    });
+    return c.json(report as never, 200, { "cache-control": "no-store", "x-content-type-options": "nosniff" });
   });
 }

@@ -24,11 +24,11 @@ const tick = async () => {
   flushSync();
 };
 
-function setup(preview = true) {
+function setup(preview = true, extra: Partial<Parameters<typeof mountEditor>[1]> = {}) {
   const target = document.createElement("div");
   document.body.append(target);
   const changes: Survey[] = [];
-  const editor = mountEditor(target, { survey, preview, onchange: (s) => changes.push(s) });
+  const editor = mountEditor(target, { survey, preview, onchange: (s) => changes.push(s), ...extra });
   flushSync();
   const $ = <T extends Element = HTMLElement>(sel: string) => target.querySelector<T>(sel)!;
   const $$ = <T extends Element = HTMLElement>(sel: string) => [...target.querySelectorAll<T>(sel)];
@@ -658,6 +658,21 @@ describe("privacy and spam settings in the editor", () => {
     ui.type(field(ui, "Delete responses after"), "");
     expect(ui.last().settings).toEqual({ anonymous: true, anonymousHidden: ["campaign", "source"] });
     ui.editor.destroy();
+  });
+});
+
+describe("what the server can do", () => {
+  it("disables the CAPTCHA and email settings the server says it can't honour, and says why (audit T1)", () => {
+    const ui = setup(false, { capabilities: { challenge: false, mail: false } });
+    expect(field(ui, "Require a CAPTCHA").disabled).toBe(true);
+    expect(field(ui, "Email new responses to").disabled).toBe(true);
+    expect(ui.target.textContent).toContain("This server can't do this");
+    ui.editor.destroy();
+    // Without a statement from the server nothing is disabled.
+    const open = setup(false);
+    expect(field(open, "Require a CAPTCHA").disabled).toBe(false);
+    expect(open.target.textContent).not.toContain("This server can't do this");
+    open.editor.destroy();
   });
 });
 

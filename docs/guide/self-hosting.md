@@ -94,6 +94,7 @@ Everything is configured with environment variables.
 | `KVESTO_ADMIN_ORIGINS` | none with keys | Other origins allowed to call the admin routes from a browser (not needed for `/app`). Sign-in doesn't work from them: they need a token |
 | `KVESTO_RATE_LIMIT` | on | `off` turns the rate limits off |
 | `KVESTO_TRUST_PROXY` | `0` | How many proxies sit in front, for client addresses |
+| `KVESTO_DOCS` | off | `on` serves `/openapi.json` and the API reference at `/docs` (its script comes from a CDN) |
 | `KVESTO_PURGE_HOURS` | `24` | How often responses older than their survey's `retentionDays` are deleted (also at start); `off` never deletes them |
 
 Put it behind HTTPS (a reverse proxy such as Caddy or nginx): the session cookie is `Secure`. `/health` answers 200

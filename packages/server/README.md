@@ -10,7 +10,7 @@ npm install @kvesto/server
 ## Run it standalone
 
 ```sh
-npx kvesto-server                              # http://localhost:3000, docs at /docs
+npx kvesto-server                              # http://localhost:3000 (KVESTO_DOCS=on adds the API reference at /docs)
 KVESTO_DB=./data/kvesto.db PORT=8080 npx kvesto-server
 KVESTO_API_KEYS=key1,key2 npx kvesto-server     # require a key for admin actions
 KVESTO_ADMIN_ORIGINS=https://admin.example.com npx kvesto-server  # sites that may call the admin API
@@ -312,7 +312,7 @@ plugged in without touching the routes. Migrations run automatically when `creat
 | GET, POST | `/surveys/{id}/responses` | List (paginated) / submit responses |
 | POST | `/surveys/{id}/files` | Upload a file for a file question |
 | GET | `/surveys/{id}/files/{fileId}` | Download an uploaded file |
-| GET | `/openapi.json`, `/docs` | OpenAPI document and API reference |
+| GET | `/openapi.json`, `/docs` | OpenAPI document and API reference (`kvesto-server` serves them only with `KVESTO_DOCS=on`; the page loads a pinned script from jsdelivr under a Content Security Policy that allows only that) |
 
 ## Hosted page offline
 

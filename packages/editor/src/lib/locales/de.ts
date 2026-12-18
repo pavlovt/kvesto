@@ -491,6 +491,7 @@ export const de: EditorLabels = {
   "props.privacyAndSpam": "Datenschutz und Spam",
   "props.deleteResponsesAfterDays": "Antworten löschen nach (Tagen)",
   "props.honeypotRefuseResponsesThat": "Honeypot: Antworten ablehnen, die ein verstecktes Feld ausfüllen",
+  "props.notOnThisServer": "(Dieser Server kann das nicht)",
   "props.requireACaptchaChecked": "CAPTCHA verlangen (vom Server geprüft)",
   "props.minimumSecondsToAnswer": "Mindestdauer zum Antworten (Sekunden)",
   "props.refuseDuplicateAnswersWithin": "Doppelte Antworten ablehnen innerhalb von (Sekunden)",

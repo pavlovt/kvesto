@@ -10,6 +10,16 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Added
 
+- `GET /capabilities` (M91, audit T1): which optional services the server has (`challenge`, `mail`, `messages`). The editor
+  takes it as a `capabilities` prop and greys out the CAPTCHA, notification and autoresponder settings the server
+  could not honour, with a note; `/app` asks for it. Nothing is greyed out when the prop is missing.
+- `kvesto-server reset-password <email>` (M91, audit T10) prints a reset link for a local account, for a server whose only
+  owner lost the password. `KVESTO_DOCS=on` serves `/docs` (T3); `/metrics` has a request-duration histogram per route (T11).
+- `createRelay({ seen })` (M91, audit T13): a store of `<delivery>:<target>` keys, so a retry goes only to the targets that
+  have not got the delivery. `createIntercept({ dialogLabels })` translates the dialog's "Close" and "Don't show again".
+- `/app` (M91, audit T8, T9): an editor and a results page have an address (`#/edit/{id}`, `#/results/{id}`), so reload,
+  Back and Forward work; leaving a survey that is not saved (a new one, or one edited with an admin key) asks first, and
+  closing the tab warns. The editor and dashboard bundles are loaded when a screen needs them, not on every visit.
 - The editor and the dashboard take their interface texts from a `labels` prop, with English as the default and German in `@kvesto/editor/locales/de` and `@kvesto/dashboard/locales/de`: flat typed key objects, partial objects fall back to English, and a text with a count has `_one` and `_other` forms (M90, audit F14).
 - `@kvesto/mcp` `readOnly` option, `--read-only` flag and `KVESTO_MCP_READ_ONLY=1`: the tools that create, update or publish are left out and refused by name (M90).
 - Durable stores for payments and bookings (M90): the repository of `@kvesto/server` has `repository.payments` for
@@ -31,6 +41,14 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Changed
 
+- `/docs` is off unless `KVESTO_DOCS` is on (M91, audit T3). It has its own Content Security Policy (a nonce, the pinned
+  Scalar script from jsDelivr), instead of being exempt from the security headers.
+- A shared report is computed once for all requests in the same 15 seconds, and the summary once for the requests in flight
+  (M91, audit T4); the CSV and summary loops let other requests run between pages. The password sign-in limit counts per
+  account and address (10) and per account (100), so one stranger cannot lock the owner out (audit T10). A successful
+  `GET /metrics` is no longer written to the audit log (T11).
+- The owner's notification email links to the response only when `publicUrl` is set; it no longer builds the link from the
+  `Host` header (M91, audit T6).
 - `kvesto-server` refuses to start when `PORT`, `KVESTO_SESSION_HOURS` or `KVESTO_MIN_PASSWORD_LENGTH` is not a positive
   number, with a message, as it does for `KVESTO_PURGE_HOURS` (M90).
 - `kvesto-server` without `KVESTO_SECRET` (M90) makes a secret once, keeps it in the database (new table
@@ -155,6 +173,9 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Tests
 
+- Browser tests (M91) for the `/app` leave confirmation and addresses, and for the whole path of building, publishing,
+  answering (also on a 375 px phone) and reading the results. A failed browser test keeps a Playwright trace
+  (`test-results/traces`, uploaded by CI).
 - Browser tests (M91) for a location question inside an embed on another origin, the hosted page and `/app` when
   the server does not answer.
 - A smoke test for each app (M90): the editor and dashboard apps render their first screen (shell and editor or survey list), and the docs site's build has its first page.

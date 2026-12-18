@@ -115,6 +115,22 @@ if (process.argv[2] === "reencrypt") {
   process.exit(0);
 }
 
+// `kvesto-server reset-password <email>`: print a one-time link that sets a new password for a local account, then
+// exit. For when nobody who can make one in the app is left (audit T10). Run it where the database is.
+if (process.argv[2] === "reset-password") {
+  const email = process.argv[3];
+  const found = email ? await repository.localCredentials(email) : null;
+  const reset = found ? await repository.createPasswordReset(found.user.id, new Date().toISOString()) : null;
+  if (reset) {
+    const origin = (process.env.KVESTO_PUBLIC_URL ?? `http://localhost:${process.env.PORT ?? 3000}`).replace(/\/$/, "");
+    console.log(`${origin}/app#reset=${encodeURIComponent(reset.token)}\nThe link works once and expires on ${reset.expiresAt.slice(0, 16).replace("T", " ")} UTC.`);
+    process.exit(0);
+  } else {
+    console.error(email ? `There is no local account for ${email}` : "Usage: kvesto-server reset-password <email>");
+    process.exit(1);
+  }
+}
+
 // Sign-in with OpenID Connect (needs KVESTO_SECRET to sign the session). The people in KVESTO_OIDC_ADMINS (emails) are
 // owners everywhere; everyone else gets KVESTO_OIDC_DEFAULT_ROLE (default "viewer", or "none" to refuse them) for surveys
 // with no workspace, and the role of their membership in a workspace's surveys. KVESTO_OIDC_ALLOWED_DOMAINS limits
@@ -208,6 +224,8 @@ const app = createApp({
   ...(authorize ? { authorize } : {}),
   // The editor, dashboard and survey list in one page at /app, on this origin. KVESTO_APP=off turns it off.
   app: process.env.KVESTO_APP !== "off",
+  // The API reference (/docs) loads a script from a CDN: off unless KVESTO_DOCS=on. /openapi.json goes with it.
+  docs: ["on", "true", "1"].includes((process.env.KVESTO_DOCS ?? "").toLowerCase()),
   ...(publicUrl ? { publicUrl } : {}),
   ...(localAccounts
     ? {
@@ -238,7 +256,7 @@ if (purgeHours) void app.privacy.purge().catch((e) => console.error("[kvesto] pu
 if (login) app.route("/", login.routes); // /auth/login, /auth/callback, /auth/me, /auth/logout
 
 const server = serve({ fetch: app.fetch, port }, (info) => {
-  console.log(`Kvesto on http://localhost:${info.port} (app at /app, API docs at /docs, database ${databaseUrl ? (/^mysql:/i.test(databaseUrl) ? "MySQL" : "Postgres") : dbFile})`);
+  console.log(`Kvesto on http://localhost:${info.port} (app at /app, database ${databaseUrl ? (/^mysql:/i.test(databaseUrl) ? "MySQL" : "Postgres") : dbFile})`);
 });
 
 // Graceful shutdown (see `shutdown`); after 10 seconds the process exits anyway.

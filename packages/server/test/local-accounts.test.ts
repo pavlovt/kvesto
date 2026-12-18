@@ -10,10 +10,10 @@ const survey = (id: string) => ({ schemaVersion: 1, id, title: id, pages: [{ id:
 
 afterEach(() => vi.useRealTimers());
 
-type Who = { cookie?: string; token?: string; origin?: string | null };
+type Who = { cookie?: string; token?: string; origin?: string | null; ip?: string };
 type Body = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-function setup(local: Partial<NonNullable<CreateAppOptions["localAccounts"]>> = {}) {
+function setup(local: Partial<NonNullable<CreateAppOptions["localAccounts"]>> = {}, extra: Partial<CreateAppOptions> = {}) {
   const repository = drizzleRepository(createSqliteDb(":memory:"));
   const mails: Mail[] = [];
   const app = createApp({
@@ -21,6 +21,7 @@ function setup(local: Partial<NonNullable<CreateAppOptions["localAccounts"]>> = 
     publicUrl: ORIGIN,
     sendMail: (m) => void mails.push(m),
     localAccounts: { sessionSecret: SECRET, setupCode: CODE, ...local },
+    ...extra,
     authorize: anyAuthorize(userAuth({ store: repository, sessionSecret: SECRET }), tokenAuth({ store: repository, workspaces: repository, adminKeys: ["admin-key"] })),
   });
   const send = async (method: string, path: string, who: Who = {}, body?: unknown, workspace?: string) => {
@@ -31,6 +32,7 @@ function setup(local: Partial<NonNullable<CreateAppOptions["localAccounts"]>> = 
         "content-type": "application/json",
         ...(who.origin === null ? {} : { origin: who.origin ?? ORIGIN }),
         ...(who.cookie ? { cookie: who.cookie } : {}),
+        ...(who.ip ? { "x-forwarded-for": who.ip } : {}),
         ...(who.token ? { authorization: `Bearer ${who.token}` } : {}),
         ...(workspace ? { "x-kvesto-workspace": workspace } : {}),
       },
@@ -39,7 +41,7 @@ function setup(local: Partial<NonNullable<CreateAppOptions["localAccounts"]>> = 
     const cookie = res.headers.get("set-cookie")?.split(";")[0] ?? "";
     return { status: res.status, headers: res.headers, text, body: (text.startsWith("{") ? JSON.parse(text) : {}) as Body, cookie };
   };
-  const login = (email: string, password = PASSWORD) => send("POST", "/auth/local/login", {}, { email, password });
+  const login = (email: string, password = PASSWORD, ip?: string) => send("POST", "/auth/local/login", ip ? { ip } : {}, { email, password });
   /** The first owner, with a workspace holding one survey. */
   const owner = async () => {
     const made = await send("POST", "/setup", {}, { code: CODE, email: "Ana@Example.com", password: PASSWORD, name: "Ana" });
@@ -138,6 +140,14 @@ describe("local accounts (M85)", { timeout: 60_000 }, () => {
     const limited = await login("ana@example.com");
     expect(limited.status).toBe(429);
     expect(limited.headers.get("retry-after")).toBeTruthy();
+  });
+
+  it("does not let one address lock the owner out from every other address (audit T10)", async () => {
+    const { login, owner } = setup({}, { clientAddress: { trustProxy: 1 } });
+    await owner();
+    for (let i = 0; i < 10; i++) expect((await login("ana@example.com", "wrong", "6.6.6.6")).status).toBe(401);
+    expect((await login("ana@example.com", PASSWORD, "6.6.6.6")).status).toBe(429);
+    expect((await login("ana@example.com", PASSWORD, "7.7.7.7")).status).toBe(200);
   });
 
   it("creates an account from an invitation that reaches its workspace and nothing else", async () => {

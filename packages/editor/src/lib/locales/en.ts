@@ -491,6 +491,7 @@ export const en = {
   "props.privacyAndSpam": "Privacy and spam",
   "props.deleteResponsesAfterDays": "Delete responses after (days)",
   "props.honeypotRefuseResponsesThat": "Honeypot: refuse responses that fill in a hidden field",
+  "props.notOnThisServer": "(This server can't do this)",
   "props.requireACaptchaChecked": "Require a CAPTCHA (checked by the server)",
   "props.minimumSecondsToAnswer": "Minimum seconds to answer",
   "props.refuseDuplicateAnswersWithin": "Refuse duplicate answers within (seconds)",

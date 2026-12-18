@@ -7,6 +7,9 @@ import type { AppContext } from "../context.js";
 /** The audit log and API tokens. */
 export function registerAdmin(app: OpenAPIHono, ctx: AppContext): void {
   const { repo, auditStore } = ctx;
+  app.openapi(routes.capabilities, (c) =>
+    c.json({ challenge: Boolean(ctx.options.verifyChallenge), mail: Boolean(ctx.options.sendMail), messages: Boolean(ctx.options.sendMessage ?? ctx.options.sendMail) }, 200),
+  );
   const NO_AUDIT = { error: "This repository has no audit log" };
   app.openapi(routes.listAudit, async (c) => {
     if (!auditStore) return c.json(NO_AUDIT, 501);

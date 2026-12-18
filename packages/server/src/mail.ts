@@ -34,14 +34,14 @@ const EMAIL = /^[^\s@,;<>"()]+@[^\s@,;<>"()]+\.[^\s@,;<>"()]+$/;
  * address in the autoresponder's question. The owners' copy never has `pii` answers (they can open the link
  * with a key that may read them); the respondent's copy has their own answers only when the survey asks for it.
  */
-export function responseMails(survey: Survey, response: SurveyResponse, link: string): Mail[] {
+export function responseMails(survey: Survey, response: SurveyResponse, link?: string): Mail[] {
   const mails: Mail[] = [];
   const title = textOf(survey.title);
   const notify = survey.settings?.notify;
   if (notify) {
     const masked = maskResponse(survey, response);
     const lines = notify.includeAnswers === false ? [] : answerLines(survey, masked.answers);
-    const text = [`A new response to "${title}" was submitted.`, "", link, ...(lines.length ? ["", ...lines] : [])].join("\n");
+    const text = [`A new response to "${title}" was submitted.`, ...(link ? ["", link] : []), ...(lines.length ? ["", ...lines] : [])].join("\n");
     for (const to of notify.to) mails.push({ to, subject: oneLine(`New response: ${title}`), text });
   }
   const auto = survey.settings?.autoresponder;

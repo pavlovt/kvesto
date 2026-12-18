@@ -159,6 +159,22 @@ describe("createRelay", () => {
     expect(records).toHaveLength(0);
   });
 
+  it("sends a retry only to the targets that have not got the delivery yet, given a seen store", async () => {
+    const { records, target } = recorder();
+    let up = false;
+    const flaky: Target = { name: "flaky", send: async () => (up ? undefined : Promise.reject(new Error("down"))) };
+    const payload = { event: "response.completed", surveyId: "fb", response: response({ score: 5 }) };
+    const relay = createRelay({ secret: "s", survey, targets: [target, flaky], seen: new Set<string>() });
+    const headers = { "kvesto-delivery": "d1" };
+    expect((await relay(delivery("s", payload, headers))).status).toBe(502);
+    expect(records).toHaveLength(1);
+    up = true;
+    expect((await relay(delivery("s", payload, headers))).status).toBe(200);
+    expect(records).toHaveLength(1); // the first target was not sent the same row again
+    expect((await relay(delivery("s", payload, { "kvesto-delivery": "d2" }))).status).toBe(200);
+    expect(records).toHaveLength(2); // a new delivery goes to everyone
+  });
+
   it("skips events it wasn't asked for, and answers 502 when a target fails so Kvesto retries", async () => {
     const { records, target } = recorder();
     const broken: Target = { name: "broken", send: async () => Promise.reject(new Error("Slack answered 500: oops")) };
