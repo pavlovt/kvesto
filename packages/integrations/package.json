@@ -1,6 +1,6 @@
 {
   "name": "@kvesto/integrations",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Send Kvesto responses to Google Sheets, Slack and automation tools (Zapier, Make, n8n) from its signed webhooks, with personal data kept masked.",
   "license": "MIT",
   "keywords": [

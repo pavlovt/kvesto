@@ -1,6 +1,6 @@
 {
   "name": "@kvesto/svelte",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Svelte bindings for Kvesto: a survey action and a store around the framework-agnostic core.",
   "license": "MIT",
   "keywords": [

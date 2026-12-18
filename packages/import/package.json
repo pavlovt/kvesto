@@ -1,6 +1,6 @@
 {
   "name": "@kvesto/import",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Import surveys into Kvesto from XLSForm and spreadsheet question lists (.xlsx or .csv), with a report of what couldn't be mapped. No dependencies of its own.",
   "license": "MIT",
   "keywords": [

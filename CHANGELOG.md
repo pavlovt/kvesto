@@ -8,6 +8,8 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ## Unreleased
 
+## [0.4.0] - 2026-12-18
+
 ### Added
 
 - Live co-editing (M67): `diffSurvey` and `applyOps` in core describe survey edits as operations by page and element
@@ -69,19 +71,19 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   response is refused unless its payment is confirmed, for that question and price, and not used before.
   `@kvesto/scheduling` is an `x-booking` question that embeds a Calendly widget (https on the provider's site only) and
   stores the booking id; with a token the server looks the booking up and refuses missing or cancelled ones, and a
-  booking belongs to one response. Both ship in-memory stores for tests; production needs a durable store.
+  booking belongs to one response. Both ship in-memory stores for tests; production needs a durable store. ([d96c172])
 - Research question types (M55): `constant-sum` (share a total between options, with what is left shown while typing),
   `hotspot` (click regions of an image; rectangles and circles in percent, each a button named by its label),
   `card-sort` (sort cards into groups with a select per card or by dragging) and `maxdiff` (best and worst in each of
   several balanced sets, stored with the options shown). They take the usual question settings and are checked by the
   runner and the server (shares add up, regions, cards and groups exist, each set has its options once), summarized in
   the dashboard (average shares, region counts, card placement, best-worst scores), exported (CSV and SPSS, Stata and R
-  files), made as test responses, and have palette entries and settings in the editor. Format stays at version 1.
+  files), made as test responses, and have palette entries and settings in the editor. Format stays at version 1. ([0b17aac])
 - UI kits and a Svelte wrapper (M70): the renderer's new `classes` option adds classes to its `kv-` elements (by class
   name, or by CSS selector for form controls), and keeps them right as the markup changes (`applyClassMap` is exported).
   `@kvesto/ui-kits` has `tailwindKit` (Tailwind utilities with `dark:` variants) and `shadcnKit` (shadcn/ui tokens) to use
   instead of `@kvesto/core/styles.css`, plus `extendKit`; tests render a survey with each and find no axe violations.
-  `@kvesto/svelte` has a `survey` action and a `surveyStore`, as plain functions for Svelte 4 and 5.
+  `@kvesto/svelte` has a `survey` action and a `surveyStore`, as plain functions for Svelte 4 and 5. ([bdffcc1])
 - `kvesto-server` settings for sign-in with email and password (M85, M86): `KVESTO_LOCAL_ACCOUNTS=on` (with
   `KVESTO_SECRET`) turns on accounts kept by the server, with `KVESTO_SETUP_CODE` (or a code printed at start while
   there are no accounts) for the app's first-run screen, `KVESTO_MIN_PASSWORD_LENGTH` and `KVESTO_SESSION_HOURS`. It
@@ -90,12 +92,12 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   each response on to Google Sheets (a row per response, columns matched by title, values never run as formulas),
   Slack (an incoming-webhook message) or an automation tool's webhook (Zapier, Make, n8n: flat JSON), with plain
   `fetch` calls. Given the survey, it masks `pii` answers again, so they never leave even from a misconfigured server.
-  A failing target answers 502, so Kvesto retries the delivery.
+  A failing target answers 502, so Kvesto retries the delivery. ([b99e66f])
 - `@kvesto/import` (M66): `importSurvey` turns an XLSForm workbook or a list of questions in `.xlsx` or `.csv` into
   a valid draft survey, with a report (sheet, row, reason) of everything that couldn't be taken over as it was.
   XLSForm groups, repeats, `relevant`, `required`, `constraint`, defaults, `calculate` rows and translations carry
   over, with XPath translated to Kvesto expressions. Question lists match column names and type names loosely. The
-  editor's Templates tab has an "Import from a spreadsheet" box that uses it, as one undo step.
+  editor's Templates tab has an "Import from a spreadsheet" box that uses it, as one undo step. ([5cb01b3])
 - Audio and video answers (M54): a `recording` question type (`media`, `maxDuration`, `maxSize`) records with the
   browser's `MediaRecorder`, shows the time left, stops at the limit, plays the recording back and can record again
   or delete it. The recording is uploaded through `uploadFile` and checked like a file (one file of the media's type,
@@ -106,11 +108,11 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   model), the **Generate** tab writes a survey from a description or suggests questions to add after the selection.
   The answer is parsed and checked by the survey schema before it is used, nothing changes if any part is invalid,
   and the result is one undo step. Also exported: `generateInto`, `readGenerated`, and `SurveyDocument.addElements`
-  (several elements as one undo step).
+  (several elements as one undo step). ([dfd1e02])
 - `@kvesto/mcp`, a Model Context Protocol server (M73): `kvesto-mcp` (stdio, `KVESTO_URL` and `KVESTO_TOKEN`) gives
   AI agents tools to list, read, validate, create, update and publish surveys, list responses and summarize them.
   Every tool calls the REST API with one scoped token, so the token's actions, `pii` masking, the server's schema
-  validation and the audit log all apply. There is no delete tool.
+  validation and the audit log all apply. There is no delete tool. ([f4b8db8])
 - The dashboard has "Workspaces" and "Members" screens and a workspace switcher for a signed-in user: create a
   workspace, change roles, remove members, invite people and revoke invitations. `Workspaces` and `Members` are also
   exported, and `Dashboard` takes `section`, `workspaceId` and `onworkspace`. The self-hosted app opens them with
@@ -121,7 +123,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   Each response records `surveyVersion`, `GET /surveys/{id}/responses?version=n` lists one version's responses,
   `GET /surveys/{id}/versions[/{n}]` lists and reads versions, and `POST …/versions/{n}/rollback` publishes an old
   version again as a new one. `diffSurveys(before, after)` in core lists added, removed, changed and moved elements,
-  pages and survey fields. Needs a database migration (`0007_survey_versions`, applied on start).
+  pages and survey fields. Needs a database migration (`0007_survey_versions`, applied on start). ([9dcd3fe])
 - Cross-tabs, timing and funnels (M59): `crossTab(survey, responses, rowId, columnId)` in core counts two questions
   against each other (single and multiple choice, dropdown, image choice, tags, yes/no and ratings) with row and
   column percentages, a base size, Pearson's chi-square test and a column-proportion z test that marks higher and lower
@@ -148,7 +150,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   and keeps a revision of who changed what and why (`GET …/revisions`); `responses.csv?answers_as=original` exports the
   answers as first submitted. New actions `response:review` and `response:edit`: custom `authorize` functions must handle
   them (`apiKeyAuth` treats them as admin-only). The dashboard's response detail has a Review panel. Needs a database
-  migration (`0011_response_reviews`, applied on start).
+  migration (`0011_response_reviews`, applied on start). ([9dcd3fe])
 - Response quality flags (M79): with `settings.quality` (even `{}`), the server stores `meta.quality` on each completed
   response: its flags and how long it took. `speeder` (under a fraction of the median time, from the M59 timings, default
   0.33), `straightline` (the same column in every row of a matrix or grid, from 5 rows), `duplicate` (the same answers as an
@@ -179,7 +181,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   migration `0012_quotas`), so a quota can't be overfilled by simultaneous submissions: the response over the limit gets
   `409` with `reason: "full"` and the `quota`. The runner asks `POST /surveys/{id}/quota-check` when the respondent
   leaves a page and ends them (with the quota's `message`) or skips them ahead; `GET /surveys/{id}/quotas` and the
-  dashboard show how full each quota is. Test responses and drafts are not counted.
+  dashboard show how full each quota is. Test responses and drafts are not counted. ([9dcd3fe])
 - Templates and a question library (M64): `surveyTemplates` and `getTemplate(id)` in core are four starter surveys
   (customer feedback, NPS, event registration, job application) that pass the schema, have nothing to lint and have
   no axe violations. The editor's Templates tab replaces the survey with one (keeping its id; one undo brings the old
@@ -207,7 +209,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   `lintSurvey(survey)` in core with eight rules: image without alt text, a page or question that can never be shown,
   a condition that can never be true, a required question that can never be shown, a very long survey, a rating with
   no middle, a multiple-choice with no "none" option, a matrix too wide for a phone. The editor's new Issues tab runs
-  the same rules and jumps to each element. `@kvesto/server` now exports `./serve`.
+  the same rules and jumps to each element. `@kvesto/server` now exports `./serve`. ([9dcd3fe])
 - Typed answers (M71): `defineSurvey({ … } as const)` and `InferAnswers<typeof survey>` give a TypeScript type for a
   survey's answers: choices as literal unions (shared lists too), `"_other"` for an Other choice, matrices, grids and
   multi-text as objects, repeating panels as arrays of their items, and required questions as required keys. Covered
@@ -219,7 +221,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   registers with `createSurvey({ actions })`. It gets a copy of the answers, `setValue`, `skipToPage`, `complete` and
   an abort signal that fires on `dispose()`. `wait: true` keeps Next and Submit disabled (with `aria-busy` on the
   form) until it settles; a function that throws goes to `onActionError` and the survey carries on; a survey that
-  calls an unregistered name fails to load. The editor's trigger list has a "Call a host function" action.
+  calls an unregistered name fails to load. The editor's trigger list has a "Call a host function" action. ([9dcd3fe])
 - Right-to-left layout (M51): the survey form gets `dir="rtl"` for Arabic, Hebrew, Persian, Urdu and the other
   right-to-left locales (`isRtlLocale(locale)`), and the survey form, the editor and the dashboard now use logical
   CSS (start and end instead of left and right), so the layout, matrices, rankings and sliders mirror.
@@ -231,7 +233,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   and rules (every one passes `validateAnswers`). `POST /surveys/{id}/test-responses` stores them with
   `meta.test: true`, and `DELETE /surveys/{id}/responses?test=true` removes them. Test responses are left out of
   lists, exports, summaries and response limits unless a request asks with `test=include` or `test=only`, and a
-  respondent can't mark a response of theirs as a test.
+  respondent can't mark a response of theirs as a test. ([9dcd3fe])
 - Remote and cascading choices (M45): `choicesFrom: { source, dependsOn? }` on single choice, multiple choice and
   dropdown questions. The host registers named sources with `createSurvey({ choiceSources })` (the core makes no
   network calls); a changed parent clears the picks below it and fetches again, and an answer that arrives late is
@@ -270,7 +272,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   panel, the table and CSV exports get a column for the "Other" text, and the dashboard lists the typed texts under
   the chart. The format stays at version 1. New reserved answer key `<questionId>.other`; the new core helpers are
   `resolveChoiceLists`, `otherKey` and `OTHER_CHOICE`. Not yet in the editor: conditions on single choices and
-  editing the shared lists (use the Source tab).
+  editing the shared lists (use the Source tab). ([9dcd3fe])
 - Offline-first collection and kiosk mode (M52): `offlineQueue(storage)` in core keeps a response that can't be sent
   (no connection, or a server error) in IndexedDB and sends it when the browser is back online, oldest first and
   once. Each response carries `meta.idempotencyKey`; `POST /surveys/{id}/responses` with a key it has seen returns
@@ -281,7 +283,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   `kiosk.idleSeconds` (a warning shows `warningSeconds` before), and never resumes saved progress. Needs a database
   migration (`0013_idempotency`, applied on start). Not yet: files while offline (uploads need a connection),
   sending when the page is closed (no Background Sync), a note that the response is waiting on the device, kiosk in
-  the React and Vue wrappers, and kiosk with `oneResponsePer: "browser"` (the server refuses the second person).
+  the React and Vue wrappers, and kiosk with `oneResponsePer: "browser"` (the server refuses the second person). ([6a003a8])
 - Location, scanning and photo capture (M76): a `location` question (`mode: "point" | "path" | "area"`, optional
   `minAccuracy` in metres) whose answer is a GeoJSON geometry plus the accuracy. A point comes from the device's
   position (asked for only when the respondent presses the button) or a pin on the host's map; a path or an area is
@@ -303,7 +305,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   `app.invitations.remind()`, no built-in timer), a per-survey unsubscribe page that also covers later lists, and a
   response rate per list. Only hashes of the links are stored. The dashboard has an Invitations card. Needs a
   database migration (`0014_invitations`, applied on start). Not yet: lists shared across a workspace, CSV upload,
-  a template per language, bounce handling, and translated unsubscribe pages.
+  a template per language, bounce handling, and translated unsubscribe pages. ([6a003a8])
 - In-app targeting (M57): `settings.targeting` (triggers on an event, a URL with `*` or a segment; `sample`,
   `maxShows`, `everyDays`, `waitDays`, `delaySeconds`, `allowNeverAgain`, `overrideGlobalWait`) and a new package,
   `@kvesto/intercept`, whose `createIntercept` has `track`, `page`, `identify`, `dismiss` and `destroy`, keeps the show
@@ -311,7 +313,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   own view). The rules can also live on the server: `POST /targeting` says which of the surveys asked about match and
   are open. Core has the pure helpers `matchesTrigger`, `inSample` (seeded hash) and `canShow`. The editor sets the
   rules in the property panel. Not yet: shows stored on the server (so caps don't follow a user across devices), a
-  dashboard view, and React and Vue wrappers. Format stays at version 1.
+  dashboard view, and React and Vue wrappers. Format stays at version 1. ([6a003a8])
 - Editor and dashboard gaps (M24, M46, M63, M74, M77, M78, M87): the editor's survey properties have a **Quotas**
   panel (name, limit, a condition, and ending or skipping to a page when full) and a **Shared choice lists** editor
   (a list in use by a question can't be removed); each choice can be given a score in a quiz and a "Offered when" and
@@ -321,7 +323,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   compares one with the survey as edited and goes back to one (one undo brings the edits back). `httpStorage` gets
   `publishSurvey`, `listVersions`, `loadVersion` and `rollbackVersion` for the server's `/versions` routes, as the new
   `VersionStorage` interface. With the `api` option, the dashboard's results can **fill the survey with test data**,
-  show and delete the test responses, and filter by review status, assignee and tag (looked up on the server).
+  show and delete the test responses, and filter by review status, assignee and tag (looked up on the server). ([9dcd3fe])
 - Lint, uploads and approvals (M54, M72, M76, M78, M87): `lintSurvey(survey, { actions })`, `kvesto lint --actions a,b`
   and the editor's `actions` option report a trigger that calls a host function the page doesn't register (rule
   `unknown-action`). The server refuses a PNG, JPEG, GIF, WebP or BMP wider than the file question's `maxImageWidth`
@@ -762,6 +764,7 @@ The first version on npm: `kvesto`, `@kvesto/core`, `@kvesto/schema` and `@kvest
 
 - A README with a banner (`docs/assets/kvesto-banner.svg`), and AGENTS.md. ([c6c46f1], [0fd13a0])
 
+[0.4.0]: https://github.com/pavlovt/kvesto/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/pavlovt/kvesto/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/pavlovt/kvesto/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/pavlovt/kvesto/releases/tag/v0.1.2
@@ -831,3 +834,12 @@ The first version on npm: `kvesto`, `@kvesto/core`, `@kvesto/schema` and `@kvest
 [25cb11d]: https://github.com/pavlovt/kvesto/commit/25cb11d
 [0858324]: https://github.com/pavlovt/kvesto/commit/0858324
 [0fd13a0]: https://github.com/pavlovt/kvesto/commit/0fd13a0
+[0b17aac]: https://github.com/pavlovt/kvesto/commit/0b17aac
+[5cb01b3]: https://github.com/pavlovt/kvesto/commit/5cb01b3
+[6a003a8]: https://github.com/pavlovt/kvesto/commit/6a003a8
+[9dcd3fe]: https://github.com/pavlovt/kvesto/commit/9dcd3fe
+[b99e66f]: https://github.com/pavlovt/kvesto/commit/b99e66f
+[bdffcc1]: https://github.com/pavlovt/kvesto/commit/bdffcc1
+[d96c172]: https://github.com/pavlovt/kvesto/commit/d96c172
+[dfd1e02]: https://github.com/pavlovt/kvesto/commit/dfd1e02
+[f4b8db8]: https://github.com/pavlovt/kvesto/commit/f4b8db8
