@@ -1,5 +1,7 @@
 # Kvesto Project Analysis & Recommendations Report
 
+> **Closed.** Fixed in M89; what is still open is listed in ROADMAP.md, under "Open items from the audits".
+
 ## Executive Summary
 
 **Kvesto** (~55k LOC across 18 packages and 3 apps) has an unusually cohesive, security-conscious architecture: a framework-free and backend-free core (`@kvesto/core`), a single Zod schema driving validation and OpenAPI (`@kvesto/schema`), tri-database support (SQLite, Postgres, MySQL 8), SHA-pinned GitHub Actions, non-root Docker images, and strong security primitives (AES-256-GCM PII encryption, `scrypt`, hash-chained audit logs, SSRF-guarded webhooks, CSV formula defusal).

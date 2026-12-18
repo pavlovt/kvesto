@@ -363,7 +363,8 @@ export const contacts = mysqlTable(
     id: key("id").primaryKey(),
     listId: key("list_id").notNull(),
     surveyId: key("survey_id").notNull(),
-    email: key("email"),
+    /** Text, not a key: sealed with the encryption keys it is longer than 255 characters. */
+    email: text("email"),
     phone: text("phone"),
     name: text("name"),
     unsubscribedAt: stamp("unsubscribed_at"),

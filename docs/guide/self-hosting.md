@@ -82,14 +82,14 @@ Everything is configured with environment variables.
 | `KVESTO_PUBLIC_URL` | the request's address | The address people open it at: used in emails and links, and for the sign-in callback |
 | `KVESTO_APP` | on | `off` turns the app at `/app` off (API and survey pages only) |
 | `KVESTO_OIDC_ISSUER`, `KVESTO_OIDC_CLIENT_ID`, `KVESTO_OIDC_CLIENT_SECRET` | none | Sign-in with OpenID Connect (needs `KVESTO_SECRET` and `KVESTO_PUBLIC_URL`) |
-| `KVESTO_OIDC_ADMINS` | none | Emails that are owners everywhere |
+| `KVESTO_OIDC_ADMINS` | none | Emails that are owners everywhere. Checked on every request, as is the default role: a change applies to signed-in people at once |
 | `KVESTO_OIDC_DEFAULT_ROLE` | `viewer` | The role of everyone else for surveys with no workspace: `owner`, `editor`, `analyst`, `viewer` or `none` (refuse them) |
 | `KVESTO_OIDC_ALLOWED_DOMAINS` | any | Only these email domains may sign in |
 | `KVESTO_OIDC_REQUIRE_VERIFIED_EMAIL` | off | An email the provider marks `email_verified: false` is never trusted (for admins, allowed domains or invitations); `on` also ignores one it doesn't mark as verified, for providers that always send the claim |
 | `KVESTO_LOCAL_ACCOUNTS` | off | `on` keeps accounts (email and password) in this server's database (needs `KVESTO_SECRET`) |
 | `KVESTO_SETUP_CODE` | made at each start while there are no accounts | The code for the first-run screen |
 | `KVESTO_MIN_PASSWORD_LENGTH`, `KVESTO_SESSION_HOURS` | `12`, `8` | Shortest password, and how long a sign-in lasts |
-| `KVESTO_ENCRYPTION_KEYS` | none | `id:base64key,…` encrypts `pii` answers and files at rest |
+| `KVESTO_ENCRYPTION_KEYS` | none | `id:base64key,…` encrypts `pii` answers, files, webhook secrets and contacts at rest |
 | `KVESTO_S3_BUCKET`, `KVESTO_S3_REGION`, `KVESTO_S3_ACCESS_KEY_ID`, `KVESTO_S3_SECRET_ACCESS_KEY`, `KVESTO_S3_ENDPOINT`, `KVESTO_S3_PREFIX` | none | Keep uploaded files in an S3-compatible bucket instead of the database |
 | `KVESTO_ADMIN_ORIGINS` | none with keys | Other origins allowed to call the admin routes from a browser (not needed for `/app`). Sign-in doesn't work from them: they need a token |
 | `KVESTO_RATE_LIMIT` | on | `off` turns the rate limits off |
@@ -99,7 +99,9 @@ Everything is configured with environment variables.
 Put it behind HTTPS (a reverse proxy such as Caddy or nginx): the session cookie is `Secure`. `/health` answers 200
 while the process is up, `/health/ready` answers 200 only while the database answers too (503 otherwise: point a
 load balancer or a readiness probe at it), and `SIGTERM` stops it gracefully: it stops taking connections, lets requests finish, and
-closes the database.
+closes the database. `/metrics` gives Prometheus the counts of responses by status, refusals with 429 and webhook
+deliveries waiting or given up on, counted per instance; it needs what the audit log needs (an admin key or a signed-in site owner), and each
+scrape is written to the audit log.
 
 ## Backups
 
@@ -112,6 +114,11 @@ sqlite3 /data/kvesto.db ".backup '/backups/kvesto-$(date +%F).db'"
 
 Keep the `KVESTO_ENCRYPTION_KEYS` and `KVESTO_SECRET` somewhere safe too: a backup of encrypted answers is useless
 without the keys.
+
+The keys cover `pii` answers, uploaded files, webhook secrets and contacts (addresses and names) only. Users' emails,
+other answers, survey definitions, comments, the audit log and the secret kept in the `settings` table are stored in
+the clear, so encrypt the disk and protect the database and its backups. After turning encryption on, run
+`kvesto-server reencrypt` once to encrypt what was stored before.
 
 ## Postgres
 

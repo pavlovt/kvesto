@@ -32,6 +32,10 @@
       "types": "./dist/standalone/index.d.ts",
       "default": "./dist/standalone/index.js"
     },
+    "./locales/de": {
+      "types": "./dist/locales/de.d.ts",
+      "default": "./dist/locales/de.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

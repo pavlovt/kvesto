@@ -98,39 +98,53 @@ export const RUN_JS = `(function () {
   var invite = fragment.get("invite");
   var storage = K.offlineQueue(K.httpStorage({ baseUrl: base, headers: invite ? { "x-kvesto-invite": invite } : undefined }));
   var unsubscribe = fragment.get("unsubscribe");
+  // The labels of a built-in language other than English come from a script of their own; English is shown when it fails.
+  function withPack(locale, done) {
+    var lang = locale.toLowerCase().split("-")[0];
+    if (lang === "en" || K.BUILTIN_LOCALES.indexOf(lang) < 0) return done();
+    var pack = document.createElement("script");
+    pack.src = "assets/locale-" + lang + ".js";
+    pack.onload = pack.onerror = done;
+    document.head.appendChild(pack);
+  }
+  function pick(survey) {
+    return K.detectLocale(survey, { url: location.href, languages: navigator.languages });
+  }
   if (unsubscribe) {
-    var box = document.getElementById("kvesto");
-    var ask = document.createElement("button");
-    var note = document.createElement("p");
-    note.setAttribute("role", "status");
-    ask.type = "button";
-    ask.textContent = "Stop invitations and reminders for this survey";
-    ask.addEventListener("click", function () {
-      ask.disabled = true;
-      fetch(base + "/surveys/" + encodeURIComponent(id) + "/unsubscribe", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ token: unsubscribe })
-      }).then(function (res) {
-        note.textContent = res.ok ? "You won't get these messages any more." : "This link doesn't work any more.";
-        if (res.ok) ask.remove();
-        else ask.disabled = false;
-      }, function () { note.textContent = "Something went wrong. Please try again."; ask.disabled = false; });
+    // In the survey's language, picked as the survey page picks it; English when the survey can't be loaded.
+    storage.loadSurvey(id).catch(function () { return null; }).then(function (survey) {
+      var locale = survey ? pick(survey) : "en";
+      withPack(locale, function () {
+        var t = K.labelsFor(locale);
+        var box = document.getElementById("kvesto");
+        var ask = document.createElement("button");
+        var note = document.createElement("p");
+        note.setAttribute("role", "status");
+        ask.type = "button";
+        ask.textContent = t.unsubscribe;
+        ask.addEventListener("click", function () {
+          ask.disabled = true;
+          fetch(base + "/surveys/" + encodeURIComponent(id) + "/unsubscribe", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ token: unsubscribe })
+          }).then(function (res) {
+            note.textContent = res.ok ? t.unsubscribed : t.unsubscribeInvalid;
+            if (res.ok) ask.remove();
+            else ask.disabled = false;
+          }, function () { note.textContent = t.unsubscribeFailed; ask.disabled = false; });
+        });
+        box.append(ask, note);
+      });
     });
-    box.append(ask, note);
     return;
   }
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(function () {});
   var post = function (message) { if (window.parent !== window) window.parent.postMessage(message, "*"); };
   storage.loadSurvey(id).then(function (survey) {
     if (!survey) return;
-    var locale = K.detectLocale(survey, { url: location.href, languages: navigator.languages });
-    var lang = locale.toLowerCase().split("-")[0];
-    if (lang === "en" || K.BUILTIN_LOCALES.indexOf(lang) < 0) return start(survey, locale);
-    var pack = document.createElement("script");
-    pack.src = "assets/locale-" + lang + ".js";
-    pack.onload = pack.onerror = function () { start(survey, locale); };
-    document.head.appendChild(pack);
+    var locale = pick(survey);
+    withPack(locale, function () { start(survey, locale); });
   });
   function start(survey, locale) {
     document.title = typeof survey.title === "string" ? survey.title : document.title;
@@ -242,15 +256,16 @@ export const EMBED_JS = `(function () {
     return f;
   }
 
-  function overlay(id, opts, slide) {
+  function overlay(id, opts, slide, from) {
     opts = opts || {};
-    var box = document.createElement("div");
-    box.setAttribute("role", "dialog");
-    box.setAttribute("aria-modal", slide ? "false" : "true");
+    // A <dialog> opened with showModal() keeps focus inside and makes the page behind it inert;
+    // the slide-in panel is a non-modal dialog.
+    var opener = from || document.activeElement;
+    var box = document.createElement("dialog");
     box.setAttribute("aria-label", opts.title || "Survey");
     box.style.cssText = slide
-      ? "position:fixed;right:1rem;bottom:1rem;width:min(26rem,calc(100vw - 2rem));max-height:80vh;overflow:auto;background:#fff;box-shadow:0 8px 30px rgba(0,0,0,.25);border-radius:.75rem;z-index:2147483000"
-      : "position:fixed;inset:0;background:rgba(0,0,0,.45);display:grid;place-items:center;z-index:2147483000";
+      ? "position:fixed;left:auto;top:auto;right:1rem;bottom:1rem;margin:0;padding:0;border:0;width:min(26rem,calc(100vw - 2rem));max-height:80vh;overflow:auto;background:#fff;color:inherit;box-shadow:0 8px 30px rgba(0,0,0,.25);border-radius:.75rem;z-index:2147483000"
+      : "position:fixed;inset:0;margin:0;padding:0;border:0;width:100%;height:100%;max-width:none;max-height:none;background:rgba(0,0,0,.45);color:inherit;display:grid;place-items:center;z-index:2147483000";
     var panel = slide ? box : document.createElement("div");
     if (!slide) {
       panel.style.cssText = "background:#fff;border-radius:.75rem;width:min(40rem,calc(100vw - 2rem));max-height:90vh;overflow:auto";
@@ -262,13 +277,23 @@ export const EMBED_JS = `(function () {
     shut.textContent = "×";
     shut.setAttribute("aria-label", opts.closeLabel || "Close");
     shut.style.cssText = "float:right;font-size:1.5rem;line-height:1;background:none;border:0;cursor:pointer;padding:.25rem .6rem";
-    function close() { box.remove(); document.removeEventListener("keydown", onKey); }
-    function onKey(e) { if (e.key === "Escape") close(); }
+    function close() {
+      document.removeEventListener("keydown", onKey);
+      box.removeEventListener("close", close);
+      if (!box.isConnected) return;
+      box.close();
+      box.remove();
+      if (opener && opener.isConnected && opener.focus) opener.focus();
+    }
+    // A modal dialog closes itself on Escape (and fires "close"); the slide-in needs the key handler.
+    function onKey(e) { if (e.key === "Escape" && slide) close(); }
     shut.addEventListener("click", close);
+    box.addEventListener("close", close);
     document.addEventListener("keydown", onKey);
     panel.appendChild(shut);
     panel.appendChild(frame(id, opts));
     document.body.appendChild(box);
+    if (slide) box.show(); else box.showModal();
     shut.focus();
     return { close: close };
   }
@@ -277,7 +302,7 @@ export const EMBED_JS = `(function () {
     var b = document.createElement("button");
     b.type = "button";
     b.textContent = (opts && opts.label) || el.textContent.trim() || "Take the survey";
-    b.addEventListener("click", function () { overlay(id, opts, false); });
+    b.addEventListener("click", function () { overlay(id, opts, false, b); });
     el.replaceChildren(b);
   }
 

@@ -1,0 +1,209 @@
+import { createHash, randomBytes } from "node:crypto";
+import { gzipSync } from "node:zlib";
+import type { Context } from "hono";
+import type { OpenAPIHono } from "@hono/zod-openapi";
+import { checkQuestionTypes, formatBytes, piiQuestions, unknownFunctions, type Answers, type Survey, type SurveyResponse } from "@kvesto/core";
+import { DEFAULT_BUDGETS, clientAddress, memoryRateLimitStore } from "./abuse.js";
+import type { AuditStore } from "./audit.js";
+import { openAccess, type KvestoAction } from "./auth.js";
+import type { InvitationStore } from "./invitations.js";
+import { liveHub } from "./live.js";
+import type { SurveyScope } from "./repository.js";
+import { signFileUrl } from "./uploads.js";
+import { createWebhookDispatcher } from "./webhooks.js";
+import type { WorkspaceStore } from "./workspaces.js";
+import type { CreateAppOptions } from "./app.js";
+
+/**
+ * What more than one area of `createApp` needs: the repository and the stores on it, the access check, and the
+ * helpers for files and hosted assets. Built once per app, before any route is added.
+ */
+export function createContext(app: OpenAPIHono, options: CreateAppOptions) {
+  const log = options.logger ?? console;
+  const repo = options.repository;
+  const live = liveHub();
+  const dispatcher = createWebhookDispatcher(repo, options.webhooks, log);
+  const maxFileSize = options.maxFileSize ?? 10 * 1024 * 1024;
+  const auditStore = options.audit !== false && "appendAudit" in repo ? (repo as unknown as AuditStore) : null;
+  const ipOf = (c: Context) => clientAddress(c, options.clientAddress);
+  const limiter = options.rateLimit
+    ? {
+        store: (typeof options.rateLimit === "object" && options.rateLimit.store) || memoryRateLimitStore(),
+        budgets: { ...DEFAULT_BUDGETS, ...(typeof options.rateLimit === "object" ? options.rateLimit.budgets : {}) },
+      }
+    : null;
+  // Duplicate detection counts in the same store (or its own one when rate limits are off).
+  const spamStore = limiter?.store ?? memoryRateLimitStore();
+  const signingSecret = options.signingSecret ?? randomBytes(32).toString("hex");
+  // ── Uploads ──
+  const FILE_PATH = /\/surveys\/([^/?]+)\/files\/([^/?]+)$/;
+  /**
+   * The survey and file ids of a URL that is one of this server's files: a path (`/surveys/S/files/F`), or an absolute
+   * URL on `publicUrl`'s origin or the request's. A respondent's URL to any other host is not ours. With neither origin
+   * known (the purge, without `publicUrl`) any host passes, so the files of a purged response are still removed.
+   */
+  const FILE_BASE = "http://file.invalid";
+  const ownFile = (url: string, origin?: string): RegExpExecArray | null => {
+    let u: URL;
+    try {
+      u = new URL(url, FILE_BASE);
+    } catch {
+      return null;
+    }
+    const relative = u.origin === FILE_BASE && /^\/(?![/\\])/.test(url);
+    const own = [origin, options.publicUrl ? new URL(options.publicUrl).origin : undefined].filter((o): o is string => !!o);
+    if (!relative && own.length && !own.includes(u.origin)) return null;
+    if (!relative && !/^https?:$/.test(u.protocol)) return null;
+    return FILE_PATH.exec(u.pathname);
+  };
+  const originOfRequest = (c: Context) => new URL(c.req.url).origin;
+  /** A file's URL, signed for `uploads.signedUrls.ttlSeconds` when that is on. */
+  const fileUrl = (url: string, surveyId: string, fileId: string) => {
+    const ttl = options.uploads?.signedUrls?.ttlSeconds;
+    return ttl ? `${url.split("?")[0]}?${signFileUrl(signingSecret, surveyId, fileId, Math.floor(Date.now() / 1000) + ttl)}` : url;
+  };
+  /** The same answers with every file URL of this server signed again, for admins reading them later. */
+  const resignFiles = <T extends SurveyResponse>(response: T, origin?: string): T => {
+    if (!options.uploads?.signedUrls) return response;
+    const visit = (v: unknown): unknown => {
+      if (Array.isArray(v)) return v.map(visit);
+      if (!v || typeof v !== "object") return v;
+      const o = v as Record<string, unknown>;
+      const m = typeof o.url === "string" ? ownFile(o.url, origin) : null;
+      if (m && m[1] === response.surveyId) return { ...o, url: fileUrl(o.url as string, m[1]!, decodeURIComponent(m[2]!)) };
+      return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, visit(x)]));
+    };
+    return { ...response, answers: visit(response.answers) as Answers };
+  };
+  /** Bytes the files in these answers take (this server's files by their stored size, data: URLs by length). */
+  const answerFileBytes = async (surveyId: string, answers: Answers, origin?: string) => {
+    const ids: string[] = [];
+    let inline = 0;
+    const visit = (v: unknown) => {
+      if (Array.isArray(v)) return v.forEach(visit);
+      if (!v || typeof v !== "object") return;
+      const o = v as Record<string, unknown>;
+      if (typeof o.url === "string") {
+        const m = ownFile(o.url, origin);
+        if (m && m[1] === surveyId) ids.push(decodeURIComponent(m[2]!));
+        else if (o.url.startsWith("data:")) inline += Math.floor(o.url.length * 0.75);
+        return;
+      }
+      Object.values(o).forEach(visit);
+    };
+    visit(answers);
+    const sizes = await repo.fileSizes(surveyId, [...new Set(ids)]);
+    return inline + Object.values(sizes).reduce((a, b) => a + b, 0);
+  };
+  const overResponseQuota = async (surveyId: string, answers: Answers, origin?: string) => {
+    const quota = options.uploads?.responseQuota;
+    return quota !== undefined && (await answerFileBytes(surveyId, answers, origin)) > quota
+      ? { error: `The files of one response are limited to ${formatBytes(quota)}` }
+      : null;
+  };
+  /** May this request see `pii` answers unmasked? */
+  const canReadPii = async (c: Context, surveyId: string) => (await authorize(c, { action: "response:read-pii", surveyId })) === true;
+  /** File ids of this server that the answers refer to. */
+  const fileIdsIn = (surveyId: string, answers: Answers, origin?: string) => {
+    const ids: string[] = [];
+    const visit = (v: unknown) => {
+      if (Array.isArray(v)) return v.forEach(visit);
+      if (!v || typeof v !== "object") return;
+      const o = v as Record<string, unknown>;
+      const m = typeof o.url === "string" ? ownFile(o.url, origin) : null;
+      if (m) {
+        if (m[1] === surveyId) ids.push(decodeURIComponent(m[2]!));
+        return;
+      }
+      Object.values(o).forEach(visit);
+    };
+    visit(answers);
+    return [...new Set(ids)];
+  };
+  /** Delete a response's files along with it. */
+  const deleteWithFiles = async (surveyId: string, deleted: SurveyResponse[], origin?: string) => {
+    const ids = [...new Set(deleted.flatMap((r) => fileIdsIn(surveyId, r.answers, origin)))];
+    if (ids.length) await repo.deleteFiles(surveyId, ids);
+  };
+  const authorize = options.authorize ?? openAccess;
+  const guard = (method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, action: KvestoAction) =>
+    app.on(method, path, async (c, next) => {
+      (c as unknown as { set(k: string, v: unknown): void }).set("kvestoAction", action);
+      const verdict = await authorize(c, { action, ...(c.req.param("id") ? { surveyId: c.req.param("id") } : {}) });
+      if (verdict instanceof Response) return verdict;
+      if (verdict !== true) return c.json({ error: "Forbidden" }, 403);
+      await next();
+    });
+  const people = "createWorkspace" in repo ? (repo as unknown as WorkspaceStore) : null;
+  const scoped = "listSurveysScoped" in repo ? (repo as unknown as { listSurveysScoped(scope: SurveyScope): ReturnType<typeof repo.listSurveys> }) : null;
+  /** A 400 body when the survey calls expression functions this server doesn't have, so they can't silently fail later. */
+  const missingFunctions = (survey: Survey) => {
+    const messages = [
+      ...unknownFunctions(survey, options.functions).map((name) => `Unknown expression function "${name}"`),
+      ...checkQuestionTypes(survey),
+    ];
+    return messages.length
+      ? { error: "Invalid survey JSON", issues: messages.map((message) => ({ path: [] as (string | number)[], message })) }
+      : null;
+  };
+
+  const inviteStore = "invitable" in repo ? (repo as unknown as InvitationStore) : null;
+  /**
+   * `?answer=` on a `pii` question (or its "other" text) for a caller who may not read those answers: refused, since
+   * the count of what matches would tell the masked value one guess at a time.
+   */
+  const piiFilterRefused = async (c: Context, survey: Survey, answers: Record<string, string> | undefined) => {
+    if (!answers) return false;
+    const pii = piiQuestions(survey);
+    const named = Object.keys(answers).some((k) => pii.has(k) || pii.has(k.replace(/\.other$/, "")));
+    return named && !(await canReadPii(c, survey.id));
+  };
+
+  const hostedHeaders = {
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "strict-origin-when-cross-origin",
+  };
+  // The scripts and stylesheets are the same until the server restarts, and some are large: each is compressed once,
+  // and has an ETag, so a browser that has it is told so (304) instead of being sent it again.
+  const packed = new Map<string, { etag: string; gzip: Uint8Array }>();
+  const sendAsset = (c: Context, name: string, body: string, type: string, cacheControl: string) => {
+    let known = packed.get(name);
+    if (!known) packed.set(name, (known = { etag: `"${createHash("sha256").update(body).digest("base64url").slice(0, 22)}"`, gzip: gzipSync(body) }));
+    const headers = { ...hostedHeaders, "content-type": `${type}; charset=utf-8`, "cache-control": cacheControl, etag: known.etag, vary: "Accept-Encoding" };
+    const has = (c.req.header("if-none-match") ?? "").split(",").map((t) => t.trim().replace(/^W\//, ""));
+    if (has.includes(known.etag) || has.includes("*")) return c.body(null, 304, headers);
+    // `gzip;q=0` says "not gzip".
+    const gzip = (c.req.header("accept-encoding") ?? "").split(",").some((e) => /^gzip(;(?!q=0(\.0*)?$).*)?$/.test(e.replace(/\s/g, "").toLowerCase()));
+    return gzip ? c.body(known.gzip as Uint8Array<ArrayBuffer>, 200, { ...headers, "content-encoding": "gzip" }) : c.body(body, 200, headers);
+  };
+  return {
+    options,
+    log,
+    repo,
+    live,
+    dispatcher,
+    maxFileSize,
+    auditStore,
+    ipOf,
+    limiter,
+    spamStore,
+    signingSecret,
+    originOfRequest,
+    fileUrl,
+    resignFiles,
+    overResponseQuota,
+    canReadPii,
+    deleteWithFiles,
+    authorize,
+    guard,
+    people,
+    scoped,
+    missingFunctions,
+    inviteStore,
+    piiFilterRefused,
+    hostedHeaders,
+    sendAsset,
+  };
+}
+
+export type AppContext = ReturnType<typeof createContext>;

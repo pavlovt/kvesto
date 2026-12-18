@@ -17,6 +17,8 @@ import {
   type PanelInput,
   type SurveyInput,
 } from "@kvesto/core";
+import { translate, type Translate } from "../labels.js";
+import type { LabelKey } from "../locales/en.js";
 
 // Survey JSON as authored may be mid-edit, so question fields are read loosely.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -70,6 +72,7 @@ export function conditionSources(
   owner: ConditionOwner,
   /** Also list grids: expressions can refer to a grid cell (`{grid.row.column}`), comparisons can't. */
   { includeGrids = false }: { includeGrids?: boolean } = {},
+  t: Translate = translate,
 ): ConditionSource[] {
   const all = walk(survey);
   let end: number;
@@ -89,7 +92,7 @@ export function conditionSources(
   // Hidden fields are known from the start, so every condition may use them.
   const out: ConditionSource[] = ((survey as Loose).hiddenFields ?? []).map((name: string) => ({
     id: name,
-    label: `${name} (hidden field)`,
+    label: t("conditions.hiddenField", { name }),
     type: "hidden",
     question: { id: name, type: "hidden" },
   }));
@@ -308,63 +311,63 @@ export function addTo(c: Condition, added: Condition): Condition {
 
 // ── Plain words ──────────────────────────────────────────────────────────────
 
-const PHRASES: Record<ConditionOperator, string> = {
-  eq: "is",
-  neq: "is not",
-  gt: "is more than",
-  gte: "is at least",
-  lt: "is less than",
-  lte: "is at most",
-  contains: "includes",
-  notContains: "does not include",
-  in: "is one of",
-  notIn: "is none of",
-  empty: "is not answered",
-  notEmpty: "is answered",
+const OPERATOR_KEYS: Record<ConditionOperator, LabelKey> = {
+  eq: "conditions.op.eq",
+  neq: "conditions.op.neq",
+  gt: "conditions.op.gt",
+  gte: "conditions.op.gte",
+  lt: "conditions.op.lt",
+  lte: "conditions.op.lte",
+  contains: "conditions.op.contains",
+  notContains: "conditions.op.notContains",
+  in: "conditions.op.in",
+  notIn: "conditions.op.notIn",
+  empty: "conditions.op.empty",
+  notEmpty: "conditions.op.notEmpty",
 };
 
-export const operatorLabel = (op: ConditionOperator): string => PHRASES[op];
+export const operatorLabel = (op: ConditionOperator, t: Translate = translate): string => t(OPERATOR_KEYS[op]);
 
 /** A condition in plain words: `Role is "Developer" and Age is at least 18`. */
-export function describeCondition(survey: SurveyInput, condition: Condition): string {
+export function describeCondition(survey: SurveyInput, condition: Condition, t: Translate = translate): string {
   const byId = new Map(walk(survey).map((w) => [w.element.id, w.element as Loose]));
   const say = (c: Condition, nested: boolean): string => {
-    if ("not" in c) return `not (${say(c.not, false)})`;
-    if ("expr" in c) return `the expression ${c.expr.trim() || "…"} holds`;
+    if ("not" in c) return t("conditions.not", { condition: say(c.not, false) });
+    if ("expr" in c) return t("conditions.expressionHolds", { expr: c.expr.trim() || "…" });
     if (isGroup(c)) {
       const parts = groupItems(c).map((x) => say(x, true));
-      const text = parts.join("all" in c ? " and " : " or ");
+      const text = parts.join(` ${"all" in c ? t("conditions.and") : t("conditions.or")} `);
       return nested && parts.length > 1 ? `(${text})` : text;
     }
     const q = byId.get(c.question);
-    let subject = q ? labelOf(q) : `"${c.question}" (missing)`;
+    let subject = q ? labelOf(q) : t("conditions.missing", { id: c.question });
     if (c.row !== undefined) {
       const row = (q?.rows as { value: string; label: string }[] | undefined)?.find((r) => r.value === c.row);
       subject += ` › ${row ? textOf(row.label) : c.row}`;
     }
-    if (c.scope) subject += c.scope === "parent" ? " (item around)" : " (same item)";
+    if (c.scope) subject += ` ${c.scope === "parent" ? t("conditions.itemAround") : t("conditions.sameItem")}`;
     const listed = q?.type === "matrix" ? q.columns : q?.choices;
     const options: { value: string; label: string }[] = Array.isArray(listed) ? listed : [];
     const word = (v: ConditionValue) => {
-      if (typeof v === "boolean") return v ? textOf(q?.labelTrue) || "Yes" : textOf(q?.labelFalse) || "No";
+      if (typeof v === "boolean") return v ? textOf(q?.labelTrue) || t("conditions.yes") : textOf(q?.labelFalse) || t("conditions.no");
       if (typeof v === "number") return String(v);
       const choice = options.find((o) => o.value === v);
       return `"${choice ? textOf(choice.label) : v}"`;
     };
-    if (c.op === "empty" || c.op === "notEmpty") return `${subject} ${PHRASES[c.op]}`;
+    if (c.op === "empty" || c.op === "notEmpty") return `${subject} ${operatorLabel(c.op, t)}`;
     const value = c.value === undefined ? "…" : Array.isArray(c.value) ? c.value.map(word).join(", ") || "…" : word(c.value);
-    return `${subject} ${PHRASES[c.op]} ${value}`;
+    return `${subject} ${operatorLabel(c.op, t)} ${value}`;
   };
   return say(condition, false);
 }
 
 /** The syntax error in expression text, or null when it parses. */
-export function expressionError(text: string): string | null {
+export function expressionError(text: string, t: Translate = translate): string | null {
   try {
     parseExpression(text);
     return null;
   } catch (e) {
-    if (e instanceof ExpressionError) return `${e.message} (at character ${e.position + 1})`;
+    if (e instanceof ExpressionError) return t("conditions.errorAt", { message: e.message, position: e.position + 1 });
     throw e;
   }
 }

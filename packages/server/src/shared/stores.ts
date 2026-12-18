@@ -1,13 +1,14 @@
-/** The kept setting and the durable payment and booking stores (M90), on Postgres. See `../stores.ts`. */
+/** The kept setting and the durable payment and booking stores (M90), on Postgres and MySQL. See `../stores.ts`. */
 import { and, eq } from "drizzle-orm";
 import type { DurableStores, StoredPayment } from "../stores.js";
-import type { PgDb } from "./db.js";
-import { bookings, payments, settings } from "./schema.js";
+import type { PgDb } from "../pg/db.js";
+import type { Dialect, PgTables } from "./dialect.js";
 
-export function durableStores(db: PgDb): DurableStores {
+export function sharedDurableStores(db: PgDb, t: PgTables, d: Dialect): DurableStores {
+  const { bookings, payments, settings } = t;
   return {
     async setting(key, initial) {
-      await db.insert(settings).values({ key, value: initial }).onConflictDoNothing();
+      await d.insertIgnore(db, settings, { key, value: initial });
       return (await db.select().from(settings).where(eq(settings.key, key)))[0]!.value;
     },
     payments: {
@@ -22,7 +23,7 @@ export function durableStores(db: PgDb): DurableStores {
       },
       async claim(id) {
         const where = and(eq(payments.id, id), eq(payments.status, "paid"), eq(payments.claimed, false));
-        return (await db.update(payments).set({ claimed: true }).where(where).returning({ id: payments.id })).length > 0;
+        return (await d.changed(db.update(payments).set({ claimed: true }).where(where), payments.id)) > 0;
       },
       async release(id) {
         await db.update(payments).set({ claimed: false }).where(eq(payments.id, id));
@@ -31,7 +32,7 @@ export function durableStores(db: PgDb): DurableStores {
     bookings: {
       async claim(surveyId, bookingId) {
         const row = { surveyId, bookingId, claimedAt: new Date().toISOString() };
-        return (await db.insert(bookings).values(row).onConflictDoNothing().returning({ id: bookings.bookingId })).length > 0;
+        return (await d.insertIgnore(db, bookings, row, bookings.bookingId)) > 0;
       },
       async release(surveyId, bookingId) {
         await db.delete(bookings).where(and(eq(bookings.surveyId, surveyId), eq(bookings.bookingId, bookingId)));

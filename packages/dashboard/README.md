@@ -45,13 +45,13 @@ const dashboard = mountDashboard(document.getElementById("results")!, {
 
 | Component | Props |
 | --- | --- |
-| `Dashboard` | `storage` (needs `listSurveys`, `loadSurvey`, `listResponses`), optional `surveyId`, `api`, `section`, `workspaceId`, `onworkspace` |
-| `SurveyList` | `storage` (needs `listSurveys`), `href(id)` or `onselect(id)`, optional `emptyText` |
-| `SurveyResults` | `storage` + `surveyId`, or `survey` + `responses`; optional `api` |
-| `ApiTokens` | `api`: create, list and revoke API tokens (needs `token:manage`) |
-| `AuditLog` | `api`, optional `pageSize`: the audit log with filters and a CSV download (needs `audit:read`) |
-| `Workspaces` | `api`, optional `current`, `onopen(id)`, `oncreate(id)`: your workspaces, and creating one |
-| `Members` | `api`, `workspaceId`: roles, removing members, invitations (needs `workspace:manage`, so an owner) |
+| `Dashboard` | `storage` (needs `listSurveys`, `loadSurvey`, `listResponses`), optional `surveyId`, `api`, `section`, `workspaceId`, `onworkspace`, `labels` |
+| `SurveyList` | `storage` (needs `listSurveys`), `href(id)` or `onselect(id)`, optional `emptyText`, `labels` |
+| `SurveyResults` | `storage` + `surveyId`, or `survey` + `responses`; optional `api`, `labels` |
+| `ApiTokens` | `api`, optional `labels`: create, list and revoke API tokens (needs `token:manage`) |
+| `AuditLog` | `api`, optional `pageSize`, `labels`: the audit log with filters and a CSV download (needs `audit:read`) |
+| `Workspaces` | `api`, optional `current`, `onopen(id)`, `oncreate(id)`, `labels`: your workspaces, and creating one |
+| `Members` | `api`, `workspaceId`, optional `labels`: roles, removing members, invitations (needs `workspace:manage`, so an owner) |
 
 `api` takes the same options as `httpStorage` (`baseUrl`, `headers`, `fetch`). With it, `Dashboard` adds "API tokens"
 and "Audit log" sections and a Delete button on each response. A dashboard on another origin needs the server's
@@ -73,6 +73,31 @@ key or a token that has no user, none of this appears.
 const options = { baseUrl: "/api/kvesto", headers: { authorization: `Bearer ${key}` } };
 mountDashboard(el, { storage: httpStorage(options), api: options });
 ```
+
+## Interface language
+
+The dashboard's texts come from a typed object of flat keys (`"results.leaveOut_one"`, `"tokens.createToken"`, ...).
+English is the default (`dashboardLabels`, also exported as a type, `DashboardLabels`), and a complete German object
+ships as a proof and a starting point. Pass it, or your own, as `labels` of `Dashboard`, `SurveyList`,
+`SurveyResults`, `ResponseTable`, `ReviewPanel`, `ApiTokens`, `AuditLog`, `Workspaces`, `Members`, `SharedReports`
+or `SharedReport` (a component inside one takes its parent's labels):
+
+```ts
+import { mountDashboard } from "@kvesto/dashboard/standalone";
+import { de } from "@kvesto/dashboard/locales/de";
+
+mountDashboard(el, { storage, labels: de });
+```
+
+A partial object is fine: a missing key falls back to English. A text with a count has two keys, `<key>_one` and
+`<key>_other` (the plural form of `lang`, the object's own language tag, picks one), and `{name}` in a text is filled
+in from the call's values. To translate, copy `locales/de` and change the texts; the type checker lists the keys you
+missed.
+
+What stays English: the messages from `@kvesto/core` and the server (errors from a storage or the API, the names of
+the server's actions in the API tokens table), the survey's own content (titles, choices, answers), dates, the names
+of file formats (CSV, Excel, SPSS, Stata, GeoJSON), and a review's status names and the role names in the
+workspace and invitation lists (they are identifiers).
 
 The dashboard's styles are Tailwind CSS, compiled into the package: you don't need Tailwind yourself. The Svelte
 components import `@kvesto/dashboard`'s own CSS file, and the `standalone` build adds it to the page when it loads.

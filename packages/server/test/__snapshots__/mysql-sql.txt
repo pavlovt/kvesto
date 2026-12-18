@@ -1,0 +1,1268 @@
+## listLibraryItems (empty)
+select `id`, `workspace_id`, `name`, `element`, `created_by`, `created_at` from `library_items` where `library_items`.`workspace_id` = ? order by `library_items`.`created_at` -- ["w1"]
+select `id`, `workspace_id`, `name`, `element`, `created_by`, `created_at` from `library_items` where `library_items`.`workspace_id` is null order by `library_items`.`created_at` -- []
+=> []
+## addLibraryItem (empty)
+insert into `library_items` (`id`, `workspace_id`, `name`, `element`, `created_by`, `created_at`) values (?, ?, ?, ?, ?, ?) -- ["uuid-1","w1","n","{\"id\":\"q\",\"type\":\"text\"}","u1","2026-01-01T00:00:00.000Z"]
+=> {"id":"uuid-1","name":"n","element":{"id":"q","type":"text"},"createdAt":"2026-01-01T00:00:00.000Z","createdBy":"u1"}
+## removeLibraryItem (empty)
+delete from `library_items` where (`library_items`.`id` = ? and `library_items`.`workspace_id` = ?) -- ["i1","w1"]
+delete from `library_items` where (`library_items`.`id` = ? and `library_items`.`workspace_id` is null) -- ["i1"]
+=> true
+## getReview (empty)
+select `response_id`, `survey_id`, `status`, `assignee`, `tags`, `notes`, `decisions`, `updated_at` from `response_reviews` where (`response_reviews`.`survey_id` = ? and `response_reviews`.`response_id` = ?) -- ["s1","r1"]
+=> null
+## saveReview (empty)
+insert into `response_reviews` (`response_id`, `survey_id`, `status`, `assignee`, `tags`, `notes`, `decisions`, `updated_at`) values (?, ?, ?, ?, ?, ?, ?, ?) on duplicate key update `response_id` = ?, `survey_id` = ?, `status` = ?, `assignee` = ?, `tags` = ?, `notes` = ?, `decisions` = ?, `updated_at` = ? -- ["r1","s1","approved","u1","[\"red\"]","[]","[]","2026-01-01T00:00:00.000Z","r1","s1","approved","u1","[\"red\"]","[]","[]","2026-01-01T00:00:00.000Z"]
+=> undefined
+## listReviews (empty)
+select `response_id`, `survey_id`, `status`, `assignee`, `tags`, `notes`, `decisions`, `updated_at` from `response_reviews` where `response_reviews`.`survey_id` = ? -- ["s1"]
+=> []
+## changeReview (empty)
+set transaction isolation level read committed -- []
+begin -- []
+select `id` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) for update -- ["s1","r1"]
+select `response_id`, `survey_id`, `status`, `assignee`, `tags`, `notes`, `decisions`, `updated_at` from `response_reviews` where (`response_reviews`.`survey_id` = ? and `response_reviews`.`response_id` = ?) -- ["s1","r1"]
+insert into `response_reviews` (`response_id`, `survey_id`, `status`, `assignee`, `tags`, `notes`, `decisions`, `updated_at`) values (?, ?, ?, ?, ?, ?, ?, ?) on duplicate key update `response_id` = ?, `survey_id` = ?, `status` = ?, `assignee` = ?, `tags` = ?, `notes` = ?, `decisions` = ?, `updated_at` = ? -- ["r1","s1","approved","u1","[\"red\"]","[]","[]","2026-01-01T00:00:00.000Z","r1","s1","approved","u1","[\"red\"]","[]","[]","2026-01-01T00:00:00.000Z"]
+commit -- []
+=> {"responseId":"r1","status":"approved","assignee":"u1","tags":["red"],"notes":[],"decisions":[],"updatedAt":"2026-01-01T00:00:00.000Z"}
+## editAnswers (empty)
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+set transaction isolation level read committed -- []
+begin -- []
+select `answers` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) for update -- ["s1","r1"]
+commit -- []
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+set transaction isolation level read committed -- []
+begin -- []
+select `answers` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) for update -- ["s1","r1"]
+commit -- []
+=> null
+## listRevisions (empty)
+select `id`, `response_id`, `survey_id`, `at`, `by`, `reason`, `before`, `after` from `response_revisions` where (`response_revisions`.`survey_id` = ? and `response_revisions`.`response_id` = ?) order by `response_revisions`.`at` -- ["s1","r1"]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+=> []
+## originalAnswers (empty)
+select `id`, `response_id`, `survey_id`, `at`, `by`, `reason`, `before`, `after` from `response_revisions` where `response_revisions`.`survey_id` = ? order by `response_revisions`.`at` -- ["s1"]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+=> {}
+## createReport (empty)
+insert into `reports` (`id`, `survey_id`, `name`, `config`, `minimum`, `hash`, `expires_at`, `created_by`, `created_at`, `revoked_at`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["rp1","s1","R","{}",null,"h",null,"u1","2026-01-01T00:00:00.000Z",null]
+=> undefined
+## findReport (empty)
+select `id`, `survey_id`, `name`, `config`, `minimum`, `hash`, `expires_at`, `created_by`, `created_at`, `revoked_at` from `reports` where `reports`.`id` = ? -- ["rp1"]
+=> null
+## listReports (empty)
+select `id`, `survey_id`, `name`, `config`, `minimum`, `hash`, `expires_at`, `created_by`, `created_at`, `revoked_at` from `reports` where `reports`.`survey_id` = ? order by `reports`.`created_at` -- ["s1"]
+=> []
+## revokeReport (empty)
+update `reports` set `revoked_at` = ? where (`reports`.`id` = ? and `reports`.`survey_id` = ? and `reports`.`revoked_at` is null) -- ["2026-01-01T00:00:00.000Z","rp1","s1"]
+=> true
+## listComments (empty)
+select `id`, `survey_id`, `element_id`, `parent_id`, `text`, `author_id`, `author_name`, `created_at`, `resolved_at` from `comments` where `comments`.`survey_id` = ? order by `comments`.`created_at`, `comments`.`id` -- ["s1"]
+=> []
+## getComment (empty)
+select `id`, `survey_id`, `element_id`, `parent_id`, `text`, `author_id`, `author_name`, `created_at`, `resolved_at` from `comments` where (`comments`.`survey_id` = ? and `comments`.`id` = ?) -- ["s1","c1"]
+=> null
+## addComment (empty)
+insert into `comments` (`id`, `survey_id`, `element_id`, `parent_id`, `text`, `author_id`, `author_name`, `created_at`, `resolved_at`) values (?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-2","s1","q",null,"hi","u1","Ann","2026-01-01T00:00:00.000Z",null]
+=> {"id":"uuid-2","surveyId":"s1","elementId":"q","parentId":null,"text":"hi","authorId":"u1","authorName":"Ann","createdAt":"2026-01-01T00:00:00.000Z","resolvedAt":null}
+## updateComment (empty)
+select `id`, `survey_id`, `element_id`, `parent_id`, `text`, `author_id`, `author_name`, `created_at`, `resolved_at` from `comments` where (`comments`.`survey_id` = ? and `comments`.`id` = ?) -- ["s1","c1"]
+!! No comment "c1"
+## removeComment (empty)
+select `id`, `parent_id` from `comments` where `comments`.`survey_id` = ? -- ["s1"]
+delete from `comments` where (`comments`.`survey_id` = ? and `comments`.`id` in (?)) -- ["s1","c1"]
+=> undefined
+## listSurveysScoped (empty)
+select `surveys`.`id`, `surveys`.`title`, `surveys`.`updated_at`, count(`responses`.`id`) from `surveys` left join `responses` on (`responses`.`survey_id` = `surveys`.`id` and `responses`.`status` = ?) where (`surveys`.`workspace_id` in (?) or `surveys`.`workspace_id` is null) group by `surveys`.`id` order by `surveys`.`updated_at` desc -- ["complete","w1"]
+select `surveys`.`id`, `surveys`.`title`, `surveys`.`updated_at`, count(`responses`.`id`) from `surveys` left join `responses` on (`responses`.`survey_id` = `surveys`.`id` and `responses`.`status` = ?) where 1 = 0 group by `surveys`.`id` order by `surveys`.`updated_at` desc -- ["complete"]
+=> []
+## auditTail (empty)
+select `seq`, `hash` from `audit_log` order by `audit_log`.`seq` desc limit ? -- [1]
+=> {"hash":null,"seq":1}
+## appendAudit (empty)
+insert into `audit_log` (`seq`, `at`, `actor`, `action`, `method`, `path`, `survey_id`, `status`, `ip`, `request_id`, `hash`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- [1,"2026-01-01T00:00:00.000Z","user:u1","survey.update","PUT","/surveys/s1","s1",200,"1.2.3.4","req","h"]
+=> undefined
+## appendNextAudit (empty)
+set transaction isolation level read committed -- []
+begin -- []
+insert into `locks` (`name`) values (?) on duplicate key update `name` = ? -- ["audit-log","audit-log"]
+select `seq`, `hash` from `audit_log` order by `audit_log`.`seq` desc limit ? -- [1]
+insert into `audit_log` (`seq`, `at`, `actor`, `action`, `method`, `path`, `survey_id`, `status`, `ip`, `request_id`, `hash`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- [1,"2026-01-01T00:00:00.000Z","user:u1","survey.update","PUT","/surveys/s1","s1",200,"1.2.3.4","req","h2"]
+commit -- []
+=> {"seq":1,"at":"2026-01-01T00:00:00.000Z","actor":"user:u1","action":"survey.update","method":"PUT","path":"/surveys/s1","surveyId":"s1","status":200,"ip":"1.2.3.4","requestId":"req","hash":"h2"}
+## listAudit (empty)
+select `seq`, `at`, `actor`, `action`, `method`, `path`, `survey_id`, `status`, `ip`, `request_id`, `hash` from `audit_log` where (`audit_log`.`actor` = ? and `audit_log`.`action` = ? and `audit_log`.`survey_id` = ? and `audit_log`.`at` >= ? and `audit_log`.`at` <= ? and `audit_log`.`seq` > ?) order by `audit_log`.`seq` limit ? -- ["user:u1","survey.update","s1","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",3,10]
+=> []
+## createToken (empty)
+insert into `api_tokens` (`id`, `name`, `hash`, `actions`, `survey_ids`, `expires_at`, `created_at`, `last_used_at`, `revoked_at`, `user_id`, `workspace_id`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["t1","CI","h","[\"surveys:read\"]","[\"s1\"]",null,"2026-01-01T00:00:00.000Z",null,null,"u1","w1"]
+=> undefined
+## findToken (empty)
+select `id`, `name`, `hash`, `actions`, `survey_ids`, `expires_at`, `created_at`, `last_used_at`, `revoked_at`, `user_id`, `workspace_id` from `api_tokens` where `api_tokens`.`id` = ? -- ["t1"]
+=> null
+## listTokens (empty)
+select `id`, `name`, `hash`, `actions`, `survey_ids`, `expires_at`, `created_at`, `last_used_at`, `revoked_at`, `user_id`, `workspace_id` from `api_tokens` where `api_tokens`.`workspace_id` = ? order by `api_tokens`.`created_at` desc -- ["w1"]
+select `id`, `name`, `hash`, `actions`, `survey_ids`, `expires_at`, `created_at`, `last_used_at`, `revoked_at`, `user_id`, `workspace_id` from `api_tokens` order by `api_tokens`.`created_at` desc -- []
+=> []
+## revokeToken (empty)
+update `api_tokens` set `revoked_at` = ? where (`api_tokens`.`id` = ? and `api_tokens`.`workspace_id` = ?) -- ["2026-01-01T00:00:00.000Z","t1","w1"]
+update `api_tokens` set `revoked_at` = ? where `api_tokens`.`id` = ? -- ["2026-01-01T00:00:00.000Z","t1"]
+=> true
+## touchToken (empty)
+update `api_tokens` set `last_used_at` = ? where `api_tokens`.`id` = ? -- ["2026-01-01T00:00:00.000Z","t1"]
+=> undefined
+## reencrypt (empty)
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- ["",500]
+select `id`, `survey_id`, `before`, `after` from `response_revisions` where `response_revisions`.`id` > ? order by `response_revisions`.`id` limit ? -- ["",500]
+select `id`, `survey_id` from `files` -- []
+select `id`, `secret` from `webhooks` -- []
+select `id`, `email`, `phone`, `name` from `contacts` where `contacts`.`id` > ? order by `contacts`.`id` limit ? -- ["",500]
+=> {"responses":0,"files":0,"webhooks":0,"contacts":0}
+## surveyExists (empty)
+select `id` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+=> false
+## loadSurvey (empty)
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+=> null
+## loadDraft (empty)
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+=> null
+## publishSurvey (empty)
+set transaction isolation level read committed -- []
+begin -- []
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? for update -- ["s1"]
+commit -- []
+=> null
+## listVersions (empty)
+select `survey_id`, `version`, `definition`, `note`, `created_at` from `survey_versions` where `survey_versions`.`survey_id` = ? order by `survey_versions`.`version` desc -- ["s1"]
+=> []
+## loadVersion (empty)
+select `survey_id`, `version`, `definition`, `note`, `created_at` from `survey_versions` where (`survey_versions`.`survey_id` = ? and `survey_versions`.`version` = ?) -- ["s1",1]
+=> null
+## createSurvey (empty)
+insert into `surveys` (`id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by`) values (?, ?, ?, ?, ?, ?, default, default, default) -- ["s1","Survey",1,"{\"schemaVersion\":1,\"id\":\"s1\",\"title\":\"Survey\",\"pages\":[{\"id\":\"p\",\"elements\":[{\"id\":\"q\",\"type\":\"text\",\"title\":\"Q\"}]}]}","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z"]
+=> {"schemaVersion":1,"id":"s1","title":"Survey","pages":[{"id":"p","elements":[{"id":"q","type":"text","title":"Q"}]}]}
+## saveSurvey (empty)
+insert into `surveys` (`id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by`) values (?, ?, ?, ?, ?, ?, default, default, default) on duplicate key update `title` = ?, `schema_version` = ?, `definition` = ?, `updated_at` = ? -- ["s1","Survey",1,"{\"schemaVersion\":1,\"id\":\"s1\",\"title\":\"Survey\",\"pages\":[{\"id\":\"p\",\"elements\":[{\"id\":\"q\",\"type\":\"text\",\"title\":\"Q\"}]}]}","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","Survey",1,"{\"schemaVersion\":1,\"id\":\"s1\",\"title\":\"Survey\",\"pages\":[{\"id\":\"p\",\"elements\":[{\"id\":\"q\",\"type\":\"text\",\"title\":\"Q\"}]}]}","2026-01-01T00:00:00.000Z"]
+=> {"schemaVersion":1,"id":"s1","title":"Survey","pages":[{"id":"p","elements":[{"id":"q","type":"text","title":"Q"}]}]}
+## deleteSurvey (empty)
+select `id`, `survey_id` from `files` where (`files`.`survey_id` = ? and length(`files`.`data`) = 0) -- ["s1"]
+delete from `reports` where `reports`.`survey_id` = ? -- ["s1"]
+delete from `comments` where `comments`.`survey_id` = ? -- ["s1"]
+delete from `response_reviews` where `response_reviews`.`survey_id` = ? -- ["s1"]
+delete from `response_revisions` where `response_revisions`.`survey_id` = ? -- ["s1"]
+delete from `quota_hits` where `quota_hits`.`survey_id` = ? -- ["s1"]
+delete from `survey_invites` where `survey_invites`.`survey_id` = ? -- ["s1"]
+delete from `contacts` where `contacts`.`survey_id` = ? -- ["s1"]
+delete from `contact_lists` where `contact_lists`.`survey_id` = ? -- ["s1"]
+delete from `surveys` where `surveys`.`id` = ? -- ["s1"]
+=> undefined
+## listSurveys (empty)
+select `surveys`.`id`, `surveys`.`title`, `surveys`.`updated_at`, count(`responses`.`id`) from `surveys` left join `responses` on (`responses`.`survey_id` = `surveys`.`id` and `responses`.`status` = ?) group by `surveys`.`id` order by `surveys`.`updated_at` desc -- ["complete"]
+=> []
+## quotaCounts (empty)
+select `quota_id`, count(*) from `quota_hits` where `quota_hits`.`survey_id` = ? group by `quota_hits`.`quota_id` -- ["s1"]
+=> {}
+## saveResponse (empty)
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `published_version` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+insert into `responses` (`id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-3","s1","{\"q\":\"a\",\"n\":5}",null,"complete","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",null,null,null,null,null]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `published_version` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+insert into `responses` (`id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-4","s1","{\"q\":\"a\",\"n\":5}","{\"test\":true}","complete","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","h","p1","k",null,"idem"]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `published_version` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+set transaction isolation level read committed -- []
+begin -- []
+select `id` from `surveys` where `surveys`.`id` = ? for update -- ["s1"]
+select count(*) from `responses` where (`responses`.`survey_id` = ? and `responses`.`status` = ? and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ?) -- ["s1","complete",0]
+select count(*) from `quota_hits` where (`quota_hits`.`survey_id` = ? and `quota_hits`.`quota_id` = ?) -- ["s1","qt"]
+insert into `responses` (`id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-5","s1","{\"q\":\"a\",\"n\":5}",null,"complete","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",null,null,null,null,null]
+insert into `quota_hits` (`survey_id`, `quota_id`, `response_id`) values (?, ?, ?) -- ["s1","qt","uuid-5"]
+commit -- []
+=> {"id":"uuid-5","surveyId":"s1","answers":{"q":"a","n":5},"status":"complete","createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.000Z"}
+## findResponseByKey (empty)
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where (`responses`.`survey_id` = ? and `responses`.`idempotency_key` = ?) -- ["s1","idem"]
+=> null
+## savePartialResponse (empty)
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `published_version` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+insert into `responses` (`id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-6","s1","{\"q\":\"a\",\"n\":5}",null,"partial","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","h","p1","k",null,"idem"]
+=> {"id":"uuid-6","surveyId":"s1","answers":{"q":"a","n":5},"status":"partial","createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.000Z","respondentId":"p1"}
+## loadResponse (empty)
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
+=> null
+## setResponseMeta (empty)
+update `responses` set `meta` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"quality\":{\"flags\":[\"speeding\"]}}","s1","r1"]
+=> undefined
+## updateResponse (empty)
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+update `responses` set `answers` = ?, `meta` = ?, `status` = ?, `updated_at` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"q\":\"a\",\"n\":5}",null,"complete","2026-01-01T00:00:00.000Z","s1","r1"]
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
+!! Cannot read properties of null (reading 'response')
+## deleteResponse (empty)
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
+=> null
+## deleteResponsesBefore (empty)
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where (`responses`.`survey_id` = ? and `responses`.`created_at` < ?) -- ["s1","2026-01-01T00:00:00.000Z"]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+=> []
+## deleteTestResponses (empty)
+delete from `responses` where (`responses`.`survey_id` = ? and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ?) -- ["s1",1]
+delete from `quota_hits` where (`quota_hits`.`survey_id` = ? and `quota_hits`.`response_id` NOT IN (SELECT id FROM responses WHERE survey_id = ?)) -- ["s1","s1"]
+delete from `response_reviews` where (`response_reviews`.`survey_id` = ? and `response_reviews`.`response_id` NOT IN (SELECT id FROM responses WHERE survey_id = ?)) -- ["s1","s1"]
+delete from `response_revisions` where (`response_revisions`.`survey_id` = ? and `response_revisions`.`response_id` NOT IN (SELECT id FROM responses WHERE survey_id = ?)) -- ["s1","s1"]
+=> 1
+## deleteFiles (empty)
+select `id`, `survey_id` from `files` where ((`files`.`survey_id` = ? and `files`.`id` in (?, ?)) and length(`files`.`data`) = 0) -- ["s1","f1","f2"]
+delete from `files` where (`files`.`survey_id` = ? and `files`.`id` in (?, ?)) -- ["s1","f1","f2"]
+=> 1
+## hasRespondent (empty)
+select `id` from `responses` where (`responses`.`survey_id` = ? and `responses`.`respondent_key` = ?) -- ["s1","k"]
+=> false
+## countResponses (empty)
+select count(*) from `responses` where (`responses`.`survey_id` = ? and json_unquote(json_extract(`responses`.`meta`, ?)) = ? collate utf8mb4_bin and (json_unquote(json_extract(`responses`.`answers`, ?)) = ? collate utf8mb4_bin OR (json_type(json_extract(`responses`.`answers`, ?)) = 'ARRAY' AND json_contains(json_extract(`responses`.`answers`, ?), json_quote(?)))) and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ? and `responses`.`survey_version` = ? and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.status = ?) and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.assignee = ?) and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND json_contains(rr.tags, json_quote(?))) and coalesce(json_contains(`responses`.`meta`, json_quote(?), '$.quality.flags'), 0) = 1 and `responses`.`created_at` >= ? and `responses`.`created_at` <= ?) -- ["s1","$.hidden.\"src\"","mail","$.\"n\"","5","$.\"n\"","$.\"n\"","5",1,2,"approved","u1","red","speeding","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z"]
+select count(*) from `responses` where (`responses`.`survey_id` = ? and `responses`.`status` = ? and NOT EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.status <> 'new') and COALESCE(json_length(`responses`.`meta`, '$.quality.flags'), 0) = 0) -- ["s1","complete"]
+select count(*) from `responses` where (`responses`.`survey_id` = ? and `responses`.`status` = ? and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ?) -- ["s1","complete",0]
+=> 0
+## listResponsesPage (empty)
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where (`responses`.`survey_id` = ? and json_unquote(json_extract(`responses`.`meta`, ?)) = ? collate utf8mb4_bin and (json_unquote(json_extract(`responses`.`answers`, ?)) = ? collate utf8mb4_bin OR (json_type(json_extract(`responses`.`answers`, ?)) = 'ARRAY' AND json_contains(json_extract(`responses`.`answers`, ?), json_quote(?)))) and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ? and `responses`.`survey_version` = ? and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.status = ?) and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.assignee = ?) and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND json_contains(rr.tags, json_quote(?))) and coalesce(json_contains(`responses`.`meta`, json_quote(?), '$.quality.flags'), 0) = 1 and `responses`.`created_at` >= ? and `responses`.`created_at` <= ?) order by `responses`.`created_at` desc, `responses`.`id` desc limit ? -- ["s1","$.hidden.\"src\"","mail","$.\"n\"","5","$.\"n\"","$.\"n\"","5",1,2,"approved","u1","red","speeding","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",5]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where ((`responses`.`survey_id` = ? and `responses`.`status` = ? and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ?) and (`responses`.`created_at` < ? or (`responses`.`created_at` = ? and `responses`.`id` < ?))) order by `responses`.`created_at` desc, `responses`.`id` desc limit ? -- ["s1","complete",0,"2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","r1",5]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+=> []
+## listResponses (empty)
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where `responses`.`survey_id` = ? -- ["s1"]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+=> []
+## createWebhook (empty)
+insert into `webhooks` (`id`, `survey_id`, `url`, `events`, `secret`, `created_at`) values (?, ?, ?, ?, ?, ?) -- ["uuid-7","s1","https://example.com/hook","[\"response.created\"]","kv:enc:1:k1:BwcHBwcHBwcHBwcH3oUWoVhedILKfVQav5QMV6+EgtdqzZM=","2026-01-01T00:00:00.000Z"]
+=> {"surveyId":"s1","url":"https://example.com/hook","events":["response.created"],"secret":"whsec","id":"uuid-7","createdAt":"2026-01-01T00:00:00.000Z"}
+## listWebhooks (empty)
+select `id`, `survey_id`, `url`, `events`, `secret`, `created_at` from `webhooks` where `webhooks`.`survey_id` = ? order by `webhooks`.`created_at` -- ["s1"]
+=> []
+## deleteWebhook (empty)
+delete from `webhooks` where (`webhooks`.`survey_id` = ? and `webhooks`.`id` = ?) -- ["s1","wh1"]
+=> true
+## createDelivery (empty)
+insert into `webhook_deliveries` (`id`, `webhook_id`, `event`, `payload`, `status`, `attempts`, `last_status_code`, `last_error`, `next_attempt_at`, `created_at`, `updated_at`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-8","wh1","response.created","{}","pending",0,null,null,"2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z"]
+=> {"webhookId":"wh1","event":"response.created","payload":"{}","id":"uuid-8","status":"pending","attempts":0,"lastStatusCode":null,"lastError":null,"nextAttemptAt":"2026-01-01T00:00:00.000Z","createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.000Z"}
+## updateDelivery (empty)
+update `webhook_deliveries` set `status` = ?, `attempts` = ?, `updated_at` = ? where `webhook_deliveries`.`id` = ? -- ["failed",1,"2026-01-01T00:00:00.000Z","d1"]
+=> undefined
+## listDeliveries (empty)
+select `id`, `webhook_id`, `event`, `payload`, `status`, `attempts`, `last_status_code`, `last_error`, `next_attempt_at`, `created_at`, `updated_at` from `webhook_deliveries` where `webhook_deliveries`.`webhook_id` = ? order by `webhook_deliveries`.`created_at` desc limit ? -- ["wh1",10]
+=> []
+## dueDeliveries (empty)
+select `webhook_deliveries`.`id`, `webhook_deliveries`.`webhook_id`, `webhook_deliveries`.`event`, `webhook_deliveries`.`payload`, `webhook_deliveries`.`status`, `webhook_deliveries`.`attempts`, `webhook_deliveries`.`last_status_code`, `webhook_deliveries`.`last_error`, `webhook_deliveries`.`next_attempt_at`, `webhook_deliveries`.`created_at`, `webhook_deliveries`.`updated_at`, `webhooks`.`url`, `webhooks`.`secret` from `webhook_deliveries` inner join `webhooks` on `webhooks`.`id` = `webhook_deliveries`.`webhook_id` where (`webhook_deliveries`.`status` = ? and `webhook_deliveries`.`next_attempt_at` <= ?) order by `webhook_deliveries`.`next_attempt_at`, `webhook_deliveries`.`created_at` limit ? -- ["pending","2026-01-01T00:00:00.000Z",10]
+set transaction isolation level read committed -- []
+begin -- []
+select `id` from `webhook_deliveries` where ((`webhook_deliveries`.`status` = ? and `webhook_deliveries`.`next_attempt_at` <= ?) and exists (select `id` from `webhooks` where `webhooks`.`id` = `webhook_deliveries`.`webhook_id`)) order by `webhook_deliveries`.`next_attempt_at` limit ? for update skip locked -- ["pending","2026-01-01T00:00:00.000Z",10]
+commit -- []
+=> []
+## saveFile (empty)
+insert into `files` (`id`, `survey_id`, `question_id`, `name`, `type`, `size`, `data`, `created_at`) values (?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-9","s1","q","a.txt","text/plain",3,{"type":"Buffer","data":[]},"2026-01-01T00:00:00.000Z"]
+=> {"surveyId":"s1","questionId":"q","name":"a.txt","type":"text/plain","size":3,"id":"uuid-9","createdAt":"2026-01-01T00:00:00.000Z"}
+## fileBytes (empty)
+select coalesce(sum(`size`), 0) from `files` where `files`.`survey_id` = ? -- ["s1"]
+=> 0
+## fileSizes (empty)
+select `id`, `size` from `files` where (`files`.`survey_id` = ? and `files`.`id` in (?)) -- ["s1","f1"]
+=> {}
+## deleteOrphanFiles (empty)
+select `id`, `survey_id` from `files` where ((`files`.`created_at` < ? and not exists (select 1 from `responses` where `responses`.`survey_id` = `files`.`survey_id` and locate(`files`.`id`, cast(`responses`.`answers` as char character set utf8mb4) collate utf8mb4_bin) > 0)) and length(`files`.`data`) = 0) -- ["2026-01-01T00:00:00.000Z"]
+delete from `files` where (`files`.`created_at` < ? and not exists (select 1 from `responses` where `responses`.`survey_id` = `files`.`survey_id` and locate(`files`.`id`, cast(`responses`.`answers` as char character set utf8mb4) collate utf8mb4_bin) > 0)) -- ["2026-01-01T00:00:00.000Z"]
+=> 1
+## loadFile (empty)
+select `id`, `survey_id`, `question_id`, `name`, `type`, `size`, `data`, `created_at` from `files` where (`files`.`survey_id` = ? and `files`.`id` = ?) -- ["s1","f1"]
+=> null
+## signIn (empty)
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`subject` = ? -- ["sub"]
+insert into `users` (`id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["usr_uuid-10","sub","ann@example.com","Ann","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",false,null,null,null,null,null]
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`subject` = ? -- ["sub"]
+insert into `users` (`id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["usr_uuid-11","sub",null,null,"2026-01-01T00:05:00.000Z","2026-01-01T00:05:00.000Z",false,null,null,null,null,null]
+=> {"sessionsValidAfter":null,"id":"usr_uuid-11","subject":"sub","email":null,"name":null,"createdAt":"2026-01-01T00:05:00.000Z","lastSeenAt":"2026-01-01T00:05:00.000Z","disabled":false,"local":false,"siteRole":null}
+## getUser (empty)
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`id` = ? -- ["u1"]
+=> null
+## listUsers (empty)
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` order by `users`.`created_at` asc -- []
+=> []
+## setDisabled (empty)
+update `users` set `disabled` = ?, `sessions_valid_after` = ? where `users`.`id` = ? -- [true,1767225600000,"u1"]
+update `api_tokens` set `revoked_at` = ? where (`api_tokens`.`user_id` = ? and `api_tokens`.`revoked_at` is null) -- ["2026-01-01T00:00:00.000Z","u1"]
+update `users` set `disabled` = ? where `users`.`id` = ? -- [false,"u1"]
+=> true
+## createWorkspace (empty)
+set transaction isolation level read committed -- []
+begin -- []
+insert into `locks` (`name`) values (?) on duplicate key update `name` = ? -- ["214f0aa09c19aba1142668fd74610c01dc32e49ef654eefdb38dd1c9b843e12e","214f0aa09c19aba1142668fd74610c01dc32e49ef654eefdb38dd1c9b843e12e"]
+select `id` from `workspaces` where `workspaces`.`slug` = ? -- ["team"]
+insert into `workspaces` (`id`, `name`, `slug`, `created_at`) values (?, ?, ?, ?) -- ["ws_uuid-12","Team","team","2026-01-01T00:00:00.000Z"]
+insert into `memberships` (`user_id`, `workspace_id`, `role`, `created_at`) values (?, ?, ?, ?) -- ["u1","ws_uuid-12","owner","2026-01-01T00:00:00.000Z"]
+commit -- []
+=> {"id":"ws_uuid-12","name":"Team","slug":"team","createdAt":"2026-01-01T00:00:00.000Z"}
+## getWorkspace (empty)
+select `id`, `name`, `slug`, `created_at` from `workspaces` where `workspaces`.`id` = ? -- ["w1"]
+=> null
+## listWorkspaces (empty)
+select `workspaces`.`id`, `workspaces`.`name`, `workspaces`.`slug`, `workspaces`.`created_at`, `memberships`.`role` from `memberships` inner join `workspaces` on `workspaces`.`id` = `memberships`.`workspace_id` where `memberships`.`user_id` = ? order by `workspaces`.`name` asc -- ["u1"]
+=> []
+## roleIn (empty)
+select `role` from `memberships` where (`memberships`.`user_id` = ? and `memberships`.`workspace_id` = ?) -- ["u1","w1"]
+=> null
+## listMembers (empty)
+select `users`.`id`, `users`.`subject`, `users`.`email`, `users`.`name`, `users`.`created_at`, `users`.`last_seen_at`, `users`.`disabled`, `users`.`password_hash`, `users`.`site_role`, `users`.`sessions_valid_after`, `users`.`reset_hash`, `users`.`reset_expires_at`, `users`.`local_email`, `memberships`.`role` from `memberships` inner join `users` on `users`.`id` = `memberships`.`user_id` where `memberships`.`workspace_id` = ? order by `memberships`.`created_at` asc -- ["w1"]
+=> []
+## setMember (empty)
+set transaction isolation level read committed -- []
+begin -- []
+insert into `locks` (`name`) values (?) on duplicate key update `name` = ? -- ["7b0c28f84c3c3f05bdd960fd3ad4de81a1b672f08cfcf9a21ce1ac840ec2cee1","7b0c28f84c3c3f05bdd960fd3ad4de81a1b672f08cfcf9a21ce1ac840ec2cee1"]
+select `role` from `memberships` where (`memberships`.`user_id` = ? and `memberships`.`workspace_id` = ?) -- ["u1","w1"]
+insert into `memberships` (`user_id`, `workspace_id`, `role`, `created_at`) values (?, ?, ?, ?) -- ["u1","w1","editor","2026-01-01T00:00:00.000Z"]
+commit -- []
+=> true
+## removeMember (empty)
+set transaction isolation level read committed -- []
+begin -- []
+insert into `locks` (`name`) values (?) on duplicate key update `name` = ? -- ["7b0c28f84c3c3f05bdd960fd3ad4de81a1b672f08cfcf9a21ce1ac840ec2cee1","7b0c28f84c3c3f05bdd960fd3ad4de81a1b672f08cfcf9a21ce1ac840ec2cee1"]
+select `role` from `memberships` where (`memberships`.`user_id` = ? and `memberships`.`workspace_id` = ?) -- ["u1","w1"]
+commit -- []
+=> false
+## shareSurvey (empty)
+insert into `survey_shares` (`survey_id`, `user_id`, `role`) values (?, ?, ?) on duplicate key update `role` = ? -- ["s1","u1","viewer","viewer"]
+delete from `survey_shares` where (`survey_shares`.`survey_id` = ? and `survey_shares`.`user_id` = ?) -- ["s1","u1"]
+=> undefined
+## shareRole (empty)
+select `role` from `survey_shares` where (`survey_shares`.`survey_id` = ? and `survey_shares`.`user_id` = ?) -- ["s1","u1"]
+=> null
+## surveyOwner (empty)
+select `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+=> null
+## assignSurvey (empty)
+update `surveys` set `workspace_id` = ?, `created_by` = ? where `surveys`.`id` = ? -- ["w1","u1","s1"]
+=> undefined
+## createInvitation (empty)
+insert into `invitations` (`id`, `workspace_id`, `email`, `role`, `hash`, `expires_at`, `created_by`, `created_at`, `used_at`, `revoked_at`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["BwcHBwcHBwcHBwcH","w1","bob@example.com","editor","dc4bf80c77473d130fa0de86ba4018fe98bb214005e6a5891d12ba91446f9e81","2026-01-08T00:00:00.000Z","u1","2026-01-01T00:00:00.000Z",null,null]
+=> {"invitation":{"id":"BwcHBwcHBwcHBwcH","workspaceId":"w1","email":"bob@example.com","role":"editor","expiresAt":"2026-01-08T00:00:00.000Z","createdBy":"u1","createdAt":"2026-01-01T00:00:00.000Z","usedAt":null,"revokedAt":null},"token":"BwcHBwcHBwcHBwcH.BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"}
+## listInvitations (empty)
+select `id`, `workspace_id`, `email`, `role`, `hash`, `expires_at`, `created_by`, `created_at`, `used_at`, `revoked_at` from `invitations` where `invitations`.`workspace_id` = ? order by `invitations`.`created_at` asc -- ["w1"]
+=> []
+## revokeInvitation (empty)
+update `invitations` set `revoked_at` = ? where (`invitations`.`id` = ? and `invitations`.`workspace_id` = ? and `invitations`.`used_at` is null and `invitations`.`revoked_at` is null) -- ["2026-01-01T00:00:00.000Z","inv1","w1"]
+=> true
+## acceptInvitation (empty)
+select `id`, `workspace_id`, `email`, `role`, `hash`, `expires_at`, `created_by`, `created_at`, `used_at`, `revoked_at` from `invitations` where `invitations`.`id` = ? -- ["inv1"]
+=> {"ok":false,"reason":"invalid"}
+## countUsers (empty)
+select count(*) from `users` -- []
+=> 0
+## localCredentials (empty)
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where (`users`.`email` = ? and `users`.`password_hash` is not null) -- ["ann@example.com"]
+=> null
+## setPassword (empty)
+update `users` set `password_hash` = ?, `sessions_valid_after` = ?, `reset_expires_at` = ? where `users`.`id` = ? -- ["hash",1767225600000,null,"u1"]
+update `users` set `password_hash` = ? where `users`.`id` = ? -- ["hash","u1"]
+=> undefined
+## createFirstOwner (empty)
+set transaction isolation level read committed -- []
+begin -- []
+insert into `locks` (`name`) values (?) on duplicate key update `name` = ? -- ["efa945bdce65502b11efc0755f1aa85b42c71eaf54a18e4a3b803f2ae4ad2946","efa945bdce65502b11efc0755f1aa85b42c71eaf54a18e4a3b803f2ae4ad2946"]
+select count(*) from `users` -- []
+insert into `users` (`id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["usr_uuid-13","local:usr_uuid-13","ann@example.com","Ann","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",false,"hash","owner",null,null,null]
+commit -- []
+=> {"sessionsValidAfter":null,"email":"ann@example.com","name":"Ann","id":"usr_uuid-13","subject":"local:usr_uuid-13","createdAt":"2026-01-01T00:00:00.000Z","lastSeenAt":"2026-01-01T00:00:00.000Z","disabled":false,"local":true,"siteRole":"owner"}
+## registerFromInvitation (empty)
+set transaction isolation level read committed -- []
+begin -- []
+select `id`, `workspace_id`, `email`, `role`, `hash`, `expires_at`, `created_by`, `created_at`, `used_at`, `revoked_at` from `invitations` where `invitations`.`id` = ? for update -- ["inv1"]
+commit -- []
+=> {"ok":false,"reason":"invalid"}
+## createPasswordReset (empty)
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where (`users`.`id` = ? and `users`.`password_hash` is not null) -- ["u1"]
+=> null
+## usePasswordReset (empty)
+set transaction isolation level read committed -- []
+begin -- []
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`id` = ? for update -- ["u1"]
+commit -- []
+=> {"ok":false,"reason":"invalid"}
+## createList (empty)
+select `id`, `list_id`, `survey_id`, `email`, `phone`, `name`, `unsubscribed_at` from `contacts` where (`contacts`.`survey_id` = ? and `contacts`.`unsubscribed_at` is not null) -- ["s1"]
+begin -- []
+insert into `contact_lists` (`id`, `survey_id`, `name`, `created_at`) values (?, ?, ?, ?) -- ["l1","s1","List","2026-01-01T00:00:00.000Z"]
+insert into `contacts` (`id`, `list_id`, `survey_id`, `email`, `phone`, `name`, `unsubscribed_at`) values (?, ?, ?, ?, ?, ?, ?) -- ["ct_uuid-14","l1","s1","kv:enc:1:k1:BwcHBwcHBwcHBwcHg4p1tfK4DkTV8+VOyN1r+6+ShMpPy8nAdOpoVYijCKeF",null,"kv:enc:1:k1:BwcHBwcHBwcHBwcHxkAKjXKF+pglJpjLAT4Quq+yhMot",null]
+insert into `contacts` (`id`, `list_id`, `survey_id`, `email`, `phone`, `name`, `unsubscribed_at`) values (?, ?, ?, ?, ?, ?, ?) -- ["ct_uuid-15","l1","s1",null,"kv:enc:1:k1:BwcHBwcHBwcHBwcHpRAk39Qf1CYeSgNdlPNEdq/Y25E6m4CTKq4xBpHi",null,null]
+commit -- []
+=> undefined
+## listLists (empty)
+select `id`, `survey_id`, `name`, `created_at` from `contact_lists` where `contact_lists`.`survey_id` = ? -- ["s1"]
+select `list_id`, count(*), count(`unsubscribed_at`) from `contacts` where `contacts`.`survey_id` = ? group by `contacts`.`list_id` -- ["s1"]
+select `list_id`, count(*), count(`started_at`), count(`completed_at`) from `survey_invites` where `survey_invites`.`survey_id` = ? group by `survey_invites`.`list_id` -- ["s1"]
+=> []
+## deleteList (empty)
+select `id` from `contact_lists` where (`contact_lists`.`id` = ? and `contact_lists`.`survey_id` = ?) -- ["l1","s1"]
+=> false
+## getList (empty)
+select `id`, `survey_id`, `name`, `created_at` from `contact_lists` where (`contact_lists`.`id` = ? and `contact_lists`.`survey_id` = ?) -- ["l1","s1"]
+=> null
+## invitable (empty)
+select `id`, `list_id`, `survey_id`, `email`, `phone`, `name`, `unsubscribed_at` from `contacts` where (`contacts`.`survey_id` = ? and `contacts`.`list_id` = ? and `contacts`.`unsubscribed_at` is null) -- ["s1","l1"]
+select `contact_id` from `survey_invites` where `survey_invites`.`list_id` = ? -- ["l1"]
+select `id`, `list_id`, `survey_id`, `email`, `phone`, `name`, `unsubscribed_at` from `contacts` where (`contacts`.`survey_id` = ? and `contacts`.`list_id` = ? and `contacts`.`unsubscribed_at` is null) -- ["s1","l1"]
+select `contact_id` from `survey_invites` where `survey_invites`.`list_id` = ? -- ["l1"]
+=> []
+## addInvite (empty)
+insert into `survey_invites` (`id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id`) values (?, ?, ?, ?, ?, ?, ?, ?, default, default, ?, ?, ?, ?, ?, ?) -- ["i1","s1","l1","c1","[\"h\"]","email",3,2,"2026-01-01T00:00:00.000Z",null,0,null,null,null]
+=> undefined
+## findInvite (empty)
+select `id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id` from `survey_invites` where (`survey_invites`.`id` = ? and `survey_invites`.`survey_id` = ?) -- ["i1","s1"]
+=> null
+## markStarted (empty)
+update `survey_invites` set `started_at` = coalesce(`survey_invites`.`started_at`, ?), `response_id` = ? where (`survey_invites`.`id` = ? and `survey_invites`.`completed_at` is null) -- ["2026-01-01T00:00:00.000Z","r1","i1"]
+=> undefined
+## findInviteByResponse (empty)
+select `id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id` from `survey_invites` where (`survey_invites`.`survey_id` = ? and `survey_invites`.`response_id` = ? and `survey_invites`.`completed_at` is null) -- ["s1","r1"]
+=> null
+## markCompleted (empty)
+update `survey_invites` set `started_at` = coalesce(`survey_invites`.`started_at`, ?), `completed_at` = ?, `response_id` = ? where `survey_invites`.`id` = ? -- ["2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","r1","i1"]
+=> undefined
+## unsubscribe (empty)
+select `id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id` from `survey_invites` where (`survey_invites`.`id` = ? and `survey_invites`.`survey_id` = ?) -- ["i1","s1"]
+=> false
+## dueReminders (empty)
+select `id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id` from `survey_invites` where (`survey_invites`.`completed_at` is null and `survey_invites`.`remind_after_days` is not null and `survey_invites`.`survey_id` = ?) -- ["s1"]
+select `id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id` from `survey_invites` where (`survey_invites`.`completed_at` is null and `survey_invites`.`remind_after_days` is not null) -- []
+=> []
+## recordReminder (empty)
+select `id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id` from `survey_invites` where `survey_invites`.`id` = ? -- ["i1"]
+=> undefined
+## setting (empty)
+insert ignore into `settings` (`key`, `value`) values (?, ?) -- ["secret","initial"]
+select `key`, `value` from `settings` where `settings`.`key` = ? -- ["secret"]
+!! Cannot read properties of undefined (reading 'value')
+## payments.create (empty)
+insert into `payments` (`id`, `survey_id`, `question_id`, `amount`, `currency`, `status`, `claimed`, `created_at`) values (?, ?, ?, ?, ?, ?, ?, ?) -- ["pay1","s1","q",100,"EUR","pending",false,"2026-01-01T00:00:00.000Z"]
+=> undefined
+## payments.get (empty)
+select `id`, `survey_id`, `question_id`, `amount`, `currency`, `status`, `claimed`, `created_at` from `payments` where `payments`.`id` = ? -- ["pay1"]
+=> undefined
+## payments.setStatus (empty)
+update `payments` set `status` = ? where `payments`.`id` = ? -- ["paid","pay1"]
+=> undefined
+## payments.claim (empty)
+update `payments` set `claimed` = ? where (`payments`.`id` = ? and `payments`.`status` = ? and `payments`.`claimed` = ?) -- [true,"pay1","paid",false]
+=> true
+## payments.release (empty)
+update `payments` set `claimed` = ? where `payments`.`id` = ? -- [false,"pay1"]
+=> undefined
+## bookings.claim (empty)
+insert ignore into `bookings` (`survey_id`, `booking_id`, `claimed_at`) values (?, ?, ?) -- ["s1","b1","2026-01-01T00:00:00.000Z"]
+=> true
+## bookings.release (empty)
+delete from `bookings` where (`bookings`.`survey_id` = ? and `bookings`.`booking_id` = ?) -- ["s1","b1"]
+=> undefined
+## listLibraryItems (one)
+select `id`, `workspace_id`, `name`, `element`, `created_by`, `created_at` from `library_items` where `library_items`.`workspace_id` = ? order by `library_items`.`created_at` -- ["w1"]
+select `id`, `workspace_id`, `name`, `element`, `created_by`, `created_at` from `library_items` where `library_items`.`workspace_id` is null order by `library_items`.`created_at` -- []
+=> [{"id":null,"name":null,"element":null,"createdAt":null}]
+## addLibraryItem (one)
+insert into `library_items` (`id`, `workspace_id`, `name`, `element`, `created_by`, `created_at`) values (?, ?, ?, ?, ?, ?) -- ["uuid-16","w1","n","{\"id\":\"q\",\"type\":\"text\"}","u1","2026-01-01T00:00:00.000Z"]
+=> {"id":"uuid-16","name":"n","element":{"id":"q","type":"text"},"createdAt":"2026-01-01T00:00:00.000Z","createdBy":"u1"}
+## removeLibraryItem (one)
+delete from `library_items` where (`library_items`.`id` = ? and `library_items`.`workspace_id` = ?) -- ["i1","w1"]
+delete from `library_items` where (`library_items`.`id` = ? and `library_items`.`workspace_id` is null) -- ["i1"]
+=> true
+## getReview (one)
+select `response_id`, `survey_id`, `status`, `assignee`, `tags`, `notes`, `decisions`, `updated_at` from `response_reviews` where (`response_reviews`.`survey_id` = ? and `response_reviews`.`response_id` = ?) -- ["s1","r1"]
+=> {"responseId":null,"status":null,"assignee":null,"tags":null,"notes":null,"decisions":null,"updatedAt":null}
+## saveReview (one)
+insert into `response_reviews` (`response_id`, `survey_id`, `status`, `assignee`, `tags`, `notes`, `decisions`, `updated_at`) values (?, ?, ?, ?, ?, ?, ?, ?) on duplicate key update `response_id` = ?, `survey_id` = ?, `status` = ?, `assignee` = ?, `tags` = ?, `notes` = ?, `decisions` = ?, `updated_at` = ? -- ["r1","s1","approved","u1","[\"red\"]","[]","[]","2026-01-01T00:00:00.000Z","r1","s1","approved","u1","[\"red\"]","[]","[]","2026-01-01T00:00:00.000Z"]
+=> undefined
+## listReviews (one)
+select `response_id`, `survey_id`, `status`, `assignee`, `tags`, `notes`, `decisions`, `updated_at` from `response_reviews` where `response_reviews`.`survey_id` = ? -- ["s1"]
+=> [{"responseId":null,"status":null,"assignee":null,"tags":null,"notes":null,"decisions":null,"updatedAt":null}]
+## changeReview (one)
+set transaction isolation level read committed -- []
+begin -- []
+select `id` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) for update -- ["s1","r1"]
+select `response_id`, `survey_id`, `status`, `assignee`, `tags`, `notes`, `decisions`, `updated_at` from `response_reviews` where (`response_reviews`.`survey_id` = ? and `response_reviews`.`response_id` = ?) -- ["s1","r1"]
+insert into `response_reviews` (`response_id`, `survey_id`, `status`, `assignee`, `tags`, `notes`, `decisions`, `updated_at`) values (?, ?, ?, ?, ?, ?, ?, ?) on duplicate key update `response_id` = ?, `survey_id` = ?, `status` = ?, `assignee` = ?, `tags` = ?, `notes` = ?, `decisions` = ?, `updated_at` = ? -- [null,"s1",null,null,null,null,null,null,null,"s1",null,null,null,null,null,null]
+commit -- []
+=> {"responseId":null,"status":null,"assignee":null,"tags":null,"notes":null,"decisions":null,"updatedAt":null}
+## editAnswers (one)
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+set transaction isolation level read committed -- []
+begin -- []
+select `answers` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) for update -- ["s1","r1"]
+update `responses` set `answers` = ?, `updated_at` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"q\":\"a\",\"n\":5}","2026-01-01T00:00:00.000Z","s1","r1"]
+insert into `response_revisions` (`id`, `response_id`, `survey_id`, `at`, `by`, `reason`, `before`, `after`) values (?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-17","r1","s1","2026-01-01T00:00:00.000Z","u1","typo",null,"{\"q\":\"a\",\"n\":5}"]
+commit -- []
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+set transaction isolation level read committed -- []
+begin -- []
+select `answers` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) for update -- ["s1","r1"]
+update `responses` set `answers` = ?, `updated_at` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"q\":\"b\"}","2026-01-01T00:00:00.000Z","s1","r1"]
+insert into `response_revisions` (`id`, `response_id`, `survey_id`, `at`, `by`, `reason`, `before`, `after`) values (?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-18","r1","s1","2026-01-01T00:00:00.000Z","u1",null,null,"{\"q\":\"b\"}"]
+commit -- []
+=> {"id":"uuid-18","responseId":"r1","at":"2026-01-01T00:00:00.000Z","by":"u1","reason":null,"before":null,"after":{"q":"b"}}
+## listRevisions (one)
+select `id`, `response_id`, `survey_id`, `at`, `by`, `reason`, `before`, `after` from `response_revisions` where (`response_revisions`.`survey_id` = ? and `response_revisions`.`response_id` = ?) order by `response_revisions`.`at` -- ["s1","r1"]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+=> [{"id":null,"responseId":null,"at":null,"by":null,"reason":null,"before":null,"after":null}]
+## originalAnswers (one)
+select `id`, `response_id`, `survey_id`, `at`, `by`, `reason`, `before`, `after` from `response_revisions` where `response_revisions`.`survey_id` = ? order by `response_revisions`.`at` -- ["s1"]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+=> {}
+## createReport (one)
+insert into `reports` (`id`, `survey_id`, `name`, `config`, `minimum`, `hash`, `expires_at`, `created_by`, `created_at`, `revoked_at`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["rp1","s1","R","{}",null,"h",null,"u1","2026-01-01T00:00:00.000Z",null]
+=> undefined
+## findReport (one)
+select `id`, `survey_id`, `name`, `config`, `minimum`, `hash`, `expires_at`, `created_by`, `created_at`, `revoked_at` from `reports` where `reports`.`id` = ? -- ["rp1"]
+=> {"id":null,"surveyId":null,"name":null,"config":null,"minimum":null,"hash":null,"expiresAt":null,"createdBy":null,"createdAt":null,"revokedAt":null}
+## listReports (one)
+select `id`, `survey_id`, `name`, `config`, `minimum`, `hash`, `expires_at`, `created_by`, `created_at`, `revoked_at` from `reports` where `reports`.`survey_id` = ? order by `reports`.`created_at` -- ["s1"]
+=> [{"id":null,"surveyId":null,"name":null,"config":null,"minimum":null,"expiresAt":null,"createdBy":null,"createdAt":null,"revokedAt":null}]
+## revokeReport (one)
+update `reports` set `revoked_at` = ? where (`reports`.`id` = ? and `reports`.`survey_id` = ? and `reports`.`revoked_at` is null) -- ["2026-01-01T00:00:00.000Z","rp1","s1"]
+=> true
+## listComments (one)
+select `id`, `survey_id`, `element_id`, `parent_id`, `text`, `author_id`, `author_name`, `created_at`, `resolved_at` from `comments` where `comments`.`survey_id` = ? order by `comments`.`created_at`, `comments`.`id` -- ["s1"]
+=> [{"id":null,"surveyId":null,"elementId":null,"parentId":null,"text":null,"authorId":null,"authorName":null,"createdAt":null,"resolvedAt":null}]
+## getComment (one)
+select `id`, `survey_id`, `element_id`, `parent_id`, `text`, `author_id`, `author_name`, `created_at`, `resolved_at` from `comments` where (`comments`.`survey_id` = ? and `comments`.`id` = ?) -- ["s1","c1"]
+=> {"id":null,"surveyId":null,"elementId":null,"parentId":null,"text":null,"authorId":null,"authorName":null,"createdAt":null,"resolvedAt":null}
+## addComment (one)
+insert into `comments` (`id`, `survey_id`, `element_id`, `parent_id`, `text`, `author_id`, `author_name`, `created_at`, `resolved_at`) values (?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-19","s1","q",null,"hi","u1","Ann","2026-01-01T00:00:00.000Z",null]
+=> {"id":"uuid-19","surveyId":"s1","elementId":"q","parentId":null,"text":"hi","authorId":"u1","authorName":"Ann","createdAt":"2026-01-01T00:00:00.000Z","resolvedAt":null}
+## updateComment (one)
+select `id`, `survey_id`, `element_id`, `parent_id`, `text`, `author_id`, `author_name`, `created_at`, `resolved_at` from `comments` where (`comments`.`survey_id` = ? and `comments`.`id` = ?) -- ["s1","c1"]
+update `comments` set `text` = ?, `resolved_at` = ? where (`comments`.`survey_id` = ? and `comments`.`id` = ?) -- ["x","2026-01-01T00:00:00.000Z","s1","c1"]
+=> {"id":null,"surveyId":null,"elementId":null,"parentId":null,"text":"x","authorId":null,"authorName":null,"createdAt":null,"resolvedAt":"2026-01-01T00:00:00.000Z"}
+## removeComment (one)
+select `id`, `parent_id` from `comments` where `comments`.`survey_id` = ? -- ["s1"]
+delete from `comments` where (`comments`.`survey_id` = ? and `comments`.`id` in (?)) -- ["s1","c1"]
+=> undefined
+## listSurveysScoped (one)
+select `surveys`.`id`, `surveys`.`title`, `surveys`.`updated_at`, count(`responses`.`id`) from `surveys` left join `responses` on (`responses`.`survey_id` = `surveys`.`id` and `responses`.`status` = ?) where (`surveys`.`workspace_id` in (?) or `surveys`.`workspace_id` is null) group by `surveys`.`id` order by `surveys`.`updated_at` desc -- ["complete","w1"]
+select `surveys`.`id`, `surveys`.`title`, `surveys`.`updated_at`, count(`responses`.`id`) from `surveys` left join `responses` on (`responses`.`survey_id` = `surveys`.`id` and `responses`.`status` = ?) where 1 = 0 group by `surveys`.`id` order by `surveys`.`updated_at` desc -- ["complete"]
+=> [{"id":null,"title":null,"updatedAt":null,"responseCount":null}]
+## auditTail (one)
+select `seq`, `hash` from `audit_log` order by `audit_log`.`seq` desc limit ? -- [1]
+=> {"hash":null,"seq":1}
+## appendAudit (one)
+insert into `audit_log` (`seq`, `at`, `actor`, `action`, `method`, `path`, `survey_id`, `status`, `ip`, `request_id`, `hash`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- [1,"2026-01-01T00:00:00.000Z","user:u1","survey.update","PUT","/surveys/s1","s1",200,"1.2.3.4","req","h"]
+=> undefined
+## appendNextAudit (one)
+set transaction isolation level read committed -- []
+begin -- []
+insert into `locks` (`name`) values (?) on duplicate key update `name` = ? -- ["audit-log","audit-log"]
+select `seq`, `hash` from `audit_log` order by `audit_log`.`seq` desc limit ? -- [1]
+insert into `audit_log` (`seq`, `at`, `actor`, `action`, `method`, `path`, `survey_id`, `status`, `ip`, `request_id`, `hash`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- [1,"2026-01-01T00:00:00.000Z","user:u1","survey.update","PUT","/surveys/s1","s1",200,"1.2.3.4","req","h2"]
+commit -- []
+=> {"seq":1,"at":"2026-01-01T00:00:00.000Z","actor":"user:u1","action":"survey.update","method":"PUT","path":"/surveys/s1","surveyId":"s1","status":200,"ip":"1.2.3.4","requestId":"req","hash":"h2"}
+## listAudit (one)
+select `seq`, `at`, `actor`, `action`, `method`, `path`, `survey_id`, `status`, `ip`, `request_id`, `hash` from `audit_log` where (`audit_log`.`actor` = ? and `audit_log`.`action` = ? and `audit_log`.`survey_id` = ? and `audit_log`.`at` >= ? and `audit_log`.`at` <= ? and `audit_log`.`seq` > ?) order by `audit_log`.`seq` limit ? -- ["user:u1","survey.update","s1","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",3,10]
+=> [{"seq":null,"at":null,"actor":null,"action":null,"method":null,"path":null,"surveyId":null,"status":null,"ip":null,"requestId":null,"hash":null}]
+## createToken (one)
+insert into `api_tokens` (`id`, `name`, `hash`, `actions`, `survey_ids`, `expires_at`, `created_at`, `last_used_at`, `revoked_at`, `user_id`, `workspace_id`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["t1","CI","h","[\"surveys:read\"]","[\"s1\"]",null,"2026-01-01T00:00:00.000Z",null,null,"u1","w1"]
+=> undefined
+## findToken (one)
+select `id`, `name`, `hash`, `actions`, `survey_ids`, `expires_at`, `created_at`, `last_used_at`, `revoked_at`, `user_id`, `workspace_id` from `api_tokens` where `api_tokens`.`id` = ? -- ["t1"]
+=> {"id":null,"name":null,"hash":null,"actions":null,"surveyIds":null,"expiresAt":null,"createdAt":null,"lastUsedAt":null,"revokedAt":null,"userId":null,"workspaceId":null}
+## listTokens (one)
+select `id`, `name`, `hash`, `actions`, `survey_ids`, `expires_at`, `created_at`, `last_used_at`, `revoked_at`, `user_id`, `workspace_id` from `api_tokens` where `api_tokens`.`workspace_id` = ? order by `api_tokens`.`created_at` desc -- ["w1"]
+select `id`, `name`, `hash`, `actions`, `survey_ids`, `expires_at`, `created_at`, `last_used_at`, `revoked_at`, `user_id`, `workspace_id` from `api_tokens` order by `api_tokens`.`created_at` desc -- []
+=> [{"id":null,"name":null,"actions":null,"surveyIds":null,"expiresAt":null,"createdAt":null,"lastUsedAt":null,"revokedAt":null,"userId":null,"workspaceId":null}]
+## revokeToken (one)
+update `api_tokens` set `revoked_at` = ? where (`api_tokens`.`id` = ? and `api_tokens`.`workspace_id` = ?) -- ["2026-01-01T00:00:00.000Z","t1","w1"]
+update `api_tokens` set `revoked_at` = ? where `api_tokens`.`id` = ? -- ["2026-01-01T00:00:00.000Z","t1"]
+=> true
+## touchToken (one)
+update `api_tokens` set `last_used_at` = ? where `api_tokens`.`id` = ? -- ["2026-01-01T00:00:00.000Z","t1"]
+=> undefined
+## reencrypt (one)
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- ["",500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- [null]
+select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- [null,500]
+!! Failed query: select `id`, `survey_id`, `answers` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ?
+params: ,500
+## surveyExists (one)
+select `id` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+=> true
+## loadSurvey (one)
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+=> null
+## loadDraft (one)
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+=> null
+## publishSurvey (one)
+set transaction isolation level read committed -- []
+begin -- []
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? for update -- ["s1"]
+select max(`version`) from `survey_versions` where `survey_versions`.`survey_id` = ? -- ["s1"]
+insert into `survey_versions` (`survey_id`, `version`, `definition`, `note`, `created_at`) values (?, ?, ?, ?, ?) -- ["s1",1,null,"note","2026-01-01T00:00:00.000Z"]
+update `surveys` set `published_version` = ? where `surveys`.`id` = ? -- [1,"s1"]
+commit -- []
+=> {"version":1,"createdAt":"2026-01-01T00:00:00.000Z","note":"note"}
+## listVersions (one)
+select `survey_id`, `version`, `definition`, `note`, `created_at` from `survey_versions` where `survey_versions`.`survey_id` = ? order by `survey_versions`.`version` desc -- ["s1"]
+=> [{"version":null,"createdAt":null}]
+## loadVersion (one)
+select `survey_id`, `version`, `definition`, `note`, `created_at` from `survey_versions` where (`survey_versions`.`survey_id` = ? and `survey_versions`.`version` = ?) -- ["s1",1]
+=> null
+## createSurvey (one)
+insert into `surveys` (`id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by`) values (?, ?, ?, ?, ?, ?, default, default, default) -- ["s1","Survey",1,"{\"schemaVersion\":1,\"id\":\"s1\",\"title\":\"Survey\",\"pages\":[{\"id\":\"p\",\"elements\":[{\"id\":\"q\",\"type\":\"text\",\"title\":\"Q\"}]}]}","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z"]
+=> {"schemaVersion":1,"id":"s1","title":"Survey","pages":[{"id":"p","elements":[{"id":"q","type":"text","title":"Q"}]}]}
+## saveSurvey (one)
+insert into `surveys` (`id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by`) values (?, ?, ?, ?, ?, ?, default, default, default) on duplicate key update `title` = ?, `schema_version` = ?, `definition` = ?, `updated_at` = ? -- ["s1","Survey",1,"{\"schemaVersion\":1,\"id\":\"s1\",\"title\":\"Survey\",\"pages\":[{\"id\":\"p\",\"elements\":[{\"id\":\"q\",\"type\":\"text\",\"title\":\"Q\"}]}]}","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","Survey",1,"{\"schemaVersion\":1,\"id\":\"s1\",\"title\":\"Survey\",\"pages\":[{\"id\":\"p\",\"elements\":[{\"id\":\"q\",\"type\":\"text\",\"title\":\"Q\"}]}]}","2026-01-01T00:00:00.000Z"]
+=> {"schemaVersion":1,"id":"s1","title":"Survey","pages":[{"id":"p","elements":[{"id":"q","type":"text","title":"Q"}]}]}
+## deleteSurvey (one)
+select `id`, `survey_id` from `files` where (`files`.`survey_id` = ? and length(`files`.`data`) = 0) -- ["s1"]
+delete from `reports` where `reports`.`survey_id` = ? -- ["s1"]
+delete from `comments` where `comments`.`survey_id` = ? -- ["s1"]
+delete from `response_reviews` where `response_reviews`.`survey_id` = ? -- ["s1"]
+delete from `response_revisions` where `response_revisions`.`survey_id` = ? -- ["s1"]
+delete from `quota_hits` where `quota_hits`.`survey_id` = ? -- ["s1"]
+delete from `survey_invites` where `survey_invites`.`survey_id` = ? -- ["s1"]
+delete from `contacts` where `contacts`.`survey_id` = ? -- ["s1"]
+delete from `contact_lists` where `contact_lists`.`survey_id` = ? -- ["s1"]
+delete from `surveys` where `surveys`.`id` = ? -- ["s1"]
+=> undefined
+## listSurveys (one)
+select `surveys`.`id`, `surveys`.`title`, `surveys`.`updated_at`, count(`responses`.`id`) from `surveys` left join `responses` on (`responses`.`survey_id` = `surveys`.`id` and `responses`.`status` = ?) group by `surveys`.`id` order by `surveys`.`updated_at` desc -- ["complete"]
+=> [{"id":null,"title":null,"updatedAt":null,"responseCount":null}]
+## quotaCounts (one)
+select `quota_id`, count(*) from `quota_hits` where `quota_hits`.`survey_id` = ? group by `quota_hits`.`quota_id` -- ["s1"]
+=> {"null":null}
+## saveResponse (one)
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `published_version` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+insert into `responses` (`id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-20","s1","{\"q\":\"a\",\"n\":5}",null,"complete","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",null,null,null,null,null]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `published_version` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+insert into `responses` (`id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-21","s1","{\"q\":\"a\",\"n\":5}","{\"test\":true}","complete","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","h","p1","k",null,"idem"]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `published_version` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+set transaction isolation level read committed -- []
+begin -- []
+select `id` from `surveys` where `surveys`.`id` = ? for update -- ["s1"]
+select count(*) from `responses` where (`responses`.`survey_id` = ? and `responses`.`status` = ? and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ?) -- ["s1","complete",0]
+select count(*) from `quota_hits` where (`quota_hits`.`survey_id` = ? and `quota_hits`.`quota_id` = ?) -- ["s1","qt"]
+insert into `responses` (`id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-22","s1","{\"q\":\"a\",\"n\":5}",null,"complete","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",null,null,null,null,null]
+insert into `quota_hits` (`survey_id`, `quota_id`, `response_id`) values (?, ?, ?) -- ["s1","qt","uuid-22"]
+commit -- []
+=> {"id":"uuid-22","surveyId":"s1","answers":{"q":"a","n":5},"status":"complete","createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.000Z"}
+## findResponseByKey (one)
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where (`responses`.`survey_id` = ? and `responses`.`idempotency_key` = ?) -- ["s1","idem"]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+=> {"id":null,"surveyId":null,"answers":null,"status":null,"createdAt":null}
+## savePartialResponse (one)
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `published_version` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+insert into `responses` (`id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-23","s1","{\"q\":\"a\",\"n\":5}",null,"partial","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","h","p1","k",null,"idem"]
+=> {"id":"uuid-23","surveyId":"s1","answers":{"q":"a","n":5},"status":"partial","createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.000Z","respondentId":"p1"}
+## loadResponse (one)
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+=> {"response":{"id":null,"surveyId":null,"answers":null,"status":null,"createdAt":null},"tokenHash":null}
+## setResponseMeta (one)
+update `responses` set `meta` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"quality\":{\"flags\":[\"speeding\"]}}","s1","r1"]
+=> undefined
+## updateResponse (one)
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+update `responses` set `answers` = ?, `meta` = ?, `status` = ?, `updated_at` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"q\":\"a\",\"n\":5}",null,"complete","2026-01-01T00:00:00.000Z","s1","r1"]
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+set transaction isolation level read committed -- []
+begin -- []
+select `id` from `surveys` where `surveys`.`id` = ? for update -- ["s1"]
+select `status` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
+rollback -- []
+!! The response is already complete
+## deleteResponse (one)
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+delete from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
+delete from `quota_hits` where (`quota_hits`.`survey_id` = ? and `quota_hits`.`response_id` NOT IN (SELECT id FROM responses WHERE survey_id = ?)) -- ["s1","s1"]
+delete from `response_reviews` where (`response_reviews`.`survey_id` = ? and `response_reviews`.`response_id` NOT IN (SELECT id FROM responses WHERE survey_id = ?)) -- ["s1","s1"]
+delete from `response_revisions` where (`response_revisions`.`survey_id` = ? and `response_revisions`.`response_id` NOT IN (SELECT id FROM responses WHERE survey_id = ?)) -- ["s1","s1"]
+=> {"id":null,"surveyId":null,"answers":null,"status":null,"createdAt":null}
+## deleteResponsesBefore (one)
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where (`responses`.`survey_id` = ? and `responses`.`created_at` < ?) -- ["s1","2026-01-01T00:00:00.000Z"]
+delete from `responses` where (`responses`.`survey_id` = ? and `responses`.`created_at` < ?) -- ["s1","2026-01-01T00:00:00.000Z"]
+delete from `quota_hits` where (`quota_hits`.`survey_id` = ? and `quota_hits`.`response_id` NOT IN (SELECT id FROM responses WHERE survey_id = ?)) -- ["s1","s1"]
+delete from `response_reviews` where (`response_reviews`.`survey_id` = ? and `response_reviews`.`response_id` NOT IN (SELECT id FROM responses WHERE survey_id = ?)) -- ["s1","s1"]
+delete from `response_revisions` where (`response_revisions`.`survey_id` = ? and `response_revisions`.`response_id` NOT IN (SELECT id FROM responses WHERE survey_id = ?)) -- ["s1","s1"]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+=> [{"id":null,"surveyId":null,"answers":null,"status":null,"createdAt":null}]
+## deleteTestResponses (one)
+delete from `responses` where (`responses`.`survey_id` = ? and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ?) -- ["s1",1]
+delete from `quota_hits` where (`quota_hits`.`survey_id` = ? and `quota_hits`.`response_id` NOT IN (SELECT id FROM responses WHERE survey_id = ?)) -- ["s1","s1"]
+delete from `response_reviews` where (`response_reviews`.`survey_id` = ? and `response_reviews`.`response_id` NOT IN (SELECT id FROM responses WHERE survey_id = ?)) -- ["s1","s1"]
+delete from `response_revisions` where (`response_revisions`.`survey_id` = ? and `response_revisions`.`response_id` NOT IN (SELECT id FROM responses WHERE survey_id = ?)) -- ["s1","s1"]
+=> 1
+## deleteFiles (one)
+select `id`, `survey_id` from `files` where ((`files`.`survey_id` = ? and `files`.`id` in (?, ?)) and length(`files`.`data`) = 0) -- ["s1","f1","f2"]
+delete from `files` where (`files`.`survey_id` = ? and `files`.`id` in (?, ?)) -- ["s1","f1","f2"]
+=> 1
+## hasRespondent (one)
+select `id` from `responses` where (`responses`.`survey_id` = ? and `responses`.`respondent_key` = ?) -- ["s1","k"]
+=> true
+## countResponses (one)
+select count(*) from `responses` where (`responses`.`survey_id` = ? and json_unquote(json_extract(`responses`.`meta`, ?)) = ? collate utf8mb4_bin and (json_unquote(json_extract(`responses`.`answers`, ?)) = ? collate utf8mb4_bin OR (json_type(json_extract(`responses`.`answers`, ?)) = 'ARRAY' AND json_contains(json_extract(`responses`.`answers`, ?), json_quote(?)))) and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ? and `responses`.`survey_version` = ? and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.status = ?) and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.assignee = ?) and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND json_contains(rr.tags, json_quote(?))) and coalesce(json_contains(`responses`.`meta`, json_quote(?), '$.quality.flags'), 0) = 1 and `responses`.`created_at` >= ? and `responses`.`created_at` <= ?) -- ["s1","$.hidden.\"src\"","mail","$.\"n\"","5","$.\"n\"","$.\"n\"","5",1,2,"approved","u1","red","speeding","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z"]
+select count(*) from `responses` where (`responses`.`survey_id` = ? and `responses`.`status` = ? and NOT EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.status <> 'new') and COALESCE(json_length(`responses`.`meta`, '$.quality.flags'), 0) = 0) -- ["s1","complete"]
+select count(*) from `responses` where (`responses`.`survey_id` = ? and `responses`.`status` = ? and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ?) -- ["s1","complete",0]
+=> 0
+## listResponsesPage (one)
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where (`responses`.`survey_id` = ? and json_unquote(json_extract(`responses`.`meta`, ?)) = ? collate utf8mb4_bin and (json_unquote(json_extract(`responses`.`answers`, ?)) = ? collate utf8mb4_bin OR (json_type(json_extract(`responses`.`answers`, ?)) = 'ARRAY' AND json_contains(json_extract(`responses`.`answers`, ?), json_quote(?)))) and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ? and `responses`.`survey_version` = ? and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.status = ?) and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.assignee = ?) and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND json_contains(rr.tags, json_quote(?))) and coalesce(json_contains(`responses`.`meta`, json_quote(?), '$.quality.flags'), 0) = 1 and `responses`.`created_at` >= ? and `responses`.`created_at` <= ?) order by `responses`.`created_at` desc, `responses`.`id` desc limit ? -- ["s1","$.hidden.\"src\"","mail","$.\"n\"","5","$.\"n\"","$.\"n\"","5",1,2,"approved","u1","red","speeding","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",5]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where ((`responses`.`survey_id` = ? and `responses`.`status` = ? and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ?) and (`responses`.`created_at` < ? or (`responses`.`created_at` = ? and `responses`.`id` < ?))) order by `responses`.`created_at` desc, `responses`.`id` desc limit ? -- ["s1","complete",0,"2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","r1",5]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+=> [{"id":null,"surveyId":null,"answers":null,"status":null,"createdAt":null}]
+## listResponses (one)
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where `responses`.`survey_id` = ? -- ["s1"]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+=> [{"id":null,"surveyId":null,"answers":null,"status":null,"createdAt":null}]
+## createWebhook (one)
+insert into `webhooks` (`id`, `survey_id`, `url`, `events`, `secret`, `created_at`) values (?, ?, ?, ?, ?, ?) -- ["uuid-24","s1","https://example.com/hook","[\"response.created\"]","kv:enc:1:k1:BwcHBwcHBwcHBwcH3oUWoVhedILKfVQav5QMV6+EgtdqzZM=","2026-01-01T00:00:00.000Z"]
+=> {"surveyId":"s1","url":"https://example.com/hook","events":["response.created"],"secret":"whsec","id":"uuid-24","createdAt":"2026-01-01T00:00:00.000Z"}
+## listWebhooks (one)
+select `id`, `survey_id`, `url`, `events`, `secret`, `created_at` from `webhooks` where `webhooks`.`survey_id` = ? order by `webhooks`.`created_at` -- ["s1"]
+=> [{"id":null,"surveyId":null,"url":null,"events":null,"secret":null,"createdAt":null}]
+## deleteWebhook (one)
+delete from `webhooks` where (`webhooks`.`survey_id` = ? and `webhooks`.`id` = ?) -- ["s1","wh1"]
+=> true
+## createDelivery (one)
+insert into `webhook_deliveries` (`id`, `webhook_id`, `event`, `payload`, `status`, `attempts`, `last_status_code`, `last_error`, `next_attempt_at`, `created_at`, `updated_at`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-25","wh1","response.created","{}","pending",0,null,null,"2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z"]
+=> {"webhookId":"wh1","event":"response.created","payload":"{}","id":"uuid-25","status":"pending","attempts":0,"lastStatusCode":null,"lastError":null,"nextAttemptAt":"2026-01-01T00:00:00.000Z","createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.000Z"}
+## updateDelivery (one)
+update `webhook_deliveries` set `status` = ?, `attempts` = ?, `updated_at` = ? where `webhook_deliveries`.`id` = ? -- ["failed",1,"2026-01-01T00:00:00.000Z","d1"]
+=> undefined
+## listDeliveries (one)
+select `id`, `webhook_id`, `event`, `payload`, `status`, `attempts`, `last_status_code`, `last_error`, `next_attempt_at`, `created_at`, `updated_at` from `webhook_deliveries` where `webhook_deliveries`.`webhook_id` = ? order by `webhook_deliveries`.`created_at` desc limit ? -- ["wh1",10]
+=> [{"id":null,"webhookId":null,"event":null,"payload":null,"status":null,"attempts":null,"lastStatusCode":null,"lastError":null,"nextAttemptAt":null,"createdAt":null,"updatedAt":null}]
+## dueDeliveries (one)
+select `webhook_deliveries`.`id`, `webhook_deliveries`.`webhook_id`, `webhook_deliveries`.`event`, `webhook_deliveries`.`payload`, `webhook_deliveries`.`status`, `webhook_deliveries`.`attempts`, `webhook_deliveries`.`last_status_code`, `webhook_deliveries`.`last_error`, `webhook_deliveries`.`next_attempt_at`, `webhook_deliveries`.`created_at`, `webhook_deliveries`.`updated_at`, `webhooks`.`url`, `webhooks`.`secret` from `webhook_deliveries` inner join `webhooks` on `webhooks`.`id` = `webhook_deliveries`.`webhook_id` where (`webhook_deliveries`.`status` = ? and `webhook_deliveries`.`next_attempt_at` <= ?) order by `webhook_deliveries`.`next_attempt_at`, `webhook_deliveries`.`created_at` limit ? -- ["pending","2026-01-01T00:00:00.000Z",10]
+set transaction isolation level read committed -- []
+begin -- []
+select `id` from `webhook_deliveries` where ((`webhook_deliveries`.`status` = ? and `webhook_deliveries`.`next_attempt_at` <= ?) and exists (select `id` from `webhooks` where `webhooks`.`id` = `webhook_deliveries`.`webhook_id`)) order by `webhook_deliveries`.`next_attempt_at` limit ? for update skip locked -- ["pending","2026-01-01T00:00:00.000Z",10]
+update `webhook_deliveries` set `next_attempt_at` = ? where `webhook_deliveries`.`id` in (?) -- ["2026-01-01T00:00:00.000Z",null]
+select `webhook_deliveries`.`id`, `webhook_deliveries`.`webhook_id`, `webhook_deliveries`.`event`, `webhook_deliveries`.`payload`, `webhook_deliveries`.`status`, `webhook_deliveries`.`attempts`, `webhook_deliveries`.`last_status_code`, `webhook_deliveries`.`last_error`, `webhook_deliveries`.`next_attempt_at`, `webhook_deliveries`.`created_at`, `webhook_deliveries`.`updated_at`, `webhooks`.`url`, `webhooks`.`secret` from `webhook_deliveries` inner join `webhooks` on `webhooks`.`id` = `webhook_deliveries`.`webhook_id` where `webhook_deliveries`.`id` in (?) order by `webhook_deliveries`.`next_attempt_at`, `webhook_deliveries`.`created_at` -- [null]
+commit -- []
+=> [{"id":null,"webhookId":null,"event":null,"payload":null,"status":null,"attempts":null,"lastStatusCode":null,"lastError":null,"nextAttemptAt":null,"createdAt":null,"updatedAt":null,"url":null,"secret":null}]
+## saveFile (one)
+insert into `files` (`id`, `survey_id`, `question_id`, `name`, `type`, `size`, `data`, `created_at`) values (?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-26","s1","q","a.txt","text/plain",3,{"type":"Buffer","data":[]},"2026-01-01T00:00:00.000Z"]
+=> {"surveyId":"s1","questionId":"q","name":"a.txt","type":"text/plain","size":3,"id":"uuid-26","createdAt":"2026-01-01T00:00:00.000Z"}
+## fileBytes (one)
+select coalesce(sum(`size`), 0) from `files` where `files`.`survey_id` = ? -- ["s1"]
+=> 0
+## fileSizes (one)
+select `id`, `size` from `files` where (`files`.`survey_id` = ? and `files`.`id` in (?)) -- ["s1","f1"]
+=> {"null":null}
+## deleteOrphanFiles (one)
+select `id`, `survey_id` from `files` where ((`files`.`created_at` < ? and not exists (select 1 from `responses` where `responses`.`survey_id` = `files`.`survey_id` and locate(`files`.`id`, cast(`responses`.`answers` as char character set utf8mb4) collate utf8mb4_bin) > 0)) and length(`files`.`data`) = 0) -- ["2026-01-01T00:00:00.000Z"]
+delete from `files` where (`files`.`created_at` < ? and not exists (select 1 from `responses` where `responses`.`survey_id` = `files`.`survey_id` and locate(`files`.`id`, cast(`responses`.`answers` as char character set utf8mb4) collate utf8mb4_bin) > 0)) -- ["2026-01-01T00:00:00.000Z"]
+=> 1
+## loadFile (one)
+select `id`, `survey_id`, `question_id`, `name`, `type`, `size`, `data`, `created_at` from `files` where (`files`.`survey_id` = ? and `files`.`id` = ?) -- ["s1","f1"]
+!! Cannot read properties of null (reading 'length')
+## signIn (one)
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`subject` = ? -- ["sub"]
+update `users` set `email` = ?, `name` = ? where `users`.`id` = ? -- ["ann@example.com","Ann",null]
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`subject` = ? -- ["sub"]
+=> {"id":null,"subject":null,"email":null,"name":null,"createdAt":null,"lastSeenAt":null,"disabled":null,"sessionsValidAfter":null,"local":false,"siteRole":null}
+## getUser (one)
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`id` = ? -- ["u1"]
+=> {"id":null,"subject":null,"email":null,"name":null,"createdAt":null,"lastSeenAt":null,"disabled":null,"sessionsValidAfter":null,"local":false,"siteRole":null}
+## listUsers (one)
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` order by `users`.`created_at` asc -- []
+=> [{"id":null,"subject":null,"email":null,"name":null,"createdAt":null,"lastSeenAt":null,"disabled":null,"sessionsValidAfter":null,"local":false,"siteRole":null}]
+## setDisabled (one)
+update `users` set `disabled` = ?, `sessions_valid_after` = ? where `users`.`id` = ? -- [true,1767225600000,"u1"]
+update `api_tokens` set `revoked_at` = ? where (`api_tokens`.`user_id` = ? and `api_tokens`.`revoked_at` is null) -- ["2026-01-01T00:00:00.000Z","u1"]
+update `users` set `disabled` = ? where `users`.`id` = ? -- [false,"u1"]
+=> true
+## createWorkspace (one)
+set transaction isolation level read committed -- []
+begin -- []
+insert into `locks` (`name`) values (?) on duplicate key update `name` = ? -- ["214f0aa09c19aba1142668fd74610c01dc32e49ef654eefdb38dd1c9b843e12e","214f0aa09c19aba1142668fd74610c01dc32e49ef654eefdb38dd1c9b843e12e"]
+select `id` from `workspaces` where `workspaces`.`slug` = ? -- ["team"]
+commit -- []
+=> null
+## getWorkspace (one)
+select `id`, `name`, `slug`, `created_at` from `workspaces` where `workspaces`.`id` = ? -- ["w1"]
+=> {"id":null,"name":null,"slug":null,"createdAt":null}
+## listWorkspaces (one)
+select `workspaces`.`id`, `workspaces`.`name`, `workspaces`.`slug`, `workspaces`.`created_at`, `memberships`.`role` from `memberships` inner join `workspaces` on `workspaces`.`id` = `memberships`.`workspace_id` where `memberships`.`user_id` = ? order by `workspaces`.`name` asc -- ["u1"]
+=> [{"workspace":{"id":null,"name":null,"slug":null,"createdAt":null},"role":null}]
+## roleIn (one)
+select `role` from `memberships` where (`memberships`.`user_id` = ? and `memberships`.`workspace_id` = ?) -- ["u1","w1"]
+=> null
+## listMembers (one)
+select `users`.`id`, `users`.`subject`, `users`.`email`, `users`.`name`, `users`.`created_at`, `users`.`last_seen_at`, `users`.`disabled`, `users`.`password_hash`, `users`.`site_role`, `users`.`sessions_valid_after`, `users`.`reset_hash`, `users`.`reset_expires_at`, `users`.`local_email`, `memberships`.`role` from `memberships` inner join `users` on `users`.`id` = `memberships`.`user_id` where `memberships`.`workspace_id` = ? order by `memberships`.`created_at` asc -- ["w1"]
+=> [{"user":{"id":null,"subject":null,"email":null,"name":null,"createdAt":null,"lastSeenAt":null,"disabled":null,"sessionsValidAfter":null,"local":false,"siteRole":null},"role":null}]
+## setMember (one)
+set transaction isolation level read committed -- []
+begin -- []
+insert into `locks` (`name`) values (?) on duplicate key update `name` = ? -- ["7b0c28f84c3c3f05bdd960fd3ad4de81a1b672f08cfcf9a21ce1ac840ec2cee1","7b0c28f84c3c3f05bdd960fd3ad4de81a1b672f08cfcf9a21ce1ac840ec2cee1"]
+select `role` from `memberships` where (`memberships`.`user_id` = ? and `memberships`.`workspace_id` = ?) -- ["u1","w1"]
+update `memberships` set `role` = ? where (`memberships`.`user_id` = ? and `memberships`.`workspace_id` = ?) -- ["editor","u1","w1"]
+commit -- []
+=> true
+## removeMember (one)
+set transaction isolation level read committed -- []
+begin -- []
+insert into `locks` (`name`) values (?) on duplicate key update `name` = ? -- ["7b0c28f84c3c3f05bdd960fd3ad4de81a1b672f08cfcf9a21ce1ac840ec2cee1","7b0c28f84c3c3f05bdd960fd3ad4de81a1b672f08cfcf9a21ce1ac840ec2cee1"]
+select `role` from `memberships` where (`memberships`.`user_id` = ? and `memberships`.`workspace_id` = ?) -- ["u1","w1"]
+delete from `memberships` where (`memberships`.`user_id` = ? and `memberships`.`workspace_id` = ?) -- ["u1","w1"]
+commit -- []
+update `api_tokens` set `revoked_at` = ? where (`api_tokens`.`user_id` = ? and `api_tokens`.`revoked_at` is null and `api_tokens`.`workspace_id` = ?) -- ["2026-01-01T00:00:00.000Z","u1","w1"]
+=> true
+## shareSurvey (one)
+insert into `survey_shares` (`survey_id`, `user_id`, `role`) values (?, ?, ?) on duplicate key update `role` = ? -- ["s1","u1","viewer","viewer"]
+delete from `survey_shares` where (`survey_shares`.`survey_id` = ? and `survey_shares`.`user_id` = ?) -- ["s1","u1"]
+=> undefined
+## shareRole (one)
+select `role` from `survey_shares` where (`survey_shares`.`survey_id` = ? and `survey_shares`.`user_id` = ?) -- ["s1","u1"]
+=> null
+## surveyOwner (one)
+select `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+=> {"workspaceId":null,"createdBy":null}
+## assignSurvey (one)
+update `surveys` set `workspace_id` = ?, `created_by` = ? where `surveys`.`id` = ? -- ["w1","u1","s1"]
+=> undefined
+## createInvitation (one)
+insert into `invitations` (`id`, `workspace_id`, `email`, `role`, `hash`, `expires_at`, `created_by`, `created_at`, `used_at`, `revoked_at`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["BwcHBwcHBwcHBwcH","w1","bob@example.com","editor","dc4bf80c77473d130fa0de86ba4018fe98bb214005e6a5891d12ba91446f9e81","2026-01-08T00:00:00.000Z","u1","2026-01-01T00:00:00.000Z",null,null]
+=> {"invitation":{"id":"BwcHBwcHBwcHBwcH","workspaceId":"w1","email":"bob@example.com","role":"editor","expiresAt":"2026-01-08T00:00:00.000Z","createdBy":"u1","createdAt":"2026-01-01T00:00:00.000Z","usedAt":null,"revokedAt":null},"token":"BwcHBwcHBwcHBwcH.BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"}
+## listInvitations (one)
+select `id`, `workspace_id`, `email`, `role`, `hash`, `expires_at`, `created_by`, `created_at`, `used_at`, `revoked_at` from `invitations` where `invitations`.`workspace_id` = ? order by `invitations`.`created_at` asc -- ["w1"]
+=> [{"id":null,"workspaceId":null,"email":null,"role":null,"expiresAt":null,"createdBy":null,"createdAt":null,"usedAt":null,"revokedAt":null}]
+## revokeInvitation (one)
+update `invitations` set `revoked_at` = ? where (`invitations`.`id` = ? and `invitations`.`workspace_id` = ? and `invitations`.`used_at` is null and `invitations`.`revoked_at` is null) -- ["2026-01-01T00:00:00.000Z","inv1","w1"]
+=> true
+## acceptInvitation (one)
+select `id`, `workspace_id`, `email`, `role`, `hash`, `expires_at`, `created_by`, `created_at`, `used_at`, `revoked_at` from `invitations` where `invitations`.`id` = ? -- ["inv1"]
+!! The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object. Received null
+## countUsers (one)
+select count(*) from `users` -- []
+=> 0
+## localCredentials (one)
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where (`users`.`email` = ? and `users`.`password_hash` is not null) -- ["ann@example.com"]
+=> {"user":{"id":null,"subject":null,"email":null,"name":null,"createdAt":null,"lastSeenAt":null,"disabled":null,"sessionsValidAfter":null,"local":false,"siteRole":null},"passwordHash":null}
+## setPassword (one)
+update `users` set `password_hash` = ?, `sessions_valid_after` = ?, `reset_expires_at` = ? where `users`.`id` = ? -- ["hash",1767225600000,null,"u1"]
+update `users` set `password_hash` = ? where `users`.`id` = ? -- ["hash","u1"]
+=> undefined
+## createFirstOwner (one)
+set transaction isolation level read committed -- []
+begin -- []
+insert into `locks` (`name`) values (?) on duplicate key update `name` = ? -- ["efa945bdce65502b11efc0755f1aa85b42c71eaf54a18e4a3b803f2ae4ad2946","efa945bdce65502b11efc0755f1aa85b42c71eaf54a18e4a3b803f2ae4ad2946"]
+select count(*) from `users` -- []
+insert into `users` (`id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["usr_uuid-27","local:usr_uuid-27","ann@example.com","Ann","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",false,"hash","owner",null,null,null]
+commit -- []
+=> {"sessionsValidAfter":null,"email":"ann@example.com","name":"Ann","id":"usr_uuid-27","subject":"local:usr_uuid-27","createdAt":"2026-01-01T00:00:00.000Z","lastSeenAt":"2026-01-01T00:00:00.000Z","disabled":false,"local":true,"siteRole":"owner"}
+## registerFromInvitation (one)
+set transaction isolation level read committed -- []
+begin -- []
+select `id`, `workspace_id`, `email`, `role`, `hash`, `expires_at`, `created_by`, `created_at`, `used_at`, `revoked_at` from `invitations` where `invitations`.`id` = ? for update -- ["inv1"]
+rollback -- []
+!! The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object. Received null
+## createPasswordReset (one)
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where (`users`.`id` = ? and `users`.`password_hash` is not null) -- ["u1"]
+update `users` set `reset_hash` = ?, `reset_expires_at` = ? where `users`.`id` = ? -- ["dc4bf80c77473d130fa0de86ba4018fe98bb214005e6a5891d12ba91446f9e81","2026-01-02T00:00:00.000Z","u1"]
+=> {"token":"u1.BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc","email":null,"expiresAt":"2026-01-02T00:00:00.000Z"}
+## usePasswordReset (one)
+set transaction isolation level read committed -- []
+begin -- []
+select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`id` = ? for update -- ["u1"]
+commit -- []
+=> {"ok":false,"reason":"invalid"}
+## createList (one)
+select `id`, `list_id`, `survey_id`, `email`, `phone`, `name`, `unsubscribed_at` from `contacts` where (`contacts`.`survey_id` = ? and `contacts`.`unsubscribed_at` is not null) -- ["s1"]
+begin -- []
+insert into `contact_lists` (`id`, `survey_id`, `name`, `created_at`) values (?, ?, ?, ?) -- ["l1","s1","List","2026-01-01T00:00:00.000Z"]
+insert into `contacts` (`id`, `list_id`, `survey_id`, `email`, `phone`, `name`, `unsubscribed_at`) values (?, ?, ?, ?, ?, ?, ?) -- ["ct_uuid-28","l1","s1","kv:enc:1:k1:BwcHBwcHBwcHBwcHg4p1tfK4DkTV8+VOyN1r+6+ShMpPy8nAdOpoVYijCKeF",null,"kv:enc:1:k1:BwcHBwcHBwcHBwcHxkAKjXKF+pglJpjLAT4Quq+yhMot",null]
+insert into `contacts` (`id`, `list_id`, `survey_id`, `email`, `phone`, `name`, `unsubscribed_at`) values (?, ?, ?, ?, ?, ?, ?) -- ["ct_uuid-29","l1","s1",null,"kv:enc:1:k1:BwcHBwcHBwcHBwcHpRAk39Qf1CYeSgNdlPNEdq/Y25E6m4CTKq4xBpHi",null,null]
+commit -- []
+=> undefined
+## listLists (one)
+select `id`, `survey_id`, `name`, `created_at` from `contact_lists` where `contact_lists`.`survey_id` = ? -- ["s1"]
+select `list_id`, count(*), count(`unsubscribed_at`) from `contacts` where `contacts`.`survey_id` = ? group by `contacts`.`list_id` -- ["s1"]
+select `list_id`, count(*), count(`started_at`), count(`completed_at`) from `survey_invites` where `survey_invites`.`survey_id` = ? group by `survey_invites`.`list_id` -- ["s1"]
+=> [{"id":null,"name":null,"createdAt":null,"contacts":0,"invited":0,"started":0,"completed":0,"unsubscribed":0,"rate":null}]
+## deleteList (one)
+select `id` from `contact_lists` where (`contact_lists`.`id` = ? and `contact_lists`.`survey_id` = ?) -- ["l1","s1"]
+begin -- []
+delete from `survey_invites` where `survey_invites`.`list_id` = ? -- ["l1"]
+delete from `contacts` where `contacts`.`list_id` = ? -- ["l1"]
+delete from `contact_lists` where `contact_lists`.`id` = ? -- ["l1"]
+commit -- []
+=> true
+## getList (one)
+select `id`, `survey_id`, `name`, `created_at` from `contact_lists` where (`contact_lists`.`id` = ? and `contact_lists`.`survey_id` = ?) -- ["l1","s1"]
+=> {"id":null,"name":null}
+## invitable (one)
+select `id`, `list_id`, `survey_id`, `email`, `phone`, `name`, `unsubscribed_at` from `contacts` where (`contacts`.`survey_id` = ? and `contacts`.`list_id` = ? and `contacts`.`unsubscribed_at` is null) -- ["s1","l1"]
+select `contact_id` from `survey_invites` where `survey_invites`.`list_id` = ? -- ["l1"]
+select `id`, `list_id`, `survey_id`, `email`, `phone`, `name`, `unsubscribed_at` from `contacts` where (`contacts`.`survey_id` = ? and `contacts`.`list_id` = ? and `contacts`.`unsubscribed_at` is null) -- ["s1","l1"]
+select `contact_id` from `survey_invites` where `survey_invites`.`list_id` = ? -- ["l1"]
+=> []
+## addInvite (one)
+insert into `survey_invites` (`id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id`) values (?, ?, ?, ?, ?, ?, ?, ?, default, default, ?, ?, ?, ?, ?, ?) -- ["i1","s1","l1","c1","[\"h\"]","email",3,2,"2026-01-01T00:00:00.000Z",null,0,null,null,null]
+=> undefined
+## findInvite (one)
+select `id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id` from `survey_invites` where (`survey_invites`.`id` = ? and `survey_invites`.`survey_id` = ?) -- ["i1","s1"]
+select `id`, `list_id`, `survey_id`, `email`, `phone`, `name`, `unsubscribed_at` from `contacts` where `contacts`.`id` = ? -- [null]
+=> {"invite":{"id":null,"surveyId":null,"listId":null,"contactId":null,"tokenHashes":null,"channel":null,"remindAfterDays":null,"maxReminders":null,"reminderSubject":null,"reminderMessage":null,"sentAt":null,"remindedAt":null,"reminders":null,"startedAt":null,"completedAt":null,"responseId":null},"contact":{"id":null,"listId":null,"surveyId":null,"email":null,"phone":null,"name":null,"unsubscribedAt":null}}
+## markStarted (one)
+update `survey_invites` set `started_at` = coalesce(`survey_invites`.`started_at`, ?), `response_id` = ? where (`survey_invites`.`id` = ? and `survey_invites`.`completed_at` is null) -- ["2026-01-01T00:00:00.000Z","r1","i1"]
+=> undefined
+## findInviteByResponse (one)
+select `id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id` from `survey_invites` where (`survey_invites`.`survey_id` = ? and `survey_invites`.`response_id` = ? and `survey_invites`.`completed_at` is null) -- ["s1","r1"]
+=> {"id":null,"surveyId":null,"listId":null,"contactId":null,"tokenHashes":null,"channel":null,"remindAfterDays":null,"maxReminders":null,"reminderSubject":null,"reminderMessage":null,"sentAt":null,"remindedAt":null,"reminders":null,"startedAt":null,"completedAt":null,"responseId":null}
+## markCompleted (one)
+update `survey_invites` set `started_at` = coalesce(`survey_invites`.`started_at`, ?), `completed_at` = ?, `response_id` = ? where `survey_invites`.`id` = ? -- ["2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","r1","i1"]
+=> undefined
+## unsubscribe (one)
+select `id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id` from `survey_invites` where (`survey_invites`.`id` = ? and `survey_invites`.`survey_id` = ?) -- ["i1","s1"]
+select `id`, `list_id`, `survey_id`, `email`, `phone`, `name`, `unsubscribed_at` from `contacts` where `contacts`.`id` = ? -- [null]
+select `id`, `email`, `phone` from `contacts` where (`contacts`.`survey_id` = ? and `contacts`.`unsubscribed_at` is null) -- ["s1"]
+update `contacts` set `unsubscribed_at` = ? where (`contacts`.`id` in (?) and `contacts`.`unsubscribed_at` is null) -- ["2026-01-01T00:00:00.000Z",null]
+=> true
+## dueReminders (one)
+select `id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id` from `survey_invites` where (`survey_invites`.`completed_at` is null and `survey_invites`.`remind_after_days` is not null and `survey_invites`.`survey_id` = ?) -- ["s1"]
+select `id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id` from `survey_invites` where (`survey_invites`.`completed_at` is null and `survey_invites`.`remind_after_days` is not null) -- []
+=> []
+## recordReminder (one)
+select `id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id` from `survey_invites` where `survey_invites`.`id` = ? -- ["i1"]
+!! row.tokenHashes is not iterable
+## setting (one)
+insert ignore into `settings` (`key`, `value`) values (?, ?) -- ["secret","initial"]
+select `key`, `value` from `settings` where `settings`.`key` = ? -- ["secret"]
+=> null
+## payments.create (one)
+insert into `payments` (`id`, `survey_id`, `question_id`, `amount`, `currency`, `status`, `claimed`, `created_at`) values (?, ?, ?, ?, ?, ?, ?, ?) -- ["pay1","s1","q",100,"EUR","pending",false,"2026-01-01T00:00:00.000Z"]
+=> undefined
+## payments.get (one)
+select `id`, `survey_id`, `question_id`, `amount`, `currency`, `status`, `claimed`, `created_at` from `payments` where `payments`.`id` = ? -- ["pay1"]
+=> {"id":null,"surveyId":null,"questionId":null,"amount":null,"currency":null,"status":null,"claimed":null,"createdAt":null}
+## payments.setStatus (one)
+update `payments` set `status` = ? where `payments`.`id` = ? -- ["paid","pay1"]
+=> undefined
+## payments.claim (one)
+update `payments` set `claimed` = ? where (`payments`.`id` = ? and `payments`.`status` = ? and `payments`.`claimed` = ?) -- [true,"pay1","paid",false]
+=> true
+## payments.release (one)
+update `payments` set `claimed` = ? where `payments`.`id` = ? -- [false,"pay1"]
+=> undefined
+## bookings.claim (one)
+insert ignore into `bookings` (`survey_id`, `booking_id`, `claimed_at`) values (?, ?, ?) -- ["s1","b1","2026-01-01T00:00:00.000Z"]
+=> true
+## bookings.release (one)
+delete from `bookings` where (`bookings`.`survey_id` = ? and `bookings`.`booking_id` = ?) -- ["s1","b1"]
+=> undefined

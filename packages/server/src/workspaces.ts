@@ -462,12 +462,18 @@ export interface UserAuthOptions {
   trustedOrigins?: string[];
   /** A workspace new users join, with the role their sign-in gave (`oidcLogin`'s `role` hook is the initial role). */
   joinWorkspace?: string;
+  /**
+   * The role of a provider's session, worked out again on each request from the claims the session keeps (`sub`,
+   * `email`, `name`): pass `oidcLogin`'s `role` hook when it reads only those. Then a change to who is an admin
+   * applies at once, and null refuses the person. Without it the role from sign-in holds for the session's length.
+   */
+  role?: (claims: Record<string, unknown>) => Role | null | Promise<Role | null>;
 }
 
 /**
  * An `authorize` for people signed in with `oidcLogin`. The user is created on first sign-in. For a survey in a
  * workspace the role is the user's membership there (or their share of the survey); anything else, including
- * surveys with no workspace, keeps the role the sign-in gave. A disabled user, or one removed from a workspace,
+ * surveys with no workspace, keeps the role the sign-in gave (or, with `role`, the role now). A disabled user, or one removed from a workspace,
  * is refused on the next request, so their sessions end at once.
  */
 export function userAuth(options: UserAuthOptions): Authorize {
@@ -489,8 +495,10 @@ export function userAuth(options: UserAuthOptions): Authorize {
     // outlive it. The session the ending request starts itself is dated T + 1 (`issueSession`'s `endedAt`).
     if (user.sessionsValidAfter !== null && (session.iat ?? 0) <= user.sessionsValidAfter) return c.json({ error: "Please sign in again" }, 401);
     set(c, "kvestoUser", user);
-    // The role for what belongs to no workspace: a local account's own, kept here; otherwise what the sign-in said.
-    const siteRole = local ? user.siteRole : session.role;
+    // The role for what belongs to no workspace: a local account's own, kept here; otherwise the `role` hook's answer
+    // now, or what the sign-in said.
+    const siteRole = local ? user.siteRole : options.role ? await options.role({ sub: session.sub, email: session.email, name: session.name }) : session.role;
+    if (!local && !siteRole) return c.json({ error: "This account has no access" }, 403);
     if (siteRole && options.joinWorkspace && !joined.has(user.id)) {
       if (!(await store.roleIn(user.id, options.joinWorkspace)) && (await store.getWorkspace(options.joinWorkspace))) {
         await store.setMember(options.joinWorkspace, user.id, siteRole, at);

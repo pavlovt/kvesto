@@ -16,7 +16,7 @@ export {
   type TranslationFormat,
   type TranslateFn,
 } from "./translations.js";
-export { completionStats, type CompletionStats, summarizeResponses, type QuestionSummary, type MetricSummary, ratingMetric, type PanelHeading, type MatrixRowSummary, type GridRowSummary, type GridCellSummary, type RankingSummary, type ShareSummary, type MaxDiffSummary } from "./summary.js";
+export { completionStats, type CompletionStats, quizScores, type QuizScores, type ResultsSummary, summarizeResponses, type QuestionSummary, type MetricSummary, ratingMetric, type PanelHeading, type MatrixRowSummary, type GridRowSummary, type GridCellSummary, type RankingSummary, type ShareSummary, type MaxDiffSummary } from "./summary.js";
 export { filterResponses, responseColumns, responseRow, type ResponseColumn, type ResponseFilter } from "./table.js";
 export { exportTable, responsesToCsv, safeCell, type ExportOptions } from "./export.js";
 export { answerSchema, answersJsonSchema, surveyFromJsonSchema } from "./json-schema-interop.js";

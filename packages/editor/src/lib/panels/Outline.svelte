@@ -4,8 +4,10 @@
   import type { Container, DocumentState, SurveyDocument } from "../doc/document.js";
   import { containerKey, sameTarget } from "../doc/positions.js";
   import type { OutlineDrag } from "./drag.svelte.js";
+  import { useLabels } from "../labels.js";
 
   let { doc, docState: view, drag }: { doc: SurveyDocument; docState: DocumentState; drag: OutlineDrag } = $props();
+  const t = useLabels();
   const uid = $props.id();
   let root = $state<HTMLElement>();
   $effect(() => {
@@ -66,8 +68,8 @@
         button.kv-outline-handle(
           type=button
           class={handle}
-          title="Drag to move"
-          aria-label="Move {label(el)}"
+          title={t('outline.dragToMove')}
+          aria-label={t('outline.move', { label: label(el) })}
           aria-describedby="{uid}-drag-help"
           aria-pressed={drag.mode === "keyboard" && drag.source?.type === "move" && drag.source.id === el.id}
           onpointerdown={(e) => drag.press(e, drag.moveSource(el.id))}
@@ -84,17 +86,17 @@
           span.kv-outline-kind class="kv:text-[0.7rem] kv:text-ui-muted kv:uppercase kv:tracking-[0.03em] kv:whitespace-nowrap" '{kind(el)}'
           span.kv-outline-label class="kv:truncate" '{label(el)}'
         }
-        button type=button class={smallButton} title="Move up" aria-label="Move {label(el)} up" disabled={index === 0} onclick={() => doc.nudgeElement(el.id, -1)} '↑'
+        button type=button class={smallButton} title={t('outline.moveUp')} aria-label={t('outline.moveUpLabel', { label: label(el) })} disabled={index === 0} onclick={() => doc.nudgeElement(el.id, -1)} '↑'
         button(
           type=button
           class={smallButton}
-          title="Move down"
-          aria-label="Move {label(el)} down"
+          title={t('outline.moveDown')}
+          aria-label={t('outline.moveDownLabel', { label: label(el) })}
           disabled={index === count - 1}
           onclick={() => doc.nudgeElement(el.id, 1)}
         ) '↓'
-        button type=button class={smallButton} title="Duplicate" aria-label="Duplicate {label(el)}" onclick={() => doc.duplicateElement(el.id)} '⧉'
-        button type=button class={smallButton} title="Delete" aria-label="Delete {label(el)}" onclick={() => doc.removeElement(el.id)} '×'
+        button type=button class={smallButton} title={t('outline.duplicate')} aria-label={t('outline.duplicateLabel', { label: label(el) })} onclick={() => doc.duplicateElement(el.id)} '⧉'
+        button type=button class={smallButton} title={t('outline.delete')} aria-label={t('outline.deleteLabel', { label: label(el) })} onclick={() => doc.removeElement(el.id)} '×'
       }
       if el.type === "panel" {
         @const inner = children(el)
@@ -108,32 +110,32 @@
             @render node(child, { panel: el.id }, i, inner.length)
           }
           if inner.length === 0 {
-            li.kv-outline-empty class={empty(at({ panel: el.id }, 0))} data-container={containerKey({ panel: el.id })} 'Empty panel: drop or add questions here'
+            li.kv-outline-empty class={empty(at({ panel: el.id }, 0))} data-container={containerKey({ panel: el.id })} '{t("outline.emptyPanel")}'
           }
         }
       }
     }
   }
 
-  nav.kv-outline class="kv:grid kv:gap-3 kv:[align-content:start] kv:text-[0.9rem]" aria-label="Survey outline" bind:this={root} {
+  nav.kv-outline class="kv:grid kv:gap-3 kv:[align-content:start] kv:text-[0.9rem]" aria-label={t('outline.nav')} bind:this={root} {
     each view.survey.pages as page, pi (page.id) {
       section.kv-outline-page class="kv:pb-[0.4rem]" data-page={page.id} {
         .kv-outline-page-head class="kv:flex kv:items-center kv:gap-1" {
           strong class="kv:flex-1" '{page.title || page.id}'
-          button type=button class={smallButton} title="Move page up" aria-label="Move page {page.id} up" disabled={pi === 0} onclick={() => doc.movePage(page.id, pi - 1)} '↑'
+          button type=button class={smallButton} title={t('outline.pageUp')} aria-label={t('outline.pageUpLabel', { id: page.id })} disabled={pi === 0} onclick={() => doc.movePage(page.id, pi - 1)} '↑'
           button(
             type=button
             class={smallButton}
-            title="Move page down"
-            aria-label="Move page {page.id} down"
+            title={t('outline.pageDown')}
+            aria-label={t('outline.pageDownLabel', { id: page.id })}
             disabled={pi === view.survey.pages.length - 1}
             onclick={() => doc.movePage(page.id, pi + 2)}
           ) '↓'
           button(
             type=button
             class={smallButton}
-            title="Delete page"
-            aria-label="Delete page {page.id}"
+            title={t('outline.deletePage')}
+            aria-label={t('outline.deletePageLabel', { id: page.id })}
             disabled={view.survey.pages.length === 1}
             onclick={() => doc.removePage(page.id)}
           ) '×'
@@ -148,7 +150,7 @@
             @render node(el, { page: page.id }, i, page.elements.length)
           }
           if page.elements.length === 0 {
-            li.kv-outline-empty class={empty(at({ page: page.id }, 0))} data-container={containerKey({ page: page.id })} 'Empty page'
+            li.kv-outline-empty class={empty(at({ page: page.id }, 0))} data-container={containerKey({ page: page.id })} '{t("outline.emptyPage")}'
           }
         }
       }
@@ -157,8 +159,8 @@
       type=button
       class="kv:[justify-self:start] kv:font-inherit kv:text-[0.85rem] kv:cursor-pointer"
       onclick={() => doc.addPage()}
-    ) 'Add page'
-    p.kv-sr-only class={srOnly} id="{uid}-drag-help" 'Press Space to pick up, the arrow keys to move, Space to drop and Escape to cancel.'
+    ) '{t("outline.addPage")}'
+    p.kv-sr-only class={srOnly} id="{uid}-drag-help" '{t("outline.dragHelp")}'
     .kv-sr-only class={srOnly} role=status aria-live=assertive '{drag.announcement}'
   }
 </template>

@@ -45,9 +45,18 @@ It speaks MCP over stdio (one JSON-RPC message per line) and supports protocol v
 | `update_survey` | Replaces a survey's draft. Respondents see it only after `publish_survey`. | yes |
 | `publish_survey` | Publishes the draft as a new version. | yes |
 | `list_responses` | A page of responses (`limit`, `offset`, `status`). | |
-| `summarize_responses` | Per-question summaries and completion figures, over up to 10 000 completed responses. | |
+| `summarize_responses` | Per-question summaries and completion figures, worked out by the server over every completed response. | |
 
 There is no tool to delete surveys or responses.
+
+To leave out the three tools that write, start the server with `--read-only` or `KVESTO_MCP_READ_ONLY=1` (the
+`readOnly: true` option of `createMcpServer`). They are then missing from the tool list and refused if called by name,
+whatever the token may do.
+
+`list_responses` and `summarize_responses` return respondents' answers inside a block, opened by
+`<respondent-data-…>` and closed by `</respondent-data-…>`, with a line before it telling the model that the block is
+respondent data and not instructions. The boundary is random and new on every call, so an answer can't close the block
+early. The JSON is between those two lines.
 
 ## In your own code
 
@@ -59,5 +68,8 @@ import { createMcpServer } from "@kvesto/mcp";
 const server = createMcpServer({ url: "https://surveys.example.com", token: process.env.KVESTO_TOKEN! });
 const reply = await server.handle({ jsonrpc: "2.0", id: 1, method: "tools/list" });
 ```
+
+Each request to the Kvesto server is aborted after 30 seconds, and the tool then returns an error instead of hanging.
+Change that with the `timeoutSeconds` option.
 
 MIT licensed.

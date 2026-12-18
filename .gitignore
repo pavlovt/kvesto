@@ -11,3 +11,4 @@ coverage/
 .DS_Store
 .release/
 .braceml-package/
+coverage.log

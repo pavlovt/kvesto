@@ -13,6 +13,7 @@ import {
   userAuth,
   type KvestoAction,
   type OidcOptions,
+  type Role,
 } from "../src/index.js";
 
 const survey = { schemaVersion: 1, id: "team", title: "Team", pages: [{ id: "p", elements: [{ id: "q", type: "text", title: "Q" }] }] };
@@ -135,10 +136,10 @@ describe("OpenID Connect sign-in", () => {
     claimsFor: (nonce: string) => Record<string, unknown>,
     issuer = ISSUER,
     redirectUri = "http://kvesto.test/auth/callback",
-    extra: Partial<OidcOptions> & { users?: boolean } = {},
+    extra: Partial<OidcOptions> & { users?: boolean; userRole?: OidcOptions["role"] } = {},
   ) {
     const p = provider(claimsFor);
-    const { users, ...more } = extra;
+    const { users, userRole, ...more } = extra;
     const login = oidcLogin({
       issuer,
       clientId: "kvesto",
@@ -150,7 +151,7 @@ describe("OpenID Connect sign-in", () => {
       ...more,
     });
     const repository = drizzleRepository(createSqliteDb(":memory:"));
-    const first = users ? userAuth({ store: repository, sessionSecret: "session-secret-for-tests" }) : login.authorize;
+    const first = users ? userAuth({ store: repository, sessionSecret: "session-secret-for-tests", ...(userRole ? { role: userRole } : {}) }) : login.authorize;
     const app = createApp({ repository, authorize: anyAuthorize(first, tokenAuth({ store: repository, workspaces: repository })) });
     app.route("/", login.routes);
     /** Signs in through the mocked provider; returns the session cookie. */
@@ -278,6 +279,39 @@ describe("OpenID Connect sign-in", () => {
       });
       expect(accept.status, `email_verified: ${email_verified}`).toBe(status);
     }
+  });
+
+  it("checks the role again on each request with userAuth's `role`, so a change to the admin list applies at once (F15)", async () => {
+    let now: Role | null = "owner";
+    const role: OidcOptions["role"] = (claims) => (claims.email === "ed@example.com" ? now : null);
+    const { app, signIn } = setupLogin((n) => good(n), ISSUER, undefined, { users: true, role, userRole: role });
+    const { cookie } = await signIn();
+    const get = (path: string) => app.request(`http://kvesto.test${path}`, { headers: { cookie: cookie! } });
+    expect((await get("/audit")).status).toBe(200);
+    now = "viewer"; // taken off the admin list: the same cookie now has the default role
+    expect((await get("/audit")).status).toBe(403);
+    expect((await get("/surveys")).status).toBe(200);
+    now = null; // refused altogether
+    const refused = await get("/surveys");
+    expect(refused.status).toBe(403);
+    expect((await refused.json()).error).toBe("This account has no access");
+  });
+
+  it("checks the role again on each request with oidcLogin's `recheckRole` (F15)", async () => {
+    let now: Role | null = "editor";
+    const role: OidcOptions["role"] = (claims) => (claims.email === "ed@example.com" ? now : null);
+    const { app, signIn } = setupLogin((n) => good(n), ISSUER, undefined, { role, recheckRole: true });
+    const { cookie } = await signIn();
+    const put = () =>
+      app.request("http://kvesto.test/surveys/team", { method: "PUT", body: JSON.stringify(survey), headers: { cookie: cookie!, "content-type": "application/json", origin: "http://kvesto.test" } });
+    const me = () => app.request("http://kvesto.test/auth/me", { headers: { cookie: cookie! } });
+    expect((await put()).status).toBe(200);
+    now = "viewer";
+    expect((await put()).status).toBe(403);
+    expect(await (await me()).json()).toMatchObject({ sub: "u1", role: "viewer" });
+    now = null;
+    expect((await app.request("http://kvesto.test/surveys", { headers: { cookie: cookie! } })).status).toBe(403);
+    expect((await me()).status).toBe(401);
   });
 
   it("refuses an ID token signed with another key", async () => {

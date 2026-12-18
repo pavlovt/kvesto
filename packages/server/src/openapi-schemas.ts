@@ -143,7 +143,7 @@ export const Pagination = z.object({
     .union([z.string(), z.array(z.string())])
     .optional()
     .openapi({ param: { name: "hidden", in: "query", description: "name:value, repeatable" } }),
-  /** `questionId:value`, repeatable: keep responses whose answer is exactly that value (top-level questions). */
+  /** `questionId:value`, repeatable: keep responses whose answer is exactly that value, or a list answer containing it (top-level questions). */
   answer: z
     .union([z.string(), z.array(z.string())])
     .optional()
@@ -179,6 +179,34 @@ export const ExportQuery = Pagination.omit({ limit: true, offset: true, cursor: 
   /** The answers as submitted (`original`) or as corrected since (`current`, default; M78). */
   answers_as: z.enum(["current", "original"]).default("current").openapi({ param: { name: "answers_as", in: "query" } }),
 });
+
+/** The list filters, plus the locale of the texts in the summary. */
+export const SummaryQuery = Pagination.omit({ limit: true, offset: true, cursor: true }).extend({
+  locale: z.string().max(35).optional().openapi({ param: { name: "locale", in: "query" } }),
+});
+
+export const ResultsSummary = z
+  .object({
+    total: z.number().int().openapi({ description: "The responses summarized: those with the chosen `status`" }),
+    questions: z.array(z.record(z.string(), z.unknown())).openapi({ description: "A QuestionSummary of @kvesto/core per question, in survey order" }),
+    completion: z.object({
+      started: z.number().int(),
+      completed: z.number().int(),
+      rate: z.number(),
+      reached: z.array(z.object({ id: z.string(), title: z.string(), count: z.number().int() })),
+    }),
+    scores: z
+      .object({
+        n: z.number().int(),
+        average: z.number(),
+        passRate: z.number().nullable(),
+        distribution: z.array(z.object({ score: z.number(), count: z.number().int() })),
+      })
+      .nullable(),
+    flagged: z.number().int().openapi({ description: "Complete responses with a quality flag" }),
+    hidden: z.record(z.string(), z.array(z.string())).openapi({ description: "The values seen for each hidden field" }),
+  })
+  .openapi("ResultsSummary");
 
 export const WebhookInput = z
   .object({

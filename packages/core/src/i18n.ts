@@ -18,6 +18,11 @@ export const ENGLISH_LABELS = {
   review: "Review",
   reviewChange: "Change",
   reviewNoAnswer: "No answer",
+  /** The unsubscribe screen of the hosted page: the button, and what follows (done, link no longer valid, failed). */
+  unsubscribe: "Stop invitations and reminders for this survey",
+  unsubscribed: "You won't get these messages any more.",
+  unsubscribeInvalid: "This link doesn't work any more.",
+  unsubscribeFailed: "Something went wrong. Please try again.",
   /** The button on a start screen. */
   start: "Start",
   /** The time estimate on a start screen; `{n}` is the number of minutes. */

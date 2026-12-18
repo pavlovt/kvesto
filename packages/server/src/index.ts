@@ -1,4 +1,4 @@
-export { createApp, isRespondentRoute, type AnswerProblem, type AnswerVerifier, type CreateAppOptions, type KvestoApp, type Logger, type UploadOptions } from "./app.js";
+export { createApp, isRespondentRoute, type AnswerProblem, type AnswerVerifier, type CreateAppOptions, type KvestoApp, type KvestoMetrics, type Logger, type UploadOptions } from "./app.js";
 export type { ChoiceSourceConfig } from "./app.js";
 export { responseMails, type Mail, type SendMail } from "./mail.js";
 export { type DurableStores, type StoredPayment } from "./stores.js";

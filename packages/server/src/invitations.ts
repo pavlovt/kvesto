@@ -4,8 +4,9 @@
  * plugs in an email, SMS or chat service.
  */
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { KvestoDb } from "./db/sqlite.js";
+import { openText, sealText, type Encryption } from "./encryption.js";
 import { contactLists, contacts, surveyInvites } from "./db/schema.js";
 
 export type Channel = "email" | "sms";
@@ -125,11 +126,11 @@ export function fillMessage(text: string, values: { link: string; name?: string 
   return (text.includes("{link}") ? filled : `${filled}\n\n${values.link}`) + (text.includes("{unsubscribe}") ? "" : `\n\nStop these messages: ${values.unsubscribe}`);
 }
 
-const rowContact = (r: typeof contacts.$inferSelect): Contact => ({ id: r.id, listId: r.listId, surveyId: r.surveyId, email: r.email, phone: r.phone, name: r.name, unsubscribedAt: r.unsubscribedAt });
 const rowInvite = (r: typeof surveyInvites.$inferSelect): Invite => ({ ...r });
 
-/** The store for the Drizzle database. */
-export function invitationStore(db: KvestoDb): InvitationStore {
+/** The store for the Drizzle database. With `enc`, contacts' addresses and names are stored encrypted. */
+export function invitationStore(db: KvestoDb, enc: Encryption | null = null): InvitationStore {
+  const rowContact = (r: typeof contacts.$inferSelect): Contact => ({ id: r.id, listId: r.listId, surveyId: r.surveyId, email: openText(enc, r.email), phone: openText(enc, r.phone), name: openText(enc, r.name), unsubscribedAt: r.unsubscribedAt });
   const countBy = (surveyId: string) =>
     db
       .select({
@@ -147,15 +148,15 @@ export function invitationStore(db: KvestoDb): InvitationStore {
     async createList(surveyId, list, people) {
       // Someone who unsubscribed from this survey stays unsubscribed on a new list.
       const off = db.select().from(contacts).where(and(eq(contacts.surveyId, surveyId), sql`${contacts.unsubscribedAt} is not null`)).all();
-      const offEmails = new Set(off.flatMap((c) => (c.email ? [c.email] : [])));
-      const offPhones = new Set(off.flatMap((c) => (c.phone ? [c.phone] : [])));
+      const offEmails = new Set(off.flatMap((c) => (c.email ? [openText(enc, c.email)] : [])));
+      const offPhones = new Set(off.flatMap((c) => (c.phone ? [openText(enc, c.phone)] : [])));
       db.transaction((tx) => {
         tx.insert(contactLists).values({ ...list, surveyId }).run();
         for (const p of people) {
           const email = p.email?.trim().toLowerCase() || null;
           const phone = p.phone?.replace(/[\s()-]/g, "") || null;
           const unsubscribedAt = (email && offEmails.has(email)) || (phone && offPhones.has(phone)) ? list.createdAt : null;
-          tx.insert(contacts).values({ id: `ct_${randomUUID()}`, listId: list.id, surveyId, email, phone, name: p.name?.trim() || null, unsubscribedAt }).run();
+          tx.insert(contacts).values({ id: `ct_${randomUUID()}`, listId: list.id, surveyId, email: sealText(enc, email), phone: sealText(enc, phone), name: sealText(enc, p.name?.trim() || null), unsubscribedAt }).run();
         }
       });
     },
@@ -220,8 +221,10 @@ export function invitationStore(db: KvestoDb): InvitationStore {
       const found = await this.findInvite(surveyId, inviteId);
       if (!found) return false;
       const { email, phone } = found.contact;
-      const same = [eq(contacts.id, found.contact.id), email ? eq(contacts.email, email) : undefined, phone ? eq(contacts.phone, phone) : undefined].filter((c) => c !== undefined);
-      await db.update(contacts).set({ unsubscribedAt: at }).where(and(eq(contacts.surveyId, surveyId), isNull(contacts.unsubscribedAt), or(...same))).run();
+      // Matched here rather than in SQL: with encryption on, each stored address is sealed differently.
+      const people = await db.select({ id: contacts.id, email: contacts.email, phone: contacts.phone }).from(contacts).where(and(eq(contacts.surveyId, surveyId), isNull(contacts.unsubscribedAt))).all();
+      const same = people.filter((p) => p.id === found.contact.id || (email && openText(enc, p.email) === email) || (phone && openText(enc, p.phone) === phone)).map((p) => p.id);
+      if (same.length) await db.update(contacts).set({ unsubscribedAt: at }).where(and(inArray(contacts.id, same), isNull(contacts.unsubscribedAt))).run();
       return true;
     },
     async dueReminders(now, surveyId) {

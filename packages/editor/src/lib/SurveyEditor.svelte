@@ -2,6 +2,7 @@
   import type { CommentStorage, LibraryStorage, Survey, SurveyInput, SurveyStorage, SyncAdapter, TranslateFn, VersionStorage } from "@kvesto/core";
   import type { GenerateFn } from "./doc/generate.js";
   import type { ApproverCandidate } from "./doc/people.js";
+  import type { EditorLabels } from "./locales/en.js";
 
   export interface SurveyEditorProps {
     /** Survey to start from. Defaults to a small example survey. */
@@ -69,6 +70,8 @@
     theme?: "light" | "dark" | "auto";
     /** Where the Kvesto server is reachable, e.g. "https://example.com/api". Shows link and embed snippets on the Theme tab. */
     publicUrl?: string;
+    /** Interface texts; missing keys fall back to English. See @kvesto/editor/locales/de. */
+    labels?: Partial<EditorLabels>;
   }
 </script>
 
@@ -77,7 +80,9 @@
   import SurveyPreview from "./SurveyPreview.svelte";
   import { starterSurvey } from "./starter.js";
   import { SurveyDocument } from "./doc/document.js";
-  import { newElement, palette, type PaletteKind } from "./doc/factory.js";
+  import { PALETTE, newElement, palette, type PaletteKind } from "./doc/factory.js";
+  import { useLabels } from "./labels.js";
+  import type { LabelKey } from "./locales/en.js";
   import Outline from "./panels/Outline.svelte";
   import PropertyPanel from "./panels/PropertyPanel.svelte";
   import TranslationPanel from "./panels/TranslationPanel.svelte";
@@ -94,8 +99,32 @@
   import SharePanel from "./panels/SharePanel.svelte";
   import { OutlineDrag } from "./panels/drag.svelte.js";
 
-  let { survey = starterSurvey, storage, onchange, onsave, preview = true, view = "design", translate, generate, theme = "light", publicUrl, library, versions, comments, live, actions, members }: SurveyEditorProps =
+  let { survey = starterSurvey, storage, onchange, onsave, preview = true, view = "design", translate, generate, theme = "light", publicUrl, library, versions, comments, live, actions, members, labels }: SurveyEditorProps =
     $props();
+  const t = useLabels(() => labels);
+  // The document names its undo steps in English; the toolbar shows them in the labels' language.
+  const HISTORY: Record<string, LabelKey> = {
+    Open: "history.open",
+    "Edit source": "history.editSource",
+    "Add panel": "history.addPanel",
+    "Add question": "history.addQuestion",
+    "Add questions": "history.addQuestions",
+    Delete: "history.delete",
+    Move: "history.move",
+    Edit: "history.edit",
+    "Edit survey": "history.editSurvey",
+    "Add page": "history.addPage",
+    "Delete page": "history.deletePage",
+    "Move page": "history.movePage",
+    "Edit page": "history.editPage",
+    "Generate survey": "history.generateSurvey",
+    "Add suggested question": "history.addSuggestedQuestion",
+    "Add suggested questions": "history.addSuggestedQuestions",
+  };
+  const historyName = (label: string) => (Object.hasOwn(HISTORY, label) ? t(HISTORY[label]!) : label);
+  /** The palette's English names are translated; those of custom question types are the host's own. */
+  const paletteLabel = (item: { kind: PaletteKind; label: string }) =>
+    PALETTE.some((p) => p.kind === item.kind && p.label === item.label) ? t(`palette.${item.kind}` as LabelKey) : item.label;
   // The toolbar menu's choice is remembered in this browser; `theme` is the default until one is made.
   const themeKey = "kvesto-editor-theme";
   function savedTheme(): typeof theme | undefined {
@@ -125,7 +154,7 @@
   // Raw: the document replaces its state on every change, and a deep proxy would let the panels' copies of it back
   // into the document as proxies, which its next `structuredClone` can't copy.
   let docState = $state.raw(doc.state);
-  const drag = new OutlineDrag(doc);
+  const drag = new OutlineDrag(doc, t);
   $effect(() => () => drag.destroy());
   let source = $state(JSON.stringify(doc.survey, null, 2));
   /** JSON syntax error in the source view, while it can't be parsed. */
@@ -146,10 +175,10 @@
         liveState = s === "live" ? "on" : s === "reconnecting" ? "reconnecting" : "reset";
       },
       onReset: () => {
-        status = "This editor fell behind the other editors and stopped sharing its edits: reload the survey to keep editing together.";
+        status = t("editor.fellBehind");
       },
       onRefused: (e) => {
-        status = `The server refused a change, so it was undone: ${e instanceof Error ? e.message : String(e)}`;
+        status = t("editor.refused", { message: e instanceof Error ? e.message : String(e) });
       },
     });
     return () => {
@@ -164,7 +193,7 @@
     try {
       commentList = await comments.listComments(doc.survey.id);
     } catch (e) {
-      status = `The comments could not be loaded: ${(e as Error).message}`;
+      status = t("editor.commentsFailed", { message: (e as Error).message });
     }
   }
   $effect(() => {
@@ -204,7 +233,7 @@
   function useImported(imported: Survey) {
     doc.replace({ ...structuredClone(imported), id: doc.survey.id });
     doc.select(null);
-    status = `Imported "${imported.title}". Undo brings the previous survey back.`;
+    status = t("editor.imported", { title: String(imported.title) });
     tab = "design";
   }
 
@@ -212,7 +241,7 @@
   function restoredVersion(old: Survey, version: number) {
     doc.replace(structuredClone(old));
     doc.select(null);
-    status = `Went back to version ${version}, and published it as a new version. Undo brings back the edits from before.`;
+    status = t("editor.wentBack", { version });
     tab = "design";
   }
 
@@ -271,7 +300,7 @@
   function add(kind: PaletteKind) {
     if (drag.consumeClick()) return;
     if (sourceError) {
-      status = "Fix the JSON before adding.";
+      status = t("editor.fixJson");
       return;
     }
     doc.addElement(newElement(kind, doc.survey));
@@ -292,10 +321,10 @@
     if (!parsed.survey || !storage) return;
     try {
       const saved = await storage.saveSurvey(parsed.survey);
-      status = `Saved "${saved.title}" at ${new Date().toLocaleTimeString()}.`;
+      status = t("editor.saved", { title: String(saved.title), time: new Date().toLocaleTimeString() });
       onsave?.(saved);
     } catch (e) {
-      status = `Save failed: ${(e as Error).message}`;
+      status = t("editor.saveFailed", { message: (e as Error).message });
     }
   }
 
@@ -328,7 +357,7 @@
           class={tabClass(tab === 'design')}
           class:kv-editor-tab-on={tab === "design"}
           onclick={() => (tab = "design")}
-        ) 'Design'
+        ) '{t("editor.tabDesign")}'
         button(
           type=button
           role=tab
@@ -336,7 +365,7 @@
           class={tabClass(tab === 'json')}
           class:kv-editor-tab-on={tab === "json"}
           onclick={() => (tab = "json")}
-        ) 'JSON'
+        ) '{t("editor.tabJson")}'
         button(
           type=button
           role=tab
@@ -344,7 +373,7 @@
           class={tabClass(tab === 'translations')}
           class:kv-editor-tab-on={tab === "translations"}
           onclick={() => (tab = "translations")}
-        ) 'Translations'
+        ) '{t("editor.tabTranslations")}'
         button(
           type=button
           role=tab
@@ -352,7 +381,7 @@
           class={tabClass(tab === 'theme')}
           class:kv-editor-tab-on={tab === "theme"}
           onclick={() => (tab = "theme")}
-        ) 'Theme'
+        ) '{t("editor.tabTheme")}'
         button(
           type=button
           role=tab
@@ -360,7 +389,7 @@
           class={tabClass(tab === 'issues')}
           class:kv-editor-tab-on={tab === "issues"}
           onclick={() => (tab = "issues")}
-        ) 'Issues{issueCount ? ` (${issueCount})` : ""}'
+        ) '{t("editor.tabIssues")}{issueCount ? ` (${issueCount})` : ""}'
         button(
           type=button
           role=tab
@@ -368,7 +397,7 @@
           class={tabClass(tab === 'templates')}
           class:kv-editor-tab-on={tab === "templates"}
           onclick={() => (tab = "templates")}
-        ) 'Templates'
+        ) '{t("editor.tabTemplates")}'
         if library {
           button(
             type=button
@@ -377,7 +406,7 @@
             class={tabClass(tab === 'library')}
             class:kv-editor-tab-on={tab === "library"}
             onclick={() => (tab = "library")}
-          ) 'Library'
+          ) '{t("editor.tabLibrary")}'
         }
         if versions {
           button(
@@ -387,7 +416,7 @@
             class={tabClass(tab === 'versions')}
             class:kv-editor-tab-on={tab === "versions"}
             onclick={() => (tab = "versions")}
-          ) 'Versions'
+          ) '{t("editor.tabVersions")}'
         }
         if comments {
           button(
@@ -397,7 +426,7 @@
             class={tabClass(tab === 'comments')}
             class:kv-editor-tab-on={tab === "comments"}
             onclick={() => ((tab = "comments"), void loadComments())}
-          ) 'Comments'
+          ) '{t("editor.tabComments")}'
         }
         if generate {
           button(
@@ -407,33 +436,33 @@
             class={tabClass(tab === 'generate')}
             class:kv-editor-tab-on={tab === "generate"}
             onclick={() => (tab = "generate")}
-          ) 'Generate'
+          ) '{t("editor.tabGenerate")}'
         }
       }
-      select.kv-editor-ui-theme aria-label="Editor theme" value={uiTheme} onchange={(e) => setTheme(e.currentTarget.value as typeof uiTheme)} {
-        option value="light" 'Light'
-        option value="dark" 'Dark'
-        option value="auto" 'Auto'
+      select.kv-editor-ui-theme aria-label={t('editor.uiTheme')} value={uiTheme} onchange={(e) => setTheme(e.currentTarget.value as typeof uiTheme)} {
+        option value="light" '{t("editor.themeLight")}'
+        option value="dark" '{t("editor.themeDark")}'
+        option value="auto" '{t("editor.themeAuto")}'
       }
       button.kv-editor-undo(
         type=button
         class={barButton}
         onclick={() => doc.undo()}
         disabled={!docState.canUndo}
-        title={docState.undoLabel ? `Undo ${docState.undoLabel}` : "Undo"}
-      ) 'Undo'
+        title={docState.undoLabel ? t('editor.undoNamed', { action: historyName(docState.undoLabel) }) : t('editor.undo')}
+      ) '{t("editor.undo")}'
       button.kv-editor-redo(
         type=button
         class={barButton}
         onclick={() => doc.redo()}
         disabled={!docState.canRedo}
-        title={docState.redoLabel ? `Redo ${docState.redoLabel}` : "Redo"}
-      ) 'Redo'
+        title={docState.redoLabel ? t('editor.redoNamed', { action: historyName(docState.redoLabel) }) : t('editor.redo')}
+      ) '{t("editor.redo")}'
       if liveState {
         span.kv-editor-live(
           class="kv:text-[0.8rem] kv:py-[0.15rem] kv:px-2 kv:rounded-full kv:border {liveState === 'reset' ? 'kv:border-ui-danger-line kv:text-ui-danger' : 'kv:border-ui-accent-line kv:bg-ui-accent-soft'}"
-          title={liveState === "on" ? "Editing together: other editors' changes show up as they make them" : liveState === "reconnecting" ? "The server can't be reached: your changes are kept and sent again" : "Out of sync: your edits stay in this editor until you reload the survey"}
-        ) '{liveState === "on" ? "Live" : liveState === "reconnecting" ? "Reconnecting…" : "Out of sync"}'
+          title={liveState === 'on' ? t('editor.liveTitle') : liveState === 'reconnecting' ? t('editor.reconnectingTitle') : t('editor.outOfSyncTitle')}
+        ) '{liveState === "on" ? t("editor.live") : liveState === "reconnecting" ? t("editor.reconnecting") : t("editor.outOfSync")}'
       }
       if storage {
         button.kv-editor-primary(
@@ -441,19 +470,19 @@
           class="{barButton} kv:ms-auto kv:bg-ui-accent kv:text-ui-on-accent kv:[border:0] kv:rounded-md"
           onclick={save}
           disabled={!parsed.survey}
-        ) 'Save'
+        ) '{t("editor.save")}'
       }
     }
     .kv-editor-palette class={bar} {
-      span.kv-editor-muted class={muted} 'Add:'
+      span.kv-editor-muted class={muted} '{t("editor.add")}'
       each paletteItems as item (item.kind) {
         button(
           type=button
           class="{barButton} kv:touch-none"
-          title={tab === "design" ? "Click to add, or drag into the outline" : "Click to add"}
-          onpointerdown={(e) => tab === "design" && !sourceError && drag.press(e, drag.addSource(item.kind, item.label))}
+          title={tab === "design" ? t('editor.addOrDrag') : t('editor.addHint')}
+          onpointerdown={(e) => tab === "design" && !sourceError && drag.press(e, drag.addSource(item.kind, paletteLabel(item)))}
           onclick={() => add(item.kind)}
-        ) '{item.label}'
+        ) '{paletteLabel(item)}'
       }
     }
   }
@@ -473,7 +502,7 @@
     if parsed.survey {
       label.kv-editor-layout class="kv:flex kv:gap-[0.35rem] kv:items-center kv:text-[0.85rem] kv:mb-2" {
         input type=checkbox checked={previewByQuestion} onchange={(e) => (previewByQuestion = e.currentTarget.checked)}
-        span 'One question at a time'
+        span '{t("editor.oneAtATime")}'
       }
       SurveyPreview(
         survey={parsed.survey}
@@ -482,7 +511,7 @@
         layout={previewByQuestion ? "question" : "page"}
       )
     } else {
-      p.kv-editor-muted class={muted} 'The preview appears when the survey is valid.'
+      p.kv-editor-muted class={muted} '{t("editor.previewInvalid")}'
     }
   }
 
@@ -498,17 +527,17 @@
     if tab === "design" {
       .kv-editor-design class={designCols(preview)} class:kv-editor-design--no-preview={!preview} {
         section.kv-editor-pane.kv-editor-outline-pane class={sidePane} {
-          h2 class={heading} 'Outline'
+          h2 class={heading} '{t("editor.outline")}'
           Outline doc={doc} docState={docState} drag={drag}
         }
         if preview {
           section.kv-editor-pane class={pane} {
-            h2 class={heading} 'Preview'
+            h2 class={heading} '{t("editor.preview")}'
             @render livePreview()
           }
         }
         section.kv-editor-pane.kv-editor-props-pane class={sidePane} {
-          h2 class={heading} 'Properties'
+          h2 class={heading} '{t("editor.properties")}'
           PropertyPanel(
             doc={doc}
             docState={docState}
@@ -522,42 +551,42 @@
     } else if tab === "theme" {
       .kv-editor-design class={designCols(preview)} class:kv-editor-design--no-preview={!preview} {
         section.kv-editor-pane class={pane} {
-          h2 class={heading} 'Survey theme'
+          h2 class={heading} '{t("editor.surveyTheme")}'
           ThemePanel doc={doc} docState={docState}
           if publicUrl {
-            h2 class={heading} 'Share and embed'
+            h2 class={heading} '{t("editor.shareAndEmbed")}'
             SharePanel surveyId={docState.survey.id} publicUrl={publicUrl}
           }
         }
         if preview {
           section.kv-editor-pane class={pane} {
-            h2 class={heading} 'Preview'
+            h2 class={heading} '{t("editor.preview")}'
             @render livePreview()
           }
         }
       }
     } else if tab === "templates" {
       section.kv-editor-pane.kv-editor-templates class={pane} {
-        h2 class={heading} 'Templates'
+        h2 class={heading} '{t("editor.templates")}'
         TemplatesPanel onuse={useTemplate}
         .kv-editor-import class="kv:mt-6" {
-          h2 class={heading} 'Import from a spreadsheet'
+          h2 class={heading} '{t("editor.importFromSpreadsheet")}'
           ImportPanel onuse={useImported}
         }
       }
     } else if tab === "library" && library {
       section.kv-editor-pane.kv-editor-library class={pane} {
-        h2 class={heading} 'Question library'
+        h2 class={heading} '{t("editor.questionLibrary")}'
         LibraryPanel library={library} selected={docState.selected ? (doc.find(docState.selected)?.element ?? null) : null} oninsert={insertFromLibrary}
       }
     } else if tab === "versions" && versions {
       section.kv-editor-pane.kv-editor-versions class={pane} {
-        h2 class={heading} 'Versions'
+        h2 class={heading} '{t("editor.versions")}'
         VersionsPanel versions={versions} surveyId={docState.survey.id} survey={parsed.survey} onrestore={restoredVersion}
       }
     } else if tab === "comments" && comments {
       section.kv-editor-pane.kv-editor-comments class={pane} {
-        h2 class={heading} 'Comments'
+        h2 class={heading} '{t("editor.comments")}'
         CommentsPanel(
           comments={comments}
           surveyId={docState.survey.id}
@@ -570,12 +599,12 @@
       }
     } else if tab === "generate" && generate {
       section.kv-editor-pane.kv-editor-generate class={pane} {
-        h2 class={heading} 'Generate with AI'
+        h2 class={heading} '{t("editor.generateWithAi")}'
         GeneratePanel doc={doc} generate={generate} ondone={generated}
       }
     } else if tab === "issues" {
       section.kv-editor-pane.kv-editor-issues class={pane} {
-        h2 class={heading} 'Issues'
+        h2 class={heading} '{t("editor.issues")}'
         IssuesPanel survey={parsed.survey} onpick={pickIssue} actions={actions}
       }
     } else if tab === "translations" {
@@ -593,12 +622,12 @@
             value={source}
             oninput={onSourceInput}
             spellcheck=false
-            aria-label="Survey JSON"
+            aria-label={t('editor.surveyJson')}
           )
         }
         if preview {
           section.kv-editor-pane class={pane} {
-            h2 class={heading} 'Live preview'
+            h2 class={heading} '{t("editor.livePreview")}'
             @render livePreview()
           }
         }

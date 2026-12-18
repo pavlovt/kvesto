@@ -32,6 +32,13 @@ jobs:
       - run: pnpm build
       - run: pnpm typecheck
       - run: pnpm test
+      # Coverage runs once, only to print the numbers: no threshold.
+      - name: Coverage
+        if: matrix.node == 22
+        run: |
+          set -o pipefail
+          pnpm test:coverage 2>&1 | tee coverage.log
+          { echo '### Test coverage'; echo '```'; grep -E 'test: (Statements|Branches|Functions|Lines) ' coverage.log | sed 's/ test: / /'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       # The browser tests run once: what they check does not depend on the server's Node.
       - run: pnpm --filter @kvesto/editor exec playwright install --with-deps chromium
         if: matrix.node == 22
@@ -41,6 +48,31 @@ jobs:
         if: matrix.node == 22
       - run: pnpm --filter @kvesto/server test:e2e
         if: matrix.node == 22
+
+  # The browser tests again in Firefox and WebKit (the main job runs them in Chromium). KVESTO_E2E_BROWSER picks the
+  # engine. The two offline tests fail in WebKit (the reload while offline), so this job reports without blocking.
+  browsers:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    env:
+      KVESTO_E2E_BROWSER: ${{ matrix.browser }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm --filter @kvesto/editor exec playwright install --with-deps ${{ matrix.browser }}
+      - run: pnpm --filter @kvesto/editor test:e2e
+      - run: pnpm --filter @kvesto/dashboard test:e2e
+      - run: pnpm --filter @kvesto/server test:e2e
 
   # The repository tests on a real Postgres server (the main job runs them on SQLite and in-process Postgres).
   postgres:

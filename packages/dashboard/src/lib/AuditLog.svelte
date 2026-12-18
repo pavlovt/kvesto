@@ -1,11 +1,14 @@
 <script lang="ts" module>
   import type { HttpStorageOptions } from "@kvesto/core";
+  import type { DashboardLabels } from "./locales/en.js";
 
   export interface AuditLogProps {
     /** The Kvesto server. Its key needs the `audit:read` action. */
     api: HttpStorageOptions;
     /** Entries per page. Default 100. */
     pageSize?: number;
+    /** Interface texts; English by default (`@kvesto/dashboard/locales/de` has German). */
+    labels?: Partial<DashboardLabels>;
   }
 
   export interface AuditEntry {
@@ -25,8 +28,10 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { apiBlob, apiError, apiRequest, saveBlob } from "./api.js";
+  import { useLabels } from "./labels.js";
 
-  let { api, pageSize = 100 }: AuditLogProps = $props();
+  let { api, pageSize = 100, labels }: AuditLogProps = $props();
+  const t = useLabels(() => labels);
 
   let filter = $state({ actor: "", action: "", surveyId: "", from: "", to: "" });
   let entries = $state<AuditEntry[]>([]);
@@ -55,7 +60,7 @@
       nextAfter = page.nextAfter;
       error = null;
     } catch (e) {
-      error = apiError(e);
+      error = apiError(e, t);
     } finally {
       loading = false;
     }
@@ -76,7 +81,7 @@
     try {
       saveBlob(await apiBlob(api, csvPath, "text/csv"), "audit.csv");
     } catch (err) {
-      error = apiError(err);
+      error = apiError(err, t);
     }
   }
   const base = $derived(api.baseUrl.replace(/\/+$/, ""));
@@ -91,31 +96,31 @@
 
 <template lang="braceml">
   section.kv-dash-audit {
-    h1 class="kv:text-[1.5rem] kv:[margin:0_0_0.25rem]" 'Audit log'
-    p.kv-dash-muted class="kv:text-ui-muted kv:text-[0.9rem]" 'Every admin request: who made it, what it did and how the server answered. Oldest first.'
+    h1 class="kv:text-[1.5rem] kv:[margin:0_0_0.25rem]" '{t("audit.auditLog")}'
+    p.kv-dash-muted class="kv:text-ui-muted kv:text-[0.9rem]" '{t("audit.everyAdminRequestWho")}'
     form.kv-dash-form class={formClass} onsubmit={search} {
       label class={labelClass} {
-        span 'Actor'
+        span '{t("audit.actor")}'
         input class={fieldClass} value={filter.actor} oninput={(e) => (filter.actor = e.currentTarget.value)}
       }
       label class={labelClass} {
-        span 'Action'
+        span '{t("audit.action")}'
         input class={fieldClass} placeholder="response:delete" value={filter.action} oninput={(e) => (filter.action = e.currentTarget.value)}
       }
       label class={labelClass} {
-        span 'Survey'
+        span '{t("audit.survey")}'
         input class={fieldClass} value={filter.surveyId} oninput={(e) => (filter.surveyId = e.currentTarget.value)}
       }
       label class={labelClass} {
-        span 'From'
+        span '{t("audit.from")}'
         input class={fieldClass} type=date value={filter.from} onchange={(e) => (filter.from = e.currentTarget.value)}
       }
       label class={labelClass} {
-        span 'To'
+        span '{t("audit.to")}'
         input class={fieldClass} type=date value={filter.to} onchange={(e) => (filter.to = e.currentTarget.value)}
       }
-      button class={fieldClass} type=submit 'Search'
-      a.kv-dash-csv class="kv:text-ui-accent kv:self-center" href="{base}{csvPath}" download="audit.csv" onclick={downloadCsv} 'Download CSV'
+      button class={fieldClass} type=submit '{t("audit.search")}'
+      a.kv-dash-csv class="kv:text-ui-accent kv:self-center" href="{base}{csvPath}" download="audit.csv" onclick={downloadCsv} '{t("audit.downloadCsv")}'
     }
     if error {
       p.kv-dash-error class="kv:text-ui-danger kv:whitespace-pre-wrap" '{error}'
@@ -123,13 +128,13 @@
     .kv-dash-table-scroll class="kv:overflow-x-auto kv:max-w-full" > table.kv-dash-table class="kv:border-collapse kv:text-[0.85rem] kv:bg-ui-surface" {
       thead > tr {
         th class={cellClass} scope=col '#'
-        th class={cellClass} scope=col 'When (UTC)'
-        th class={cellClass} scope=col 'Actor'
-        th class={cellClass} scope=col 'Action'
-        th class={cellClass} scope=col 'Request'
-        th class={cellClass} scope=col 'Survey'
-        th class={cellClass} scope=col 'Status'
-        th class={cellClass} scope=col 'IP'
+        th class={cellClass} scope=col '{t("audit.whenUtc")}'
+        th class={cellClass} scope=col '{t("audit.actor")}'
+        th class={cellClass} scope=col '{t("audit.action")}'
+        th class={cellClass} scope=col '{t("audit.request")}'
+        th class={cellClass} scope=col '{t("audit.survey")}'
+        th class={cellClass} scope=col '{t("audit.status")}'
+        th class={cellClass} scope=col '{t("audit.ip")}'
       }
       tbody {
         each entries as entry (entry.seq) {
@@ -138,18 +143,18 @@
             td class={cellClass} '{when(entry.at)}'
             td class={cellClass} '{entry.actor}'
             td class={cellClass} '{entry.action}'
-            td class={cellClass} title="Request {entry.requestId}" '{entry.method} {entry.path}'
+            td class={cellClass} title={t('audit.requestId', { id: entry.requestId })} '{entry.method} {entry.path}'
             td class={cellClass} '{entry.surveyId ?? ""}'
             td.kv-dash-num class="{cellClass} kv:tabular-nums" '{entry.status}'
             td class={cellClass} '{entry.ip}'
           }
         } else {
-          tr > td class={cellClass} colspan=8 '{loading ? "Loading…" : "No entries match."}'
+          tr > td class={cellClass} colspan=8 '{loading ? t("audit.loading") : t("audit.noEntriesMatch")}'
         }
       }
     }
     if nextAfter !== undefined {
-      p > button.kv-dash-more class={fieldClass} type=button disabled={loading} onclick={() => load(true)} 'Load more'
+      p > button.kv-dash-more class={fieldClass} type=button disabled={loading} onclick={() => load(true)} '{t("audit.loadMore")}'
     }
   }
 </template>

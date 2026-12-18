@@ -271,6 +271,21 @@ describe("collaborate", () => {
     expect(doc.survey).toEqual(server.state());
   });
 
+  it("splits a single edit of more operations than the server takes into several changes, in order, losing none", async () => {
+    const server = racingServer(base());
+    const doc = new SurveyDocument(base());
+    collaborate(doc, server.adapter(), { clientId: "a" });
+    const added = Array.from({ length: 2500 }, (_, i) => ({ id: `n${i}`, type: "text", title: `N${i}` }));
+    expect(doc.addElements(added)).not.toBeNull();
+    while (await server.take(() => 0));
+    expect(server.log.length).toBeGreaterThan(1);
+    expect(Math.max(...server.log.map((c) => c.ops.length))).toBeLessThanOrEqual(1000);
+    expect(server.log.reduce((n, c) => n + c.ops.length, 0)).toBeGreaterThanOrEqual(2500);
+    const ids = server.state().pages.flatMap((p) => p.elements.map((e) => e.id));
+    expect(ids.filter((id) => id.startsWith("n"))).toEqual(added.map((e) => e.id));
+    expect(doc.survey).toEqual(server.state());
+  });
+
   it("retries a change that can't reach the server, and drops one the server refuses", async () => {
     const server = racingServer(base());
     const doc = new SurveyDocument(base());

@@ -1,11 +1,15 @@
 <script lang="ts" module>
-  import type { HttpStorageOptions, SurveyStorage } from "@kvesto/core";
+  import type { HttpStorageOptions, ResultsStorage, SurveyStorage } from "@kvesto/core";
+  import type { DashboardLabels } from "./locales/en.js";
 
   export interface DashboardProps {
     /** Your own analysis of open text answers (M60): sentiment, topics. It never gets answers to `pii` questions. */
     analyzeText?: import("@kvesto/core").AnalyzeText;
-    /** Needs `listSurveys`, `loadSurvey` and `listResponses` (all bundled adapters have them). */
-    storage: Pick<SurveyStorage, "listSurveys" | "loadSurvey" | "listResponses">;
+    /**
+     * Needs `listSurveys`, `loadSurvey` and `listResponses` (all bundled adapters have them). With `loadSummary` and
+     * `listResponsesPage` as well (`httpStorage` has them), the server summarizes the responses and pages the table.
+     */
+    storage: Pick<SurveyStorage, "listSurveys" | "loadSurvey" | "listResponses"> & Partial<ResultsStorage>;
     /** Open this survey's results first instead of the list. */
     surveyId?: string;
     /** Show survey texts in this locale. Default: each survey's default locale. */
@@ -29,6 +33,8 @@
     workspaceId?: string;
     /** Called when another workspace is chosen; "" means all of them. */
     onworkspace?: (workspaceId: string) => void;
+    /** Interface texts; missing keys fall back to English. See @kvesto/dashboard/locales/de. */
+    labels?: Partial<DashboardLabels>;
   }
 </script>
 
@@ -42,8 +48,10 @@
   import Members from "./Members.svelte";
   import Workspaces, { type WorkspaceInfo } from "./Workspaces.svelte";
   import { apiRequest } from "./api.js";
+  import { useLabels } from "./labels.js";
 
-  let { storage, surveyId, locale, theme = "light", api, analyzeText, mapAdapter, section: first = "surveys", workspaceId, onworkspace }: DashboardProps = $props();
+  let { storage, surveyId, locale, theme = "light", api, analyzeText, mapAdapter, section: first = "surveys", workspaceId, onworkspace, labels }: DashboardProps = $props();
+  const t = useLabels(() => labels);
   // svelte-ignore state_referenced_locally
   let section = $state(first);
 
@@ -125,33 +133,33 @@
   ) {
     select.kv-dash-ui-theme(
       class="kv:absolute kv:top-0 kv:end-0 kv:font-inherit kv:text-[0.85rem]"
-      aria-label="Dashboard theme"
+      aria-label={t('dashboard.dashboardTheme')}
       value={uiTheme}
       onchange={(e) => setTheme(e.currentTarget.value as typeof uiTheme)}
     ) {
-      option value="light" 'Light'
-      option value="dark" 'Dark'
-      option value="auto" 'Auto'
+      option value="light" '{t("dashboard.light")}'
+      option value="dark" '{t("dashboard.dark")}'
+      option value="auto" '{t("dashboard.auto")}'
     }
     if api {
-      nav.kv-dash-sections class="kv:flex kv:flex-wrap kv:gap-1 kv:[margin:0_0_1rem]" aria-label="Dashboard" {
+      nav.kv-dash-sections class="kv:flex kv:flex-wrap kv:gap-1 kv:[margin:0_0_1rem]" aria-label={t('dashboard.dashboard')} {
         if workspaces {
-          select.kv-dash-workspace class="kv:font-inherit kv:text-[0.9rem] kv:me-2" aria-label="Workspace" value={current} onchange={(e) => pick(e.currentTarget.value)} {
-            option value="" 'All my surveys'
+          select.kv-dash-workspace class="kv:font-inherit kv:text-[0.9rem] kv:me-2" aria-label={t('dashboard.workspace')} value={current} onchange={(e) => pick(e.currentTarget.value)} {
+            option value="" '{t("dashboard.allMySurveys")}'
             each workspaces as w (w.id) {
               option value={w.id} selected={w.id === current} '{w.name}'
             }
           }
         }
-        button type=button class={sectionButton(section === 'surveys')} aria-pressed={section === "surveys"} onclick={() => (section = "surveys")} 'Surveys'
+        button type=button class={sectionButton(section === 'surveys')} aria-pressed={section === "surveys"} onclick={() => (section = "surveys")} '{t("dashboard.surveys")}'
         if workspaces {
-          button type=button class={sectionButton(section === 'workspaces')} aria-pressed={section === "workspaces"} onclick={() => (section = "workspaces")} 'Workspaces'
+          button type=button class={sectionButton(section === 'workspaces')} aria-pressed={section === "workspaces"} onclick={() => (section = "workspaces")} '{t("dashboard.workspaces")}'
           if owns(current) {
-            button type=button class={sectionButton(section === 'members')} aria-pressed={section === "members"} onclick={() => (section = "members")} 'Members'
+            button type=button class={sectionButton(section === 'members')} aria-pressed={section === "members"} onclick={() => (section = "members")} '{t("dashboard.members")}'
           }
         }
-        button type=button class={sectionButton(section === 'tokens')} aria-pressed={section === "tokens"} onclick={() => (section = "tokens")} 'API tokens'
-        button type=button class={sectionButton(section === 'audit')} aria-pressed={section === "audit"} onclick={() => (section = "audit")} 'Audit log'
+        button type=button class={sectionButton(section === 'tokens')} aria-pressed={section === "tokens"} onclick={() => (section = "tokens")} '{t("dashboard.apiTokens")}'
+        button type=button class={sectionButton(section === 'audit')} aria-pressed={section === "audit"} onclick={() => (section = "audit")} '{t("dashboard.auditLog")}'
       }
     }
     // Everything below starts afresh in another workspace.
@@ -169,10 +177,10 @@
           type=button
           class="kv:font-inherit kv:[font-size:inherit] kv:text-ui-accent kv:bg-transparent kv:[border:0] kv:p-0 kv:cursor-pointer"
           onclick={() => (selected = null)}
-        ) '← All surveys'
+        ) '{t("dashboard.allSurveys")}'
         SurveyResults storage={surveys} surveyId={selected} locale={locale} api={scoped} analyzeText={analyzeText} mapAdapter={mapAdapter}
       } else {
-        h1 class="kv:text-[1.5rem] kv:[margin:0_0_0.75rem]" 'Surveys'
+        h1 class="kv:text-[1.5rem] kv:[margin:0_0_0.75rem]" '{t("dashboard.surveys")}'
         SurveyList storage={surveys} onselect={(id) => (selected = id)}
       }
     }

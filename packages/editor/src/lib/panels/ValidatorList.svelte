@@ -1,6 +1,7 @@
 <script lang="ts">
   import { textOf, validatorProblem, withText, type Question, type Validator, type ValidatorType } from "@kvesto/core";
   import { expressionError } from "../doc/conditions.js";
+  import { useLabels } from "../labels.js";
 
   let {
     question,
@@ -14,6 +15,7 @@
     items: Validator[];
     onchange: (items: Validator[] | undefined) => void;
   } = $props();
+  const t = useLabels();
 
   const starters: Record<ValidatorType, Validator> = {
     pattern: { type: "pattern", pattern: ".+" },
@@ -26,7 +28,7 @@
     custom: { type: "custom", name: "myRule" },
   };
   const available = $derived(
-    (Object.keys(starters) as ValidatorType[]).filter((t) => validatorProblem(question, starters[t]) === null),
+    (Object.keys(starters) as ValidatorType[]).filter((type) => validatorProblem(question, starters[type]) === null),
   );
   const dates = $derived(question.type === "text" && question.inputType === "date");
   let adding = $state<ValidatorType | "">("");
@@ -67,20 +69,20 @@
       .kv-validator class="kv:border kv:border-ui-border kv:rounded-md kv:p-[0.4rem] kv:grid kv:gap-[0.3rem]" {
         .kv-validator-head class="kv:flex kv:justify-between kv:items-center" {
           strong '{v.type}'
-          button class={controlClass} type=button aria-label="Remove {v.type} rule" onclick={() => set(items.filter((_, j) => j !== i))} '×'
+          button class={controlClass} type=button aria-label={t('validators.remove', { type: v.type })} onclick={() => set(items.filter((_, j) => j !== i))} '×'
         }
         if v.type === "pattern" {
           label class={labelClass} {
-            span 'Pattern'
+            span '{t("validators.pattern")}'
             input class={fieldClass} value={v.pattern} oninput={(e) => edit(i, { pattern: e.currentTarget.value })}
           }
           label class={labelClass} {
-            span 'Flags'
+            span '{t("validators.flags")}'
             input class={fieldClass} value={v.flags ?? ""} placeholder="i, m, s, u" oninput={(e) => edit(i, { flags: e.currentTarget.value })}
           }
         } else if v.type === "length" || v.type === "count" || v.type === "range" {
           label class={labelClass} {
-            span 'Min'
+            span '{t("validators.min")}'
             input(
               class={fieldClass}
               type={v.type === "range" && dates ? "date" : "number"}
@@ -89,7 +91,7 @@
             )
           }
           label class={labelClass} {
-            span 'Max'
+            span '{t("validators.max")}'
             input(
               class={fieldClass}
               type={v.type === "range" && dates ? "date" : "number"}
@@ -99,33 +101,33 @@
           }
         } else if v.type === "expression" {
           label class={labelClass} {
-            span 'Expression'
+            span '{t("validators.expression")}'
             input.kv-validator-expr class={`${fieldClass} kv:[font-family:ui-monospace,monospace]!`} spellcheck=false value={v.expr} oninput={(e) => edit(i, { expr: e.currentTarget.value })}
           }
-          if expressionError(v.expr) {
-            p.kv-validator-error class="kv:m-0 kv:text-ui-danger kv:text-[0.8rem]" role=alert '{expressionError(v.expr)}'
+          if expressionError(v.expr, t) {
+            p.kv-validator-error class="kv:m-0 kv:text-ui-danger kv:text-[0.8rem]" role=alert '{expressionError(v.expr, t)}'
           }
         } else if v.type === "custom" {
           label class={labelClass} {
-            span 'Function name'
+            span '{t("validators.functionName")}'
             input class={fieldClass} value={v.name} oninput={(e) => edit(i, { name: e.currentTarget.value })}
           }
         }
         label class={labelClass} {
-          span 'Message'
-          input class={fieldClass} value={textOf(v.message, defaultLocale, defaultLocale)} placeholder="Default message" oninput={(e) => edit(i, { message: withText(v.message, defaultLocale, e.currentTarget.value, defaultLocale) })}
+          span '{t("validators.message")}'
+          input class={fieldClass} value={textOf(v.message, defaultLocale, defaultLocale)} placeholder={t('validators.defaultMessage')} oninput={(e) => edit(i, { message: withText(v.message, defaultLocale, e.currentTarget.value, defaultLocale) })}
         }
       }
     }
     if available.length {
       .kv-validator-add class="kv:flex kv:gap-[0.3rem]" {
-        select class={controlClass} value={adding} onchange={(e) => (adding = e.currentTarget.value as ValidatorType | "")} aria-label="Rule to add" {
-          option value="" 'Add a rule…'
-          each available as t (t) {
-            option value={t} '{t}'
+        select class={controlClass} value={adding} onchange={(e) => (adding = e.currentTarget.value as ValidatorType | "")} aria-label={t('validators.ruleToAdd')} {
+          option value="" '{t("validators.addRule")}'
+          each available as type (type) {
+            option value={type} '{type}'
           }
         }
-        button class={controlClass} type=button disabled={!adding} onclick={add} 'Add'
+        button class={controlClass} type=button disabled={!adding} onclick={add} '{t("validators.add")}'
       }
     }
   }

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
-import { chromium } from "playwright";
+import * as playwright from "playwright";
 
 const bundle = new URL("../../dist/standalone/index.js", import.meta.url);
 const preflight = createRequire(import.meta.url).resolve("tailwindcss/preflight.css");
@@ -41,7 +41,7 @@ before(async () => {
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   base = `http://127.0.0.1:${server.address().port}`;
-  browser = await chromium.launch();
+  browser = await playwright[process.env.KVESTO_E2E_BROWSER ?? "chromium"].launch();
 });
 
 after(async () => {

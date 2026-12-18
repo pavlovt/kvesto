@@ -3,7 +3,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { serve } from "@hono/node-server";
-import { chromium } from "playwright";
+import * as playwright from "playwright";
 import { createApp, createSqliteDb, drizzleRepository, openAccess } from "../../dist/index.js";
 
 const survey = {
@@ -25,7 +25,7 @@ before(async () => {
     const s = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" }, () => resolve(s));
   });
   base = `http://127.0.0.1:${api.address().port}`;
-  browser = await chromium.launch();
+  browser = await playwright[process.env.KVESTO_E2E_BROWSER ?? "chromium"].launch();
 });
 
 after(async () => {

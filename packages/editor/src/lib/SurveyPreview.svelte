@@ -1,8 +1,11 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { mountSurvey, type Survey } from "@kvesto/core";
+  import { useLabels } from "./labels.js";
+  import type { EditorLabels } from "./locales/en.js";
 
   let {
+    labels,
     survey,
     selected = null,
     onselect,
@@ -15,7 +18,10 @@
     selected?: string | null;
     /** Called with the id of the question or panel the user clicks. Makes the preview a selection surface. */
     onselect?: (id: string) => void;
+    /** Interface texts; inside the editor it uses the editor's. Missing keys fall back to English. */
+    labels?: Partial<EditorLabels>;
   } = $props();
+  const t = useLabels(() => labels);
   let target = $state<HTMLDivElement>();
   let result = $state<string | null>(null);
   let version = $state(0);
@@ -57,7 +63,7 @@
   /* svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions */
   .kv-preview class:kv-preview--selectable={Boolean(onselect)} bind:this={target} onclick={onclick}
   if result {
-    h3 'Response (preview only, not saved)'
+    h3 '{t("preview.response")}'
     pre.kv-preview-result class="kv:overflow-auto" '{result}'
   }
 </template>

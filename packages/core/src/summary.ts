@@ -423,3 +423,42 @@ export function ratingMetric(type: MetricSummary["type"], min: number, max: numb
   const parts = [part("top", (v) => v >= max - 1), part("middle", (v) => v > min + 1 && v < max - 1), part("bottom", (v) => v <= min + 1)];
   return { type, score: parts[0]!.percent, unit: "%", parts };
 }
+
+/** The quiz scores of the responses (M90): the average percent, the share that passed and how many got each score. */
+export interface QuizScores {
+  n: number;
+  average: number;
+  passRate: number | null;
+  distribution: { score: number; count: number }[];
+}
+
+/** The scores of the responses that have one (`meta.quiz`, set by the server), or null when none has. */
+export function quizScores(responses: SurveyResponse[]): QuizScores | null {
+  const list = responses
+    .map((r) => r.meta?.quiz as { score?: number; max?: number; passed?: boolean } | undefined)
+    .filter((q): q is { score: number; max: number; passed?: boolean } => typeof q?.score === "number" && typeof q?.max === "number");
+  if (!list.length) return null;
+  const avg = list.reduce((a, q) => a + (q.max ? q.score / q.max : 0), 0) / list.length;
+  const withPass = list.filter((q) => q.passed !== undefined);
+  const counts = new Map<number, number>();
+  for (const q of list) counts.set(q.score, (counts.get(q.score) ?? 0) + 1);
+  return {
+    n: list.length,
+    average: Math.round(avg * 100),
+    passRate: withPass.length ? Math.round((withPass.filter((q) => q.passed).length / withPass.length) * 100) : null,
+    distribution: [...counts.entries()].sort((a, b) => a[0] - b[0]).map(([score, count]) => ({ score, count })),
+  };
+}
+
+/** What the results page shows, worked out by the server (`GET /surveys/{id}/summary`). */
+export interface ResultsSummary {
+  /** The responses summarized: those with the chosen `status`. */
+  total: number;
+  questions: QuestionSummary[];
+  completion: CompletionStats;
+  scores: QuizScores | null;
+  /** Complete responses with a quality flag. */
+  flagged: number;
+  /** The values seen for each hidden field. */
+  hidden: Record<string, string[]>;
+}

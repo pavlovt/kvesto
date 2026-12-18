@@ -1,8 +1,10 @@
 <script lang="ts">
   import { analyzeOpenText, crossTab, crossTabQuestions, funnel, metricTrend, textAnswers, textFrequencies, textQuestions, timingSummary, allQuestions, type AnalyzeText, type TextAnalysis, type Survey, type SurveyResponse, type TrendPeriod } from "@kvesto/core";
+  import { useLabels } from "./labels.js";
 
   let { survey, responses, locale, analyzeText, rowId = $bindable(""), colId = $bindable("") }: { survey: Survey; responses: SurveyResponse[]; locale?: string; analyzeText?: AnalyzeText; rowId?: string; colId?: string } = $props();
 
+  const t = useLabels();
   const questions = $derived(crossTabQuestions(survey, locale));
   let period = $state<TrendPeriod>("week");
   const table = $derived(rowId && colId && rowId !== colId ? crossTab(survey, responses, rowId, colId, { locale }) : null);
@@ -48,22 +50,22 @@
 <template lang="braceml">
   .kv-dash-analysis {
     section.kv-dash-card.kv-dash-crosstab class={cardClass} {
-      h2 class={h2Class} 'Cross-tab'
-      p class="kv:text-ui-muted kv:text-[0.9rem]" 'Rows are percentages of the row. ▲ ▼ mark a column whose share is higher or lower than in the other columns (95% level).'
+      h2 class={h2Class} '{t("analysis.crossTab")}'
+      p class="kv:text-ui-muted kv:text-[0.9rem]" '{t("analysis.rowsArePercentagesOf")}'
       .kv-dash-crosstab-pick class="kv:flex kv:flex-wrap kv:gap-3 kv:mb-2" {
         label class="kv:flex kv:gap-[0.35rem] kv:items-center" {
-          span 'Rows'
-          select class={fieldClass} aria-label="Rows" value={rowId} onchange={(e) => (rowId = e.currentTarget.value)} {
-            option value="" 'Pick a question'
+          span '{t("analysis.rows")}'
+          select class={fieldClass} aria-label={t('analysis.rows')} value={rowId} onchange={(e) => (rowId = e.currentTarget.value)} {
+            option value="" '{t("analysis.pickAQuestion")}'
             each questions as q (q.id) {
               option value={q.id} '{q.title}'
             }
           }
         }
         label class="kv:flex kv:gap-[0.35rem] kv:items-center" {
-          span 'Columns'
-          select class={fieldClass} aria-label="Columns" value={colId} onchange={(e) => (colId = e.currentTarget.value)} {
-            option value="" 'Pick a question'
+          span '{t("analysis.columns")}'
+          select class={fieldClass} aria-label={t('analysis.columns')} value={colId} onchange={(e) => (colId = e.currentTarget.value)} {
+            option value="" '{t("analysis.pickAQuestion")}'
             each questions as q (q.id) {
               option value={q.id} '{q.title}'
             }
@@ -71,21 +73,21 @@
         }
       }
       if table {
-        p.kv-dash-base class="kv:text-ui-muted kv:text-[0.9rem]" 'Base: {table.base} {table.base === 1 ? "response" : "responses"} that answered both.'
+        p.kv-dash-base class="kv:text-ui-muted kv:text-[0.9rem]" '{t.plural("analysis.base", table.base)}'
         .kv-dash-matrix-scroll class="kv:overflow-x-auto" > table.kv-dash-matrix class="kv:border-collapse" {
           thead > tr {
             th class={cell} ''
             each table.columns as col (col.value) {
               th class={cell} '{col.label}'
             }
-            th class={cell} 'Total'
+            th class={cell} '{t("analysis.total")}'
           }
           tbody {
             each table.rows as row, i (row.value) {
               tr {
                 th class="{cellStart} kv:font-normal" '{row.label}'
                 each table.cells[i] ?? [] as c, j (j) {
-                  td.kv-dash-num class={cell} title="{c.count} (expected {c.expected}){c.p !== undefined ? `, p = ${pctText(c.p)}` : ''}" '{c.rowPercent}%{mark(c.differs)}'
+                  td.kv-dash-num class={cell} title={t('analysis.cellTitle', { count: c.count, expected: c.expected }) + (c.p !== undefined ? t('analysis.cellP', { p: pctText(c.p) }) : '')} '{c.rowPercent}%{mark(c.differs)}'
                 }
                 td.kv-dash-num class={cell} '{table.rowTotals[i]}'
               }
@@ -93,29 +95,29 @@
           }
         }
         if table.chiSquare {
-          p.kv-dash-chi class="kv:text-[0.9rem]" 'Chi-square {table.chiSquare.statistic.toFixed(2)}, {table.chiSquare.df} degrees of freedom, p = {pctText(table.chiSquare.p)}{table.chiSquare.p < 0.05 ? " (the questions are related)" : " (no relation shown)"}.{table.chiSquare.smallCells ? ` ${table.chiSquare.smallCells} cells expect fewer than 5 answers: read it with care.` : ""}'
+          p.kv-dash-chi class="kv:text-[0.9rem]" '{t("analysis.chiSquare", { statistic: table.chiSquare.statistic.toFixed(2), df: table.chiSquare.df, p: pctText(table.chiSquare.p), verdict: table.chiSquare.p < 0.05 ? t("analysis.related") : t("analysis.notRelated") })}{table.chiSquare.smallCells ? " " + t("analysis.smallCells", { n: table.chiSquare.smallCells }) : ""}'
         } else if table.base {
-          p class="kv:text-ui-muted kv:text-[0.9rem]" 'No significance test: a question allows several answers, or a question has only one answer given.'
+          p class="kv:text-ui-muted kv:text-[0.9rem]" '{t("analysis.noSignificanceTestA")}'
         }
       }
     }
     if textQs.length {
       section.kv-dash-card.kv-dash-text class={cardClass} {
-        h2 class={h2Class} 'Open text'
-        select class={fieldClass} aria-label="Text question" value={activeText} onchange={(e) => (textId = e.currentTarget.value)} {
+        h2 class={h2Class} '{t("analysis.openText")}'
+        select class={fieldClass} aria-label={t('analysis.textQuestion')} value={activeText} onchange={(e) => (textId = e.currentTarget.value)} {
           each textQs as q (q.id) {
             option value={q.id} '{q.title}'
           }
         }
         if frequencies && frequencies.n {
-          p class="kv:text-ui-muted kv:text-[0.9rem]" '{frequencies.n} answers. Most used words:'
+          p class="kv:text-ui-muted kv:text-[0.9rem]" '{t("analysis.mostUsedWords", { n: frequencies.n })}'
           ul.kv-dash-words class="kv:list-none kv:m-0 kv:p-0 kv:flex kv:flex-wrap kv:gap-2" {
             each frequencies.words as w (w.term) {
               li.kv-dash-word class="kv:text-[0.9rem]" '{w.term} ({w.count})'
             }
           }
           if frequencies.phrases.length {
-            p class="kv:text-ui-muted kv:text-[0.9rem] kv:mb-0" 'Phrases:'
+            p class="kv:text-ui-muted kv:text-[0.9rem] kv:mb-0" '{t("analysis.phrases")}'
             ul.kv-dash-phrases class="kv:list-none kv:m-0 kv:p-0 kv:flex kv:flex-wrap kv:gap-2" {
               each frequencies.phrases as w (w.term) {
                 li.kv-dash-phrase class="kv:text-[0.9rem]" '{w.term} ({w.count})'
@@ -123,10 +125,10 @@
             }
           }
         } else {
-          p class="kv:text-ui-muted kv:text-[0.9rem]" 'No text answers yet.'
+          p class="kv:text-ui-muted kv:text-[0.9rem]" '{t("analysis.noTextAnswersYet")}'
         }
         if analyzeText {
-          button.kv-dash-analyse type=button class="{fieldClass} kv:cursor-pointer" disabled={analysing} onclick={analyse} '{analysing ? "Analysing…" : "Analyse with your tool"}'
+          button.kv-dash-analyse type=button class="{fieldClass} kv:cursor-pointer" disabled={analysing} onclick={analyse} '{analysing ? t("analysis.analysing") : t("analysis.analyse")}'
         }
         if analysisError {
           p.kv-dash-error class="kv:text-ui-danger" '{analysisError}'
@@ -134,12 +136,12 @@
         if analysis {
           .kv-dash-analysis-result class="kv:mt-2 kv:text-[0.9rem]" {
             if analysis.sentiment {
-              p.kv-dash-sentiment class="kv:m-0" 'Positive {analysis.sentiment.positive}, neutral {analysis.sentiment.neutral}, negative {analysis.sentiment.negative}'
+              p.kv-dash-sentiment class="kv:m-0" '{t("analysis.sentiment", { positive: analysis.sentiment.positive, neutral: analysis.sentiment.neutral, negative: analysis.sentiment.negative })}'
             }
             if analysis.topics {
               ul.kv-dash-topics class="kv:list-none kv:m-0 kv:p-0" {
-                each analysis.topics as t (t.label) {
-                  li '{t.label} ({t.count})'
+                each analysis.topics as topic (topic.label) {
+                  li '{topic.label} ({topic.count})'
                 }
               }
             }
@@ -153,30 +155,30 @@
       }
     }
     section.kv-dash-card.kv-dash-funnel class={cardClass} {
-      h2 class={h2Class} 'Where people stop'
+      h2 class={h2Class} '{t("analysis.wherePeopleStop")}'
       each steps as step (step.id) {
-        p class="kv:m-0 kv:text-[0.9rem]" '{step.title}: {step.reached} reached{step.dropPercent ? `, ${step.dropPercent}% left before it` : ""}'
+        p class="kv:m-0 kv:text-[0.9rem]" '{t("analysis.reached", { title: step.title, n: step.reached })}{step.dropPercent ? t("analysis.leftBefore", { percent: step.dropPercent }) : ""}'
       }
     }
     if timings.length {
       section.kv-dash-card.kv-dash-timing class={cardClass} {
-        h2 class={h2Class} 'Time spent'
+        h2 class={h2Class} '{t("analysis.timeSpent")}'
         .kv-dash-matrix-scroll class="kv:overflow-x-auto" > table.kv-dash-matrix class="kv:border-collapse" {
           thead > tr {
             th class={cellStart} ''
-            th class={cell} 'Answers'
-            th class={cell} 'Median s'
-            th class={cell} 'Mean s'
-            th class={cell} '90th % s'
+            th class={cell} '{t("analysis.answers")}'
+            th class={cell} '{t("analysis.medianS")}'
+            th class={cell} '{t("analysis.meanS")}'
+            th class={cell} '{t("analysis.p90S")}'
           }
           tbody {
-            each timings as t (t.kind + t.id) {
+            each timings as tm (tm.kind + tm.id) {
               tr {
-                th class="{cellStart} kv:font-normal" '{t.kind === "page" ? "Page: " : ""}{t.title}'
-                td class={cell} '{t.n}'
-                td class={cell} '{t.median}'
-                td class={cell} '{t.mean}'
-                td class={cell} '{t.p90}'
+                th class="{cellStart} kv:font-normal" '{tm.kind === "page" ? t("analysis.page") : ""}{tm.title}'
+                td class={cell} '{tm.n}'
+                td class={cell} '{tm.median}'
+                td class={cell} '{tm.mean}'
+                td class={cell} '{tm.p90}'
               }
             }
           }
@@ -185,27 +187,27 @@
     }
     if scored.length {
       section.kv-dash-card.kv-dash-trend class={cardClass} {
-        h2 class={h2Class} 'Score over time'
+        h2 class={h2Class} '{t("analysis.scoreOverTime")}'
         .kv-dash-crosstab-pick class="kv:flex kv:flex-wrap kv:gap-3 kv:mb-2" {
-          select class={fieldClass} aria-label="Question" value={trendId || scored[0]?.id} onchange={(e) => (trendId = e.currentTarget.value)} {
+          select class={fieldClass} aria-label={t('analysis.question')} value={trendId || scored[0]?.id} onchange={(e) => (trendId = e.currentTarget.value)} {
             each scored as q (q.id) {
               option value={q.id} '{q.title}'
             }
           }
-          select class={fieldClass} aria-label="Period" value={period} onchange={(e) => (period = e.currentTarget.value as TrendPeriod)} {
-            option value="day" 'By day'
-            option value="week" 'By week'
-            option value="month" 'By month'
+          select class={fieldClass} aria-label={t('analysis.period')} value={period} onchange={(e) => (period = e.currentTarget.value as TrendPeriod)} {
+            option value="day" '{t("analysis.byDay")}'
+            option value="week" '{t("analysis.byWeek")}'
+            option value="month" '{t("analysis.byMonth")}'
           }
         }
         if trend.length {
           ul class="kv:list-none kv:m-0 kv:p-0" {
             each trend as point (point.period) {
-              li class="kv:text-[0.9rem]" '{point.period}: {point.metric.score}{point.metric.unit === "%" ? "%" : ""} ({point.n} {point.n === 1 ? "answer" : "answers"})'
+              li class="kv:text-[0.9rem]" '{point.period}: {point.metric.score}{point.metric.unit === "%" ? "%" : ""} ({t.plural("analysis.answerCount", point.n)})'
             }
           }
         } else {
-          p class="kv:text-ui-muted kv:text-[0.9rem]" 'No answers yet.'
+          p class="kv:text-ui-muted kv:text-[0.9rem]" '{t("analysis.noAnswersYet")}'
         }
       }
     }

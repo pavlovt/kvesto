@@ -13,14 +13,28 @@ import { postgresRepository } from "./pg/repository.js";
 import { encryptionFromEnv } from "./encryption.js";
 import { s3FileStore } from "./file-store.js";
 import { newSetupCode } from "./local-accounts.js";
-import { oidcLogin, anyAuthorize } from "./oidc.js";
+import { oidcLogin, anyAuthorize, type OidcOptions } from "./oidc.js";
 import { drizzleRepository, type DrizzleRepository } from "./repository.js";
 import { seedSurveys } from "./seed.js";
 import { shutdown } from "./shutdown.js";
 import { ROLES, tokenAuth, type Role } from "./tokens.js";
 import { userAuth } from "./workspaces.js";
 
-const port = Number(process.env.PORT ?? 3000);
+/** An optional setting that must be a positive number; a typo stops the start instead of becoming NaN. */
+function positive(name: string, fallback?: number): number | undefined {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const value = Number(raw);
+  if (!(value > 0)) {
+    console.error(`${name} must be a positive number`);
+    process.exit(1);
+  }
+  return value;
+}
+
+const port = positive("PORT", 3000)!;
+const sessionHours = positive("KVESTO_SESSION_HOURS");
+const minPasswordLength = positive("KVESTO_MIN_PASSWORD_LENGTH");
 const dbFile = process.env.KVESTO_DB ?? "kvesto.db";
 
 // Comma-separated admin keys. Without them the server is open (fine on localhost, not on the internet).
@@ -97,7 +111,7 @@ if (surveysDir) {
 // `kvesto-server reencrypt`: encrypt everything with the current key, then exit.
 if (process.argv[2] === "reencrypt") {
   const done = await repository.reencrypt();
-  console.log(`Re-encrypted ${done.responses} responses and ${done.files} files with key "${encryption!.current}"`);
+  console.log(`Re-encrypted ${done.responses} responses, ${done.files} files, ${done.webhooks} webhook secrets and ${done.contacts} contacts with key "${encryption!.current}"`);
   process.exit(0);
 }
 
@@ -115,6 +129,7 @@ const publicUrl = process.env.KVESTO_PUBLIC_URL;
 // (and printed) while there are no accounts.
 const localAccounts = ["on", "true", "1"].includes((process.env.KVESTO_LOCAL_ACCOUNTS ?? "").toLowerCase());
 let login: ReturnType<typeof oidcLogin> | undefined;
+let oidcRole: OidcOptions["role"] | undefined;
 let authorize: Authorize | undefined = keys.length ? apiKeyAuth({ keys }) : undefined;
 if (oidcIssuer || localAccounts) {
   if (!secret || (oidcIssuer && (!process.env.KVESTO_OIDC_CLIENT_ID || !publicUrl))) {
@@ -133,6 +148,14 @@ if (oidcIssuer || localAccounts) {
       console.error(`KVESTO_OIDC_DEFAULT_ROLE must be none, ${ROLES.join(", ")}`);
       process.exit(1);
     }
+    // Asked again on every request (it reads only the email, which the session keeps): someone taken off
+    // KVESTO_OIDC_ADMINS loses the role at once, not at their next sign-in.
+    oidcRole = (claims) => {
+      const email = typeof claims.email === "string" ? claims.email.toLowerCase() : "";
+      if (domains.length && !domains.includes(email.split("@")[1] ?? "")) return null;
+      if (admins.includes(email)) return "owner";
+      return fallback === "none" ? null : (fallback as Role);
+    };
     login = oidcLogin({
       issuer: oidcIssuer,
       clientId: process.env.KVESTO_OIDC_CLIENT_ID!,
@@ -141,17 +164,18 @@ if (oidcIssuer || localAccounts) {
       sessionSecret: secret,
       afterLogin: "/app",
       requireVerifiedEmail: ["on", "true", "1"].includes((process.env.KVESTO_OIDC_REQUIRE_VERIFIED_EMAIL ?? "").toLowerCase()),
-      role: (claims) => {
-        const email = typeof claims.email === "string" ? claims.email.toLowerCase() : "";
-        if (domains.length && !domains.includes(email.split("@")[1] ?? "")) return null;
-        if (admins.includes(email)) return "owner";
-        return fallback === "none" ? null : (fallback as Role);
-      },
+      role: oidcRole,
+      recheckRole: true,
     });
   }
   authorize = anyAuthorize(
     // Behind a proxy that ends HTTPS the server sees http, so the public origin is named.
-    userAuth({ store: repository, sessionSecret: secret, ...(publicUrl ? { trustedOrigins: [new URL(publicUrl).origin] } : {}) }),
+    userAuth({
+      store: repository,
+      sessionSecret: secret,
+      ...(publicUrl ? { trustedOrigins: [new URL(publicUrl).origin] } : {}),
+      ...(oidcRole ? { role: oidcRole } : {}),
+    }),
     tokenAuth({ store: repository, workspaces: repository, adminKeys: keys }),
   );
 }
@@ -191,8 +215,8 @@ const app = createApp({
           sessionSecret: secret!,
           ...(setupCode ? { setupCode } : {}),
           externalSignIn: !!login,
-          ...(process.env.KVESTO_MIN_PASSWORD_LENGTH ? { minPasswordLength: Number(process.env.KVESTO_MIN_PASSWORD_LENGTH) } : {}),
-          ...(process.env.KVESTO_SESSION_HOURS ? { sessionSeconds: Number(process.env.KVESTO_SESSION_HOURS) * 3600 } : {}),
+          ...(minPasswordLength ? { minPasswordLength } : {}),
+          ...(sessionHours ? { sessionSeconds: sessionHours * 3600 } : {}),
         },
       }
     : {}),

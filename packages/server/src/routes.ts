@@ -25,6 +25,8 @@ import {
   FileParams,
   FileUpload,
   ExportQuery,
+  ResultsSummary,
+  SummaryQuery,
   CreatedWebhook,
   DeliveryList,
   WebhookInput,
@@ -73,6 +75,18 @@ export const ready = createRoute({
   summary: "Readiness check: the database answers",
   description: "For a load balancer or an orchestrator: 503 while the database can't be reached, so no traffic is sent here.",
   responses: { 200: json(z.object({ status: z.literal("ok") }), "Ready for requests"), 503: error("The database does not answer") },
+});
+
+export const metrics = createRoute({
+  method: "get",
+  path: "/metrics",
+  tags: ["System"],
+  summary: "Counters in the Prometheus text format",
+  description:
+    "Responses by status class, refusals with 429, webhook deliveries waiting and given up on, uptime. Counted in " +
+    "this process since it started (per instance). Needs `audit:read`, like the audit log.",
+  ...admin,
+  responses: { 200: { content: { "text/plain": { schema: z.string() } }, description: "Prometheus text format 0.0.4" }, ...refused },
 });
 
 export const listSurveys = createRoute({
@@ -372,6 +386,25 @@ export const exportResponses = createRoute({
   responses: {
     ...refused,
     200: { content: { "text/csv": { schema: z.string() } }, description: "CSV (UTF-8 with a byte order mark)" },
+    404: error("Survey not found"),
+  },
+});
+
+export const responseSummary = createRoute({
+  method: "get",
+  path: "/surveys/{id}/summary",
+  ...admin,
+  tags: ["Responses"],
+  summary: "Summarize the responses",
+  description:
+    "What the dashboard shows, worked out by the server over every matching response (same filters as the list): " +
+    "a summary per question, completion and drop-off, quiz scores, the quality-flagged count and the hidden-field values. " +
+    "`status` picks the responses summarized; the completion figures count every status within the other filters. " +
+    "Personal (`pii`) answers are masked as in the list, and `samples` are the latest answers.",
+  request: { params: SurveyIdParam, query: SummaryQuery },
+  responses: {
+    ...refused,
+    200: json(ResultsSummary, "The summary"),
     404: error("Survey not found"),
   },
 });

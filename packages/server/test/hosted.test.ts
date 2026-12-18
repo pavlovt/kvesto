@@ -1,7 +1,8 @@
 import { runInNewContext } from "node:vm";
 import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { createApp, createSqliteDb, drizzleRepository, openAccess } from "../src/index.js";
+import { BUILTIN_LOCALES as coreLocales, detectLocale as coreDetect, labelsFor as coreLabels } from "@kvesto/core";
+import { createApp,createSqliteDb, drizzleRepository, openAccess } from "../src/index.js";
 
 const survey = { schemaVersion: 1, id: "hosted", title: "Hosted <b>survey</b>", pages: [{ id: "p", elements: [{ id: "a", type: "text", title: "A" }] }] };
 
@@ -101,6 +102,75 @@ describe("hosted page and embed script", () => {
       expect(again.headers.get("etag")).toBe(etag);
       expect((await server.request(path, { headers: { "if-none-match": '"other"' } })).status).toBe(200);
     }
+  });
+
+  describe("the unsubscribe screen", () => {
+    /** Runs the page script on a fake page with `#unsubscribe=…`; resolves to the button, the note and what the click answered. */
+    async function screen(surveyDoc: Record<string, unknown> | null, languages: string[], ok = true) {
+      const run = await (await app.request("/s/assets/run.js")).text();
+      const el = () => {
+        const e: Record<string, unknown> = { textContent: "", disabled: false, setAttribute: () => undefined, remove: () => undefined };
+        e.addEventListener = (_t: string, fn: () => void) => void (e.click = fn);
+        return e as { textContent: string; disabled: boolean; click: () => void };
+      };
+      const made: ReturnType<typeof el>[] = [];
+      const box = { append: () => undefined };
+      const fetched: string[] = [];
+      const K = {
+        detectLocale: coreDetect,
+        labelsFor: coreLabels,
+        BUILTIN_LOCALES: coreLocales,
+        offlineQueue: (s: unknown) => s,
+        httpStorage: () => ({ loadSurvey: async () => surveyDoc }),
+      };
+      runInNewContext(run, {
+        window: { Kvesto: K, parent: null },
+        document: {
+          body: { dataset: { survey: "hosted" } },
+          getElementById: () => box,
+          createElement: (tag: string) => { const e = el(); if (tag !== "script") made.push(e); return e; },
+          head: { appendChild: (s: { onload?: () => void }) => s.onload?.() },
+        },
+        location: new URL("https://kvesto.test/api/s/hosted#unsubscribe=tok"),
+        navigator: { languages },
+        fetch: async (url: string) => (fetched.push(url), { ok }),
+        URL,
+        URLSearchParams,
+      });
+      await new Promise((r) => setTimeout(r, 5));
+      const [button, note] = made as [(typeof made)[number], (typeof made)[number]];
+      button!.click();
+      await new Promise((r) => setTimeout(r, 5));
+      return { button: button!.textContent, note: note!.textContent, fetched };
+    }
+    const base = { schemaVersion: 1, id: "hosted", title: "T", pages: [] };
+
+    it("is in the survey's language, with the browser's choice among the survey's locales", async () => {
+      const de = await screen({ ...base, defaultLocale: "de" }, ["fr"]);
+      expect(de.button).toBe(coreLabels("de").unsubscribe);
+      expect(de.button).not.toBe(coreLabels("en").unsubscribe);
+      expect(de.note).toBe(coreLabels("de").unsubscribed);
+      expect(de.fetched[0]).toContain("/surveys/hosted/unsubscribe");
+      const fr = await screen({ ...base, locales: ["fr", "de"] }, ["fr-CA"]);
+      expect(fr.button).toBe(coreLabels("fr").unsubscribe);
+      const failed = await screen({ ...base, defaultLocale: "de" }, [], false);
+      expect(failed.note).toBe(coreLabels("de").unsubscribeInvalid);
+    });
+
+    it("falls back to English for an unknown language or a survey it can't load", async () => {
+      const en = coreLabels("en");
+      expect((await screen({ ...base, defaultLocale: "xx" }, [])).button).toBe(en.unsubscribe);
+      expect((await screen(null, ["de"])).button).toBe(en.unsubscribe);
+      expect((await screen({ ...base }, [], true)).note).toBe(en.unsubscribed);
+    });
+
+    it("has a translation of every label in each built-in language", () => {
+      for (const l of coreLocales.filter((x) => x !== "en")) {
+        for (const k of ["unsubscribe", "unsubscribed", "unsubscribeInvalid", "unsubscribeFailed"] as const) {
+          expect(coreLabels(l)[k], `${l} ${k}`).not.toBe(coreLabels("en")[k]);
+        }
+      }
+    });
   });
 
   it("keeps only the page, its files and the survey for offline use, never files or responses", async () => {

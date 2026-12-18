@@ -3,6 +3,7 @@ import type { ChoiceSource } from "../model.js";
 import type { LibraryItem } from "../library.js";
 import type { QuotaRefusal } from "../quotas.js";
 import type { SurveyStorage, SurveySummary } from "../storage.js";
+import type { ResultsSummary } from "../summary.js";
 import type { SurveyVersionInfo } from "../versions.js";
 import type { LiveChange, SequencedChange, SurveyComment, SyncAdapter } from "../collab.js";
 
@@ -34,8 +35,54 @@ const draftSeqs = new Map<string, string>();
 const LIVE_POSITION = /^(?:[A-Za-z0-9_-]{1,64}:)?\d{1,15}$/;
 const seqKey = (baseUrl: string, surveyId: string) => `${baseUrl.replace(/\/+$/, "")}\n${surveyId}`;
 
+/** The filters of the list, summary and export routes (`GET /surveys/{id}/responses`, `/summary`). */
+export interface ResponseQuery {
+  /** Default `complete`. */
+  status?: "complete" | "partial" | "all";
+  /** An ISO date or date-time: created on or after it. */
+  from?: string;
+  /** Created on or before it (a bare date means the whole day). */
+  to?: string;
+  /** Hidden field values (`name: value`); empty values are left out. */
+  hidden?: Record<string, string>;
+  /** Answers (`questionId: value`): equal to the value, or a list answer containing it. */
+  answer?: Record<string, string>;
+  test?: "exclude" | "include" | "only";
+  review?: string;
+  assignee?: string;
+  tag?: string;
+  flag?: string;
+  /** Leave out every response with a quality flag. */
+  unflagged?: boolean;
+  version?: number;
+}
+
+/** What the dashboard asks the server for when it can: the summary worked out there, and the table a page at a time (M90). */
+export interface ResultsStorage {
+  loadSummary(surveyId: string, query?: ResponseQuery & { locale?: string }): Promise<ResultsSummary>;
+  listResponsesPage(
+    surveyId: string,
+    query?: ResponseQuery & { limit?: number; offset?: number; cursor?: string },
+  ): Promise<{ items: SurveyResponse[]; total: number; nextCursor?: string }>;
+}
+
+/** The query string of the filters: unset, empty and false values are left out; `hidden` and `answer` repeat as `name:value`. */
+function queryOf(query: object): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value === undefined || value === "" || value === false) continue;
+    if (key === "hidden" || key === "answer") {
+      for (const [name, v] of Object.entries(value as Record<string, string>)) if (v) params.append(key, `${name}:${v}`);
+    } else {
+      params.set(key, String(value));
+    }
+  }
+  const text = params.toString();
+  return text ? `?${text}` : "";
+}
+
 /** Talks to the Kvesto REST API (see packages/server and its OpenAPI spec). */
-export function httpStorage(options: HttpStorageOptions): Required<SurveyStorage> & {
+export function httpStorage(options: HttpStorageOptions): Required<SurveyStorage> & ResultsStorage & {
   /**
    * The survey as it is being edited (`GET /surveys/{id}?draft=true`, for editors), where `loadSurvey` gives what
    * respondents see. A `liveSync` for the same API and survey then starts right after the changes it holds.
@@ -135,18 +182,24 @@ export function httpStorage(options: HttpStorageOptions): Required<SurveyStorage
         throw e;
       }
     },
-    // Every response, partial ones included, a page at a time.
+    // Every response, partial ones included, a page at a time. Each page continues after the server's cursor, so a
+    // response that arrives meanwhile moves nothing; a server that sends no cursor is paged by offset.
     listResponses: async (surveyId) => {
       const all: SurveyResponse[] = [];
-      for (let offset = 0; ; offset += 500) {
-        const page = (await request<{ items: SurveyResponse[]; total: number }>(
+      let cursor: string | undefined;
+      for (;;) {
+        const page = (await request<{ items: SurveyResponse[]; total: number; nextCursor?: string }>(
           "GET",
-          `/surveys/${enc(surveyId)}/responses?status=all&limit=500&offset=${offset}`,
+          `/surveys/${enc(surveyId)}/responses?status=all&limit=500&${cursor ? `cursor=${enc(cursor)}` : `offset=${all.length}`}`,
         ))!;
         all.push(...page.items);
         if (page.items.length < 500 || all.length >= page.total) return all;
+        cursor = page.nextCursor;
       }
     },
+    loadSummary: async (surveyId, query = {}) => (await request<ResultsSummary>("GET", `/surveys/${enc(surveyId)}/summary${queryOf(query)}`))!,
+    listResponsesPage: async (surveyId, query = {}) =>
+      (await request<{ items: SurveyResponse[]; total: number; nextCursor?: string }>("GET", `/surveys/${enc(surveyId)}/responses${queryOf(query)}`))!,
     listLibrary: async () => (await request<{ items: LibraryItem[] }>("GET", "/library"))!.items,
     saveLibraryItem: async (input) => (await request<LibraryItem>("POST", "/library", input))!,
     deleteLibraryItem: async (id) => {

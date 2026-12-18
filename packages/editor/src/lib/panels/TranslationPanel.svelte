@@ -15,6 +15,7 @@
     type TranslationFormat,
   } from "@kvesto/core";
   import type { DocumentState, SurveyDocument } from "../doc/document.js";
+  import { useLabels } from "../labels.js";
 
   let {
     doc,
@@ -26,6 +27,7 @@
     /** Machine translation from the host (an AI model or a translation service). Without it the button is hidden. */
     translate?: TranslateFn;
   } = $props();
+  const t = useLabels();
 
   // A plain copy: the core's translation helpers clone the survey, which reactive state can't be.
   const survey = $derived($state.snapshot(view.survey) as SurveyInput);
@@ -45,7 +47,7 @@
   function addNewLocale() {
     const code = newLocale.trim();
     if (!LOCALE_PATTERN.test(code)) {
-      notice = "Use a locale code such as de, fr or pt-BR.";
+      notice = t("translations.localeHint");
       return;
     }
     apply(addLocale(survey, code));
@@ -57,17 +59,17 @@
   function edit(key: string, value: string) {
     const r = setTranslations(survey, locale, { [key]: value });
     if (r.placeholderMismatches.length) {
-      notice = "Keep every {placeholder} of the original text in the translation.";
+      notice = t("translations.placeholderMismatch");
       return;
     }
     notice = "";
     apply(r.survey, `translate.${locale}.${key}`);
   }
 
-  function report(r: { applied: string[]; unknownKeys: string[]; placeholderMismatches: string[] }, what: string) {
-    const parts = [`${what}: ${r.applied.length} ${r.applied.length === 1 ? "text" : "texts"}.`];
-    if (r.placeholderMismatches.length) parts.push(`Skipped ${r.placeholderMismatches.length} that changed a {placeholder}: ${r.placeholderMismatches.join(", ")}.`);
-    if (r.unknownKeys.length) parts.push(`Ignored ${r.unknownKeys.length} unknown ${r.unknownKeys.length === 1 ? "key" : "keys"}.`);
+  function report(r: { applied: string[]; unknownKeys: string[]; placeholderMismatches: string[] }, what: "drafted" | "imported") {
+    const parts = [t.plural(`translations.${what}`, r.applied.length)];
+    if (r.placeholderMismatches.length) parts.push(t("translations.skipped", { n: r.placeholderMismatches.length, keys: r.placeholderMismatches.join(", ") }));
+    if (r.unknownKeys.length) parts.push(t.plural("translations.ignored", r.unknownKeys.length));
     notice = parts.join(" ");
   }
 
@@ -78,9 +80,9 @@
     try {
       const r = await translateSurvey(survey, locale, translate);
       apply(r.survey);
-      report(r, "Drafted");
+      report(r, "drafted");
     } catch (e) {
-      notice = `Translation failed: ${e instanceof Error ? e.message : String(e)}`;
+      notice = t("translations.failed", { message: e instanceof Error ? e.message : String(e) });
     } finally {
       busy = false;
     }
@@ -89,8 +91,9 @@
   const formats: { format: TranslationFormat; label: string; type: string; ext: string }[] = [
     { format: "csv", label: "CSV", type: "text/csv", ext: "csv" },
     { format: "xliff", label: "XLIFF", type: "application/xliff+xml", ext: "xlf" },
-    { format: "json", label: "JSON (for AI tools)", type: "application/json", ext: "json" },
+    { format: "json", label: "JSON", type: "application/json", ext: "json" },
   ];
+  const formatLabel = (f: { format: TranslationFormat; label: string }) => (f.format === "json" ? t("translations.formatJson") : f.label);
 
   function download(format: TranslationFormat) {
     const f = formats.find((x) => x.format === format)!;
@@ -111,9 +114,9 @@
     try {
       const r = importTranslations(survey, locale, await file.text(), format);
       apply(r.survey);
-      report(r, "Imported");
+      report(r, "imported");
     } catch (e) {
-      notice = `Import failed: ${e instanceof Error ? e.message : String(e)}`;
+      notice = t("translations.importFailed", { message: e instanceof Error ? e.message : String(e) });
     }
   }
 
@@ -134,12 +137,12 @@
   .kv-translations class="kv:grid kv:gap-[0.6rem] kv:text-[0.9rem]" {
     .kv-translations-head class={barClass} {
       label class="kv:grid kv:gap-[0.15rem]" {
-        span 'Default language'
+        span '{t("translations.defaultLanguage")}'
         input.kv-translations-code class={`${controlClass} kv:w-24`} value={defaultLocale} readonly aria-readonly=true
       }
       if others.length {
         label class="kv:grid kv:gap-[0.15rem]" {
-          span 'Translate into'
+          span '{t("translations.translateInto")}'
           select class={controlClass} value={locale} onchange={(e) => (picked = e.currentTarget.value)} {
             each others as l (l) {
               option value={l} '{l}'
@@ -151,8 +154,8 @@
         input(
           class={controlClass}
           list="kv-locale-codes"
-          placeholder="de, fr, pt-BR…"
-          aria-label="Language to add"
+          placeholder={t('translations.addPlaceholder')}
+          aria-label={t('translations.addLabel')}
           value={newLocale}
           oninput={(e) => (newLocale = e.currentTarget.value)}
           onkeydown={(e) => e.key === "Enter" && (e.preventDefault(), addNewLocale())}
@@ -162,34 +165,34 @@
             option value={l}
           }
         }
-        button class={buttonClass} type=button onclick={addNewLocale} 'Add language'
+        button class={buttonClass} type=button onclick={addNewLocale} '{t("translations.addLanguage")}'
       }
     }
     if notice {
       p.kv-translations-notice class="kv:m-0 kv:text-ui-accent-text" role=status '{notice}'
     }
     if !locale {
-      p.kv-translations-empty class="kv:m-0 kv:text-ui-muted" 'Add a language to start translating. Texts you leave empty fall back to the default language.'
+      p.kv-translations-empty class="kv:m-0 kv:text-ui-muted" '{t("translations.empty")}'
     } else {
       .kv-translations-actions class={barClass} {
-        span.kv-translations-stats class="kv:m-0 kv:text-ui-muted" '{missing} missing · {toReview} to review'
+        span.kv-translations-stats class="kv:m-0 kv:text-ui-muted" '{t("translations.stats", { missing, review: toReview })}'
         if translate {
-          button.kv-translations-ai class={buttonClass} type=button disabled={busy || missing === 0} onclick={machineTranslate} '{busy ? "Translating…" : "Translate missing with AI"}'
+          button.kv-translations-ai class={buttonClass} type=button disabled={busy || missing === 0} onclick={machineTranslate} '{busy ? t("translations.translating") : t("translations.translateMissing")}'
         }
         if toReview {
-          button class={buttonClass} type=button onclick={() => apply(markReviewed(survey, locale))} 'Mark all reviewed'
+          button class={buttonClass} type=button onclick={() => apply(markReviewed(survey, locale))} '{t("translations.markReviewed")}'
         }
         each formats as f (f.format) {
-          button class={buttonClass} type=button onclick={() => download(f.format)} 'Export {f.label}'
+          button class={buttonClass} type=button onclick={() => download(f.format)} '{t("translations.export", { format: formatLabel(f) })}'
         }
         label.kv-translations-import {
-          span 'Import…'
+          span '{t("translations.importFile")}'
           input class="kv:font-inherit kv:text-[0.8rem]" type=file accept=".csv,.xlf,.xliff,.xml,.json" onchange={(e) => upload(e.currentTarget)}
         }
       }
       table.kv-translations-table class="kv:border-collapse kv:w-full" {
         thead > tr {
-          th class={cellClass} scope=col 'Text'
+          th class={cellClass} scope=col '{t("translations.colText")}'
           th class={cellClass} scope=col '{defaultLocale}'
           th class={cellClass} scope=col '{locale}'
         }
@@ -202,19 +205,19 @@
                 textarea(
                   class={translationClass(row.translation === undefined && row.source !== '', Boolean(row.needsReview))}
                   rows=1
-                  aria-label="{row.key} in {locale}"
+                  aria-label={t('translations.cellLabel', { key: row.key, locale })}
                   value={row.translation ?? ""}
                   placeholder={row.source}
                   oninput={(e) => edit(row.key, e.currentTarget.value)}
                 )
                 if row.needsReview {
                   .kv-translations-flag class="kv:flex kv:gap-[0.4rem] kv:items-center kv:text-[0.78rem] kv:text-ui-review-text" {
-                    span 'Machine translation, not checked yet'
-                    button class={buttonClass} type=button onclick={() => apply(markReviewed(survey, locale, [row.key]))} 'Looks right'
+                    span '{t("translations.machine")}'
+                    button class={buttonClass} type=button onclick={() => apply(markReviewed(survey, locale, [row.key]))} '{t("translations.looksRight")}'
                   }
                 }
                 if broken(row.source, row.translation) {
-                  span.kv-translations-broken class="kv:block kv:text-[0.78rem] kv:text-ui-danger" 'Placeholders differ from the original'
+                  span.kv-translations-broken class="kv:block kv:text-[0.78rem] kv:text-ui-danger" '{t("translations.broken")}'
                 }
               }
             }

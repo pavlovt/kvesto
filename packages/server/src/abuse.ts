@@ -78,9 +78,10 @@ export function clientAddress(c: Context, options: ClientAddressOptions = {}): s
   const hops = options.trustProxy ?? 0;
   if (hops > 0) {
     const forwarded = (c.req.header("x-forwarded-for") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-    // Each trusted proxy appends the address it saw, so the client is `hops` entries from the right.
-    const ip = forwarded[Math.max(0, forwarded.length - hops)];
-    if (ip) return ip;
+    // Each trusted proxy appends the address it saw, so the client is `hops` entries from the right. With fewer
+    // entries than that, the request did not pass through all the proxies and the first entry is the client's own
+    // text: use the socket instead.
+    if (forwarded.length >= hops) return forwarded[forwarded.length - hops]!;
   }
   const env = c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined;
   return env?.incoming?.socket?.remoteAddress ?? "unknown";

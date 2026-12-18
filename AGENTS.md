@@ -8,12 +8,20 @@
 - The core must stay backend-free and framework-free: no Node APIs, no fetch calls outside `adapters/http.ts`.
 - Every REST route is declared with `createRoute` in `packages/server/src/routes.ts` so it shows up in `/openapi.json`,
   and gets a test in `packages/server/test/api.test.ts`.
-- The repository exists three times, for SQLite (`packages/server/src/repository.ts`, `workspaces.ts`, `invitations.ts`, `db/schema.ts`),
-  Postgres (the same names in `packages/server/src/pg/`, with `drizzle-pg` migrations) and MySQL (`src/mysql/`, with
-  `drizzle-mysql`). Change all together: a new column needs a migration in `drizzle`, `drizzle-pg` and `drizzle-mysql`
-  (`pnpm --filter @kvesto/server db:generate`, `db:generate:pg` and `db:generate:mysql`; a new MySQL table also needs
-  `DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin` added by hand, see the first migration), and a new store method
-  gets a test in `test/repository.test.ts`, which runs on every database (MySQL only when `KVESTO_TEST_MYSQL_URL` is set).
+- The REST handlers live in `packages/server/src/routes/<area>.ts`, each as `registerXxx(app, ctx)`, called from
+  `createApp` in a fixed order (it decides the order of `/openapi.json`, so keep it). The middleware, the body limits,
+  the guard list and health, ready and metrics stay in `app.ts`. What several areas share is built once in
+  `src/context.ts` (`createContext`), and the pure helpers are in `src/app-helpers.ts`.
+- The repository exists twice: for SQLite (`packages/server/src/repository.ts`, `workspaces.ts`, `invitations.ts`, `stores.ts`,
+  `db/schema.ts`) and, shared by Postgres and MySQL, in `src/shared/` (the repository, workspace, invitation and durable
+  stores, written once against the Postgres types). What differs in their SQL is in `src/pg/dialect.ts` and
+  `src/mysql/dialect.ts` (the `Dialect` of `src/shared/dialect.ts`); each dialect keeps its own `schema.ts`, `db.ts` and
+  migrations (`drizzle-pg`, `drizzle-mysql`). Change all together: a new column needs a migration in `drizzle`,
+  `drizzle-pg` and `drizzle-mysql` (`pnpm --filter @kvesto/server db:generate`, `db:generate:pg` and `db:generate:mysql`;
+  a new MySQL table also needs `DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin` added by hand, see the first
+  migration), and a new store method gets a test in `test/repository.test.ts`, which runs on every database (MySQL only
+  when `KVESTO_TEST_MYSQL_URL` is set). Any change to a MySQL query must keep `test/mysql-sql.test.ts` green, or update
+  its snapshot (`test/__snapshots__/mysql-sql.txt`) deliberately, with the diff reviewed: no MySQL server runs locally.
 - Svelte markup in `apps/*` is written in **BraceML** inside `<template lang="braceml">`, never as raw HTML.
   Type-check it with `pnpm typecheck` (the script compiles BraceML first, because plain svelte-check can't read it).
 - Style the apps (`apps/*`) with Tailwind CSS v4 utilities, not new CSS rules. In BraceML, put utilities in a

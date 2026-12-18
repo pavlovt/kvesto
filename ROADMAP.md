@@ -1439,6 +1439,20 @@ steps, in phases, are in [docs/audit-fix-plan.md](docs/audit-fix-plan.md); each 
 
 ---
 
+## Open items from the audits
+
+The audits ([audit.md](docs/audit.md), [audit-fix-plan.md](docs/audit-fix-plan.md) and
+[audit-2026-12-18.md](docs/audit-2026-12-18.md), with its [plan](docs/audit-fix-plan-2026-12-18.md)) are closed. What
+is still open after them:
+
+- Split `schemas.ts` and `render.ts` by question type, when a change touches them anyway (plan 5.3 did
+  `PropertyPanel.svelte` only).
+- Kvesto MySQL has no local test server: its code runs only in CI's mysql job (the SQL it sends is pinned by
+  `test/mysql-sql.test.ts`).
+- The third copy of pure helpers in the SQLite `workspaces.ts` (shared with the others by a later refactor).
+
+---
+
 ## Open decisions
 
 These do not block the first milestones, but should be settled before the one that needs them:

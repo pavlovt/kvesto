@@ -55,3 +55,9 @@ git push origin main v0.2.0
 The tag triggers `.github/workflows/release.yml`: it builds, type-checks and tests, checks that the tag matches the
 package versions, and publishes with OIDC (no secrets) and provenance. Versions already on npm are skipped, so a
 failed run can be re-run. A pre-release such as `0.2.0-beta.1` is published under the `next` dist-tag.
+
+## Release candidates
+
+A release that gathers more than a few milestones goes out first as `x.y.0-rc.1`, with the same steps and tag
+(`v0.5.0-rc.1`). The workflow publishes it under the `next` dist-tag, not `latest`. Use it for about a week of real
+use, then publish the final `x.y.0` the same way.

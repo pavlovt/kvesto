@@ -57,24 +57,28 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
     const a = await repo.saveResponse("s", { answers: { q: "x", n: 5, ok: true }, meta: { hidden: { src: "mail" }, quality: { flags: ["speeding"] } } });
     const b = await repo.saveResponse("s", { answers: { q: "y", n: 7 }, meta: { hidden: { src: "web" }, quality: { flags: [] } } });
     const t = await repo.saveResponse("s", { answers: { q: "z" }, meta: { test: true } });
+    const c = await repo.saveResponse("s", { answers: { tags: ["red", "blue"] } });
     const ids = async (filter: Parameters<typeof repo.countResponses>[1]) => (await repo.listResponsesPage("s", { limit: 10, offset: 0, ...filter })).map((r) => r.id).sort();
     expect(await ids({ hidden: { src: "mail" } })).toEqual([a.id]);
     expect(await ids({ answers: { n: "7" } })).toEqual([b.id]);
     expect(await ids({ answers: { q: "x", n: "5" } })).toEqual([a.id]);
     expect(await ids({ answers: { ok: "true" } })).toEqual([a.id]);
     expect(await ids({ answers: { ok: "false" } })).toEqual([]);
-    expect(await ids({})).toEqual([a.id, b.id].sort()); // tests are left out
+    expect(await ids({ answers: { tags: "red" } })).toEqual([c.id]); // a list answer matches when it contains the value
+    expect(await ids({ answers: { tags: "blue" } })).toEqual([c.id]);
+    expect(await ids({ answers: { tags: "green" } })).toEqual([]);
+    expect(await ids({})).toEqual([a.id, b.id, c.id].sort()); // tests are left out
     expect(await ids({ test: "only" })).toEqual([t.id]);
-    expect(await ids({ test: "include" })).toEqual([a.id, b.id, t.id].sort());
-    expect(await ids({ surveyVersion: 1 })).toEqual([a.id, b.id, t.id].sort().filter((id) => id !== t.id));
+    expect(await ids({ test: "include" })).toEqual([a.id, b.id, c.id, t.id].sort());
+    expect(await ids({ surveyVersion: 1 })).toEqual([a.id, b.id, c.id].sort());
     expect(await ids({ surveyVersion: 2 })).toEqual([]);
     expect(await ids({ from: "2999-01-01T00:00:00.000Z" })).toEqual([]);
-    expect(await ids({ to: "2999-01-01T00:00:00.000Z" })).toEqual([a.id, b.id].sort());
+    expect(await ids({ to: "2999-01-01T00:00:00.000Z" })).toEqual([a.id, b.id, c.id].sort());
     expect(await ids({ flag: "speeding" })).toEqual([a.id]);
-    expect(await ids({ unflagged: true })).toEqual([b.id]);
+    expect(await ids({ unflagged: true })).toEqual([b.id, c.id].sort());
     await repo.saveReview("s", { responseId: a.id, status: "approved", assignee: "ann", tags: ["vip", "late"], notes: [], decisions: [], updatedAt: "2026-01-01T00:00:00.000Z" });
     expect(await ids({ reviewStatus: "approved" })).toEqual([a.id]);
-    expect(await ids({ reviewStatus: "new" })).toEqual([b.id]);
+    expect(await ids({ reviewStatus: "new" })).toEqual([b.id, c.id].sort());
     expect(await ids({ assignee: "ann" })).toEqual([a.id]);
     expect(await ids({ tag: "vip" })).toEqual([a.id]);
     expect(await ids({ tag: "other" })).toEqual([]);
@@ -509,7 +513,45 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
     const saved = await repo.saveResponse("s", { answers: { name: "Ann", city: "Sofia" } });
     const [read] = await repo.listResponses("s");
     expect(read).toMatchObject({ id: saved.id, answers: { name: "Ann", city: "Sofia" } });
-    expect(await repo.reencrypt()).toEqual({ responses: 0, files: 0 });
+    expect(await repo.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 0, contacts: 0 });
+  });
+
+  it("encrypts webhook secrets and contacts at rest, and reads them back", async () => {
+    const key = Buffer.alloc(32, 7).toString("base64");
+    // The second repository has no key: it sees what the database holds.
+    const [repo, raw] = (await share([{ encryption: { keys: { k1: key }, current: "k1" } }, {}])) as [DrizzleRepository, DrizzleRepository];
+    await repo.createSurvey(survey("s"));
+    const hook = await repo.createWebhook({ surveyId: "s", url: "https://x.test/h", events: ["response.completed"], secret: "sec" });
+    expect(hook.secret).toBe("sec");
+    expect((await repo.listWebhooks("s"))[0]!.secret).toBe("sec");
+    expect((await raw.listWebhooks("s"))[0]!.secret).toMatch(/^kv:enc:1:k1:/);
+    await repo.createDelivery({ webhookId: hook.id, event: "response.completed", payload: "{}" });
+    expect((await repo.dueDeliveries("2999-01-01T00:00:00.000Z", 10))[0]!.secret).toBe("sec");
+    expect((await raw.dueDeliveries("2999-01-01T00:00:00.000Z", 10))[0]!.secret).toMatch(/^kv:enc:1:k1:/);
+    expect((await repo.dueDeliveries("2999-01-01T00:00:00.000Z", 10, "2999-01-02T00:00:00.000Z"))[0]!.secret).toBe("sec");
+
+    const at = "2026-01-01T00:00:00.000Z";
+    await repo.createList("s", { id: "l1", name: "Customers", createdAt: at }, [{ email: "A@x.test", name: "Ann", phone: "+359 88 123 4567" }, { email: "b@x.test" }]);
+    // The same person on a second list, before unsubscribing.
+    await repo.createList("s", { id: "l2", name: "Again", createdAt: at }, [{ email: "b@x.test" }, { email: "c@x.test" }]);
+    const people = await repo.invitable("s", "l1", "email");
+    expect(people.map((p) => [p.email, p.phone, p.name]).sort()).toEqual([["a@x.test", "+359881234567", "Ann"], ["b@x.test", null, null]]);
+    const stored = await raw.invitable("s", "l1", "email");
+    for (const p of stored) expect(p.email).toMatch(/^kv:enc:1:k1:/);
+    expect(stored.find((p) => p.phone)!.phone).toMatch(/^kv:enc:1:k1:/);
+    expect(stored.find((p) => p.name)!.name).toMatch(/^kv:enc:1:k1:/);
+    expect(await repo.invitable("s", "l1", "sms")).toEqual([expect.objectContaining({ phone: "+359881234567" })]);
+
+    const b = people.find((p) => p.email === "b@x.test")!;
+    await repo.addInvite({ id: "i1", surveyId: "s", listId: "l1", contactId: b.id, tokenHashes: ["h"], channel: "email", remindAfterDays: 1, maxReminders: 1, reminderSubject: null, reminderMessage: null, sentAt: at, remindedAt: null, reminders: 0, startedAt: null, completedAt: null, responseId: null });
+    expect((await repo.findInvite("s", "i1"))!.contact).toMatchObject({ email: "b@x.test" });
+    expect((await repo.dueReminders("2026-01-03T00:00:00.000Z")).map((d) => d.contact.email)).toEqual(["b@x.test"]);
+    // Unsubscribing finds the person on every list by their address, sealed as it is.
+    expect(await repo.unsubscribe("s", "i1", at)).toBe(true);
+    expect((await repo.invitable("s", "l2", "email")).map((p) => p.email)).toEqual(["c@x.test"]);
+    await repo.createList("s", { id: "l3", name: "Later", createdAt: at }, [{ email: "B@x.test" }]);
+    expect(await repo.invitable("s", "l3", "email")).toEqual([]);
+    expect(await repo.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 0, contacts: 0 });
   });
 
   it("keeps a setting: the first value given stays", async () => {
@@ -565,7 +607,31 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
       expect(revision).toMatchObject({ before: { name: "Ann" }, after: { name: "Anna" }, reason: "typo" });
       expect((await onlyNew.originalAnswers("s")).get(r.id)).toEqual({ name: "Ann" });
       expect((await onlyNew.loadResponse("s", r.id))!.response.answers).toEqual({ name: "Anna" });
-      expect(await both.reencrypt()).toEqual({ responses: 0, files: 0 });
+      expect(await both.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 0, contacts: 0 });
+    });
+
+    it("seals webhook secrets and contacts stored before encryption, and re-keys them", async () => {
+      // Without a key (as before encryption was on, and to see what the database holds), the old key, both, the new one.
+      const [plain, old, both, onlyNew] = (await share([{}, { encryption: { keys: { k1 }, current: "k1" } }, { encryption: { keys: { k1, k2 }, current: "k2" } }, { encryption: { keys: { k2 }, current: "k2" } }])) as [DrizzleRepository, DrizzleRepository, DrizzleRepository, DrizzleRepository];
+      const at = "2026-01-01T00:00:00.000Z";
+      await plain.createSurvey(survey("s"));
+      await plain.createWebhook({ surveyId: "s", url: "https://x.test/1", events: ["response.completed"], secret: "sec1" });
+      await plain.createList("s", { id: "l1", name: "Before", createdAt: at }, [{ email: "a@x.test", name: "Ann" }]);
+      // Values stored before encryption was on are read as they are.
+      expect((await old.listWebhooks("s"))[0]!.secret).toBe("sec1");
+      expect((await old.invitable("s", "l1", "email"))[0]).toMatchObject({ email: "a@x.test", name: "Ann" });
+      await old.createWebhook({ surveyId: "s", url: "https://x.test/2", events: ["response.completed"], secret: "sec2" });
+      await old.createList("s", { id: "l2", name: "Old key", createdAt: at }, [{ phone: "+359881234567" }]);
+      await expect(onlyNew.listWebhooks("s")).rejects.toThrow('No encryption key "k1"');
+      await expect(onlyNew.invitable("s", "l2", "sms")).rejects.toThrow('No encryption key "k1"');
+
+      expect(await both.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 2, contacts: 2 });
+      expect((await onlyNew.listWebhooks("s")).map((w) => w.secret).sort()).toEqual(["sec1", "sec2"]);
+      expect((await onlyNew.invitable("s", "l1", "email"))[0]).toMatchObject({ email: "a@x.test", name: "Ann" });
+      expect((await onlyNew.invitable("s", "l2", "sms"))[0]).toMatchObject({ phone: "+359881234567" });
+      for (const w of await plain.listWebhooks("s")) expect(w.secret).toMatch(/^kv:enc:1:k2:/);
+      expect((await plain.invitable("s", "l1", "email"))[0]!.email).toMatch(/^kv:enc:1:k2:/);
+      expect(await both.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 0, contacts: 0 });
     });
 
     it("re-keys every row when there are more than one page of them", async () => {

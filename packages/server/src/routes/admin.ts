@@ -1,0 +1,65 @@
+import type { OpenAPIHono } from "@hono/zod-openapi";
+import { ROLE_ACTIONS, newToken, type TokenStore } from "../tokens.js";
+import { roleOf, userOf, workspaceOf } from "../workspaces.js";
+import * as routes from "../routes.js";
+import type { AppContext } from "../context.js";
+
+/** The audit log and API tokens. */
+export function registerAdmin(app: OpenAPIHono, ctx: AppContext): void {
+  const { repo, auditStore } = ctx;
+  const NO_AUDIT = { error: "This repository has no audit log" };
+  app.openapi(routes.listAudit, async (c) => {
+    if (!auditStore) return c.json(NO_AUDIT, 501);
+    const { limit, ...filter } = c.req.valid("query");
+    const items = await auditStore.listAudit({ ...filter, limit });
+    return c.json({ items, ...(items.length === limit ? { nextAfter: items.at(-1)!.seq } : {}) }, 200);
+  });
+  app.openapi(routes.exportAudit, async (c) => {
+    if (!auditStore) return c.json(NO_AUDIT, 501);
+    const filter = c.req.valid("query");
+    const cols = ["seq", "at", "actor", "action", "method", "path", "surveyId", "status", "ip", "requestId", "hash"] as const;
+    const cell = (v: unknown) => {
+      const s = v === null || v === undefined ? "" : String(v);
+      // Defuse spreadsheet formulas, then quote.
+      const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+      return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+    };
+    const lines = [cols.join(",")];
+    for (let after = 0; ; ) {
+      const page = await auditStore.listAudit({ ...filter, after, limit: 1000 });
+      for (const e of page) lines.push(cols.map((k) => cell(e[k])).join(","));
+      if (page.length < 1000) break;
+      after = page.at(-1)!.seq;
+    }
+    return c.body(`${lines.join("\r\n")}\r\n`, 200, { "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="audit.csv"' });
+  });
+
+  // ── API tokens, when the repository stores them (the Drizzle one does) ──
+  const tokenStore = "createToken" in repo ? (repo as unknown as TokenStore) : null;
+  const NO_TOKENS = { error: "This repository doesn't store tokens" };
+  app.openapi(routes.createToken, async (c) => {
+    if (!tokenStore) return c.json(NO_TOKENS, 501);
+    const { name, role, actions, surveyIds, expiresInDays = 90 } = c.req.valid("json");
+    const expiresAt = expiresInDays ? new Date(Date.now() + expiresInDays * 86_400_000).toISOString() : null;
+    // A token never does more than the person who makes it (their role in the workspace), and belongs to them.
+    const mine = roleOf(c);
+    const wanted = actions ?? ROLE_ACTIONS[role ?? "viewer"];
+    if (mine && wanted.some((a) => !ROLE_ACTIONS[mine].includes(a))) return c.json({ error: "A token can't do more than your own role" }, 403);
+    const owner = userOf(c);
+    const inWorkspace = workspaceOf(c);
+    const { token, record } = newToken({ name, role, actions, surveyIds, expiresAt, ...(owner && inWorkspace ? { userId: owner.id, workspaceId: inWorkspace } : {}) });
+    await tokenStore.createToken(record);
+    const { hash: _h, ...shown } = record;
+    return c.json({ ...shown, token }, 201);
+  });
+  app.openapi(routes.listTokens, async (c) => {
+    if (!tokenStore) return c.json(NO_TOKENS, 501);
+    return c.json({ items: await tokenStore.listTokens(workspaceOf(c)) }, 200);
+  });
+  app.openapi(routes.revokeToken, async (c) => {
+    if (!tokenStore) return c.json(NO_TOKENS, 501);
+    return (await tokenStore.revokeToken(c.req.valid("param").tokenId, new Date().toISOString(), workspaceOf(c)))
+      ? c.body(null, 204)
+      : c.json({ error: "No such token" }, 404);
+  });
+}

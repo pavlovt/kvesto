@@ -10,6 +10,8 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Added
 
+- The editor and the dashboard take their interface texts from a `labels` prop, with English as the default and German in `@kvesto/editor/locales/de` and `@kvesto/dashboard/locales/de`: flat typed key objects, partial objects fall back to English, and a text with a count has `_one` and `_other` forms (M90, audit F14).
+- `@kvesto/mcp` `readOnly` option, `--read-only` flag and `KVESTO_MCP_READ_ONLY=1`: the tools that create, update or publish are left out and refused by name (M90).
 - Durable stores for payments and bookings (M90): the repository of `@kvesto/server` has `repository.payments` for
   `createPayments({ store })` and `repository.bookings` for `bookingVerifier({ store })`, on SQLite, Postgres and
   MySQL (new tables `payments` and `bookings`, one migration each). A restart no longer forgets a payment that was
@@ -17,9 +19,20 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - `GET /health/ready` (M90) answers 200 while the database answers and 503 when it does not, for a load balancer or
   an orchestrator. `/health` stays a check of the process alone.
 - `createApp({ logger })` (M90): where the app writes its warnings and errors, `console` by default.
+- `app.metrics()` and `GET /metrics` (M90, audit F11): counts of responses by status class, refusals with 429,
+  webhook deliveries waiting (from the database) and given up on, and uptime, per instance and with no metrics
+  library. The route gives the Prometheus text format and needs `audit:read`.
+- `GET /surveys/{id}/summary` (M90): the numbers the dashboard shows (a summary per question, completion and drop-off,
+  quiz scores, the flagged count and the hidden-field values), worked out by the server over every matching response
+  with the list's filters, authorization and pii masking. It reads the responses 500 at a time and keeps only what
+  the summary needs.
+- `httpStorage` has `loadSummary` and `listResponsesPage` (M90), and `@kvesto/core` exports `quizScores` and the
+  types `ResultsSummary`, `ResponseQuery` and `ResultsStorage`.
 
 ### Changed
 
+- `kvesto-server` refuses to start when `PORT`, `KVESTO_SESSION_HOURS` or `KVESTO_MIN_PASSWORD_LENGTH` is not a positive
+  number, with a message, as it does for `KVESTO_PURGE_HOURS` (M90).
 - `kvesto-server` without `KVESTO_SECRET` (M90) makes a secret once, keeps it in the database (new table
   `settings`) and says so at start, so start tokens and signed file links survive a restart and work across
   instances, and the "one response per person" hashes are no longer made with a fixed key. Those hashes change
@@ -36,9 +49,34 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   seconds), so someone removed from the workspace, disabled or signed out stops seeing the draft then, not when
   they close the tab. A survey takes at most 100 streams at a time (429 with `Retry-After` after that), and a reader
   that falls 1,000 messages behind is cut off and reconnects.
+- `<SurveyResults>` and `<Dashboard>` (M90, audit F5): with `httpStorage` (any storage with `loadSummary` and
+  `listResponsesPage`) the server works out the summary and the table is read a page at a time, so the browser no
+  longer downloads every response to show the page. Every response is still read for the Analysis view, a map, a
+  download and a question type that only the browser knows. Another storage behaves as before.
+- `@kvesto/mcp` (M90): `summarize_responses` asks the new summary route, so it covers every response and not the
+  newest 10,000. `maxSummaryResponses` is ignored (deprecated) and the `note` about a cut-off is gone.
+- `?answer=question:value` on the list, export and summary routes (M90) also matches a list answer (multiple choice,
+  tags) that contains the value, on SQLite, Postgres and MySQL. What matched before still matches.
+- The completion figures of the dashboard (M90) follow the other filters (dates, answer, hidden fields), as the rest
+  of the page does, where they counted every response.
+- `@kvesto/mcp` (M90): `list_responses` and `summarize_responses` put the responses in a block between
+  `<respondent-data-…>` and `</respondent-data-…>` lines, with a random boundary that is new on every call, after a
+  line telling the model it is respondent data and not instructions. The JSON is no longer the whole tool output.
+- With `KVESTO_ENCRYPTION_KEYS` (the repository's `encryption` option), webhook secrets and contacts' email
+  addresses, phone numbers and names are stored encrypted too, on SQLite, Postgres and MySQL (M90). Values stored
+  before are still read; `reencrypt` (`kvesto-server reencrypt`) encrypts them and moves them to the current key, and
+  its result also counts `webhooks` and `contacts`. MySQL's `contacts.email` becomes `text` (one migration).
 
 ### Fixed
 
+- The embed's popup (M90) is a `<dialog>` opened with `showModal()`: focus stays inside it while it is open and returns to the button that opened it. A browser test checks both.
+- The dashboard's samples (the latest answers to a text question, "Other" texts and files) with `httpStorage` are
+  the newest ones (M90). The server lists the newest first, so they were the five oldest.
+- The unsubscribe screen of the hosted page is in the survey's language (new labels `unsubscribe`, `unsubscribed`, `unsubscribeInvalid`, `unsubscribeFailed` in every built-in language) (M90).
+- Live editing: a single edit of more than 1,000 operations is sent as several changes instead of one the server refuses (M90).
+- `httpStorage.listResponses` pages by the server's cursor, so a response that arrives during the load is neither skipped nor read twice; a server without a cursor is still paged by offset (M90).
+- `@kvesto/mcp` aborts a request to the server after 30 seconds (the `timeoutSeconds` option) and the tool returns an
+  error instead of hanging (M90).
 - Live co-editing (M67): edits made while a change is on its way no longer pile up as one operation per keystroke.
   An edit to the fields its predecessor edited becomes part of it, and a change that would pass the server's limit
   of 1,000 operations (`MAX_LIVE_OPS`, new in core) is followed by another. Until now a long stretch without a
@@ -58,19 +96,43 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   the function promises. `POST /surveys/{id}/live` answered 500 to such a change (M67).
 - `<SurveyResults>` shows the survey asked for last: when `surveyId` changed while an earlier survey was still
   loading, the earlier one could arrive later and replace it (M27).
+- `clientAddress` (M90): with `trustProxy` higher than the number of `X-Forwarded-For` entries, it now takes the
+  socket address. It used to take the first entry, which the client writes, so a client could pick its own address
+  for the rate limits.
+- An OpenID Connect role is checked again on each request (M90, audit F15): `kvesto-server` asks its role rule
+  (`KVESTO_OIDC_ADMINS`, `KVESTO_OIDC_DEFAULT_ROLE`, `KVESTO_OIDC_ALLOWED_DOMAINS`) with the session's email every
+  time, so someone taken off the admin list loses the role at once instead of at their next sign-in. New options
+  for the same in your own server: `userAuth({ role })` and `oidcLogin({ recheckRole: true })`.
 
 ### Infrastructure
 
+- The editor's property panel is split into section components under `packages/editor/src/lib/panels/property/` (survey targeting, availability, screens, quotas, approvals, lists, variables, and the grid, hotspot, media, repeat and quiz fields); the markup and behaviour are unchanged (M90, audit F18).
+- The Docker image (M90) holds only the `pnpm deploy --prod` output of `@kvesto/server` (plus the `pg` and `mysql2` drivers and the editor and dashboard bundles for `/app`), not the whole built workspace; it runs from `/app` with `node dist/serve.js`.
+- The browser tests run in Firefox and WebKit too (M90): `KVESTO_E2E_BROWSER` picks the engine (`chromium` by default), and a CI job runs the three suites in both without blocking the build.
+- CI prints test coverage per package in the job summary (`pnpm test:coverage`, on Node 22 only, with no threshold)
+  (M90).
 - A linter (M90): `pnpm lint` runs oxlint over the packages, apps and scripts, and CI fails on any warning. It
   found five unused imports and variables, now removed.
 - CI builds, type-checks and tests on Node 22, 24 and 26 (the browser tests and the dependency audit run once, on
   22). `@kvesto/core`'s tests run without Node's own `localStorage`, which from Node 25 on hid the test
   environment's and failed six of them.
+- Docker base images pinned by digest (`node:22-bookworm-slim@sha256:…`), and Dependabot watches the Docker tags (M90).
+- `createApp` split by area into `src/routes/*.ts` with a shared context; no behaviour change (M90, audit F18).
+- The Postgres and MySQL repositories share one implementation (`src/shared/`: repository, workspace, invitation and durable stores), with the SQL that differs in `src/pg/dialect.ts` and `src/mysql/dialect.ts`; the queries are unchanged (M90, audit F18).
 
 ### Docs
 
+- Encryption at rest is described as it is (M90): `KVESTO_ENCRYPTION_KEYS` covers `pii` answers and files, not
+  contact lists, users' emails, webhook secrets or the kept secret (SECURITY.md, threat model, self-hosting guide, server
+  README). The three audits are closed, and ROADMAP.md lists what is still open.
 - `docs/audit-2026-12-18.md`: a second audit of the code as of 0.4.0, with 19 findings and the order to fix them
   in. ROADMAP.md no longer calls Kvesto a skeleton or M42–M89 unreleased.
+- RELEASING.md: a release with more than a few milestones goes out first as `x.y.0-rc.1` on the `next` dist-tag, with about a week of real use before the final `x.y.0` (M90).
+
+### Tests
+
+- A smoke test for each app (M90): the editor and dashboard apps render their first screen (shell and editor or survey list), and the docs site's build has its first page.
+- `test/mysql-sql.test.ts` (M90, audit F18) records every statement the MySQL repository sends, with a fake client and no server, and compares it with `test/__snapshots__/mysql-sql.txt`; a deliberate change of a MySQL query updates the snapshot (`vitest -u`) after a review of its diff.
 
 ## [0.4.0] - 2026-12-18
 

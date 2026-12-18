@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { SurveyDocument } from "../doc/document.js";
   import { generateInto, type GenerateFn, type GenerateRequest } from "../doc/generate.js";
+  import { useLabels } from "../labels.js";
 
   let {
     doc,
@@ -12,6 +13,7 @@
     /** Called after the document changed, with a sentence for the status line. */
     ondone: (message: string) => void;
   } = $props();
+  const t = useLabels();
 
   let prompt = $state("");
   let busy = $state<GenerateRequest["kind"] | null>(null);
@@ -22,16 +24,12 @@
     busy = kind;
     errors = [];
     try {
-      const result = await generateInto(doc, generate, kind, prompt.trim());
+      const result = await generateInto(doc, generate, kind, prompt.trim(), t);
       if (!result.ok) {
         errors = result.errors;
         return;
       }
-      ondone(
-        kind === "survey"
-          ? "Generated a new survey. Undo brings the previous one back."
-          : `Added ${result.ids.length} suggested question${result.ids.length === 1 ? "" : "s"}. Undo takes ${result.ids.length === 1 ? "it" : "them"} out.`,
-      );
+      ondone(kind === "survey" ? t("generate.surveyDone") : t.plural("generate.added", result.ids.length));
     } finally {
       busy = null;
     }
@@ -42,14 +40,14 @@
 
 <template lang="braceml">
   .kv-generate class="kv:grid kv:gap-2 kv:max-w-[48rem]" {
-    p class="kv:m-0 kv:text-ui-muted kv:text-[0.9rem]" 'Describe the survey you want, or what to ask next. What comes back is checked before it is added, and Undo removes it.'
+    p class="kv:m-0 kv:text-ui-muted kv:text-[0.9rem]" '{t("generate.intro")}'
     label class="kv:grid kv:gap-1" {
-      span 'Description'
+      span '{t("generate.description")}'
       textarea.kv-generate-prompt(
         class="kv:w-full kv:box-border kv:min-h-[6rem] kv:font-inherit"
         value={prompt}
         oninput={(e) => (prompt = e.currentTarget.value)}
-        placeholder="A short survey after a support call: how satisfied, was the problem solved, and what could be better"
+        placeholder={t('generate.placeholder')}
         disabled={busy !== null}
       )
     }
@@ -59,17 +57,17 @@
         class={button}
         disabled={busy !== null || !prompt.trim()}
         onclick={() => run('survey')}
-      ) '{busy === "survey" ? "Writing the survey…" : "Write the survey"}'
+      ) '{busy === "survey" ? t("generate.writing") : t("generate.write")}'
       button.kv-generate-questions(
         type=button
         class={button}
         disabled={busy !== null}
         onclick={() => run('questions')}
-      ) '{busy === "questions" ? "Thinking of questions…" : "Suggest questions"}'
+      ) '{busy === "questions" ? t("generate.thinking") : t("generate.suggest")}'
     }
     if errors.length {
       .kv-generate-errors class="kv:text-ui-danger" role=alert {
-        p class="kv:m-0" 'Nothing was changed:'
+        p class="kv:m-0" '{t("generate.nothingChanged")}'
         ul class="kv:m-0 kv:ps-5" {
           each errors as message {
             li '{message}'

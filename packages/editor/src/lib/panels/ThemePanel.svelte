@@ -1,17 +1,19 @@
 <script lang="ts">
   import { THEME_PRESETS, THEME_VARIABLES, themeToCss, type Theme } from "@kvesto/core";
   import type { DocumentState, SurveyDocument } from "../doc/document.js";
+  import { useLabels } from "../labels.js";
 
   let { doc, docState: view }: { doc: SurveyDocument; docState: DocumentState } = $props();
+  const t = useLabels();
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   type Loose = Record<string, any>;
   const settings = $derived(((view.survey as Loose).settings ?? {}) as Loose);
   /** The survey's theme as an object: `{ preset?, …variables }`. */
   const theme = $derived.by((): Record<string, string> => {
-    const t = settings.theme as Theme | undefined;
-    if (!t) return {};
-    return typeof t === "string" ? { preset: t } : { ...(t as Record<string, string>) };
+    const own = settings.theme as Theme | undefined;
+    if (!own) return {};
+    return typeof own === "string" ? { preset: own } : { ...(own as Record<string, string>) };
   });
   const preset = $derived(theme.preset ?? "light");
 
@@ -37,9 +39,9 @@
 
 <template lang="braceml">
   .kv-theme class="kv:grid kv:gap-2 kv:text-[0.9rem] kv:[align-content:start]" {
-    p.kv-theme-hint class="kv:m-0 kv:text-ui-muted" 'The look of the survey for respondents. The preview shows it as you change it.'
+    p.kv-theme-hint class="kv:m-0 kv:text-ui-muted" '{t("theme.hint")}'
     label class={labelClass} {
-      span 'Preset'
+      span '{t("theme.preset")}'
       select class={controlClass} value={preset} onchange={(e) => save({ ...theme, preset: e.currentTarget.value })} {
         each THEME_PRESETS as p (p) {
           option value={p} '{p}'
@@ -52,7 +54,7 @@
           span '{v.name}'
           if v.kind === "color" {
             .kv-theme-color class="kv:flex kv:gap-[0.3rem]" {
-              input class="{controlClass} kv:w-[2.2rem] kv:p-0 kv:[border:0] kv:bg-transparent" type=color aria-label="{v.name} colour" value={asHex(theme[v.name], v.default)} oninput={(e) => setVar(v.name, e.currentTarget.value)}
+              input class="{controlClass} kv:w-[2.2rem] kv:p-0 kv:[border:0] kv:bg-transparent" type=color aria-label={t('theme.colour', { name: v.name })} value={asHex(theme[v.name], v.default)} oninput={(e) => setVar(v.name, e.currentTarget.value)}
               input class={controlClass} aria-label={v.name} placeholder={v.default} value={theme[v.name] ?? ""} oninput={(e) => setVar(v.name, e.currentTarget.value)}
             }
           } else {
@@ -61,8 +63,8 @@
         }
       }
     }
-    button class={`${controlClass} kv:[justify-self:start] kv:cursor-pointer`} type=button onclick={() => save({})} 'Reset to the default look'
-    h3 class="kv:[margin:0.5rem_0_0] kv:text-[0.95rem]" 'Export'
+    button class={`${controlClass} kv:[justify-self:start] kv:cursor-pointer`} type=button onclick={() => save({})} '{t("theme.reset")}'
+    h3 class="kv:[margin:0.5rem_0_0] kv:text-[0.95rem]" '{t("theme.export")}'
     label class={labelClass} {
       span 'CSS'
       textarea.kv-theme-export class={controlClass} readonly rows=6 value={css}

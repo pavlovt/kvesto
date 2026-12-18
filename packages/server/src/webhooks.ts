@@ -67,6 +67,8 @@ export interface WebhookDispatcher {
   poll(): void;
   /** Stop the retry and polling timers. */
   stop(): void;
+  /** Deliveries this process gave up on (no retries left, or a refused URL) since it started. */
+  readonly failed: number;
 }
 
 /** How often `poll()` looks for due deliveries, such as retries left waiting by a process that stopped. */
@@ -83,6 +85,7 @@ export function createWebhookDispatcher(repo: SurveyRepository, options: Webhook
   let running: Promise<void> | null = null;
   let again = false;
   let lastPoll = -Infinity;
+  let failed = 0;
   const timers = new Set<ReturnType<typeof setTimeout>>();
 
   const later = (ms: number) => {
@@ -127,6 +130,7 @@ export function createWebhookDispatcher(repo: SurveyRepository, options: Webhook
     const delay = delays[attempts - 1];
     if (!retry || delay === undefined) {
       await repo.updateDelivery(d.id, { status: "failed", attempts, lastStatusCode: statusCode, lastError: error, nextAttemptAt: null });
+      failed++;
       return;
     }
     await repo.updateDelivery(d.id, {
@@ -193,6 +197,9 @@ export function createWebhookDispatcher(repo: SurveyRepository, options: Webhook
       clearInterval(interval);
       for (const t of timers) clearTimeout(t);
       timers.clear();
+    },
+    get failed() {
+      return failed;
     },
   };
 }

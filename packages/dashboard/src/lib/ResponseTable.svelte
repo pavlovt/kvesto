@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { MASKED, responseColumns, responseRow, storedFlags, type HttpStorageOptions, type Survey, type SurveyResponse } from "@kvesto/core";
   import ReviewPanel from "./ReviewPanel.svelte";
+  import { useLabels } from "./labels.js";
+  import type { DashboardLabels } from "./locales/en.js";
 
   let {
     survey,
@@ -8,6 +11,8 @@
     pageSize = 25,
     ondelete,
     api,
+    server,
+    labels,
   }: {
     survey: Survey;
     responses: SurveyResponse[];
@@ -17,13 +22,49 @@
     ondelete?: (responseId: string) => Promise<void>;
     /** The Kvesto server: with it, a response has a Review panel (status, assignee, tags, notes and approvals). */
     api?: HttpStorageOptions;
+    /**
+     * A server that pages (M90): the rows are read from it a page at a time (newest first), or all at once when the
+     * table is sorted another way. `responses` is then not used.
+     */
+    server?: {
+      total: number;
+      page(offset: number, limit: number): Promise<SurveyResponse[]>;
+      all(): Promise<SurveyResponse[]>;
+    };
+    /** Interface texts; English by default (`@kvesto/dashboard/locales/de` has German). */
+    labels?: Partial<DashboardLabels>;
   } = $props();
+  const t = useLabels(() => labels);
   let reviewing = $state(false);
 
-  const columns = $derived(responseColumns(survey, responses));
   let sortKey = $state<string>("createdAt");
   let descending = $state(true);
   let page = $state(0);
+  // The rows of a server that pages: one page when sorted newest first (the server's order), else all of them.
+  const hasServer = untrack(() => !!server);
+  const serverPaged = $derived(hasServer && sortKey === "createdAt" && descending);
+  let rows = $state.raw<SurveyResponse[]>([]);
+  let loadError = $state("");
+  $effect(() => {
+    if (!hasServer) return;
+    const paged = serverPaged;
+    const at = paged ? page : 0;
+    const read = untrack(() => (paged ? server!.page(at * pageSize, pageSize) : server!.all()));
+    let current = true;
+    read
+      .then((list) => {
+        if (!current) return;
+        rows = list;
+        loadError = "";
+      })
+      .catch((e) => current && (loadError = e instanceof Error ? e.message : String(e)));
+    return () => {
+      current = false;
+    };
+  });
+  const list = $derived(hasServer ? rows : responses);
+  const total = $derived(hasServer ? server!.total : responses.length);
+  const columns = $derived(responseColumns(survey, list));
   const collator = new Intl.Collator();
   const compareValues = (x: string, y: string) => {
     const nx = Number(x);
@@ -33,15 +74,16 @@
   };
   const sorted = $derived.by(() => {
     if (sortKey === "createdAt") {
-      return [...responses].sort((a, b) => compareValues(a.createdAt, b.createdAt));
+      return [...list].sort((a, b) => compareValues(a.createdAt, b.createdAt));
     }
-    const keyed = responses.map((r) => ({ response: r, cells: responseRow(survey, columns, r) }));
+    const keyed = list.map((r) => ({ response: r, cells: responseRow(survey, columns, r) }));
     keyed.sort((a, b) => compareValues(a.cells[sortKey] ?? "", b.cells[sortKey] ?? ""));
     return keyed;
   });
-  const pages = $derived(Math.max(1, Math.ceil(sorted.length / pageSize)));
+  const pages = $derived(Math.max(1, Math.ceil((serverPaged ? total : sorted.length) / pageSize)));
   const shown = $derived.by(() => {
-    const start = Math.min(page, pages - 1) * pageSize;
+    // A page from the server is already the page.
+    const start = serverPaged ? 0 : Math.min(page, pages - 1) * pageSize;
     return sorted
       .slice(start, start + pageSize)
       .map((item) => ("cells" in item ? item : { response: item, cells: responseRow(survey, columns, item) }));
@@ -58,7 +100,7 @@
   let open = $state<string | null>(null);
   const opened = $derived.by(() => {
     if (!open) return null;
-    const match = responses.find((r) => r.id === open);
+    const match = list.find((r) => r.id === open);
     return match ? { response: match, cells: responseRow(survey, columns, match) } : null;
   });
   function printOne() {
@@ -110,21 +152,24 @@
     if text === MASKED {
       span.kv-dash-redacted(
         class="kv:inline-block kv:text-[0.75rem] kv:italic kv:py-0 kv:px-[0.35rem] kv:rounded-[0.25rem] kv:bg-ui-hover kv:text-ui-muted"
-        title="Personal data, masked for your role"
-      ) 'redacted'
+        title={t('table.personalDataMaskedFor')}
+      ) '{t("table.redacted")}'
     } else {
       '{text}'
     }
   }
   .kv-dash-table-wrap {
-    if !responses.length {
-      p.kv-dash-muted 'No responses match.'
+    if loadError {
+      p.kv-dash-error class="kv:text-ui-danger" role=alert '{loadError}'
+    }
+    if !total {
+      p.kv-dash-muted '{t("table.noResponsesMatch")}'
     } else {
       .kv-dash-table-scroll class="kv:overflow-x-auto kv:max-w-full" {
         table.kv-dash-table class="kv:border-collapse kv:text-[0.85rem] kv:bg-ui-surface" {
           thead > tr {
-            th class={cellClass} scope=col > span.kv-dash-sr class={srOnly} 'Open'
-            th class={cellClass} scope=col aria-sort={ariaSort("createdAt")} > button type=button class={sortButton('createdAt')} onclick={() => sortBy("createdAt")} 'Submitted'
+            th class={cellClass} scope=col > span.kv-dash-sr class={srOnly} '{t("table.open")}'
+            th class={cellClass} scope=col aria-sort={ariaSort("createdAt")} > button type=button class={sortButton('createdAt')} onclick={() => sortBy("createdAt")} '{t("table.submitted")}'
             each columns as col (col.key) {
               th class={cellClass} scope=col aria-sort={ariaSort(col.key)} > button type=button class={sortButton(col.key)} onclick={() => sortBy(col.key)} '{col.label}'
             }
@@ -135,10 +180,10 @@
                 td class={cellClass} > button.kv-dash-open(
                   type=button
                   class="kv:font-inherit kv:text-[0.8rem] kv:cursor-pointer"
-                  aria-label="Open response {row.response.id}"
+                  aria-label={t('table.openResponse', { id: row.response.id })}
                   onclick={() => (open = row.response.id)}
-                ) 'View'
-                td.kv-dash-when class="{cellClass} kv:tabular-nums" '{when(row.response.createdAt)}{row.response.status === "partial" ? " (partial)" : ""}'
+                ) '{t("table.view")}'
+                td.kv-dash-when class="{cellClass} kv:tabular-nums" '{when(row.response.createdAt)}{row.response.status === "partial" ? " " + t("table.partial") : ""}'
                 each columns as col (col.key) {
                   td class={cellClass} {
                     @render cell(row.cells[col.key])
@@ -152,21 +197,21 @@
       if opened {
         section.kv-dash-detail(
           class="kv:mt-4 kv:border kv:border-ui-border kv:rounded-lg kv:py-3 kv:px-4 kv:max-w-[48rem] kv:bg-ui-surface"
-          aria-label="Response {opened.response.id}"
+          aria-label={t('table.response', { id: opened.response.id })}
         ) {
           .kv-dash-detail-head class="kv:flex kv:gap-2 kv:items-center" {
-            h2 class="kv:text-[1rem] kv:[margin:0_auto_0_0]" 'Response {when(opened.response.createdAt)}'
+            h2 class="kv:text-[1rem] kv:[margin:0_auto_0_0]" '{t("table.responseAt", { when: when(opened.response.createdAt) })}'
             if api {
-              button.kv-dash-review-toggle type=button class={headButton} aria-pressed={reviewing} onclick={() => (reviewing = !reviewing)} 'Review'
+              button.kv-dash-review-toggle type=button class={headButton} aria-pressed={reviewing} onclick={() => (reviewing = !reviewing)} '{t("table.review")}'
             }
-            button type=button class={headButton} onclick={printOne} 'Print'
+            button type=button class={headButton} onclick={printOne} '{t("table.print")}'
             if ondelete {
-              button.kv-dash-delete type=button class="{headButton} kv:text-ui-danger" onclick={deleteOne} '{confirmDelete ? "Really delete?" : "Delete"}'
+              button.kv-dash-delete type=button class="{headButton} kv:text-ui-danger" onclick={deleteOne} '{confirmDelete ? t("table.reallyDelete") : t("table.delete")}'
             }
-            button type=button class={headButton} onclick={() => (open = null)} 'Close'
+            button type=button class={headButton} onclick={() => (open = null)} '{t("table.close")}'
           }
           if storedFlags(opened.response).length {
-            p.kv-dash-flags class="kv:m-0 kv:mt-1 kv:text-[0.9rem]" 'Quality flags: {storedFlags(opened.response).join(", ")}'
+            p.kv-dash-flags class="kv:m-0 kv:mt-1 kv:text-[0.9rem]" '{t("table.qualityFlags", { flags: storedFlags(opened.response).join(", ") })}'
           }
           dl {
             each columns as col (col.key) {
@@ -182,15 +227,15 @@
             ReviewPanel api={api} survey={survey} responseId={opened.response.id}
           }
           if deleteError {
-            p.kv-dash-error class="kv:text-ui-danger" 'Could not delete: {deleteError}'
+            p.kv-dash-error class="kv:text-ui-danger" '{t("table.couldNotDelete", { message: deleteError })}'
           }
         }
       }
       if pages > 1 {
-        nav.kv-dash-pager class="kv:flex kv:gap-3 kv:items-center kv:mt-2 kv:text-[0.9rem]" aria-label="Pages" {
-          button type=button class={pagerButton} disabled={page === 0} onclick={() => (page = Math.max(0, page - 1))} 'Previous'
-          span '{Math.min(page, pages - 1) + 1} of {pages}'
-          button type=button class={pagerButton} disabled={page >= pages - 1} onclick={() => (page = Math.min(pages - 1, page + 1))} 'Next'
+        nav.kv-dash-pager class="kv:flex kv:gap-3 kv:items-center kv:mt-2 kv:text-[0.9rem]" aria-label={t('table.pages')} {
+          button type=button class={pagerButton} disabled={page === 0} onclick={() => (page = Math.max(0, page - 1))} '{t("table.previous")}'
+          span '{t("table.pageOf", { page: Math.min(page, pages - 1) + 1, pages })}'
+          button type=button class={pagerButton} disabled={page >= pages - 1} onclick={() => (page = Math.min(pages - 1, page + 1))} '{t("table.next")}'
         }
       }
     }

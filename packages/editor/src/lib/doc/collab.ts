@@ -132,13 +132,17 @@ export function collaborate(doc: SurveyDocument, adapter: SyncAdapter, options: 
   const stopEdits = doc.onEdit((before, after) => {
     const ops = diffSurvey(before, after);
     if (!ops.length) return;
-    let last = waiting.at(-1);
-    if (!last || last.ops.length + ops.length > MAX_LIVE_OPS) {
-      last = { clientId, changeId: `${++counter}`, ops: [] };
-      waiting.push(last);
-      pending.push(last);
+    // An edit of more operations than a change may hold goes in several, in order.
+    for (let i = 0; i < ops.length; i += MAX_LIVE_OPS) {
+      const part = ops.slice(i, i + MAX_LIVE_OPS);
+      let last = waiting.at(-1);
+      if (!last || last.ops.length + part.length > MAX_LIVE_OPS) {
+        last = { clientId, changeId: `${++counter}`, ops: [] };
+        waiting.push(last);
+        pending.push(last);
+      }
+      addOps(last.ops, part);
     }
-    addOps(last.ops, ops);
     pump();
   });
 

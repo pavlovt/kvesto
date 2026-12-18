@@ -2,6 +2,7 @@ import type { LocalePack } from "../i18n.js";
 
 const bg: LocalePack = {
   labels: {
+    unsubscribe: "Спиране на поканите и напомнянията за това проучване", unsubscribed: "Повече няма да получавате тези съобщения.", unsubscribeInvalid: "Тази връзка вече не работи.", unsubscribeFailed: "Нещо се обърка. Опитайте отново.",
     next: "Напред", prev: "Назад", complete: "Изпрати", completed: "Благодарим ви! Отговорът ви е записан.", yes: "Да", no: "Не",
     moveUp: "Нагоре", moveDown: "Надолу", keepOrder: "Запази този ред", rankingHint: "Подредете елементите с плъзгане или със стрелките.",
     removeFile: "Премахни", addItem: "Добави", removeItem: "Премахни", itemTitle: "Елемент {n}", uploading: "Качване…", notSet: "Не е избрано",

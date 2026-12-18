@@ -1,5 +1,6 @@
 <script lang="ts" module>
   import type { HttpStorageOptions } from "@kvesto/core";
+  import type { DashboardLabels } from "./locales/en.js";
 
   export type WorkspaceRole = "owner" | "editor" | "analyst" | "viewer";
 
@@ -9,6 +10,8 @@
     workspaceId: string;
     /** Called after a member's role changed or a member was removed. */
     onchange?: () => void;
+    /** Interface texts; English by default (`@kvesto/dashboard/locales/de` has German). */
+    labels?: Partial<DashboardLabels>;
   }
 
   interface Member {
@@ -28,8 +31,10 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { apiError, apiRequest } from "./api.js";
+  import { useLabels } from "./labels.js";
 
-  let { api, workspaceId, onchange }: MembersProps = $props();
+  let { api, workspaceId, onchange, labels }: MembersProps = $props();
+  const t = useLabels(() => labels);
 
   let members = $state<Member[]>([]);
   let invitations = $state<Invitation[]>([]);
@@ -54,7 +59,7 @@
       invitations = i!.items;
       error = null;
     } catch (e) {
-      error = apiError(e);
+      error = apiError(e, t);
     } finally {
       loading = false;
     }
@@ -72,7 +77,7 @@
       onchange?.();
     } catch (e) {
       select.value = member.role; // refused: show what is still true
-      error = apiError(e);
+      error = apiError(e, t);
     }
   }
 
@@ -87,7 +92,7 @@
       await load();
       onchange?.();
     } catch (e) {
-      error = apiError(e);
+      error = apiError(e, t);
     }
   }
 
@@ -99,7 +104,7 @@
       email = "";
       await load();
     } catch (err) {
-      error = apiError(err);
+      error = apiError(err, t);
     }
   }
 
@@ -113,13 +118,14 @@
       await apiRequest(api, "DELETE", `${base()}/invitations/${encodeURIComponent(id)}`);
       await load();
     } catch (e) {
-      error = apiError(e);
+      error = apiError(e, t);
     }
   }
 
   const who = (m: Member) => m.user.name || m.user.email || m.user.id;
   const status = (i: Invitation) =>
-    i.usedAt ? "Accepted" : i.revokedAt ? "Revoked" : Date.parse(i.expiresAt) < Date.now() ? "Expired" : "Waiting";
+    i.usedAt ? "accepted" : i.revokedAt ? "revoked" : Date.parse(i.expiresAt) < Date.now() ? "expired" : "waiting";
+  const statusText = { accepted: "members.accepted", revoked: "members.revoked", expired: "members.expired", waiting: "members.waiting" } as const;
 
   // Tailwind classes used more than once (prefixed `kv:`; see dashboard.css).
   const labelClass = "kv:flex kv:flex-col kv:gap-[0.2rem]";
@@ -133,75 +139,75 @@
 
 <template lang="braceml">
   section.kv-dash-members {
-    h1 class="kv:text-[1.5rem] kv:[margin:0_0_0.25rem]" 'Members'
+    h1 class="kv:text-[1.5rem] kv:[margin:0_0_0.25rem]" '{t("members.members")}'
     if error {
       p.kv-dash-error class="kv:text-ui-danger kv:whitespace-pre-wrap" '{error}'
     }
     if loading {
-      p.kv-dash-muted class="kv:text-ui-muted kv:text-[0.9rem]" 'Loading…'
+      p.kv-dash-muted class="kv:text-ui-muted kv:text-[0.9rem]" '{t("members.loading")}'
     } else {
       .kv-dash-table-scroll class="kv:overflow-x-auto kv:max-w-full" > table.kv-dash-table.kv-dash-member-list class={tableClass} {
         thead > tr {
-          th class={cellClass} scope=col 'Name'
-          th class={cellClass} scope=col 'Email'
-          th class={cellClass} scope=col 'Role'
-          th class={cellClass} scope=col > span.kv-dash-sr class={srClass} 'Remove'
+          th class={cellClass} scope=col '{t("members.name")}'
+          th class={cellClass} scope=col '{t("members.email")}'
+          th class={cellClass} scope=col '{t("members.role")}'
+          th class={cellClass} scope=col > span.kv-dash-sr class={srClass} '{t("members.remove")}'
         }
         tbody {
           each members as m (m.user.id) {
             tr {
-              td class={cellClass} '{who(m)}{m.user.disabled ? " (disabled)" : ""}'
+              td class={cellClass} '{who(m)}{m.user.disabled ? " " + t("members.disabled") : ""}'
               td class={cellClass} '{m.user.email ?? "–"}'
-              td class={cellClass} > select class={fieldClass} aria-label="Role of {who(m)}" value={m.role} onchange={(e) => setRole(m, e.currentTarget)} {
-                option value="viewer" 'Viewer'
-                option value="analyst" 'Analyst'
-                option value="editor" 'Editor'
-                option value="owner" 'Owner'
+              td class={cellClass} > select class={fieldClass} aria-label={t('members.roleOf', { name: who(m) })} value={m.role} onchange={(e) => setRole(m, e.currentTarget)} {
+                option value="viewer" '{t("members.viewer")}'
+                option value="analyst" '{t("members.analyst")}'
+                option value="editor" '{t("members.editor")}'
+                option value="owner" '{t("members.owner")}'
               }
-              td class={cellClass} > button.kv-dash-danger class="{buttonClass} kv:text-ui-danger" type=button aria-label="Remove {who(m)}" onclick={() => remove(m.user.id)} '{confirming === m.user.id ? "Really remove?" : "Remove"}'
+              td class={cellClass} > button.kv-dash-danger class="{buttonClass} kv:text-ui-danger" type=button aria-label={t('members.removeMember', { name: who(m) })} onclick={() => remove(m.user.id)} '{confirming === m.user.id ? t("members.reallyRemove") : t("members.remove")}'
             }
           } else {
-            tr > td class={cellClass} colspan=4 'No members.'
+            tr > td class={cellClass} colspan=4 '{t("members.noMembers")}'
           }
         }
       }
 
-      h2 class={headingClass} 'Invite someone'
+      h2 class={headingClass} '{t("members.inviteSomeone")}'
       form.kv-dash-form class="kv:flex kv:flex-wrap kv:gap-3 kv:[align-items:end] kv:[margin:0_0_1rem] kv:text-[0.9rem]" onsubmit={invite} {
         label class={labelClass} {
-          span 'Email'
+          span '{t("members.email")}'
           input class={fieldClass} type=email required maxlength=200 value={email} oninput={(e) => (email = e.currentTarget.value)}
         }
         label class={labelClass} {
-          span 'Role'
+          span '{t("members.role")}'
           select class={fieldClass} value={role} onchange={(e) => (role = e.currentTarget.value as WorkspaceRole)} {
-            option value="viewer" 'Viewer: read results'
-            option value="analyst" 'Analyst: results and exports'
-            option value="editor" 'Editor: surveys and results'
-            option value="owner" 'Owner: everything'
+            option value="viewer" '{t("members.viewerReadResults")}'
+            option value="analyst" '{t("members.analystResultsAndExports")}'
+            option value="editor" '{t("members.editorSurveysAndResults")}'
+            option value="owner" '{t("members.ownerEverything")}'
           }
         }
-        button class={buttonClass} type=submit disabled={!email.trim()} 'Invite'
+        button class={buttonClass} type=submit disabled={!email.trim()} '{t("members.invite")}'
       }
       if created {
         .kv-dash-new-token(
           class="kv:flex kv:flex-wrap kv:gap-2 kv:items-center kv:border kv:border-ui-warn kv:bg-ui-warn-soft kv:rounded-lg kv:py-[0.6rem] kv:px-[0.8rem] kv:mb-4 kv:max-w-[48rem]"
           role=status
         ) {
-          p class="kv:m-0 kv:basis-full" 'Send this link to {created.email}. It works once and is not shown again.'
-          input.kv-dash-invite-link class="kv:[font-family:ui-monospace,monospace] kv:text-[0.85rem] kv:flex-1 kv:min-w-[16rem]" readonly aria-label="Invitation link" value={created.link} onfocus={(e) => e.currentTarget.select()}
-          button class={buttonClass} type=button onclick={() => (created = null)} 'Done'
+          p class="kv:m-0 kv:basis-full" '{t("members.sendThisLink", { email: created.email })}'
+          input.kv-dash-invite-link class="kv:[font-family:ui-monospace,monospace] kv:text-[0.85rem] kv:flex-1 kv:min-w-[16rem]" readonly aria-label={t('members.invitationLink')} value={created.link} onfocus={(e) => e.currentTarget.select()}
+          button class={buttonClass} type=button onclick={() => (created = null)} '{t("members.done")}'
         }
       }
 
-      h2 class={headingClass} 'Invitations'
+      h2 class={headingClass} '{t("members.invitations")}'
       .kv-dash-table-scroll class="kv:overflow-x-auto kv:max-w-full" > table.kv-dash-table.kv-dash-invitation-list class={tableClass} {
         thead > tr {
-          th class={cellClass} scope=col 'Email'
-          th class={cellClass} scope=col 'Role'
-          th class={cellClass} scope=col 'Expires'
-          th class={cellClass} scope=col 'Status'
-          th class={cellClass} scope=col > span.kv-dash-sr class={srClass} 'Revoke'
+          th class={cellClass} scope=col '{t("members.email")}'
+          th class={cellClass} scope=col '{t("members.role")}'
+          th class={cellClass} scope=col '{t("members.expires")}'
+          th class={cellClass} scope=col '{t("members.status")}'
+          th class={cellClass} scope=col > span.kv-dash-sr class={srClass} '{t("members.revoke")}'
         }
         tbody {
           each invitations as i (i.id) {
@@ -209,15 +215,15 @@
               td class={cellClass} '{i.email}'
               td class={cellClass} '{i.role}'
               td class={cellClass} '{i.expiresAt.slice(0, 10)}'
-              td class={cellClass} '{status(i)}'
+              td class={cellClass} '{t(statusText[status(i)])}'
               td class={cellClass} {
-                if status(i) === "Waiting" {
-                  button.kv-dash-danger class="{buttonClass} kv:text-ui-danger" type=button aria-label="Revoke the invitation for {i.email}" onclick={() => revoke(i.id)} '{confirming === i.id ? "Really revoke?" : "Revoke"}'
+                if status(i) === "waiting" {
+                  button.kv-dash-danger class="{buttonClass} kv:text-ui-danger" type=button aria-label={t('members.revokeInvitation', { email: i.email })} onclick={() => revoke(i.id)} '{confirming === i.id ? t("members.reallyRevoke") : t("members.revoke")}'
                 }
               }
             }
           } else {
-            tr > td class={cellClass} colspan=5 'No invitations.'
+            tr > td class={cellClass} colspan=5 '{t("members.noInvitations")}'
           }
         }
       }

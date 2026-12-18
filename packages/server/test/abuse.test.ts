@@ -61,6 +61,16 @@ describe("rate limits", () => {
     expect(clientAddress(c("6.6.6.6, 3.3.3.3, 4.4.4.4"), { trustProxy: 2 })).toBe("3.3.3.3");
   });
 
+  it("uses the socket address when there are fewer X-Forwarded-For entries than trusted proxies", () => {
+    const c = (xff?: string) => ({ req: { header: (n: string) => (n === "x-forwarded-for" ? xff : undefined) }, env: { incoming: { socket: { remoteAddress: "10.0.0.1" } } } }) as never;
+    // Too few entries: the first one was written by the client, so it is not trusted.
+    expect(clientAddress(c("6.6.6.6"), { trustProxy: 2 })).toBe("10.0.0.1");
+    expect(clientAddress(c("6.6.6.6, 3.3.3.3"), { trustProxy: 3 })).toBe("10.0.0.1");
+    expect(clientAddress(c(), { trustProxy: 1 })).toBe("10.0.0.1");
+    // Exactly as many entries as trusted proxies: the first one was added by the outermost trusted proxy.
+    expect(clientAddress(c("6.6.6.6, 3.3.3.3"), { trustProxy: 2 })).toBe("6.6.6.6");
+  });
+
   it("uses the store it is given", async () => {
     const store = memoryRateLimitStore();
     const hit = vi.spyOn(store, "hit");

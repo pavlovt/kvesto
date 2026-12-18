@@ -15,6 +15,8 @@ export {
   type ElementPosition,
   type RunOptions,
 } from "./doc/document.js";
+export { en as editorLabels, type EditorLabels } from "./locales/en.js";
+export { type Translate } from "./labels.js";
 export { qrMatrix, qrSvg } from "./qr.js";
 export { PALETTE, QUESTION_TYPES, newElement, palette, type PaletteKind } from "./doc/factory.js";
 export { canDropInto, describeTarget, dropTargets, type DropTarget } from "./doc/positions.js";

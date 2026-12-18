@@ -1,6 +1,6 @@
 /**
- * Encryption at rest: answers to `pii` questions and uploaded files are
- * stored encrypted with AES-256-GCM. Each value carries the id of the key it
+ * Encryption at rest: answers to `pii` questions, uploaded files, webhook
+ * secrets and contacts are stored encrypted with AES-256-GCM. Each value carries the id of the key it
  * was encrypted with, so keys can be rotated: add a new key, make it current,
  * run `reencrypt`, then drop the old one.
  */
@@ -121,6 +121,16 @@ export function mapAnswerValues(answers: Record<string, unknown>, ids: Set<strin
     );
   return walk(answers);
 }
+
+/** A text column (a webhook secret, a contact's address or name) as it is stored: sealed when encryption is on. */
+export const sealText = <T extends string | null>(enc: Encryption | null, text: T): T => (enc && text !== null ? (enc.sealValue(text) as T) : text);
+
+/** A stored text column opened. Text stored before encryption was on comes back as it is. */
+export const openText = <T extends string | null>(enc: Encryption | null, text: T): T => (enc && text !== null ? (enc.openValue(text) as T) : text);
+
+/** For `reencrypt`: the text sealed with the current key, or undefined when it already is (or is null). */
+export const resealText = (enc: Encryption, text: string | null): string | undefined =>
+  text === null || enc.keyOf(text) === enc.current ? undefined : enc.sealValue(enc.openValue(text));
 
 /** How many rows `reencrypt` reads at a time. */
 export const REENCRYPT_PAGE = 500;

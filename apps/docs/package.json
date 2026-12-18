@@ -9,7 +9,8 @@
     "dev": "vite dev --port 5175",
     "build": "vite build",
     "preview": "vite preview",
-    "typecheck": "node ../../scripts/svelte-check-braceml.mjs"
+    "typecheck": "node ../../scripts/svelte-check-braceml.mjs",
+    "test": "node --test test/smoke.test.mjs"
   },
   "devDependencies": {
     "@braceml/svelte": "^0.7.0",

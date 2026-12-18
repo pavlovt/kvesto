@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SurveySchema, summarizeResponses, type SurveyResponse } from "../src/index.js";
+import { SurveySchema, quizScores, summarizeResponses, type SurveyResponse } from "../src/index.js";
 import { advancedSurvey, feedbackSurvey } from "./fixtures.js";
 
 const r = (answers: SurveyResponse["answers"], i: number): SurveyResponse => ({
@@ -107,5 +107,27 @@ describe("score presets", () => {
     expect(bad.success).toBe(false);
     const two = SurveySchema.safeParse({ schemaVersion: 1, id: "s", title: "S", pages: [{ id: "p", elements: [{ id: "q", type: "rating", title: "Q", min: 1, max: 2, metric: "likert" }] }] });
     expect(two.success).toBe(false);
+  });
+});
+
+describe("quizScores", () => {
+  const scored = (score: number, passed: boolean, i: number): SurveyResponse => ({ ...r({}, i), meta: { quiz: { score, max: 4, passed } } });
+
+  it("averages the scores, the pass rate and counts each score", () => {
+    expect(quizScores([scored(2, true, 1), scored(4, true, 2), scored(1, false, 3), r({}, 4)])).toEqual({
+      n: 3,
+      average: 58,
+      passRate: 67,
+      distribution: [
+        { score: 1, count: 1 },
+        { score: 2, count: 1 },
+        { score: 4, count: 1 },
+      ],
+    });
+  });
+
+  it("is null when no response has a score", () => {
+    expect(quizScores([])).toBeNull();
+    expect(quizScores([r({}, 1)])).toBeNull();
   });
 });

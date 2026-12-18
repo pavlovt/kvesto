@@ -53,10 +53,10 @@ async function command(file: string, env: Record<string, string> = {}) {
     /** Its own shutdown, which closes its database. */
     async stop() {
       for (const l of process.listeners("SIGTERM")) if (!before.has(l)) (l as (signal: string) => void)("SIGTERM");
-      const stopped = await until(() => exit.mock.calls.length > 0, 5000);
-      const code = exit.mock.calls[0]?.[0];
+      // Its own exit(0) ends the shutdown: wait for that one (a refused start called exit(1) before).
+      const stopped = await until(() => exit.mock.calls.some((c) => c[0] === 0), 5000);
       restore();
-      return stopped ? code : "still running";
+      return stopped ? 0 : "still running";
     },
   };
 }
@@ -83,6 +83,27 @@ describe("kvesto-server", () => {
     expect(await until(() => count() === 1, 5000)).toBe(true);
     // Its own shutdown closes its database, so the file can be removed.
     expect(await server.stop()).toBe(0);
+  }, 15_000);
+
+  it.each([
+    ["KVESTO_SESSION_HOURS", "abc"],
+    ["KVESTO_SESSION_HOURS", "0"],
+    ["KVESTO_MIN_PASSWORD_LENGTH", "-3"],
+    ["KVESTO_MIN_PASSWORD_LENGTH", "x"],
+    ["PORT", "http"],
+    ["PORT", "0"],
+  ])("refuses to start with %s=%s", async (name, value) => {
+    const dir = mkdtempSync(join(tmpdir(), "kvesto-serve-"));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    cleanup.push(() => {
+      errors.mockRestore();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    });
+    const server = await command(join(dir, "kvesto.db"), { [name]: value });
+    // `process.exit` is mocked, so the server went on: close its database through its own shutdown.
+    expect(server.exit).toHaveBeenCalledWith(1);
+    expect(errors.mock.calls.map((c) => String(c[0])).join("\n")).toContain(`${name} must be a positive number`);
+    await server.stop();
   }, 15_000);
 
   it("makes a secret once and keeps it when KVESTO_SECRET is not set", async () => {

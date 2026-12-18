@@ -1,4 +1,5 @@
 import { HttpStorageError, type HttpStorageOptions } from "@kvesto/core";
+import { translate, type Translate } from "./labels.js";
 
 /** Calls to the Kvesto server's admin routes that `SurveyStorage` has no method for (tokens, audit, deleting a response). */
 async function send(api: HttpStorageOptions, method: string, path: string, body?: unknown, accept = "application/json"): Promise<Response> {
@@ -25,10 +26,10 @@ export async function apiBlob(api: HttpStorageOptions, path: string, accept: str
 }
 
 /** The server's error message, or the HTTP status. */
-export function apiError(e: unknown): string {
+export function apiError(e: unknown, t: Translate = translate): string {
   if (e instanceof HttpStorageError) {
     const message = (e.body as { error?: unknown } | undefined)?.error;
-    if (e.status === 403) return `Not allowed (403)${typeof message === "string" ? `: ${message}` : ""}.`;
+    if (e.status === 403) return `${t("api.notAllowed")}${typeof message === "string" ? `: ${message}` : ""}.`;
     return typeof message === "string" ? `${message} (${e.status}).` : e.message;
   }
   return e instanceof Error ? e.message : String(e);

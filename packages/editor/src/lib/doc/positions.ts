@@ -4,6 +4,7 @@
  */
 import type { ElementInput, PanelInput, SurveyInput } from "@kvesto/core";
 import { containsRepeat, findElementIn, type Container, type ElementPosition } from "./document.js";
+import { translate, type Translate } from "../labels.js";
 
 export type DropTarget = ElementPosition;
 
@@ -92,20 +93,20 @@ export function dropTargets(survey: SurveyInput, element: ElementInput, movingId
 const name = (el: { id: string; title?: unknown }) => (typeof el.title === "string" && el.title ? el.title : el.id);
 
 /** A target in words, for screen reader announcements: `before "Role" in page "About you"`. */
-export function describeTarget(survey: SurveyInput, target: DropTarget): string {
+export function describeTarget(survey: SurveyInput, target: DropTarget, t: Translate = translate): string {
   let list: ElementInput[] = [];
   let where: string;
   if ("page" in target.container) {
     const id = target.container.page;
     const page = survey.pages.find((p) => p.id === id);
     list = (page?.elements ?? []) as ElementInput[];
-    where = `page "${page?.title || id}"`;
+    where = t("drag.inPage", { title: String(page?.title || id) });
   } else {
     const panel = findElementIn(survey, target.container.panel)?.element as PanelInput | undefined;
     list = panel?.elements ?? [];
-    where = `${panel?.repeat ? "repeating panel" : "panel"} "${panel ? name(panel) : target.container.panel}"`;
+    where = t(panel?.repeat ? "drag.inRepeat" : "drag.inPanel", { title: panel ? name(panel) : target.container.panel });
   }
-  if (list.length === 0) return `in empty ${where}`;
+  if (list.length === 0) return t("drag.inEmpty", { where });
   const next = list[target.index];
-  return next ? `before "${name(next)}" in ${where}` : `at the end of ${where}`;
+  return next ? t("drag.before", { name: name(next), where }) : t("drag.atEnd", { where });
 }

@@ -2,6 +2,8 @@
   import { textOf, withText, type Choice, type Condition, type SurveyInput } from "@kvesto/core";
   import type { ConditionOwner } from "../doc/conditions.js";
   import ConditionBuilder from "./ConditionBuilder.svelte";
+  import { useLabels } from "../labels.js";
+  import type { LabelKey } from "../locales/en.js";
 
   let {
     items,
@@ -39,6 +41,9 @@
     /** Fewest entries; remove buttons are disabled below it. */
     min?: number;
   } = $props();
+  const t = useLabels();
+  /** What one entry is called on screen: the noun is an English name, also used for the ids and default texts of new entries. */
+  const word = $derived(["option", "field", "card", "group", "row", "column"].includes(noun) ? t(`choices.noun.${noun}` as LabelKey) : noun);
 
   /** A snapshot of the entry with the patch applied; a key patched to undefined is removed. */
   function patched(c: Choice & { imageUrl?: string }, patch: Partial<Choice & { imageUrl: string }>) {
@@ -75,60 +80,60 @@
         input.kv-choice-label(
           class={field}
           value={textOf(item.label, defaultLocale, defaultLocale)}
-          aria-label="{noun} {i + 1} label"
+          aria-label={t('choices.label', { noun: word, n: i + 1 })}
           oninput={(e) => edit(i, { label: (withText(item.label, defaultLocale, e.currentTarget.value, defaultLocale) ?? "") as string })}
         )
         input.kv-choice-value(
           class={field}
           value={item.value}
-          aria-label="{noun} {i + 1} value"
+          aria-label={t('choices.value', { noun: word, n: i + 1 })}
           oninput={(e) => edit(i, { value: e.currentTarget.value })}
         )
-        button type=button class={rowButton} title="Move up" aria-label="Move {noun} {i + 1} up" disabled={i === 0} onclick={() => move(i, -1)} '↑'
+        button type=button class={rowButton} title={t('choices.moveUp')} aria-label={t('choices.moveUpLabel', { noun: word, n: i + 1 })} disabled={i === 0} onclick={() => move(i, -1)} '↑'
         button(
           type=button
           class={rowButton}
-          title="Move down"
-          aria-label="Move {noun} {i + 1} down"
+          title={t('choices.moveDown')}
+          aria-label={t('choices.moveDownLabel', { noun: word, n: i + 1 })}
           disabled={i === items.length - 1}
           onclick={() => move(i, 1)}
         ) '↓'
-        button type=button class={rowButton} title="Remove" aria-label="Remove {noun} {i + 1}" disabled={items.length <= min} onclick={() => remove(i)} '×'
+        button type=button class={rowButton} title={t('choices.remove')} aria-label={t('choices.removeLabel', { noun: word, n: i + 1 })} disabled={items.length <= min} onclick={() => remove(i)} '×'
         if exclusive {
           label.kv-choice-exclusive class="kv:col-span-full kv:flex kv:items-center kv:gap-[0.4rem] kv:text-[0.8rem]" {
-            input type=checkbox checked={Boolean(item.exclusive)} aria-label="{noun} {i + 1} excludes the others" onchange={(e) => edit(i, { exclusive: e.currentTarget.checked || undefined })}
-            span '"None of the above": picking it clears the other choices'
+            input type=checkbox checked={Boolean(item.exclusive)} aria-label={t('choices.excludesLabel', { noun: word, n: i + 1 })} onchange={(e) => edit(i, { exclusive: e.currentTarget.checked || undefined })}
+            span '{t("choices.exclusive")}'
           }
         }
         if pinned {
           label.kv-choice-pinned class="kv:col-span-full kv:flex kv:items-center kv:gap-[0.4rem] kv:text-[0.8rem]" {
-            input type=checkbox checked={Boolean(item.pinned)} aria-label="{noun} {i + 1} keeps its place" onchange={(e) => edit(i, { pinned: e.currentTarget.checked || undefined })}
-            span 'Keep this choice in place when the order changes'
+            input type=checkbox checked={Boolean(item.pinned)} aria-label={t('choices.keepsLabel', { noun: word, n: i + 1 })} onchange={(e) => edit(i, { pinned: e.currentTarget.checked || undefined })}
+            span '{t("choices.pinned")}'
           }
         }
         if scores {
           label.kv-choice-score class="kv:col-span-full kv:flex kv:items-center kv:gap-[0.4rem] kv:text-[0.8rem]" {
-            span 'Score'
-            input class={field} type=number value={item.score ?? ""} aria-label="{noun} {i + 1} score" oninput={(e) => edit(i, { score: num(e.currentTarget.value) })}
+            span '{t("choices.score")}'
+            input class={field} type=number value={item.score ?? ""} aria-label={t('choices.scoreLabel', { noun: word, n: i + 1 })} oninput={(e) => edit(i, { score: num(e.currentTarget.value) })}
           }
         }
         if survey && owner {
           details.kv-choice-conditions class="kv:col-span-full kv:text-[0.8rem]" open={Boolean(item.visibleIf || item.enableIf)} {
-            summary 'Conditions'
+            summary '{t("choices.conditions")}'
             ConditionBuilder(
               survey={survey}
               owner={owner}
               condition={item.visibleIf as Condition | undefined}
-              prefix="Offered when"
-              addLabel="Offer only when…"
+              prefix={t('choices.offeredWhen')}
+              addLabel={t('choices.offerOnly')}
               onchange={(c) => edit(i, { visibleIf: c })}
             )
             ConditionBuilder(
               survey={survey}
               owner={owner}
               condition={item.enableIf as Condition | undefined}
-              prefix="Selectable when"
-              addLabel="Make selectable only when…"
+              prefix={t('choices.selectableWhen')}
+              addLabel={t('choices.makeSelectable')}
               onchange={(c) => edit(i, { enableIf: c })}
             )
           }
@@ -137,13 +142,13 @@
           input.kv-choice-image(
             class="{field} kv:col-span-full"
             value={item.imageUrl ?? ""}
-            placeholder="Image URL"
-            aria-label="{noun} {i + 1} image URL"
+            placeholder={t('choices.imageUrl')}
+            aria-label={t('choices.imageUrlLabel', { noun: word, n: i + 1 })}
             oninput={(e) => edit(i, { imageUrl: e.currentTarget.value })}
           )
         }
       }
     }
-    button.kv-choice-add type=button class="{rowButton} kv:[justify-self:start]" onclick={add} 'Add {noun}'
+    button.kv-choice-add type=button class="{rowButton} kv:[justify-self:start]" onclick={add} '{t("choices.add", { noun: word })}'
   }
 </template>

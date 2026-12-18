@@ -1,5 +1,7 @@
 # Audit fix plan (M89)
 
+> **Closed.** What is still open is listed in ROADMAP.md, under "Open items from the audits".
+
 Fixes for the findings of [audit.md](audit.md) that were checked against the code on 2026-12-13. Findings not
 listed here were not checked yet (step 5.1). Every fix starts with a test that fails, gets a line under
 `## Unreleased` in CHANGELOG.md with M89, and needs no version bump (RELEASING.md: all packages get one version at

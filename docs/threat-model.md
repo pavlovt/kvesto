@@ -49,5 +49,8 @@ entries are detectable; cutting off the newest entries is only detectable agains
 - `oneResponsePer: "browser"` is best effort: it relies on an id in the browser's storage.
 - Rate limits are off in `createApp` unless set (the `kvesto-server` command turns them on), and the default store is
   per process.
-- Answers are encrypted at rest only for `pii` questions, and only when the repository has `encryption` keys.
+- Encryption at rest (`KVESTO_ENCRYPTION_KEYS`) covers answers to `pii` questions, uploaded files, webhook secrets and
+  contacts (email addresses, phone numbers and names), and only when the repository has `encryption` keys. It does not
+  cover users' emails, other answers, survey definitions, comments, the audit log or the secret kept in the `settings`
+  table: those are plain in the database and its backups.
   The server holds the keys, so a compromised server can read everything; end-to-end encryption is not built yet.

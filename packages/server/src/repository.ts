@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, count, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { CommentStorage, LibraryItem, LibraryStorage, SurveyComment, SurveyStorage, SurveySummary, VersionStorage } from "@kvesto/core";
 import { isFileLike, textOf, walkElements, type Answers, type ResponseInput, type Survey, type SurveyResponse } from "@kvesto/schema";
-import { createEncryption, mapAnswerValues, openAnswers, REENCRYPT_PAGE, rekeyAnswers, type EncryptionOptions } from "./encryption.js";
+import { createEncryption, mapAnswerValues, openAnswers, openText, REENCRYPT_PAGE, rekeyAnswers, resealText, sealText, type EncryptionOptions } from "./encryption.js";
 
 /** The survey's title in its default locale, for listings. */
 const titleOf = (survey: Survey) => textOf(survey.title, survey.defaultLocale, survey.defaultLocale);
@@ -251,7 +251,8 @@ const byFilter = (surveyId: string, { status = "complete", hidden = {}, answers 
     // Numbers and booleans compare as their text, so `score:5` matches 5 and `ok:true` matches true.
     ...Object.entries(answers).map(([q, value]) => {
       const path = `$.${q}`;
-      return sql`(CASE WHEN json_type(${responses.answers}, ${path}) IN ('true', 'false') THEN json_type(${responses.answers}, ${path}) ELSE CAST(json_extract(${responses.answers}, ${path}) AS TEXT) END) = ${value}`;
+      // A list answer (multiple choice) matches when it contains the value.
+      return sql`((CASE WHEN json_type(${responses.answers}, ${path}) IN ('true', 'false') THEN json_type(${responses.answers}, ${path}) ELSE CAST(json_extract(${responses.answers}, ${path}) AS TEXT) END) = ${value} OR (json_type(${responses.answers}, ${path}) = 'array' AND EXISTS (SELECT 1 FROM json_each(${responses.answers}, ${path}) j WHERE j.value = ${value})))`;
     }),
     ...(test === "include" ? [] : [sql`json_extract(${responses.meta}, '$.test') ${test === "only" ? sql`=` : sql`IS NOT`} 1`]),
     ...(surveyVersion !== undefined ? [eq(responses.surveyVersion, surveyVersion)] : []),
@@ -271,7 +272,7 @@ const byFilter = (surveyId: string, { status = "complete", hidden = {}, answers 
   );
 
 export interface DrizzleRepositoryOptions {
-  /** Encrypt answers to `pii` questions and uploaded files at rest. */
+  /** Encrypt answers to `pii` questions, uploaded files, webhook secrets and contacts at rest. */
   encryption?: EncryptionOptions;
   /**
    * Keep the bytes of uploaded files here (for example `s3FileStore({ … })`) instead of in the database, which then
@@ -368,7 +369,7 @@ export type DrizzleRepository = SurveyRepository & Required<Pick<SurveyRepositor
    * Encrypt everything again with the current key (and encrypt what was stored before encryption was on, or
    * before a question was marked `pii`). Run it after adding a new current key, before dropping the old one.
    */
-  reencrypt(): Promise<{ responses: number; files: number }>;
+  reencrypt(): Promise<{ responses: number; files: number; webhooks: number; contacts: number }>;
 };
 
 export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOptions = {}): DrizzleRepository {
@@ -464,7 +465,7 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
 
   const repo: DrizzleRepository = {
     ...workspaceStore(db),
-    ...invitationStore(db),
+    ...invitationStore(db, enc),
     ...durableStores(db),
     async listLibraryItems(workspaceId) {
       const rows = await db
@@ -690,7 +691,27 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
         else await db.update(files).set({ data: sealed }).where(eq(files.id, id)).run();
         changedFiles++;
       }
-      return { responses: changedResponses, files: changedFiles };
+      // Webhook secrets, and contacts' addresses and names.
+      let changedWebhooks = 0;
+      for (const row of await db.select({ id: webhooks.id, secret: webhooks.secret }).from(webhooks).all()) {
+        const secret = resealText(enc, row.secret);
+        if (secret === undefined) continue;
+        await db.update(webhooks).set({ secret }).where(eq(webhooks.id, row.id)).run();
+        changedWebhooks++;
+      }
+      let changedContacts = 0;
+      for (let after = ""; ; ) {
+        const page = await db.select({ id: contacts.id, email: contacts.email, phone: contacts.phone, name: contacts.name }).from(contacts).where(gt(contacts.id, after)).orderBy(contacts.id).limit(REENCRYPT_PAGE).all();
+        if (!page.length) break;
+        after = page[page.length - 1]!.id;
+        for (const row of page) {
+          const sealed = { email: resealText(enc, row.email), phone: resealText(enc, row.phone), name: resealText(enc, row.name) };
+          if (sealed.email === undefined && sealed.phone === undefined && sealed.name === undefined) continue;
+          await db.update(contacts).set(sealed).where(eq(contacts.id, row.id)).run();
+          changedContacts++;
+        }
+      }
+      return { responses: changedResponses, files: changedFiles, webhooks: changedWebhooks, contacts: changedContacts };
     },
     async surveyExists(id) {
       return (await db.select({ id: surveys.id }).from(surveys).where(eq(surveys.id, id)).get()) !== undefined;
@@ -904,11 +925,12 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
     },
     async createWebhook(input) {
       const row = { ...input, id: randomUUID(), createdAt: now() };
-      await db.insert(webhooks).values(row).run();
+      await db.insert(webhooks).values({ ...row, secret: sealText(enc, row.secret) }).run();
       return row;
     },
     async listWebhooks(surveyId) {
-      return db.select().from(webhooks).where(eq(webhooks.surveyId, surveyId)).orderBy(webhooks.createdAt).all();
+      const rows = await db.select().from(webhooks).where(eq(webhooks.surveyId, surveyId)).orderBy(webhooks.createdAt).all();
+      return rows.map((w) => ({ ...w, secret: openText(enc, w.secret) }));
     },
     async deleteWebhook(surveyId, webhookId) {
       const r = await db.delete(webhooks).where(and(eq(webhooks.surveyId, surveyId), eq(webhooks.id, webhookId))).run();
@@ -952,13 +974,13 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
           .orderBy(webhookDeliveries.nextAttemptAt)
           .limit(limit)
           .all();
-      if (leaseUntil === undefined) return due(db).map((r) => ({ ...r.d, url: r.url, secret: r.secret }));
+      if (leaseUntil === undefined) return due(db).map((r) => ({ ...r.d, url: r.url, secret: openText(enc, r.secret) }));
       // Read and claimed in one immediate transaction, which holds the write lock: two servers can't take the same one.
       return db.transaction(
         (tx) => {
           const rows = due(tx);
           if (rows.length) tx.update(webhookDeliveries).set({ nextAttemptAt: leaseUntil }).where(inArray(webhookDeliveries.id, rows.map((r) => r.d.id))).run();
-          return rows.map((r) => ({ ...r.d, nextAttemptAt: leaseUntil, url: r.url, secret: r.secret }));
+          return rows.map((r) => ({ ...r.d, nextAttemptAt: leaseUntil, url: r.url, secret: openText(enc, r.secret) }));
         },
         { behavior: "immediate" },
       );

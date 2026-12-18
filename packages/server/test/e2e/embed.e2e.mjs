@@ -4,7 +4,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { serve } from "@hono/node-server";
-import { chromium } from "playwright";
+import * as playwright from "playwright";
 import { createApp, createSqliteDb, drizzleRepository, openAccess } from "../../dist/index.js";
 
 const survey = {
@@ -38,7 +38,7 @@ before(async () => {
   host = createServer((req, res) => res.writeHead(200, { "content-type": "text/html" }).end(req.url === "/popup" ? popup : page));
   await new Promise((resolve) => host.listen(0, "127.0.0.1", resolve));
   hostBase = `http://127.0.0.1:${host.address().port}/`;
-  browser = await chromium.launch();
+  browser = await playwright[process.env.KVESTO_E2E_BROWSER ?? "chromium"].launch();
 });
 
 after(async () => {
@@ -73,13 +73,32 @@ test("an embedded survey sizes itself, completes and stores the response", async
   await page.close();
 });
 
-test("the popup mode opens the survey in a dialog that Escape closes", async () => {
+test("the popup mode opens the survey in a modal dialog that Escape closes", async () => {
   const page = await browser.newPage();
   await page.goto(`${hostBase}popup`);
-  await page.getByRole("button", { name: "Give feedback" }).click();
-  await page.getByRole("dialog").waitFor();
+  const opener = page.getByRole("button", { name: "Give feedback" });
+  await opener.focus();
+  await opener.click();
+  await page.locator("dialog[open]").waitFor();
   await page.frameLocator("iframe").getByLabel("Your name").waitFor();
+  // Tab cycles through the dialog: focus is in it, or on the browser's own UI after the last stop
+  // (headless Chromium then stays there; the page behind is inert), and never on the host page, however often Tab is pressed.
+  const where = () =>
+    page.evaluate(() => {
+      const a = document.activeElement;
+      return document.querySelector("dialog").contains(a) ? "in" : a === document.body ? "browser" : a.textContent;
+    });
+  assert.equal(await where(), "in");
+  const seen = [];
+  for (let i = 0; i < 8; i++) {
+    await page.keyboard.press("Tab");
+    seen.push(await where());
+  }
+  assert.ok(seen.every((w) => w === "in" || w === "browser"), `focus reached the host page: ${seen}`);
+  await page.getByRole("button", { name: "Close" }).focus();
   await page.keyboard.press("Escape");
-  assert.equal(await page.getByRole("dialog").count(), 0);
+  await page.locator("dialog").waitFor({ state: "detached" });
+  // Focus is back on the button that opened it.
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Give feedback");
   await page.close();
 });

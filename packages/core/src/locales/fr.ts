@@ -2,6 +2,7 @@ import type { LocalePack } from "../i18n.js";
 
 const fr: LocalePack = {
   labels: {
+    unsubscribe: "Arrêter les invitations et les rappels pour ce sondage", unsubscribed: "Vous ne recevrez plus ces messages.", unsubscribeInvalid: "Ce lien ne fonctionne plus.", unsubscribeFailed: "Une erreur s'est produite. Veuillez réessayer.",
     next: "Suivant", prev: "Retour", complete: "Envoyer", completed: "Merci ! Votre réponse a été enregistrée.", yes: "Oui", no: "Non",
     moveUp: "Monter", moveDown: "Descendre", keepOrder: "Garder cet ordre", rankingHint: "Faites glisser les éléments, ou utilisez les flèches, pour les classer.",
     removeFile: "Retirer", addItem: "Ajouter", removeItem: "Retirer", itemTitle: "Élément {n}", uploading: "Envoi en cours…", notSet: "Non défini",

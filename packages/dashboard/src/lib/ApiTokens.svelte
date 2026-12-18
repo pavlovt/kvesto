@@ -1,9 +1,12 @@
 <script lang="ts" module>
   import type { HttpStorageOptions } from "@kvesto/core";
+  import type { DashboardLabels } from "./locales/en.js";
 
   export interface ApiTokensProps {
     /** The Kvesto server. Its key needs the `token:manage` action. */
     api: HttpStorageOptions;
+    /** Interface texts; English by default (`@kvesto/dashboard/locales/de` has German). */
+    labels?: Partial<DashboardLabels>;
   }
 
   export interface ApiTokenInfo {
@@ -21,8 +24,10 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { apiError, apiRequest } from "./api.js";
+  import { useLabels } from "./labels.js";
 
-  let { api }: ApiTokensProps = $props();
+  let { api, labels }: ApiTokensProps = $props();
+  const t = useLabels(() => labels);
 
   let tokens = $state<ApiTokenInfo[]>([]);
   let loading = $state(true);
@@ -43,7 +48,7 @@
       tokens = (await apiRequest<{ items: ApiTokenInfo[] }>(api, "GET", "/tokens"))!.items;
       error = null;
     } catch (e) {
-      error = apiError(e);
+      error = apiError(e, t);
     } finally {
       loading = false;
     }
@@ -69,7 +74,7 @@
       surveys = "";
       await load();
     } catch (err) {
-      error = apiError(err);
+      error = apiError(err, t);
     }
   }
 
@@ -83,13 +88,14 @@
       await apiRequest(api, "DELETE", `/tokens/${encodeURIComponent(id)}`);
       await load();
     } catch (e) {
-      error = apiError(e);
+      error = apiError(e, t);
     }
   }
 
   const day = (iso: string | null, none: string) => (iso ? iso.slice(0, 10) : none);
-  const status = (t: ApiTokenInfo) =>
-    t.revokedAt ? "Revoked" : t.expiresAt && Date.parse(t.expiresAt) < Date.now() ? "Expired" : "Active";
+  const status = (tok: ApiTokenInfo) =>
+    tok.revokedAt ? "revoked" : tok.expiresAt && Date.parse(tok.expiresAt) < Date.now() ? "expired" : "active";
+  const statusText = { revoked: "tokens.revoked", expired: "tokens.expired", active: "tokens.active" } as const;
 
   // Tailwind classes used more than once (prefixed `kv:`; see dashboard.css).
   const formClass = "kv:flex kv:flex-wrap kv:gap-3 kv:[align-items:end] kv:[margin:0.75rem_0_1rem] kv:text-[0.9rem]";
@@ -101,75 +107,75 @@
 
 <template lang="braceml">
   section.kv-dash-tokens {
-    h1 class="kv:text-[1.5rem] kv:[margin:0_0_0.25rem]" 'API tokens'
-    p.kv-dash-muted class="kv:text-ui-muted kv:text-[0.9rem]" 'Tokens let scripts and other apps use the API with one role, on all surveys or a few.'
+    h1 class="kv:text-[1.5rem] kv:[margin:0_0_0.25rem]" '{t("tokens.apiTokens")}'
+    p.kv-dash-muted class="kv:text-ui-muted kv:text-[0.9rem]" '{t("tokens.tokensLetScriptsAnd")}'
     form.kv-dash-form class={formClass} onsubmit={create} {
       label class={labelClass} {
-        span 'Name'
+        span '{t("tokens.name")}'
         input class={fieldClass} required maxlength=100 value={name} oninput={(e) => (name = e.currentTarget.value)}
       }
       label class={labelClass} {
-        span 'Role'
+        span '{t("tokens.role")}'
         select class={fieldClass} value={role} onchange={(e) => (role = e.currentTarget.value as typeof role)} {
-          option value="viewer" 'Viewer: read results'
-          option value="analyst" 'Analyst: results and exports'
-          option value="editor" 'Editor: surveys and results'
-          option value="owner" 'Owner: everything'
+          option value="viewer" '{t("tokens.viewerReadResults")}'
+          option value="analyst" '{t("tokens.analystResultsAndExports")}'
+          option value="editor" '{t("tokens.editorSurveysAndResults")}'
+          option value="owner" '{t("tokens.ownerEverything")}'
         }
       }
       label class={labelClass} {
-        span 'Surveys'
-        input class={fieldClass} placeholder="All surveys, or ids separated by commas" value={surveys} oninput={(e) => (surveys = e.currentTarget.value)}
+        span '{t("tokens.surveys")}'
+        input class={fieldClass} placeholder={t('tokens.allSurveysOrIds')} value={surveys} oninput={(e) => (surveys = e.currentTarget.value)}
       }
       label class={labelClass} {
-        span 'Expires after (days)'
-        input class={fieldClass} type=number min=0 max=3650 title="0 for never" value={days} oninput={(e) => (days = e.currentTarget.value)}
+        span '{t("tokens.expiresAfterDays")}'
+        input class={fieldClass} type=number min=0 max=3650 title={t('tokens.zeroForNever')} value={days} oninput={(e) => (days = e.currentTarget.value)}
       }
-      button class={buttonClass} type=submit disabled={!name.trim()} 'Create token'
+      button class={buttonClass} type=submit disabled={!name.trim()} '{t("tokens.createToken")}'
     }
     if created {
       .kv-dash-new-token(
         class="kv:flex kv:flex-wrap kv:gap-2 kv:items-center kv:border kv:border-ui-warn kv:bg-ui-warn-soft kv:rounded-lg kv:py-[0.6rem] kv:px-[0.8rem] kv:mb-4 kv:max-w-[48rem]"
         role=status
       ) {
-        p class="kv:m-0 kv:basis-full" 'The token "{created.name}". Copy it now: it is not shown again.'
-        input.kv-dash-token-value class="kv:[font-family:ui-monospace,monospace] kv:text-[0.85rem] kv:flex-1 kv:min-w-[16rem]" readonly aria-label="New token" value={created.token} onfocus={(e) => e.currentTarget.select()}
-        button class={buttonClass} type=button onclick={() => (created = null)} 'Done'
+        p class="kv:m-0 kv:basis-full" '{t("tokens.copyItNow", { name: created.name })}'
+        input.kv-dash-token-value class="kv:[font-family:ui-monospace,monospace] kv:text-[0.85rem] kv:flex-1 kv:min-w-[16rem]" readonly aria-label={t('tokens.newToken')} value={created.token} onfocus={(e) => e.currentTarget.select()}
+        button class={buttonClass} type=button onclick={() => (created = null)} '{t("tokens.done")}'
       }
     }
     if error {
       p.kv-dash-error class="kv:text-ui-danger kv:whitespace-pre-wrap" '{error}'
     }
     if loading {
-      p.kv-dash-muted class="kv:text-ui-muted kv:text-[0.9rem]" 'Loading…'
+      p.kv-dash-muted class="kv:text-ui-muted kv:text-[0.9rem]" '{t("tokens.loading")}'
     } else {
       .kv-dash-table-scroll class="kv:overflow-x-auto kv:max-w-full" > table.kv-dash-table class="kv:border-collapse kv:text-[0.85rem] kv:bg-ui-surface" {
         thead > tr {
-          th class={cellClass} scope=col 'Name'
-          th class={cellClass} scope=col 'Can'
-          th class={cellClass} scope=col 'Surveys'
-          th class={cellClass} scope=col 'Expires'
-          th class={cellClass} scope=col 'Last used'
-          th class={cellClass} scope=col 'Status'
-          th class={cellClass} scope=col > span.kv-dash-sr class="kv:absolute kv:w-px kv:h-px kv:overflow-hidden kv:[clip:rect(0_0_0_0)]" 'Revoke'
+          th class={cellClass} scope=col '{t("tokens.name")}'
+          th class={cellClass} scope=col '{t("tokens.can")}'
+          th class={cellClass} scope=col '{t("tokens.surveys")}'
+          th class={cellClass} scope=col '{t("tokens.expires")}'
+          th class={cellClass} scope=col '{t("tokens.lastUsed")}'
+          th class={cellClass} scope=col '{t("tokens.status")}'
+          th class={cellClass} scope=col > span.kv-dash-sr class="kv:absolute kv:w-px kv:h-px kv:overflow-hidden kv:[clip:rect(0_0_0_0)]" '{t("tokens.revoke")}'
         }
         tbody {
-          each tokens as t (t.id) {
-            tr class={status(t) !== 'Active' ? 'kv:text-ui-muted' : ''} class:kv-dash-partial={status(t) !== "Active"} {
-              td class={cellClass} '{t.name}'
-              td.kv-dash-wrap class="kv:border-b kv:border-b-ui-border kv:py-[0.35rem] kv:px-[0.6rem] kv:text-start kv:align-top kv:whitespace-normal kv:max-w-[20rem]" '{t.actions.join(", ")}'
-              td.kv-dash-wrap class="kv:border-b kv:border-b-ui-border kv:py-[0.35rem] kv:px-[0.6rem] kv:text-start kv:align-top kv:whitespace-normal kv:max-w-[20rem]" '{t.surveyIds ? t.surveyIds.join(", ") : "All"}'
-              td class={cellClass} '{day(t.expiresAt, "Never")}'
-              td class={cellClass} '{day(t.lastUsedAt, "–")}'
-              td class={cellClass} '{status(t)}'
+          each tokens as tok (tok.id) {
+            tr class={status(tok) !== 'active' ? 'kv:text-ui-muted' : ''} class:kv-dash-partial={status(tok) !== "active"} {
+              td class={cellClass} '{tok.name}'
+              td.kv-dash-wrap class="kv:border-b kv:border-b-ui-border kv:py-[0.35rem] kv:px-[0.6rem] kv:text-start kv:align-top kv:whitespace-normal kv:max-w-[20rem]" '{tok.actions.join(", ")}'
+              td.kv-dash-wrap class="kv:border-b kv:border-b-ui-border kv:py-[0.35rem] kv:px-[0.6rem] kv:text-start kv:align-top kv:whitespace-normal kv:max-w-[20rem]" '{tok.surveyIds ? tok.surveyIds.join(", ") : t("tokens.all")}'
+              td class={cellClass} '{day(tok.expiresAt, t("tokens.never"))}'
+              td class={cellClass} '{day(tok.lastUsedAt, "–")}'
+              td class={cellClass} '{t(statusText[status(tok)])}'
               td class={cellClass} {
-                if !t.revokedAt {
-                  button.kv-dash-danger class="{buttonClass} kv:text-ui-danger" type=button aria-label="Revoke {t.name}" onclick={() => revoke(t.id)} '{confirming === t.id ? "Really revoke?" : "Revoke"}'
+                if !tok.revokedAt {
+                  button.kv-dash-danger class="{buttonClass} kv:text-ui-danger" type=button aria-label={t('tokens.revokeToken', { name: tok.name })} onclick={() => revoke(tok.id)} '{confirming === tok.id ? t("tokens.reallyRevoke") : t("tokens.revoke")}'
                 }
               }
             }
           } else {
-            tr > td class={cellClass} colspan=7 'No tokens yet.'
+            tr > td class={cellClass} colspan=7 '{t("tokens.noTokensYet")}'
           }
         }
       }

@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "ignorePatterns": ["packages/create/templates/**", "**/dist/**", "**/build/**", "**/.svelte-kit/**"],
+  "ignorePatterns": ["packages/create/templates/**", "**/dist/**", "**/coverage/**", "**/build/**", "**/.svelte-kit/**"],
   "rules": {
     "no-unused-vars": ["warn", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_", "ignoreRestSiblings": true }],
     "no-control-regex": "off",

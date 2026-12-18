@@ -3,7 +3,7 @@ import { createHmac } from "node:crypto";
 import { createServer as createHttpServer } from "node:http";
 import { anyAuthorize, apiKeyAuth, createApp, createSqliteDb, drizzleRepository, oidcLogin, openAccess, tokenAuth, userAuth, type KvestoAction, type Role } from "../src/index.js";
 import { liveHub } from "../src/live.js";
-import { applyOps, liveSync, unregisterQuestionType } from "@kvesto/core";
+import { applyOps, completionStats, liveSync, quizScores, summarizeResponses, unregisterQuestionType, type Survey, type SurveyResponse } from "@kvesto/core";
 
 /** `size` bytes that start with the PNG signature, so the server sees a real PNG. */
 const pngBytes = (size: number) => {
@@ -594,6 +594,87 @@ describe("health and logging (M90)", () => {
   });
 });
 
+describe("metrics (M90)", () => {
+  const quiet = { error: () => undefined, warn: () => undefined };
+
+  it("counts requests by status class, rate-limit refusals and server errors", async () => {
+    const repository = drizzleRepository(createSqliteDb(":memory:"));
+    const app = createApp({ repository, authorize: openAccess, rateLimit: { budgets: { admin: { limit: 3, windowSeconds: 60 } } }, logger: quiet });
+    expect(await app.metrics()).toEqual({
+      requests: { total: 0, byStatus: { "2xx": 0, "3xx": 0, "4xx": 0, "5xx": 0 } },
+      rateLimited: 0,
+      webhooks: { waiting: 0, failed: 0 },
+      uptimeSeconds: expect.any(Number),
+    });
+    expect((await app.request("/health")).status).toBe(200); // no budget
+    expect((await app.request("/surveys")).status).toBe(200);
+    expect((await app.request("/nowhere")).status).toBe(404);
+    repository.listSurveys = async () => {
+      throw new Error("database down");
+    };
+    expect((await app.request("/surveys")).status).toBe(500);
+    expect((await app.request("/surveys")).status).toBe(429); // the fourth admin request in the window
+    expect(await app.metrics()).toMatchObject({
+      requests: { total: 5, byStatus: { "2xx": 2, "3xx": 0, "4xx": 2, "5xx": 1 } },
+      rateLimited: 1,
+    });
+  });
+
+  it("counts webhook deliveries waiting for a retry and those given up on", async () => {
+    for (const [retryDelays, expected] of [
+      [[3_600_000], { waiting: 1, failed: 0 }],
+      [[], { waiting: 0, failed: 1 }],
+    ] as const) {
+      const app = createApp({
+        repository: drizzleRepository(createSqliteDb(":memory:")),
+        authorize: openAccess,
+        webhooks: {
+          fetch: (async () => new Response("down", { status: 503 })) as unknown as typeof fetch,
+          retryDelays: [...retryDelays],
+          outbound: { resolve: async () => ["93.184.216.34"] },
+        },
+      });
+      const post = (path: string, body: unknown) => app.request(path, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } });
+      await post("/surveys", survey);
+      expect((await post("/surveys/feedback/webhooks", { url: "https://hooks.test/h" })).status).toBe(201);
+      expect((await post("/surveys/feedback/responses", { answers: { email: "ana@example.com" } })).status).toBe(201);
+      await new Promise((r) => setTimeout(r, 10));
+      await app.webhooks.flush();
+      expect((await app.metrics()).webhooks).toEqual(expected);
+      app.webhooks.stop();
+    }
+  });
+
+  it("serves the counters as Prometheus text to site administrators only (GET /metrics)", async () => {
+    const repository = drizzleRepository(createSqliteDb(":memory:"));
+    const app = createApp({ repository, authorize: tokenAuth({ store: repository, adminKeys: ["admin-key"] }) });
+    const get = (path: string, token?: string) => app.request(path, token ? { headers: { authorization: `Bearer ${token}` } } : {});
+    const made = await app.request("/tokens", {
+      method: "POST",
+      body: JSON.stringify({ name: "ed", role: "editor" }),
+      headers: { "content-type": "application/json", authorization: "Bearer admin-key" },
+    });
+    const { token: editor } = (await made.json()) as { token: string };
+    expect((await get("/metrics")).status).toBe(401);
+    expect((await get("/metrics", editor)).status).toBe(403);
+    const res = await get("/metrics", "admin-key");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toMatch(/^text\/plain; version=0\.0\.4/);
+    const text = await res.text();
+    expect(text).toMatch(/^# TYPE kvesto_requests_total counter$/m);
+    expect(text).toMatch(/^kvesto_requests_total\{status="2xx"\} 1$/m); // the token
+    expect(text).toMatch(/^kvesto_requests_total\{status="4xx"\} 2$/m); // the two refusals
+    expect(text).toMatch(/^kvesto_rate_limited_total 0$/m);
+    expect(text).toMatch(/^kvesto_webhook_deliveries_waiting 0$/m);
+    expect(text).toMatch(/^kvesto_webhook_deliveries_failed_total 0$/m);
+    expect(text).toMatch(/^kvesto_uptime_seconds \d+$/m);
+    // Like every admin request, each scrape is in the audit log.
+    await app.audit.flush();
+    const audit = (await (await get("/audit", "admin-key")).json()) as { items: { path: string; status: number }[] };
+    expect(audit.items.filter((e) => e.path === "/metrics").map((e) => e.status)).toEqual([401, 403, 200]);
+  });
+});
+
 describe("documentation", () => {
   it("serves an OpenAPI 3.1 document covering every route", async () => {
     const res = await send("GET", "/openapi.json");
@@ -604,6 +685,7 @@ describe("documentation", () => {
       [
         "/health",
         "/health/ready",
+        "/metrics",
         "/audit",
         "/audit.csv",
         "/tokens",
@@ -637,6 +719,7 @@ describe("documentation", () => {
         "/surveys/{id}",
         "/surveys/{id}/responses",
         "/surveys/{id}/responses.csv",
+        "/surveys/{id}/summary",
         "/surveys/{id}/responses/{responseId}",
         "/surveys/{id}/responses/{responseId}/resume",
         "/surveys/{id}/responses/{responseId}/mine",
@@ -1104,6 +1187,126 @@ describe("response listing", () => {
     expect((await page(`?from=${today}`)).total).toBe(5);
     expect((await page(`?to=${today}`)).total).toBe(5);
     expect((await page("?to=2000-01-01")).total).toBe(0);
+  });
+});
+
+describe("response summary", () => {
+  const poll = {
+    schemaVersion: 1,
+    id: "summed",
+    title: "Summed",
+    hiddenFields: ["src"],
+    settings: { quiz: { passMark: 0.5 } },
+    pages: [
+      {
+        id: "p1",
+        elements: [
+          { id: "choice", type: "single-choice", title: "Choice", choices: [{ value: "a", label: "A" }, { value: "b", label: "B" }], correctAnswer: "a" },
+          { id: "multi", type: "multiple-choice", title: "Multi", choices: [{ value: "x", label: "X" }, { value: "y", label: "Y" }, { value: "z", label: "Z" }] },
+          { id: "score", type: "rating", title: "Score", min: 1, max: 5 },
+          { id: "name", type: "text", title: "Name", pii: true },
+        ],
+      },
+    ],
+  };
+  const noPii: Parameters<typeof createApp>[0]["authorize"] = (_c, r) => r.action !== "response:read-pii";
+  const noRead: Parameters<typeof createApp>[0]["authorize"] = (_c, r) => r.action !== "response:read";
+  const answer = (body: unknown) => send("POST", "/surveys/summed/responses", body);
+  const summary = async (query = "") => (await send("GET", `/surveys/summed/summary${query}`)).json();
+
+  beforeEach(async () => {
+    expect((await send("POST", "/surveys", poll)).status).toBe(201);
+    await answer({ answers: { choice: "a", multi: ["x", "y"], score: 5, name: "Ada" }, meta: { hidden: { src: "mail" } } });
+    await answer({ answers: { choice: "b", multi: ["y"], score: 3, name: "Bo" }, meta: { hidden: { src: "web" } } });
+    await answer({ answers: { choice: "a", multi: ["z"], score: 4, name: "Cy" }, meta: { hidden: { src: "mail" } } });
+    await answer({ answers: { choice: "a" }, status: "partial" });
+    expect((await send("POST", "/surveys/summed/test-responses", { count: 1, seed: "t" })).status).toBe(201);
+  });
+
+  const listed = async (query: string) => (await (await send("GET", `/surveys/summed/responses?limit=500${query}`)).json()).items as SurveyResponse[];
+
+  it("equals the summary and completion of @kvesto/core over the same responses, the latest answers as samples", async () => {
+    const def = (await (await send("GET", "/surveys/summed")).json()) as Survey;
+    const completes = (await listed("&status=complete")).reverse();
+    const started = (await listed("&status=all")).reverse();
+    const body = await summary();
+    expect(body.total).toBe(3);
+    expect(body.questions).toEqual(JSON.parse(JSON.stringify(summarizeResponses(def, completes, 5))));
+    expect(body.completion).toEqual(JSON.parse(JSON.stringify(completionStats(def, started))));
+    expect(body.completion).toMatchObject({ started: 4, completed: 3 });
+    expect(body.scores).toEqual(JSON.parse(JSON.stringify(quizScores(completes))));
+    expect(body.scores).toMatchObject({ n: 3 });
+    expect(body.flagged).toBe(0);
+    expect(body.hidden).toEqual({ src: ["mail", "web"] });
+    // Samples are the latest answers: Cy answered last.
+    const name = body.questions.find((q: { question: { id: string } }) => q.question.id === "name");
+    expect(name.samples[0]).toBe("Cy");
+  });
+
+  it("follows the list filters", async () => {
+    expect((await summary("?status=all")).total).toBe(4);
+    expect((await summary("?status=partial")).total).toBe(1);
+    expect((await summary("?test=include")).total).toBe(4);
+    expect((await summary("?test=only")).total).toBe(1);
+    expect((await summary("?answer=choice:a")).total).toBe(2);
+    expect((await summary("?answer=multi:y")).total).toBe(2); // a list answer containing the value
+    expect((await summary("?answer=multi:x&answer=choice:a")).total).toBe(1);
+    expect((await summary("?from=2999-01-01")).total).toBe(0);
+    expect((await summary("?hidden=src:mail")).total).toBe(2);
+    expect((await summary("?unflagged=true")).total).toBe(3);
+    // The completion figures follow the filters except the status, so partial responses are counted.
+    expect((await summary("?hidden=src:web")).completion).toMatchObject({ started: 1, completed: 1 });
+    expect((await summary("?answer=choice:a")).completion).toMatchObject({ started: 3, completed: 2 });
+    expect((await send("GET", "/surveys/summed/summary?status=bogus")).status).toBe(400);
+  });
+
+  it("masks personal answers and refuses to filter on them without response:read-pii", async () => {
+    app = createApp({ repository: drizzleRepository(createSqliteDb(":memory:")), authorize: noPii });
+    await send("POST", "/surveys", poll);
+    await answer({ answers: { choice: "a", name: "Ada" } });
+    const res = await send("GET", "/surveys/summed/summary");
+    const text = await res.text();
+    expect(res.status).toBe(200);
+    expect(text).not.toContain("Ada");
+    expect(text).toContain("[redacted]");
+    const refused = await send("GET", "/surveys/summed/summary?answer=name:Ada");
+    expect(refused.status).toBe(403);
+    expect((await refused.json()).error).toMatch(/pii/);
+    expect((await send("GET", "/surveys/summed/summary?answer=choice:a")).status).toBe(200);
+  });
+
+  it("is not found for an unknown survey and needs response:read", async () => {
+    expect((await send("GET", "/surveys/nope/summary")).status).toBe(404);
+    app = createApp({ repository: drizzleRepository(createSqliteDb(":memory:")), authorize: noRead });
+    await send("POST", "/surveys", poll);
+    expect((await send("GET", "/surveys/summed/summary")).status).toBe(403);
+  });
+
+  it("is read through httpStorage: the summary, and the responses a page at a time", async () => {
+    const { httpStorage } = await import("@kvesto/core");
+    const storage = httpStorage({ baseUrl: "http://kvesto.test", fetch: (input, init) => app.request(String(input), init) });
+    const asked = await storage.loadSummary("summed", { answer: { choice: "a" }, status: "all", hidden: { src: "" }, unflagged: false, locale: "en" });
+    expect(asked).toEqual(await summary("?answer=choice:a&status=all&locale=en"));
+    expect(asked.total).toBe(3);
+    const first = await storage.listResponsesPage("summed", { limit: 2 });
+    expect(first.items).toHaveLength(2);
+    expect(first.total).toBe(3);
+    expect(first.nextCursor).toBeTruthy();
+    const second = await storage.listResponsesPage("summed", { limit: 2, cursor: first.nextCursor });
+    expect(second.items).toHaveLength(1);
+    expect(second.nextCursor).toBeUndefined();
+    expect([...first.items, ...second.items].map((r) => r.id).sort()).toEqual((await listed("")).map((r) => r.id).sort());
+    expect((await storage.listResponsesPage("summed", { offset: 1, answer: { multi: "y" } })).items).toHaveLength(1);
+  });
+
+  it("works through more than one page of responses", async () => {
+    for (let i = 0; i < 520; i++) await answer({ answers: { choice: "b", score: 1 } });
+    const body = await summary();
+    expect(body.total).toBe(523);
+    expect(body.questions.find((q: { question: { id: string } }) => q.question.id === "choice").counts).toEqual([
+      { value: "a", label: "A", count: 2 },
+      { value: "b", label: "B", count: 521 },
+    ]);
   });
 });
 

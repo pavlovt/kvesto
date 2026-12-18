@@ -71,7 +71,7 @@ export type { LocalSurveyStorage, ProgressDraft, SurveyStorage, SurveySummary } 
 export { memoryStorage } from "./adapters/memory.js";
 export { localStorageStorage, type LocalStorageOptions } from "./adapters/local-storage.js";
 export { offlineQueue, type OfflineQueue, type OfflineQueueOptions, type QueuedResponse } from "./adapters/offline.js";
-export { httpChoiceSource, httpStorage, HttpStorageError, liveSync, type HttpStorageOptions, type LiveSyncOptions } from "./adapters/http.js";
+export { httpChoiceSource, httpStorage, HttpStorageError, liveSync, type HttpStorageOptions, type LiveSyncOptions, type ResponseQuery, type ResultsStorage } from "./adapters/http.js";
 export { renderSurvey, mountSurvey, type RenderOptions, type RenderedSurvey } from "./render.js";
 export { applyClassMap, type ClassMap } from "./classes.js";
 export { maxdiffDesign } from "./maxdiff.js";

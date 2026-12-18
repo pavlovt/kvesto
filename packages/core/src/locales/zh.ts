@@ -2,6 +2,7 @@ import type { LocalePack } from "../i18n.js";
 
 const zh: LocalePack = {
   labels: {
+    unsubscribe: "停止接收此问卷的邀请和提醒", unsubscribed: "您将不再收到这些消息。", unsubscribeInvalid: "此链接已失效。", unsubscribeFailed: "出了点问题，请重试。",
     next: "下一步", prev: "上一步", complete: "提交", completed: "谢谢！您的回答已记录。", yes: "是", no: "否",
     moveUp: "上移", moveDown: "下移", keepOrder: "保持此顺序", rankingHint: "拖动项目或使用箭头按钮进行排序。",
     removeFile: "删除", addItem: "添加", removeItem: "删除", itemTitle: "第 {n} 项", uploading: "正在上传…", notSet: "未设置",

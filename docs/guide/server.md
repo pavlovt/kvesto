@@ -19,11 +19,13 @@ From a checkout of this repository, `pnpm dev:server` does the same.
 | --- | --- | --- |
 | GET | `/health` | Health check |
 | GET | `/health/ready` | Readiness check: 503 while the database does not answer |
+| GET | `/metrics` | Counters in the Prometheus text format (`audit:read`) |
 | GET, POST | `/surveys` | List / create surveys |
 | GET, PUT, DELETE | `/surveys/{id}` | Read / create-or-replace / delete a survey |
-| GET, POST | `/surveys/{id}/responses` | List / submit responses. Lists take `limit` with `cursor` (from `nextCursor`) or `offset`, and filter with `status`, `from`, `to`, `answer=q:value` and `hidden=name:value`. |
+| GET, POST | `/surveys/{id}/responses` | List / submit responses. Lists take `limit` with `cursor` (from `nextCursor`) or `offset`, and filter with `status`, `from`, `to`, `answer=q:value` (a list answer matches when it contains the value) and `hidden=name:value`. |
 | GET | `/s/{id}`, `/s/embed.js` | The hosted survey page and the embed script |
 | GET | `/surveys/{id}/responses.csv` | Export responses as CSV (same filters; `values=true` for choice values) |
+| GET | `/surveys/{id}/summary` | Summary per question, completion and quiz scores (same filters as the list) |
 | GET, POST, DELETE | `/surveys/{id}/webhooks` … | Webhooks, signed and retried, with a delivery log |
 | POST | `/surveys/{id}/files` | Upload a file for a file question (multipart: `questionId`, `file`) |
 | GET | `/surveys/{id}/files/{fileId}` | Download an uploaded file |

@@ -1,16 +1,22 @@
 <script lang="ts" module>
+  import type { DashboardLabels } from "./locales/en.js";
+
   export type SharedReportProps = {
     /** The Kvesto server's address, and the report's token (from the link's `#token=`). */
     baseUrl: string;
     token: string;
     fetch?: typeof fetch;
+    /** Interface texts; English by default (`@kvesto/dashboard/locales/de` has German). */
+    labels?: Partial<DashboardLabels>;
   };
 </script>
 
 <script lang="ts">
   import type { Report } from "@kvesto/core";
+  import { useLabels } from "./labels.js";
 
-  let { baseUrl, token, fetch: doFetch }: SharedReportProps = $props();
+  let { baseUrl, token, fetch: doFetch, labels }: SharedReportProps = $props();
+  const t = useLabels(() => labels);
   let report = $state<Report | null>(null);
   let error = $state<string | null>(null);
 
@@ -18,7 +24,7 @@
     const run = doFetch ?? globalThis.fetch.bind(globalThis);
     run(`${baseUrl.replace(/\/+$/, "")}/reports/shared`, { headers: { authorization: `Bearer ${token}`, accept: "application/json" } })
       .then(async (res) => {
-        if (!res.ok) throw new Error(res.status === 401 ? "This link is not valid any more." : `The report could not be loaded (${res.status}).`);
+        if (!res.ok) throw new Error(res.status === 401 ? t("report.linkNotValid") : t("report.couldNotLoad", { status: res.status }));
         report = (await res.json()) as Report;
       })
       .catch((e: Error) => (error = e.message));
@@ -37,18 +43,18 @@
   } else if report {
     .kv-dash-report {
       h1 class="kv:text-[1.5rem] kv:[margin:0_0_0.25rem]" '{report.survey.title}'
-      p.kv-dash-muted class="kv:text-ui-muted kv:text-[0.9rem]" '{report.base} responses. Groups under {report.minimum} are not shown.'
+      p.kv-dash-muted class="kv:text-ui-muted kv:text-[0.9rem]" '{t("report.baseNote", { base: report.base, minimum: report.minimum })}'
       if report.suppressed {
-        p.kv-dash-suppressed 'Too few responses match this report to show anything.'
+        p.kv-dash-suppressed '{t("report.tooFewResponsesMatch")}'
       }
       each report.questions as q (q.id) {
         section.kv-dash-card class={cardClass} {
           h2 class={h2Class} '{q.title}'
-          p.kv-dash-muted class="kv:text-ui-muted kv:text-[0.9rem]" '{q.answered} answered'
+          p.kv-dash-muted class="kv:text-ui-muted kv:text-[0.9rem]" '{t("report.answered", { n: q.answered })}'
           if q.metric {
             p class="kv:text-[1.6rem] kv:font-bold kv:m-0" '{q.metric.type.toUpperCase()}: {q.metric.score}{q.metric.unit === "%" ? "%" : ""}'
           } else if q.average !== undefined {
-            p 'Average: {q.average.toFixed(1)}'
+            p '{t("report.average", { value: q.average.toFixed(1) })}'
           }
           if q.counts {
             each q.counts as option (option.value) {
@@ -61,26 +67,26 @@
           }
         }
       }
-      each report.crossTabs as t, ti (ti) {
-        if "hidden" in t {
+      each report.crossTabs as ct, ti (ti) {
+        if "hidden" in ct {
           section.kv-dash-card.kv-dash-crosstab class={cardClass} {
-            p 'A cross-tab of {t.row} by {t.column} is not shown: too few responses.'
+            p '{t("report.crossTabHidden", { row: ct.row, column: ct.column })}'
           }
         } else {
           section.kv-dash-card.kv-dash-crosstab class={cardClass} {
-            h2 class={h2Class} '{t.row.title} by {t.column.title}'
+            h2 class={h2Class} '{t("report.rowByColumn", { row: ct.row.title, column: ct.column.title })}'
             table.kv-dash-matrix class="kv:border-collapse" {
               thead > tr {
                 th class={cell} ''
-                each t.columns as col (col.value) {
+                each ct.columns as col (col.value) {
                   th class={cell} '{col.label}'
                 }
               }
               tbody {
-                each t.rows as row, i (row.value) {
+                each ct.rows as row, i (row.value) {
                   tr {
                     th class="{cell} kv:text-start kv:font-normal" '{row.label}'
-                    each t.cells[i] ?? [] as c, j (j) {
+                    each ct.cells[i] ?? [] as c, j (j) {
                       td class={cell} '{c.hidden ? `< ${report.minimum}` : c.count}'
                     }
                   }
@@ -92,22 +98,22 @@
       }
       if report.funnel {
         section.kv-dash-card class={cardClass} {
-          h2 class={h2Class} 'Where people stop'
+          h2 class={h2Class} '{t("report.wherePeopleStop")}'
           each report.funnel as step (step.id) {
-            p class="kv:m-0 kv:text-[0.9rem]" '{step.title}: {shown(step.reached)} reached'
+            p class="kv:m-0 kv:text-[0.9rem]" '{t("report.stepReached", { title: step.title, n: shown(step.reached) })}'
           }
         }
       }
       if report.timing {
         section.kv-dash-card class={cardClass} {
-          h2 class={h2Class} 'Time spent'
-          each report.timing as t (t.kind + t.id) {
-            p class="kv:m-0 kv:text-[0.9rem]" '{t.title}: median {t.median} s, mean {t.mean} s'
+          h2 class={h2Class} '{t("report.timeSpent")}'
+          each report.timing as tm (tm.kind + tm.id) {
+            p class="kv:m-0 kv:text-[0.9rem]" '{t("report.timingLine", { title: tm.title, median: tm.median, mean: tm.mean })}'
           }
         }
       }
     }
   } else {
-    p.kv-dash-muted class="kv:text-ui-muted" 'Loading…'
+    p.kv-dash-muted class="kv:text-ui-muted" '{t("report.loading")}'
   }
 </template>

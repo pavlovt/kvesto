@@ -42,6 +42,13 @@ export interface OidcOptions {
    * send the claim. Default false, since some providers never send it.
    */
   requireVerifiedEmail?: boolean;
+  /**
+   * Call `role` again on each request (`authorize` and `/auth/me`) with the claims the session keeps: `sub`, `email`
+   * and `name`. Then a change to who is an admin applies at once, not at the next sign-in, and null ends the session.
+   * Leave it off when `role` reads other claims (groups…), which the session doesn't keep: the role from sign-in then
+   * holds for `sessionSeconds`. Default false.
+   */
+  recheckRole?: boolean;
   fetch?: typeof fetch;
 }
 
@@ -150,6 +157,12 @@ export function oidcLogin(options: OidcOptions): { routes: OpenAPIHono; authoriz
   // `redirectUri` is the address browsers use. Behind a proxy that ends HTTPS, the server's own request URL says http.
   const trusted = [new URL(options.redirectUri).origin, ...(options.trustedOrigins ?? [])];
   const routes = new OpenAPIHono();
+  /** The session with its role now (see `recheckRole`); null when the person has no access any more. */
+  const current = async (session: Session): Promise<Session | null> => {
+    if (!options.recheckRole || session.sub.startsWith(LOCAL_SUBJECT)) return session;
+    const role = await options.role({ sub: session.sub, email: session.email, name: session.name });
+    return role ? { ...session, role } : null;
+  };
 
   routes.openapi(api.oidcLoginStart, async (c) => {
     const config = await discover();
@@ -222,8 +235,9 @@ export function oidcLogin(options: OidcOptions): { routes: OpenAPIHono; authoriz
     return c.redirect(options.afterLogin ?? "/", 302);
   });
 
-  routes.openapi(api.oidcMe, (c) => {
-    const session = sessionOf(c, options.sessionSecret);
+  routes.openapi(api.oidcMe, async (c) => {
+    const found = sessionOf(c, options.sessionSecret);
+    const session = found && (await current(found));
     return session ? c.json(session, 200) : c.json({ error: "Not signed in" }, 401);
   });
 
@@ -233,7 +247,7 @@ export function oidcLogin(options: OidcOptions): { routes: OpenAPIHono; authoriz
     return c.body(null, 204);
   });
 
-  const authorize: Authorize = (c, { action }) => {
+  const authorize: Authorize = async (c, { action }) => {
     if (RESPONDENT_ACTIONS.includes(action)) return true;
     const session = sessionOf(c, options.sessionSecret);
     // A local account's role is kept in the database, which only `userAuth` reads.
@@ -241,7 +255,9 @@ export function oidcLogin(options: OidcOptions): { routes: OpenAPIHono; authoriz
     // The cookie goes along with any request to this server, so writes must come from a page allowed to make them.
     setActor(c, `user:${session.sub}`);
     if (!sameOriginWrite(c, trusted)) return c.json({ error: "Cross-site request refused" }, 403);
-    return ROLE_ACTIONS[session.role].includes(action);
+    const now = await current(session);
+    if (!now) return c.json({ error: "This account has no access" }, 403);
+    return ROLE_ACTIONS[now.role].includes(action);
   };
   return { routes, authorize };
 }

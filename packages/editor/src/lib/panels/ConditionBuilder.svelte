@@ -22,14 +22,15 @@
     type ConditionPath,
     type ConditionSource,
   } from "../doc/conditions.js";
+  import { useLabels } from "../labels.js";
 
   let {
     survey,
     owner,
     condition,
     onchange,
-    prefix = "Shown when",
-    addLabel = "Add a condition",
+    prefix,
+    addLabel,
   }: {
     survey: SurveyInput;
     /** The question, panel or page the condition belongs to: decides which questions it may use. */
@@ -41,8 +42,11 @@
     prefix?: string;
     addLabel?: string;
   } = $props();
+  const t = useLabels();
+  const prefixText = $derived(prefix ?? t("conditions.shownWhen"));
+  const addText = $derived(addLabel ?? t("conditions.addCondition"));
 
-  const sources = $derived(conditionSources(survey, owner));
+  const sources = $derived(conditionSources(survey, owner, {}, t));
   const byId = $derived(new Map(sources.map((s) => [s.id, s])));
   const bad = $derived(condition ? invalidReferences(survey, owner, condition) : []);
   const fresh = (): Comparison | null => {
@@ -102,13 +106,13 @@
   snippet valueField(c: Comparison, s: ConditionSource, path: ConditionPath) {
     @const kind = valueKind(s, c.op)
     if kind === "choice" {
-      select.kv-cond-value class={fieldClass} aria-label="Value" value={String(c.value ?? "")} onchange={(e) => setValue(path, c, e.currentTarget.value)} {
+      select.kv-cond-value class={fieldClass} aria-label={t('conditions.value')} value={String(c.value ?? "")} onchange={(e) => setValue(path, c, e.currentTarget.value)} {
         each choicesOf(s) as o (o.value) {
           option value={o.value} '{o.label}'
         }
       }
     } else if kind === "choices" {
-      .kv-cond-choices class="kv:flex kv:flex-wrap kv:gap-y-[0.15rem] kv:gap-x-[0.6rem]" role=group aria-label="Values" {
+      .kv-cond-choices class="kv:flex kv:flex-wrap kv:gap-y-[0.15rem] kv:gap-x-[0.6rem]" role=group aria-label={t('conditions.values')} {
         each choicesOf(s) as o (o.value) {
           label class="kv:flex kv:gap-1 kv:items-center" {
             input(
@@ -121,26 +125,26 @@
         }
       }
     } else if kind === "boolean" {
-      select.kv-cond-value class={fieldClass} aria-label="Value" value={c.value === false ? "false" : "true"} onchange={(e) => setValue(path, c, e.currentTarget.value === "true")} {
-        option value="true" '{s.question.labelTrue ?? "Yes"}'
-        option value="false" '{s.question.labelFalse ?? "No"}'
+      select.kv-cond-value class={fieldClass} aria-label={t('conditions.value')} value={c.value === false ? "false" : "true"} onchange={(e) => setValue(path, c, e.currentTarget.value === "true")} {
+        option value="true" '{s.question.labelTrue ?? t("conditions.yes")}'
+        option value="false" '{s.question.labelFalse ?? t("conditions.no")}'
       }
     } else if kind === "number" {
       input.kv-cond-value(
         class={fieldClass}
         type=number
-        aria-label="Value"
+        aria-label={t('conditions.value')}
         value={typeof c.value === "number" ? c.value : ""}
         oninput={(e) => setValue(path, c, parseNumber(e.currentTarget.value) ?? c.value, true)}
       )
     } else if kind === "date" {
-      input.kv-cond-value class={fieldClass} type=date aria-label="Value" value={String(c.value ?? "")} oninput={(e) => setValue(path, c, e.currentTarget.value, true)}
+      input.kv-cond-value class={fieldClass} type=date aria-label={t('conditions.value')} value={String(c.value ?? "")} oninput={(e) => setValue(path, c, e.currentTarget.value, true)}
     } else if kind === "text" {
-      input.kv-cond-value class={fieldClass} aria-label="Value" value={String(c.value ?? "")} oninput={(e) => setValue(path, c, e.currentTarget.value, true)}
+      input.kv-cond-value class={fieldClass} aria-label={t('conditions.value')} value={String(c.value ?? "")} oninput={(e) => setValue(path, c, e.currentTarget.value, true)}
     } else if kind === "numbers" || kind === "texts" {
       input.kv-cond-value(
         class={fieldClass}
-        aria-label="Values, separated by commas"
+        aria-label={t('conditions.valuesSeparated')}
         placeholder="a, b, c"
         value={list(c).join(", ")}
         onchange={(e) => setValue(path, c, parseList(e.currentTarget.value, kind === "numbers"))}
@@ -152,8 +156,8 @@
     if "not" in c {
       .kv-cond-not class="kv:[border-left:3px_solid_var(--kv-ui-danger-line,#fca5a5)] kv:[padding:0.2rem_0_0.2rem_0.5rem] kv:grid kv:gap-[0.3rem]" {
         .kv-cond-head class={rowClass} {
-          strong 'Not'
-          button class={buttonClass} type=button title="Remove the not" onclick={() => put(path, c.not)} 'Remove not'
+          strong '{t("conditions.negate")}'
+          button class={buttonClass} type=button title={t('conditions.removeNotTitle')} onclick={() => put(path, c.not)} '{t("conditions.removeNot")}'
         }
         @render node(c.not, [...path, "not"])
       }
@@ -162,38 +166,38 @@
         .kv-cond-head class={rowClass} {
           select(
             class={fieldClass}
-            aria-label="Group type"
+            aria-label={t('conditions.groupType')}
             value={"all" in c ? "all" : "any"}
             onchange={(e) => put(path, switchGroup(c, e.currentTarget.value as "all" | "any"))}
           ) {
-            option value="all" 'All of these are true'
-            option value="any" 'Any of these is true'
+            option value="all" '{t("conditions.allTrue")}'
+            option value="any" '{t("conditions.anyTrue")}'
           }
-          button class={buttonClass} type=button title="Negate this group" onclick={() => put(path, toggleNot(c))} 'Not'
-          button class={buttonClass} type=button title="Remove this group" aria-label="Remove group" onclick={() => put(path, undefined)} '×'
+          button class={buttonClass} type=button title={t('conditions.negateGroup')} onclick={() => put(path, toggleNot(c))} '{t("conditions.negate")}'
+          button class={buttonClass} type=button title={t('conditions.removeGroupTitle')} aria-label={t('conditions.removeGroup')} onclick={() => put(path, undefined)} '×'
         }
         each groupItems(c) as child, i (i) {
           @render node(child, [...path, i])
         }
         .kv-cond-actions class={rowClass} {
-          button class={buttonClass} type=button onclick={() => addRule(path, c)} 'Add rule'
-          button class={buttonClass} type=button onclick={() => addGroup(path, c)} 'Add group'
-          button class={buttonClass} type=button onclick={() => addExpression(path, c)} 'Add expression'
+          button class={buttonClass} type=button onclick={() => addRule(path, c)} '{t("conditions.addRule")}'
+          button class={buttonClass} type=button onclick={() => addGroup(path, c)} '{t("conditions.addGroup")}'
+          button class={buttonClass} type=button onclick={() => addExpression(path, c)} '{t("conditions.addExpression")}'
         }
       }
     } else if "expr" in c {
-      @const error = expressionError(c.expr)
+      @const error = expressionError(c.expr, t)
       .kv-cond-rule.kv-cond-expr class={rowClass} class:kv-cond-rule--bad={!!error} {
         input.kv-cond-expr-input(
           class={`${fieldClass} kv:flex-[1_1_14rem] kv:[font-family:ui-monospace,monospace]!`}
-          aria-label="Expression"
+          aria-label={t('conditions.expression')}
           spellcheck=false
           placeholder={"{age} >= 18 and {role} = 'dev'"}
           value={c.expr}
           oninput={(e) => put(path, { expr: e.currentTarget.value }, true)}
         )
-        button class={buttonClass} type=button title="Negate this expression" onclick={() => put(path, toggleNot(c))} 'Not'
-        button class={buttonClass} type=button title="Remove this expression" aria-label="Remove expression" onclick={() => put(path, undefined)} '×'
+        button class={buttonClass} type=button title={t('conditions.negateExpression')} onclick={() => put(path, toggleNot(c))} '{t("conditions.negate")}'
+        button class={buttonClass} type=button title={t('conditions.removeExpressionTitle')} aria-label={t('conditions.removeExpression')} onclick={() => put(path, undefined)} '×'
         if error {
           p.kv-cond-error class="{errorClass} kv:basis-full" role=alert '{error}'
         }
@@ -201,16 +205,16 @@
     } else {
       @const s = sourceOf(c)
       .kv-cond-rule class={rowClass} class:kv-cond-rule--bad={!s} {
-        select.kv-cond-question class={`${fieldClass} ${s ? '' : 'kv:[border-color:var(--kv-ui-danger,#dc2626)]'}`} aria-label="Question" value={s ? s.id : ""} onchange={(e) => pickQuestion(path, c, e.currentTarget.value)} {
+        select.kv-cond-question class={`${fieldClass} ${s ? '' : 'kv:[border-color:var(--kv-ui-danger,#dc2626)]'}`} aria-label={t('conditions.question')} value={s ? s.id : ""} onchange={(e) => pickQuestion(path, c, e.currentTarget.value)} {
           if !s {
-            option value="" disabled '{c.question} (can’t be used here)'
+            option value="" disabled '{t("conditions.cantUse", { id: c.question })}'
           }
           each sources as src (src.id) {
-            option value={src.id} '{src.label}{src.scope === "parent" ? " (item around)" : src.scope ? " (same item)" : ""}'
+            option value={src.id} '{src.label}{src.scope === "parent" ? " " + t("conditions.itemAround") : src.scope ? " " + t("conditions.sameItem") : ""}'
           }
         }
         if s && s.type === "matrix" {
-          select.kv-cond-row class={fieldClass} aria-label="Row" value={c.row ?? ""} onchange={(e) => put(path, { ...c, row: e.currentTarget.value })} {
+          select.kv-cond-row class={fieldClass} aria-label={t('conditions.row')} value={c.row ?? ""} onchange={(e) => put(path, { ...c, row: e.currentTarget.value })} {
             each s.question.rows ?? [] as r (r.value) {
               option value={r.value} '{r.label}'
             }
@@ -219,18 +223,18 @@
         if s {
           select.kv-cond-op(
             class={fieldClass}
-            aria-label="Operator"
+            aria-label={t('conditions.operator')}
             value={c.op}
             onchange={(e) => put(path, withOperator(s, c, e.currentTarget.value as ConditionOperator))}
           ) {
             each operatorsFor(s) as op (op) {
-              option value={op} '{operatorLabel(op)}'
+              option value={op} '{operatorLabel(op, t)}'
             }
           }
           @render valueField(c, s, path)
         }
-        button class={buttonClass} type=button title="Negate this rule" onclick={() => put(path, toggleNot(c))} 'Not'
-        button class={buttonClass} type=button title="Remove this rule" aria-label="Remove rule" onclick={() => put(path, undefined)} '×'
+        button class={buttonClass} type=button title={t('conditions.negateRule')} onclick={() => put(path, toggleNot(c))} '{t("conditions.negate")}'
+        button class={buttonClass} type=button title={t('conditions.removeRuleTitle')} aria-label={t('conditions.removeRule')} onclick={() => put(path, undefined)} '×'
       }
     }
   }
@@ -239,28 +243,28 @@
     if !condition {
       if sources.length {
         .kv-cond-actions class={rowClass} {
-          button.kv-cond-start class={`${buttonClass} kv:[justify-self:start]`} type=button onclick={start} '{addLabel}'
-          button class={buttonClass} type=button onclick={() => onchange(expressionFor(sources.at(-1)), false)} 'Write an expression'
+          button.kv-cond-start class={`${buttonClass} kv:[justify-self:start]`} type=button onclick={start} '{addText}'
+          button class={buttonClass} type=button onclick={() => onchange(expressionFor(sources.at(-1)), false)} '{t("conditions.writeExpression")}'
         }
       } else {
-        p.kv-cond-none class="kv:m-0 kv:text-ui-subtle kv:italic" 'No earlier questions to base a condition on.'
+        p.kv-cond-none class="kv:m-0 kv:text-ui-subtle kv:italic" '{t("conditions.none")}'
       }
     } else {
       p.kv-cond-summary class="kv:m-0 kv:text-ui-text-2" {
-        strong '{prefix}'
-        ' {describeCondition(survey, condition)}'
+        strong '{prefixText}'
+        ' {describeCondition(survey, condition, t)}'
       }
       if bad.length {
-        p.kv-cond-error class={errorClass} 'Uses {quoted(bad)}, which isn’t an earlier question here. Pick another question.'
+        p.kv-cond-error class={errorClass} '{t("conditions.badReference", { ids: quoted(bad) })}'
       }
       @render node(condition, [])
       .kv-cond-actions class={rowClass} {
         if !isGroup(condition) {
-          button class={buttonClass} type=button disabled={!sources.length} onclick={() => addRule([], condition!)} 'Add rule'
-          button class={buttonClass} type=button disabled={!sources.length} onclick={() => addGroup([], condition!)} 'Add group'
-          button class={buttonClass} type=button onclick={() => addExpression([], condition!)} 'Add expression'
+          button class={buttonClass} type=button disabled={!sources.length} onclick={() => addRule([], condition!)} '{t("conditions.addRule")}'
+          button class={buttonClass} type=button disabled={!sources.length} onclick={() => addGroup([], condition!)} '{t("conditions.addGroup")}'
+          button class={buttonClass} type=button onclick={() => addExpression([], condition!)} '{t("conditions.addExpression")}'
         }
-        button.kv-cond-clear class={`${buttonClass} kv:[justify-self:start]`} type=button onclick={() => onchange(undefined, false)} 'Remove condition'
+        button.kv-cond-clear class={`${buttonClass} kv:[justify-self:start]`} type=button onclick={() => onchange(undefined, false)} '{t("conditions.remove")}'
       }
     }
   }

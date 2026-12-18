@@ -11,6 +11,7 @@
   "scripts": {
     "build": "pnpm -r --workspace-concurrency=1 run build",
     "test": "pnpm -r run test",
+    "test:coverage": "pnpm -r run test --coverage --coverage.reporter=text-summary",
     "typecheck": "pnpm -r run typecheck",
     "lint": "oxlint --deny-warnings packages apps scripts",
     "dev:server": "pnpm --filter @kvesto/server dev",
@@ -22,6 +23,7 @@
   },
   "devDependencies": {
     "@braceml/svelte": "^0.7.0",
+    "@vitest/coverage-v8": "3.2.7",
     "oxlint": "1.98.0",
     "svelte": "^5.59.2",
     "typescript": "5.9.3"

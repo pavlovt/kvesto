@@ -60,6 +60,10 @@ app.route("/", login.routes); // /auth/login, /auth/callback, /auth/me, /auth/lo
 - **Sign-in:** the authorization code flow with PKCE, state and nonce; the ID token's signature (RS256 or ES256,
   from the provider's JWKS), issuer, audience and expiry are checked. The session is a signed `HttpOnly`, `Secure`,
   `SameSite=Lax` cookie; there is no user table.
+- **Role changes:** the role comes from `role` at sign-in and holds for the session (8 hours by default). When `role`
+  reads only `sub`, `email` and `name` (an admin list, say), set `recheckRole: true`: it is asked again on each request,
+  so taking someone off the list applies at once and a null ends their access. A role from other claims (groups) can't
+  be checked again without the provider: shorten `sessionSeconds` instead.
 - **Verified email:** an email the provider marks `email_verified: false` (or `"false"`) is left out of the claims
   `role` sees and of the session, so it can't match an admin list or accept an invitation sent to that address.
   Some providers never send the claim, so its absence is accepted; `requireVerifiedEmail: true` refuses that too.
@@ -87,6 +91,7 @@ const authorize = anyAuthorize(
   puts the new survey in it, and `GET /surveys` lists only its surveys. Without it, you see the surveys of all your
   workspaces and those that belong to none.
 - A survey with no workspace keeps today's behaviour: the role from the sign-in (`oidcLogin`'s `role` hook) decides.
+  Pass the same hook as `userAuth({ role })` to have it asked again on each request instead (see "Role changes").
   For a survey in a workspace, a member's workspace role decides; someone outside it has no access, unless the
   survey is shared with them: `PUT /surveys/{id}/shares/{userId}` with `{ "role": "viewer" }`.
 - Invitations: `POST /workspaces/{id}/invitations` with an email and role returns a single-use token and link
@@ -130,15 +135,18 @@ const repository = drizzleRepository(createSqliteDb("kvesto.db"), {
 });
 ```
 
-Answers to `pii` questions and every uploaded file are stored encrypted (AES-256-GCM, 32-byte keys in base64). Each
+Answers to `pii` questions, every uploaded file, webhook secrets and contacts (their email addresses, phone numbers
+and names) are stored encrypted (AES-256-GCM, 32-byte keys in base64). Each
 value records its key's id, so to rotate: add a new key and make it `current` (new values use it, old ones still
 read), run `repository.reencrypt()` (or `kvesto-server reencrypt`), then drop the old key. `reencrypt` also encrypts
-what was stored before encryption was on, or before a question was marked `pii`. `kvesto-server` reads the keys from
+what was stored before encryption was on, or before a question was marked `pii`, and returns how many responses,
+files, webhooks and contacts it changed. `kvesto-server` reads the keys from
 `KVESTO_ENCRYPTION_KEYS=id:base64,id:base64` (the first one is current); make a key with
 `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`.
 
 The API reads and checks answers in the clear, so this protects the database file and its backups, not a server
-whose keys are taken. File answers (name, type, URL) stay readable; the files themselves are encrypted. Encrypted
+whose keys are taken. Users' emails, other answers, survey definitions, comments, the audit log and the secret kept in
+the `settings` table are stored in the clear. File answers (name, type, URL) stay readable; the files themselves are encrypted. Encrypted
 answers can't be used in the `answer=` list filter.
 
 ## Uploads
@@ -271,6 +279,18 @@ Every repository also keeps what the add-on packages must not forget: `repositor
 database does not answer: use it as the readiness probe. Warnings and errors go to `console`, or to
 `createApp({ logger })`: any object with `error(...args)` and `warn(...args)`, which pino, winston and the like have.
 
+`await app.metrics()` returns counters for monitoring, with no metrics library:
+
+```ts
+{ requests: { total, byStatus: { "2xx", "3xx", "4xx", "5xx" } }, rateLimited, webhooks: { waiting, failed }, uptimeSeconds }
+```
+
+`rateLimited` counts the requests refused with 429; `webhooks.waiting` is read from the database (deliveries not yet
+sent or given up on, up to 1,000), `webhooks.failed` counts the deliveries given up on. Everything but `waiting` is
+counted in this process since it started: with several instances, add theirs up. `GET /metrics` shows the same in the
+Prometheus text format, for whoever may read the audit log (`audit:read`: an admin key or a site owner); each scrape
+is an admin request, so it is in the audit log too.
+
 ## Mount it in your own Hono app
 
 ```ts
@@ -286,6 +306,7 @@ plugged in without touching the routes. Migrations run automatically when `creat
 | --- | --- | --- |
 | GET | `/health` | Health check |
 | GET | `/health/ready` | Readiness check: 503 while the database does not answer |
+| GET | `/metrics` | Counters in the Prometheus text format (`audit:read`) |
 | GET, POST | `/surveys` | List / create surveys |
 | GET, PUT, DELETE | `/surveys/{id}` | Read / create-or-replace / delete a survey |
 | GET, POST | `/surveys/{id}/responses` | List (paginated) / submit responses |

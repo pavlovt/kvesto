@@ -2,11 +2,15 @@
 
 The [dashboard](../../packages/dashboard/README.md) shows a summary per question and a sortable, paged table of
 responses (one column per answer part: matrix rows, grid cells, multi-text fields and each repeat item). Both follow
-its filters: dates, one answer, hidden fields and partial responses.
+its filters: dates, one answer, hidden fields and partial responses. With `httpStorage` the dashboard asks the server
+for the summary (`GET /surveys/{id}/summary`) and reads the table a page at a time, so it doesn't download every
+response to show the page; Analysis, maps and downloads still read them all, a page at a time. Other storages are
+read whole, as before.
 
 ## In your own code
 
-The same pieces are in the core for your own reports: `summarizeResponses`, `responseColumns` and `responseRow`, and
+Without the dashboard, `httpStorage(...).loadSummary(surveyId, filters)` returns what the page shows, and
+`listResponsesPage` reads one page of the filtered list. The same pieces are in the core for your own reports: `summarizeResponses`, `responseColumns` and `responseRow`, and
 `filterResponses(responses, { from, to, status, hidden, where })`, where `where` is a condition in the survey's own
 format.
 

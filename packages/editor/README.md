@@ -54,12 +54,37 @@ const editor = mountEditor(document.getElementById("editor")!, {
 | `actions` | `string[]` | The names of the host functions triggers can call (the keys of `createSurvey({ actions })`). A trigger's "Call a host function" then offers a list instead of a text box. |
 | `members` | `{ id, email?, name? }[]` | The people who can approve responses, usually a workspace's members. The survey properties' **Approval steps** then offer them as a list. |
 | `library` | `LibraryStorage` | Adds the **Library** tab: questions and panels saved to reuse. |
+| `labels` | `Partial<EditorLabels>` | The editor's interface texts. English by default; see [Interface language](#interface-language). |
 
 The editor's styles are Tailwind CSS, compiled into the package: you don't need Tailwind yourself. The Svelte
 component imports `@kvesto/editor`'s own CSS file, and the `standalone` build adds it to the page when it loads.
 Every class it defines has the `kv:` prefix and it has no reset (Preflight), so it doesn't restyle anything outside
 the editor, and it works on pages that use Tailwind themselves. The editor's colours can be
 set from outside with the `--kv-ui-*` custom properties on `.kv-editor` (for example `--kv-ui-accent`).
+
+## Interface language
+
+The editor's texts come from a typed object of flat keys (`"props.title"`, `"toolbar.save"`, ...). English is the
+default (`editorLabels`, also exported as a type, `EditorLabels`), and a complete German object ships as a proof and a
+starting point. Pass it, or your own, as `labels`:
+
+```svelte
+<script>
+  import { SurveyEditor } from "@kvesto/editor";
+  import { de } from "@kvesto/editor/locales/de";
+</script>
+
+<SurveyEditor labels={de} />
+```
+
+A partial object is fine: a missing key falls back to English. A text with a count has two keys, `<key>_one` and
+`<key>_other` (the plural form of `lang`, the object's own language tag, picks one), and `{name}` in a text is filled
+in from the call's values. To translate, copy `locales/de` and change the texts; the type checker lists the keys you
+missed.
+
+What stays English: the names in the question-type palette (they are the survey format's type names), the names of
+undo steps the toolbar doesn't know (the usual ones are translated), the messages from `@kvesto/core` and the server (validation messages, errors from a
+storage), dates and numbers, and the labels of custom question types (a type you register brings its own).
 
 ## Design and JSON views
 

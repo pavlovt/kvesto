@@ -14,6 +14,7 @@ import {
   parseContainer,
   type DropTarget,
 } from "../doc/positions.js";
+import { translate, type Translate } from "../labels.js";
 
 export type DragSource =
   | { type: "move"; id: string; label: string; element: ElementInput }
@@ -41,7 +42,10 @@ export class OutlineDrag {
   #suppressClick = false;
   #cleanup: (() => void) | null = null;
 
-  constructor(private doc: SurveyDocument) {}
+  constructor(
+    private doc: SurveyDocument,
+    private t: Translate = translate,
+  ) {}
 
   get active(): boolean {
     return this.mode !== null;
@@ -96,7 +100,7 @@ export class OutlineDrag {
       if (Math.hypot(e.clientX - pending.x, e.clientY - pending.y) < THRESHOLD) return;
       this.source = pending.source;
       this.mode = "pointer";
-      this.announcement = `Dragging ${pending.source.label}.`;
+      this.announcement = this.t("drag.dragging", { label: pending.source.label });
     }
     if (this.mode !== "pointer") return;
     e.preventDefault();
@@ -199,9 +203,7 @@ export class OutlineDrag {
         this.#targets.findIndex((t) => isNoop(this.doc.survey, id, t) && t.index === found.index),
       );
       this.target = this.#targets[this.#at] ?? null;
-      this.announcement =
-        `Picked up ${source.label}. ${this.#describe()}. ` +
-        "Use the up and down arrow keys to move it, Space to drop, Escape to cancel.";
+      this.announcement = this.t("drag.pickedUp", { label: source.label, where: this.#describe() });
       return true;
     }
     return false;
@@ -211,8 +213,8 @@ export class OutlineDrag {
     const target = this.target;
     if (!target) return "";
     const movingId = this.source?.type === "move" ? this.source.id : null;
-    const where = isNoop(this.doc.survey, movingId, target) ? "current position" : describeTarget(this.doc.survey, target);
-    return `${where[0]!.toUpperCase()}${where.slice(1)}, ${this.#at + 1} of ${this.#targets.length}`;
+    const where = isNoop(this.doc.survey, movingId, target) ? this.t("drag.currentPosition") : describeTarget(this.doc.survey, target, this.t);
+    return this.t("drag.position", { where: `${where[0]!.toUpperCase()}${where.slice(1)}`, n: this.#at + 1, total: this.#targets.length });
   }
 
   // ── Both ─────────────────────────────────────────────────────────────────
@@ -234,8 +236,8 @@ export class OutlineDrag {
     }
     if (source) {
       this.announcement = id
-        ? `${source.type === "move" ? "Moved" : "Added"} ${source.label} ${describeTarget(this.doc.survey, this.#after(id))}.`
-        : `${source.label} was not moved.`;
+        ? this.t(source.type === "move" ? "drag.moved" : "drag.added", { label: source.label, where: describeTarget(this.doc.survey, this.#after(id), this.t) })
+        : this.t("drag.notMoved", { label: source.label });
     }
     this.#end();
     return id;
@@ -248,7 +250,7 @@ export class OutlineDrag {
   }
 
   cancel(): void {
-    if (this.source && this.mode) this.announcement = `Cancelled. ${this.source.label} was not moved.`;
+    if (this.source && this.mode) this.announcement = this.t("drag.cancelled", { label: this.source.label });
     this.#end();
   }
 

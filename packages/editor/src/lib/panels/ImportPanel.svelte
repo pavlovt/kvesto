@@ -1,8 +1,10 @@
 <script lang="ts">
   import { importSurvey, type ImportResult } from "@kvesto/import";
   import { allQuestions, type Survey } from "@kvesto/core";
+  import { useLabels } from "../labels.js";
 
   let { onuse }: { onuse: (survey: Survey) => void } = $props();
+  const t = useLabels();
 
   let result = $state<(ImportResult & { fileName: string }) | null>(null);
   let error = $state("");
@@ -31,15 +33,15 @@
     result = null;
   }
 
-  const where = (i: { sheet?: string; row?: number }) => [i.sheet, i.row ? `row ${i.row}` : ""].filter(Boolean).join(", ");
+  const where = (i: { sheet?: string; row?: number }) => [i.sheet, i.row ? t("import.row", { n: i.row }) : ""].filter(Boolean).join(", ");
   const button = "kv:font-inherit kv:text-[0.85rem] kv:py-[0.3rem] kv:px-[0.6rem] kv:cursor-pointer";
 </script>
 
 <template lang="braceml">
   .kv-import class="kv:grid kv:gap-2" {
-    p class="kv:m-0 kv:text-ui-muted kv:text-[0.9rem]" 'An XLSForm (.xlsx, from ODK, KoBoToolbox and the like), or a spreadsheet with one question per row (.xlsx or .csv): a "question" column, and "type", "choices", "required" if you have them. Like a template, it replaces the survey you are editing.'
+    p class="kv:m-0 kv:text-ui-muted kv:text-[0.9rem]" '{t("import.intro")}'
     label class="kv:grid kv:gap-1 kv:[justify-self:start]" {
-      span 'Spreadsheet'
+      span '{t("import.spreadsheet")}'
       input.kv-import-file(
         type=file
         accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -48,20 +50,20 @@
       )
     }
     if busy {
-      p.kv-import-status class="kv:m-0" role=status 'Reading…'
+      p.kv-import-status class="kv:m-0" role=status '{t("import.reading")}'
     }
     if error {
-      p.kv-import-error class="kv:m-0 kv:text-ui-danger" role=alert 'Could not import: {error}'
+      p.kv-import-error class="kv:m-0 kv:text-ui-danger" role=alert '{t("import.failed", { message: error })}'
     }
     if result {
       .kv-import-result class="kv:border kv:border-ui-border kv:rounded-md kv:p-[0.5rem] kv:grid kv:gap-2" {
         p class="kv:m-0" {
           strong '{result.fileName}'
-          ' read as {result.format === "xlsform" ? "an XLSForm" : "a list of questions"}: {allQuestions(result.survey).length} questions on {result.survey.pages.length} {result.survey.pages.length === 1 ? "page" : "pages"}.'
+          ' {t("import.readAs", { kind: result.format === "xlsform" ? t("import.kindXlsform") : t("import.kindList"), questions: allQuestions(result.survey).length, pages: t.plural("import.pages", result.survey.pages.length) })}'
         }
         if result.issues.length {
           details.kv-import-issues open={result.issues.length <= 5} {
-            summary '{result.issues.length === 1 ? "1 thing could not be taken over as it was" : `${result.issues.length} things could not be taken over as they were`}'
+            summary '{t.plural("import.issues", result.issues.length)}'
             ul class="kv:m-0 kv:ps-5" {
               each result.issues as issue {
                 li '{where(issue) ? `${where(issue)}: ` : ""}{issue.message}'
@@ -69,11 +71,11 @@
             }
           }
         } else {
-          p class="kv:m-0 kv:text-ui-muted" 'Everything was taken over.'
+          p class="kv:m-0 kv:text-ui-muted" '{t("import.allTaken")}'
         }
         .kv-import-actions class="kv:flex kv:gap-2" {
-          button.kv-import-use type=button class={button} onclick={use} 'Use this survey'
-          button type=button class={button} onclick={() => (result = null)} 'Cancel'
+          button.kv-import-use type=button class={button} onclick={use} '{t("import.use")}'
+          button type=button class={button} onclick={() => (result = null)} '{t("import.cancel")}'
         }
       }
     }
