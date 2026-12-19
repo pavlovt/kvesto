@@ -18,7 +18,7 @@ import { textPlaceholders } from "./placeholders.js";
 import { resolvedChoices } from "./choices.js";
 import { LOCALE_PATTERN, type LocalizedText } from "./i18n.js";
 import { ExpressionError, MAX_EXPRESSION_LENGTH, expressionRefs, parseExpression, type ExpressionRef } from "./expression.js";
-import { explainChoices, explainCondition, explainElement, explainQuestion, explainText } from "./explain.js";
+import { explainChoice, explainChoices, explainCondition, explainElement, explainQuestion, explainText } from "./explain.js";
 
 // In a browser Zod would test whether it may build its parsers with `new Function`. A page with a Content Security
 // Policy (the hosted page, `/app`) refuses that, and the browser reports it as a violation on every load. So in a
@@ -28,14 +28,16 @@ if (typeof document !== "undefined") z.config({ jitless: true });
 export const SURVEY_SCHEMA_VERSION = 1 as const;
 
 /** Text per locale: `{ "en": "Your name", "bg": "Вашето име" }`. */
-export const LocalizedTextSchema = z.record(z.string().regex(LOCALE_PATTERN, "Use a locale code such as en or pt-BR"), z.string());
+export const LocalizedTextSchema = z
+  .record(z.string().regex(LOCALE_PATTERN, "Use a locale code such as en or pt-BR"), z.string())
+  .meta({ id: "LocalizedText" });
 
 /**
  * Human-readable text shown to respondents (titles, descriptions, labels,
  * placeholders): a plain string in the survey's default locale, or an object
  * of strings per locale.
  */
-export const DisplayTextSchema = z.union([z.string(), LocalizedTextSchema], { error: (iss) => explainText(iss.input) });
+export const DisplayTextSchema = z.union([z.string(), LocalizedTextSchema], { error: (iss) => explainText(iss.input) }).meta({ id: "DisplayText" });
 /** Display text that must not be empty (in the default locale, or in some locale). */
 export const RequiredDisplayTextSchema = z.union(
   [
@@ -43,7 +45,7 @@ export const RequiredDisplayTextSchema = z.union(
     LocalizedTextSchema.refine((t) => Object.values(t).some((v) => v !== ""), "Text must not be empty"),
   ],
   { error: (iss) => (typeof iss.input === "string" ? "Text must not be empty" : explainText(iss.input)) },
-);
+).meta({ id: "RequiredDisplayText" });
 /** Display text of at most `max` characters in each locale. */
 const boundedText = (max: number) =>
   DisplayTextSchema.refine((t) => (typeof t === "string" ? [t] : Object.values(t)).every((v) => v.length <= max), {
@@ -55,7 +57,8 @@ const id = z
   .string()
   .min(1)
   .max(128)
-  .regex(/^[A-Za-z0-9_-]+$/, "Use letters, digits, '-' or '_'");
+  .regex(/^[A-Za-z0-9_-]+$/, "Use letters, digits, '-' or '_'")
+  .meta({ id: "Identifier" });
 
 /** A literal a condition compares an answer with. */
 export const ConditionValueSchema = z.union([z.string(), z.number(), z.boolean()]);
@@ -87,7 +90,7 @@ export const ComparisonSchema = z.object({
    * Without a scope, the question must be outside every repeating panel.
    */
   scope: z.enum(["item", "parent"]).optional().meta({ description: "Inside a repeating panel: `\"item\"` compares the answer in the same item (an earlier question of that panel), and `\"parent\"` the answer in the item around it (when the panel is inside another repeating panel)." }),
-  op: ConditionOperatorSchema.meta({ description: "How to compare: \"eq\", \"neq\", \"gt\", \"gte\", \"lt\", \"lte\", \"contains\", \"notContains\", \"in\", \"notIn\", \"empty\" or \"notEmpty\"." }),
+  op: ConditionOperatorSchema.meta({ description: "How to compare the answer with `value`." }),
   /** Omitted for `empty` / `notEmpty`; an array for `in` / `notIn`. */
   value: z.union([ConditionValueSchema, z.array(ConditionValueSchema)]).optional().meta({ description: "Omitted for `empty` / `notEmpty`; an array for `in` / `notIn`." }),
 });
@@ -284,7 +287,7 @@ const questionBase = {
 };
 
 export const ChoiceSchema = z.object({
-  value: z.string().min(1).meta({ description: "What answers store when this choice is picked: a short id such as \"a\"." }),
+  value: z.string({ error: (iss) => (iss.input === undefined ? 'Required: what answers store when this choice is picked, a short id such as "a"' : undefined) }).min(1).meta({ description: "What answers store when this choice is picked: a short id such as \"a\"." }),
   label: RequiredDisplayTextSchema.meta({ description: "The text shown to the respondent (a string or one string per language)." }),
   /** Assessments: what picking this choice scores. */
   score: z.number().optional().meta({ description: "Assessments: what picking this choice scores." }),
@@ -299,7 +302,7 @@ export const ChoiceSchema = z.object({
   enableIf: ConditionSchema.optional().meta({ description: "Show this choice, but not selectable, until this condition holds." }),
   /** Keep this choice in its place when the question's choices are shuffled or sorted (`choicesOrder`). */
   pinned: z.boolean().optional().meta({ description: "Keep this choice in its place when the question's choices are shuffled or sorted (`choicesOrder`)." }),
-});
+}, { error: (iss) => (iss.code === "invalid_type" ? explainChoice(iss.input) : undefined) }).meta({ id: "Choice" });
 
 /** The value an answer holds when the respondent picks the "Other" choice (see `other` on choice questions). */
 export const OTHER_CHOICE = "_other" as const;
@@ -329,7 +332,7 @@ export type ChoiceListRef = z.infer<typeof ChoiceListRefSchema>;
  * (`resolveChoiceLists`), so code that works on a resolved survey never sees one.
  */
 const ChoicesSchema = z.union([z.array(ChoiceSchema), ChoiceListRefSchema], {
-  error: (iss) => (Array.isArray(iss.input) || (typeof iss.input === "object" && iss.input !== null) ? undefined : explainChoices(iss.input)),
+  error: (iss) => (Array.isArray(iss.input) || (typeof iss.input === "object" && iss.input !== null) ? (Array.isArray(iss.input) ? explainChoices(iss.input, iss.errors) : undefined) : explainChoices(iss.input)),
 }) as unknown as z.ZodType<
   z.infer<typeof ChoiceSchema>[],
   z.input<typeof ChoiceSchema>[] | ChoiceListRef

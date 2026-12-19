@@ -43,6 +43,14 @@ describe("surveyJsonSchema", () => {
     expect(text.split(answerValue)).toHaveLength(2);
   });
 
+  it("names its definitions: the shared shapes by what they are, the fields by their property, and drops the safe-integer bounds", () => {
+    const schema = surveyJsonSchema();
+    const names = Object.keys(schema.$defs as object);
+    expect(names).toEqual(expect.arrayContaining(["Identifier", "DisplayText", "LocalizedText", "Choice", "title", "visibleIf", "validators"]));
+    expect(names.filter((n) => n.startsWith("__schema")).length).toBeLessThanOrEqual(3);
+    expect(JSON.stringify(schema)).not.toContain("9007199254740991");
+  });
+
   it("has no definition that nothing refers to, and no reference to a missing one", () => {
     const schema = surveyJsonSchema();
     const defs = Object.keys(schema.$defs as object);

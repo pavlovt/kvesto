@@ -147,8 +147,11 @@ function stringArg(args: Record<string, unknown>, name: string): string {
   return v;
 }
 
+const SURVEY_AS_STRING = "pass the survey as a JSON object, not as a string";
+
 function surveyFrom(args: Record<string, unknown>): Record<string, unknown> & { id: string } {
   const s = args.survey;
+  if (typeof s === "string") throw new ToolError(SURVEY_AS_STRING);
   if (!isObject(s) || typeof s.id !== "string" || !s.id) throw new ToolError(`"survey" must be a survey document with an "id"`);
   return s as Record<string, unknown> & { id: string };
 }
@@ -175,7 +178,7 @@ function elementShapes(schema: Record<string, unknown>): Map<string, Record<stri
   return shapes;
 }
 
-/** `node` as a schema of its own: with the definitions it refers to, directly or through each other, and no others. */
+/** `node` as a schema of its own: with the definitions it refers to, directly or through each other, and no others. One used once is written where it is used. */
 function withDefinitions(schema: Record<string, unknown>, node: Record<string, unknown>): Record<string, unknown> {
   const defs = schema.$defs as Record<string, unknown>;
   const needed: Record<string, unknown> = {};
@@ -190,7 +193,30 @@ function withDefinitions(schema: Record<string, unknown>, node: Record<string, u
     Object.values(n).forEach(collect);
   };
   collect(node);
-  return { $schema: schema.$schema, ...node, ...(Object.keys(needed).length ? { $defs: needed } : {}) };
+  const refName = (n: unknown): string | undefined => (isObject(n) && typeof n.$ref === "string" && n.$ref.startsWith(DEFS) ? n.$ref.slice(DEFS.length) : undefined);
+  const refsIn = (n: unknown, counts = new Map<string, number>()): Map<string, number> => {
+    const name = refName(n);
+    if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+    if (n && typeof n === "object") Object.values(n).forEach((v) => refsIn(v, counts));
+    return counts;
+  };
+  const counts = refsIn({ node, needed });
+  // Not one that refers to itself, directly or through others: that one has to keep its name.
+  const reaches = (from: string, target: string, seen = new Set<string>()): boolean =>
+    [...refsIn(needed[from]).keys()].some((n) => n === target || (n in needed && !seen.has(n) && reaches(n, target, seen.add(n))));
+  const once = new Set(Object.keys(needed).filter((name) => counts.get(name) === 1 && !reaches(name, name)));
+  const inline = (n: unknown): unknown => {
+    if (Array.isArray(n)) return n.map(inline);
+    if (!isObject(n)) return n;
+    const name = refName(n);
+    if (name && once.has(name)) {
+      const { $ref: _ref, ...rest } = n;
+      return { ...(inline(needed[name]) as Record<string, unknown>), ...(inline(rest) as Record<string, unknown>) };
+    }
+    return Object.fromEntries(Object.entries(n).map(([k, v]) => [k, inline(v)]));
+  };
+  const kept = Object.fromEntries(Object.entries(needed).filter(([name]) => !once.has(name)).map(([name, def]) => [name, inline(def)]));
+  return { $schema: schema.$schema, ...(inline(node) as Record<string, unknown>), ...(Object.keys(kept).length ? { $defs: kept } : {}) };
 }
 
 /** The `survey_format` reply: the whole JSON Schema, or the part for one question type, `condition` or `settings`. Minified. */
@@ -270,6 +296,9 @@ export function createMcpServer(options: KvestoMcpOptions) {
         return text(survey);
       }
       case "validate_survey": {
+        if (typeof args.survey === "string") {
+          return { ...text({ valid: false, issues: [{ path: "", message: SURVEY_AS_STRING }] }), isError: true };
+        }
         const parsed = SurveySchema.safeParse(args.survey);
         // Properties the schema drops silently (`isRequired`), only when there are any.
         const unknown = findUnknownKeys(args.survey).map((k) => ({ path: k.path.join("."), message: k.message }));

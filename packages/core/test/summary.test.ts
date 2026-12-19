@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SurveySchema, quizScores, summarizeResponses, type SurveyResponse } from "../src/index.js";
+import { SurveySchema, completionStats, quizScores, summarizeResponses, type SurveyResponse } from "../src/index.js";
 import { advancedSurvey, feedbackSurvey } from "./fixtures.js";
 
 const r = (answers: SurveyResponse["answers"], i: number): SurveyResponse => ({
@@ -107,6 +107,56 @@ describe("score presets", () => {
     expect(bad.success).toBe(false);
     const two = SurveySchema.safeParse({ schemaVersion: 1, id: "s", title: "S", pages: [{ id: "p", elements: [{ id: "q", type: "rating", title: "Q", min: 1, max: 2, metric: "likert" }] }] });
     expect(two.success).toBe(false);
+  });
+});
+
+describe("completionStats", () => {
+  const survey = SurveySchema.parse({
+    schemaVersion: 1,
+    id: "s",
+    title: "S",
+    pages: [
+      {
+        id: "p",
+        elements: [
+          { id: "score", type: "rating", title: "Score" },
+          { id: "email", type: "text", title: "Email", visibleIf: { question: "score", op: "lt", value: 3 } },
+          { id: "comment", type: "text", title: "Comment" },
+        ],
+      },
+    ],
+  });
+  const done = (answers: SurveyResponse["answers"], i: number): SurveyResponse => ({ ...r(answers, i), status: "complete" });
+  const counts = (stats: ReturnType<typeof completionStats>) => Object.fromEntries(stats.reached.map((q) => [q.id, q.count]));
+
+  it("does not count a question that was hidden for a response as reached by it", () => {
+    const stats = completionStats(survey, [done({ score: 5, comment: "a" }, 1), done({ score: 5 }, 2), done({ score: 2, email: "c@x.io" }, 3)]);
+    expect(stats.completed).toBe(3);
+    expect(counts(stats)).toEqual({ score: 3, email: 1, comment: 3 });
+  });
+
+  it("counts a partial response up to its last answer, and only the questions it could see", () => {
+    const stats = completionStats(survey, [
+      { ...r({ score: 2 }, 1), status: "partial" },
+      { ...r({ score: 5, comment: "x" }, 2), status: "partial" },
+      { ...r({}, 3), status: "partial" },
+      { ...r({ score: 1, email: "d@x.io" }, 4), status: "partial" },
+    ]);
+    expect(counts(stats)).toEqual({ score: 3, email: 1, comment: 1 });
+  });
+});
+
+describe("completionStats with a repeating panel", () => {
+  const survey = SurveySchema.parse({
+    schemaVersion: 1,
+    id: "s",
+    title: "S",
+    pages: [{ id: "p", elements: [{ id: "kids", type: "panel", repeat: { min: 0 }, elements: [{ id: "name", type: "text", title: "Name" }] }] }],
+  });
+
+  it("counts the questions inside it as shown with the panel", () => {
+    const stats = completionStats(survey, [{ ...r({ kids: [{ name: "A" }] }, 1), status: "complete" }, { ...r({}, 2), status: "complete" }]);
+    expect(stats.reached.map((q) => [q.id, q.count])).toEqual([["name", 2]]);
   });
 });
 

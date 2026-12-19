@@ -56,7 +56,9 @@ app.route("/", login.routes); // /auth/login, /auth/callback, /auth/me, /auth/lo
 
 - **Tokens:** `POST /tokens` with a `name`, a `role` (or a list of `actions`), optional `surveyIds` and
   `expiresInDays` (default 90) returns `kvt_…` once; only its hash is stored. `GET /tokens` lists them and
-  `DELETE /tokens/{id}` revokes one. Managing tokens needs `token:manage` (owners and admin keys).
+  `DELETE /tokens/{id}` revokes one. Managing tokens needs `token:manage` (owners and admin keys). `kvesto-server`
+  accepts tokens whenever it has `KVESTO_API_KEYS` or sign-in (`KVESTO_LOCAL_ACCOUNTS` or OIDC); with neither it is
+  open and needs no token.
 - **Sign-in:** the authorization code flow with PKCE, state and nonce; the ID token's signature (RS256 or ES256,
   from the provider's JWKS), issuer, audience and expiry are checked. The session is a signed `HttpOnly`, `Secure`,
   `SameSite=Lax` cookie; there is no user table.

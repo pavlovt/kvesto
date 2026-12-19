@@ -78,6 +78,11 @@ describe("validation messages", () => {
     expect(issue).toContain("x-");
   });
 
+  it("says a choice is an object when it is written as text, at the choices and in error.issues", () => {
+    const [issue] = problems(survey({ id: "q1", type: "single-choice", title: "Pick", choices: ["Espresso", "Latte"] }));
+    expect(issue).toMatch(/^pages\.0\.elements\.0: single-choice "q1": choices: 0: a choice is an object: \{ "value": "espresso", "label": "Espresso" \}, not the text "Espresso"/);
+  });
+
   it("never leaves a bare 'Invalid input' on an element", () => {
     const docs = [
       survey({ id: "q1", type: "radio", title: "Pick" }),

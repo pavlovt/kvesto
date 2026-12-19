@@ -54,6 +54,23 @@ describe("surveyIssues", () => {
     expect(lines({ id: "x" }).every((l) => /^[a-zA-Z]+: /.test(l))).toBe(true);
   });
 
+  it("reports a choice written as text at the choice, with the fix", () => {
+    const choices = lines(survey({ id: "q0", type: "text", title: "T" }, { id: "q1", type: "single-choice", title: "Pick", choices: ["Espresso", "Latte"] }));
+    expect(choices).toEqual([
+      'pages.0.elements.1.choices.0: a choice is an object: { "value": "espresso", "label": "Espresso" }, not the text "Espresso"',
+      'pages.0.elements.1.choices.1: a choice is an object: { "value": "latte", "label": "Latte" }, not the text "Latte"',
+    ]);
+    expect(lines(survey({ id: "m", type: "matrix", title: "M", rows: ["Speed"], columns: [{ value: "a", label: "A" }] }))[0]).toMatch(/^pages\.0\.elements\.0\.rows\.0: a choice is an object/);
+  });
+
+  it("says what a choice is missing or has the wrong kind of", () => {
+    const at = (choice: unknown) => lines(survey({ id: "q1", type: "dropdown", title: "Pick", choices: [choice] }));
+    expect(at({ value: "a" })).toEqual([expect.stringMatching(/^pages\.0\.elements\.0\.choices\.0\.label: Required: text/)]);
+    expect(at({ label: "A" })).toEqual([expect.stringMatching(/^pages\.0\.elements\.0\.choices\.0\.value: Required: .*"a"/)]);
+    expect(at(5)[0]).toContain("a choice is an object");
+    expect(at(null)[0]).toContain("not null");
+  });
+
   it("never leaves a bare 'Invalid input' where a branch could say more", () => {
     const bad = { question: "a", op: "zz", value: 1 };
     for (const doc of [survey({ id: "q1", type: "text", title: "T", visibleIf: bad }), survey({ id: "q1", type: "text", title: 5 })]) {

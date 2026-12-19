@@ -35,7 +35,13 @@ async function command(file: string, env: Record<string, string> = {}) {
     else vi.stubEnv(name, undefined);
   }
   vi.resetModules();
-  vi.doMock("@hono/node-server", () => ({ serve: () => ({ close: (done: () => void) => done() }) }));
+  let handler: ((request: Request) => Response | Promise<Response>) | undefined;
+  vi.doMock("@hono/node-server", () => ({
+    serve: (options: { fetch: typeof handler }) => {
+      handler = options.fetch;
+      return { close: (done: () => void) => done() };
+    },
+  }));
   const before = new Set(process.listeners("SIGTERM"));
   const restore = () => {
     for (const l of process.listeners("SIGTERM")) if (!before.has(l)) process.off("SIGTERM", l);
@@ -50,6 +56,8 @@ async function command(file: string, env: Record<string, string> = {}) {
   return {
     exit,
     logged: () => log.mock.calls.map((c) => String(c[0])),
+    /** A request to the app it serves. */
+    request: (path: string, init: RequestInit = {}) => Promise.resolve(handler!(new Request(`http://kvesto.test${path}`, init))),
     /** Its own shutdown, which closes its database. */
     async stop() {
       for (const l of process.listeners("SIGTERM")) if (!before.has(l)) (l as (signal: string) => void)("SIGTERM");
@@ -165,6 +173,55 @@ describe("kvesto-server", () => {
     expect(given.logged().filter((l) => l.includes("KVESTO_SECRET"))).toHaveLength(0);
     expect(await given.stop()).toBe(0);
   }, 20_000);
+
+  it("accepts tokens made with POST /tokens when only KVESTO_API_KEYS is set, limited as in the sign-in setup (M92)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kvesto-serve-"));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+    const server = await command(join(dir, "kvesto.db"));
+    const call = (method: string, path: string, key?: string, body?: unknown) =>
+      server.request(path, {
+        method,
+        headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    const make = async (body: unknown) => (await (await call("POST", "/tokens", "test-key", body)).json()) as { id: string; token: string };
+
+    const { token: editor } = await make({ name: "ed", role: "editor" });
+    expect(editor).toMatch(/^kvt_/);
+    expect((await call("POST", "/surveys", editor, survey())).status).toBe(201);
+    expect((await call("GET", "/surveys", editor)).status).toBe(200);
+    expect((await call("POST", "/surveys/s/publish", editor, {})).status).toBe(201);
+    expect((await call("GET", "/surveys/s/responses", editor)).status).toBe(200);
+    // Making tokens is still for the admin key.
+    expect((await call("POST", "/tokens", editor, { name: "more", role: "owner" })).status).toBe(403);
+    expect((await call("GET", "/surveys", "test-key")).status).toBe(200);
+
+    // A token for one survey reaches only that one, and an action it doesn't have is refused.
+    const { token: reader } = await make({ name: "r", actions: ["response:read"], surveyIds: ["s"] });
+    expect((await call("GET", "/surveys/s/responses", reader)).status).toBe(200);
+    expect((await call("GET", "/surveys", reader)).status).toBe(403);
+    expect((await call("POST", "/surveys/s/publish", reader, {})).status).toBe(403);
+
+    // An unknown or revoked token, or no token at all, is a 401.
+    expect((await call("GET", "/surveys", "kvt_nope_nope")).status).toBe(401);
+    expect((await call("GET", "/surveys")).status).toBe(401);
+    const revoked = await make({ name: "gone", role: "viewer" });
+    expect((await call("DELETE", `/tokens/${revoked.id}`, "test-key")).status).toBe(204);
+    expect((await call("GET", "/surveys", revoked.token)).status).toBe(401);
+    expect(await server.stop()).toBe(0);
+  }, 15_000);
+
+  it("stays open with neither KVESTO_API_KEYS nor sign-in", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kvesto-serve-"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    cleanup.push(() => {
+      warn.mockRestore();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    });
+    const server = await command(join(dir, "kvesto.db"), { KVESTO_API_KEYS: "" });
+    expect((await server.request("/surveys")).status).toBe(200);
+    expect(await server.stop()).toBe(0);
+  }, 15_000);
 
   it("shuts down while an editor's live stream is open, after writing the audit log", async () => {
     const db = createSqliteDb(":memory:");

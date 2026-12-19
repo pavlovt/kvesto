@@ -112,6 +112,16 @@ describe("survey_format", () => {
     }
   });
 
+  it("writes a definition used once where it is used, and keeps the shared and recursive ones", async () => {
+    const rating = await fragment("rating");
+    expect(Object.keys(rating.$defs as Json).sort()).toEqual(["Condition", "DisplayText", "Identifier", "ItemAnswerValue", "LocalizedText"]);
+    expect((rating.properties as Json).title).toMatchObject({ description: expect.stringContaining("question text") });
+    expect((rating.properties as Json).title).not.toHaveProperty("$ref");
+    // About 10.7 KB before M92 4.3.
+    expect(JSON.stringify(rating).length).toBeLessThan(9_800);
+    expect(JSON.stringify(await fragment("multiple-choice")).length).toBeLessThan(12_500);
+  });
+
   it("describes what a minimal example of the type has", async () => {
     const examples: Record<string, Json> = {
       text: { id: "q", type: "text", title: "Q" },
@@ -266,6 +276,12 @@ describe("tools against a Kvesto server", () => {
       survey: { ...survey, pages: [{ id: "p", elements: [{ id: "q", type: "text", title: "Q", visibleIf: { question: "a", op: "zz", value: 1 } }] }] },
     });
     expect(JSON.parse(precise.content[0]!.text).issues).toEqual([expect.objectContaining({ path: "pages.0.elements.0.visibleIf.op" })]);
+    const asString = await call(editor, "validate_survey", { survey: JSON.stringify(survey) });
+    expect(asString.isError).toBe(true);
+    expect(JSON.parse(asString.content[0]!.text)).toMatchObject({
+      valid: false,
+      issues: [{ path: "", message: expect.stringContaining("pass the survey as a JSON object") }],
+    });
 
     expect((await call(editor, "create_survey", { survey })).isError).toBeUndefined();
     // The server's own validation still applies to what the agent sends.

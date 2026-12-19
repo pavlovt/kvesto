@@ -179,8 +179,20 @@ export function explainText(input: unknown): string {
   return input === undefined ? `Required: ${shape}` : `Expected ${shape}, not ${kindOf(input)}`;
 }
 
-/** The `choices` of a question. */
-export function explainChoices(input: unknown): string {
+/** The `choices` of a question. For a list, the choices' own issues are reported at the choice (`choices.0`). */
+export function explainChoices(input: unknown, errors: readonly (readonly Issue[])[] = []): string {
+  if (Array.isArray(input)) return describeIssues(meant(errors, errors[0] ?? []));
   const shape = `a list of { "value", "label" } objects, or { "list": "name" } for a shared choice list`;
   return input === undefined ? `Required: ${shape}` : `Expected ${shape}, not ${kindOf(input)}`;
+}
+
+/** A choice (or matrix row, column, card) that is not an object. A text is shown as the choice it should have been. */
+export function explainChoice(input: unknown): string {
+  const found =
+    typeof input === "string"
+      ? `the text ${JSON.stringify(input)}`
+      : kindOf(input);
+  const value = typeof input === "string" ? input.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "") || "a" : "a";
+  const label = typeof input === "string" ? input : "A";
+  return `a choice is an object: { "value": ${JSON.stringify(value)}, "label": ${JSON.stringify(label)} }, not ${found}`;
 }

@@ -1,5 +1,5 @@
 import { formatLocation } from "./location.js";
-import { repeatItems } from "./logic.js";
+import { repeatItems, resolveLogic } from "./logic.js";
 import { questionType } from "./question-types.js";
 import { OTHER_CHOICE, otherKey, allQuestions, localizeSurvey, textOf, walkElements, type LocalizedText, type AnswerValue, type GridAnswer, type MatrixAnswer, type FileAnswer, type Question, type Survey, type SurveyResponse } from "@kvesto/schema";
 
@@ -375,14 +375,15 @@ export interface CompletionStats {
   completed: number;
   /** `completed / started`, 0 when nothing was started. */
   rate: number;
-  /** Per question, in survey order: how many respondents got at least this far (answered it or anything after it). */
+  /** Per question, in survey order: how many respondents got at least this far (answered it or anything after it) and could see it. */
   reached: { id: string; title: string; count: number }[];
 }
 
 /**
  * Completion rate and drop-off: where partial responses stopped. A response
  * counts as having reached a question when it answered that question or any
- * later one.
+ * later one, and the question was shown to it: one that `visibleIf` (or a
+ * hidden page or panel) kept from it is not reached, even when it finished.
  */
 export function completionStats(survey: Survey, responses: SurveyResponse[], locale?: string): CompletionStats {
   const questions = allQuestions(localizeSurvey(survey, locale));
@@ -394,12 +395,24 @@ export function completionStats(survey: Survey, responses: SurveyResponse[], loc
     });
     return r.status === "partial" ? last : questions.length - 1;
   });
+  // The questions of a repeating panel are in each item of it, not in the survey-level logic: shown with the panel.
+  const repeatOf = new Map<string, string>();
+  walkElements(survey, (el, at) => {
+    if (at.repeat) repeatOf.set(el.id, at.repeat);
+  });
+  const shown = responses.map((r) => {
+    const logic = resolveLogic(survey, r.answers);
+    return (id: string) => {
+      const repeat = repeatOf.get(id);
+      return repeat ? logic.visiblePanels.has(repeat) : logic.visibleQuestions.has(id);
+    };
+  });
   const completed = responses.filter((r) => r.status !== "partial").length;
   return {
     started: responses.length,
     completed,
     rate: responses.length ? completed / responses.length : 0,
-    reached: questions.map((q, i) => ({ id: q.id, title: textOf(q.title), count: furthest.filter((f) => f >= i).length })),
+    reached: questions.map((q, i) => ({ id: q.id, title: textOf(q.title), count: furthest.filter((f, j) => f >= i && shown[j]!(q.id)).length })),
   };
 }
 

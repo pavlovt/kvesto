@@ -4,7 +4,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
-import { apiKeyAuth, type Authorize } from "./auth.js";
+import type { Authorize } from "./auth.js";
 import { createSqliteDb } from "./db/sqlite.js";
 import { createMysqlDb } from "./mysql/db.js";
 import { mysqlRepository } from "./mysql/repository.js";
@@ -163,7 +163,8 @@ const publicUrl = process.env.KVESTO_PUBLIC_URL;
 const localAccounts = ["on", "true", "1"].includes((process.env.KVESTO_LOCAL_ACCOUNTS ?? "").toLowerCase());
 let login: ReturnType<typeof oidcLogin> | undefined;
 let oidcRole: OidcOptions["role"] | undefined;
-let authorize: Authorize | undefined = keys.length ? apiKeyAuth({ keys }) : undefined;
+// The admin keys allow everything; the tokens they make with `POST /tokens` are accepted next to them.
+let authorize: Authorize | undefined = keys.length ? tokenAuth({ store: repository, workspaces: repository, adminKeys: keys }) : undefined;
 if (oidcIssuer || localAccounts) {
   if (!secret || (oidcIssuer && (!process.env.KVESTO_OIDC_CLIENT_ID || !publicUrl))) {
     console.error(

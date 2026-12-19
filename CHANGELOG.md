@@ -38,8 +38,27 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   Parsing, the server and the JSON Schema are unchanged. A misspelled key directly inside `settings` or on a custom
   question type is not reported: those accept any key by design.
 
+### Fixed
+
+- The "reached" count per question (`completion.reached` of the results, `summarize_responses`, the dashboard) no longer
+  counts a response that never saw the question: an `email` shown only when `rating < 3` was reached by 3 of 3 responses
+  when only 1 of 3 could see it. It is by design a drop-off count (answered it or anything after it), now limited to the
+  responses the question was shown to (M92).
+- Tokens made with `POST /tokens` now work on a `kvesto-server` started with only `KVESTO_API_KEYS` (M92). Before, every
+  route refused them with `401 Invalid API key`, because tokens were accepted only with sign-in on. They are limited by
+  their actions and `surveyIds` as with sign-in; the admin keys work as before (the audit log names them `admin-key`).
+- A choice written as a plain string (`choices: ["Espresso", "Latte"]`) is reported as `pages.0.elements.1.choices.0: a choice
+  is an object: { "value": "espresso", "label": "Espresso" }, not the text "Espresso"` instead of `Invalid input` at
+  `choices` (M92). The same for a matrix row, column or card, and a choice without a `value` now says what it needs.
+
 ### Changed
 
+- The JSON Schema names its definitions: `Identifier`, `DisplayText`, `LocalizedText`, `RequiredDisplayText`, `Choice`, and a
+  field that every use gives the same property name by that name (`title`, `visibleIf`, `validators`), instead of
+  `__schema27`. It also drops the safe-integer bounds that Zod writes on every `int()` (68 KB to 67 KB) (M92).
+- `survey_format` with a `type` writes a definition used once where it is used, so a fragment is an eighth shorter: a
+  `rating` 10.7 KB to 9.4 KB, a `multiple-choice` 13.7 KB to 12.0 KB, a `condition` 2.1 KB to 1.9 KB. What is left is
+  the fields themselves with their descriptions, `Condition`, `Validator` and the answer values (M92).
 - The fields of the survey format carry their explanations (M92). 4 of about 1,540 properties had a `description`; now every
   field of every question type, the shared question fields (`id`, `title`, `required`, `visibleIf`, `validators`, …),
   choices, conditions, validators, pages, panels, content and image blocks, the start and end screens, quotas, the quiz
@@ -63,6 +82,9 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   of `@kvesto/mcp`, the editor, the server's `400` answers and the report of a file that `seedSurveys` can't load use it, so **the `issues[].path` of the server's `400`
   is longer** than before (`["pages", 0, "elements", 0, "visibleIf", "op"]` instead of
   `["pages", 0, "elements", 0]`). `error.issues` itself is unchanged.
+- `validate_survey`, `create_survey` and `update_survey` of `@kvesto/mcp` say `pass the survey as a JSON object, not as a string`
+  when the `survey` argument is a string: `validate_survey` used to answer `Invalid input: expected object, received string`
+  at an empty path, and the other two said that `survey` must be a document with an `id` (M92).
 
 ## [0.6.0] - 2026-12-19
 
