@@ -33,4 +33,11 @@ describe("seedSurveys", () => {
     expect(result.invalid.map((i) => i.file)).toEqual(["bad.json", "wrong.json"]);
     expect(result.invalid[1]!.problem).toContain("schemaVersion");
   });
+
+  it("says which field of which question is wrong", async () => {
+    const repo = drizzleRepository(createSqliteDb(":memory:"));
+    const bad = JSON.stringify({ schemaVersion: 1, id: "x", title: "T", pages: [{ id: "p", elements: [{ id: "q", type: "text", title: "Q", visibleIf: { op: "nope" } }] }] });
+    const result = await seedSurveys(repo, folder({ "bad.json": bad }));
+    expect(result.invalid[0]!.problem).toContain("pages.0.elements.0.visibleIf");
+  });
 });

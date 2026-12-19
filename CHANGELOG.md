@@ -60,7 +60,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - Every problem is reported at the field that is wrong (M92). `surveyIssues(error)` in `@kvesto/schema` (and
   `@kvesto/core`) walks the nested issues of a failed parse and returns `{ path, message }` with the real path, such as
   `pages.0.elements.0.visibleIf.op`, where `error.issues` still stops at the element. `kvesto validate`, `validate_survey`
-  of `@kvesto/mcp`, the editor and the server's `400` answers use it, so **the `issues[].path` of the server's `400`
+  of `@kvesto/mcp`, the editor, the server's `400` answers and the report of a file that `seedSurveys` can't load use it, so **the `issues[].path` of the server's `400`
   is longer** than before (`["pages", 0, "elements", 0, "visibleIf", "op"]` instead of
   `["pages", 0, "elements", 0]`). `error.issues` itself is unchanged.
 

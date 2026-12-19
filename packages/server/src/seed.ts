@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { SurveySchema } from "@kvesto/schema";
+import { SurveySchema, surveyIssues } from "@kvesto/schema";
 import type { SurveyRepository } from "./repository.js";
 
 export interface SeedResult {
@@ -29,7 +29,7 @@ export async function seedSurveys(repository: Pick<SurveyRepository, "surveyExis
           await repository.createSurvey(parsed.data);
           result.created.push(parsed.data.id);
         }
-      } else problem = parsed.error.issues.map((i) => `${i.path.join(".") || "(survey)"}: ${i.message}`).join("; ");
+      } else problem = surveyIssues(parsed.error).map((i) => `${i.path.join(".") || "(survey)"}: ${i.message}`).join("; ");
     } catch (e) {
       problem = e instanceof Error ? e.message : String(e);
     }
