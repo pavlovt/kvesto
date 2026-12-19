@@ -48,6 +48,14 @@ describe("kvesto CLI", () => {
     expect(await run(["validate", "missing.json"], ok.io)).toBe(1);
   });
 
+  it("validate says what is wrong with a question instead of 'Invalid input'", async () => {
+    const bad = { ...survey, pages: [{ id: "p", elements: [{ id: "q", type: "radio", title: "Q" }] }] };
+    const { io, err } = setup({ "bad.json": JSON.stringify(bad) });
+    expect(await run(["validate", "bad.json"], io)).toBe(1);
+    expect(err).toHaveLength(1);
+    expect(err[0]).toContain('unknown type "radio": did you mean "single-choice"?');
+  });
+
   it("lint reports the same issues as lintSurvey and fails on warnings", async () => {
     const { io, out } = setup({ "s.json": JSON.stringify(survey) });
     expect(await run(["lint", "s.json", "--json"], io)).toBe(1);

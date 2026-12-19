@@ -8,6 +8,15 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ## Unreleased
 
+### Changed
+
+- A survey that doesn't match the format now says what is wrong (M92, [plan](docs/ai-usability-plan.md)). A question,
+  panel, condition, text or `choices` that failed used to come back as `Invalid input` at the element; the message now
+  names the question (`text "q1": …`), says `unknown type "radio": did you mean "single-choice"?`, says when `type` is
+  missing and lists the types, explains a condition written as text (`{ "expr": "…" }`), and points at the bad part of
+  a comparison (`op`). The text is the same in `kvesto validate`, the server's `400`, the editor and `@kvesto/mcp`.
+  The JSON Schema is unchanged.
+
 ## [0.6.0] - 2026-12-19
 
 ### Added

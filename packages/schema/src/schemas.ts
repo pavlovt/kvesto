@@ -18,6 +18,7 @@ import { textPlaceholders } from "./placeholders.js";
 import { resolvedChoices } from "./choices.js";
 import { LOCALE_PATTERN, type LocalizedText } from "./i18n.js";
 import { ExpressionError, MAX_EXPRESSION_LENGTH, expressionRefs, parseExpression, type ExpressionRef } from "./expression.js";
+import { explainChoices, explainCondition, explainElement, explainQuestion, explainText } from "./explain.js";
 
 // In a browser Zod would test whether it may build its parsers with `new Function`. A page with a Content Security
 // Policy (the hosted page, `/app`) refuses that, and the browser reports it as a violation on every load. So in a
@@ -34,12 +35,15 @@ export const LocalizedTextSchema = z.record(z.string().regex(LOCALE_PATTERN, "Us
  * placeholders): a plain string in the survey's default locale, or an object
  * of strings per locale.
  */
-export const DisplayTextSchema = z.union([z.string(), LocalizedTextSchema]);
+export const DisplayTextSchema = z.union([z.string(), LocalizedTextSchema], { error: (iss) => explainText(iss.input) });
 /** Display text that must not be empty (in the default locale, or in some locale). */
-export const RequiredDisplayTextSchema = z.union([
-  z.string().min(1),
-  LocalizedTextSchema.refine((t) => Object.values(t).some((v) => v !== ""), "Text must not be empty"),
-]);
+export const RequiredDisplayTextSchema = z.union(
+  [
+    z.string().min(1),
+    LocalizedTextSchema.refine((t) => Object.values(t).some((v) => v !== ""), "Text must not be empty"),
+  ],
+  { error: (iss) => (typeof iss.input === "string" ? "Text must not be empty" : explainText(iss.input)) },
+);
 /** Display text of at most `max` characters in each locale. */
 const boundedText = (max: number) =>
   DisplayTextSchema.refine((t) => (typeof t === "string" ? [t] : Object.values(t)).every((v) => v.length <= max), {
@@ -122,13 +126,16 @@ export const ExpressionConditionSchema = z.object({ expr: ExpressionTextSchema }
  * A condition may only refer to questions that come earlier in the survey.
  */
 export const ConditionSchema: z.ZodType<Condition> = z.lazy(() =>
-  z.union([
-    ComparisonSchema.strict(),
-    ExpressionConditionSchema,
-    z.object({ all: z.array(ConditionSchema).min(1) }).strict(),
-    z.object({ any: z.array(ConditionSchema).min(1) }).strict(),
-    z.object({ not: ConditionSchema }).strict(),
-  ]),
+  z.union(
+    [
+      ComparisonSchema.strict(),
+      ExpressionConditionSchema,
+      z.object({ all: z.array(ConditionSchema).min(1) }).strict(),
+      z.object({ any: z.array(ConditionSchema).min(1) }).strict(),
+      z.object({ not: ConditionSchema }).strict(),
+    ],
+    { error: (iss) => explainCondition(iss.input, iss.errors) },
+  ),
 ).meta({ id: "Condition", description: "Conditional logic: a comparison, or all / any / not of conditions." });
 
 /** An optional error message shown instead of the validator's default one. */
@@ -317,10 +324,9 @@ export type ChoiceListRef = z.infer<typeof ChoiceListRefSchema>;
  * Typed as plain choices: references are replaced by the list's choices wherever a survey is run or checked
  * (`resolveChoiceLists`), so code that works on a resolved survey never sees one.
  */
-const ChoicesSchema = z.union([
-  z.array(ChoiceSchema),
-  ChoiceListRefSchema,
-]) as unknown as z.ZodType<
+const ChoicesSchema = z.union([z.array(ChoiceSchema), ChoiceListRefSchema], {
+  error: (iss) => (Array.isArray(iss.input) || (typeof iss.input === "object" && iss.input !== null) ? undefined : explainChoices(iss.input)),
+}) as unknown as z.ZodType<
   z.infer<typeof ChoiceSchema>[],
   z.input<typeof ChoiceSchema>[] | ChoiceListRef
 >;
@@ -865,7 +871,12 @@ export const BuiltinQuestionSchema = z.discriminatedUnion("type", [
   MaxDiffQuestionSchema,
 ]);
 
-export const QuestionSchema = z.union([BuiltinQuestionSchema, CustomQuestionSchema]);
+/** The built-in question type names, in the order of `BuiltinQuestionSchema`. */
+const builtinTypes = (): string[] => BuiltinQuestionSchema.options.map((o) => o.shape.type.value);
+
+export const QuestionSchema = z.union([BuiltinQuestionSchema, CustomQuestionSchema], {
+  error: (iss) => explainQuestion(iss.input, iss.errors, builtinTypes()),
+});
 
 /** Largest signature image accepted by default, in bytes. */
 export const DEFAULT_SIGNATURE_MAX_SIZE = 512 * 1024;
@@ -1313,7 +1324,11 @@ export const PanelSchema: z.ZodType<Panel, PanelInput> = z
   .meta({ id: "Panel", description: "A titled group of questions and panels." }) as unknown as z.ZodType<Panel, PanelInput>;
 
 export const ElementSchema: z.ZodType<Element, ElementInput> = z
-  .lazy(() => z.union([QuestionSchema, PanelSchema, ContentElementSchema, ImageElementSchema]))
+  .lazy(() =>
+    z.union([QuestionSchema, PanelSchema, ContentElementSchema, ImageElementSchema], {
+      error: (iss) => explainElement(iss.input, iss.errors),
+    }),
+  )
   .meta({ id: "Element", description: "A question, a panel, or a content block or image." });
 
 export const PageSchema = z.object({
