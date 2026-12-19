@@ -1,6 +1,7 @@
 import { Marked } from "marked";
 import gettingStarted from "../../../../docs/guide/getting-started.md?raw";
 import surveyJson from "../../../../docs/guide/survey-json.md?raw";
+import format from "../../../../docs/guide/format.md?raw";
 import results from "../../../../docs/guide/results.md?raw";
 import server from "../../../../docs/guide/server.md?raw";
 import editor from "../../../../packages/editor/README.md?raw";
@@ -9,6 +10,8 @@ import serverReference from "../../../../packages/server/README.md?raw";
 import accessibility from "../../../../ACCESSIBILITY.md?raw";
 
 export const repo = "https://github.com/pavlovt/kvesto";
+/** The origin the site is served from (the base path is added to it). */
+export const site = "https://pavlovt.github.io";
 
 export interface Page {
   /** URL segment; "" is the home page. */
@@ -23,6 +26,7 @@ export interface Page {
 export const pages: Page[] = [
   { slug: "", title: "Getting started", file: "docs/guide/getting-started.md", source: gettingStarted },
   { slug: "survey-json", title: "Survey JSON", file: "docs/guide/survey-json.md", source: surveyJson },
+  { slug: "format", title: "Format reference", file: "docs/guide/format.md", source: format },
   { slug: "editor", title: "Editor", file: "packages/editor/README.md", source: editor },
   { slug: "dashboard", title: "Dashboard", file: "packages/dashboard/README.md", source: dashboard },
   { slug: "results", title: "Results", file: "docs/guide/results.md", source: results },

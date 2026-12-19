@@ -78,7 +78,7 @@
 </script>
 
 <script lang="ts">
-  import { SurveySchema } from "@kvesto/core";
+  import { SurveySchema, findUnknownKeys, surveyIssues } from "@kvesto/core";
   import SurveyPreview from "./SurveyPreview.svelte";
   import { starterSurvey } from "./starter.js";
   import { SurveyDocument } from "./doc/document.js";
@@ -264,11 +264,13 @@
   const parsed = $derived.by(() => {
     const result = SurveySchema.safeParse(docSurvey);
     if (result.success) return { survey: result.data, error: null };
-    const error = result.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("\n");
+    const error = surveyIssues(result.error).map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("\n");
     return { survey: null, error };
   });
 
-  const issueCount = $derived(parsed.survey ? lintSurvey(parsed.survey, actions ? { actions } : {}).length : 0);
+  // Properties the format drops without an error (`isRequired`), found in the document as it is, valid or not.
+  const unknownKeys = $derived(findUnknownKeys(docSurvey));
+  const issueCount = $derived((parsed.survey ? lintSurvey(parsed.survey, actions ? { actions } : {}).length : 0) + unknownKeys.length);
 
   $effect(() => {
     if (parsed.survey) onchange?.(parsed.survey);
@@ -608,7 +610,7 @@
     } else if tab === "issues" {
       section.kv-editor-pane.kv-editor-issues class={pane} {
         h2 class={heading} '{t("editor.issues")}'
-        IssuesPanel survey={parsed.survey} onpick={pickIssue} actions={actions}
+        IssuesPanel survey={parsed.survey} unknown={unknownKeys} onpick={pickIssue} actions={actions}
       }
     } else if tab === "translations" {
       section.kv-editor-pane.kv-editor-translations class={pane} {

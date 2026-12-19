@@ -10,7 +10,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "node ../../scripts/svelte-check-braceml.mjs",
-    "test": "node --test test/smoke.test.mjs"
+    "test": "node --test test/smoke.test.mjs test/llms.test.mjs"
   },
   "devDependencies": {
     "@braceml/svelte": "^0.7.0",

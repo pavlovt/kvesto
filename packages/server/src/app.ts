@@ -11,6 +11,7 @@ import { secureHeaders } from "hono/secure-headers";
 import {
   answerLimitIssues,
   surveyLimitIssues,
+  surveyIssues,
   type AnswerLimits,
   type SurveyLimits,
   registerQuestionType,
@@ -346,11 +347,7 @@ export function createApp(options: CreateAppOptions) {
   const app = new OpenAPIHono({
     defaultHook: (result, c) => {
       if (!result.success) {
-        const issues = result.error.issues.map((i) => ({
-          path: i.path.filter((p): p is string | number => typeof p !== "symbol"),
-          message: i.message,
-        }));
-        return c.json({ error: "Validation failed", issues }, 400);
+        return c.json({ error: "Validation failed", issues: surveyIssues(result.error) }, 400);
       }
     },
   });

@@ -175,6 +175,20 @@ describe("scaffold", () => {
       expect(pkg.name).toMatch(/^p\d+$/);
     }
   });
+  it("writes an AGENTS.md that says how to check a survey, links the format page and lists the usual mistakes", () => {
+    const format = readFileSync(fileURLToPath(new URL("../../../docs/guide/format.md", import.meta.url)), "utf8");
+    const titles = [...format.matchAll(/^### \d\. (.+)$/gm)].map((m) => m[1]!);
+    expect(titles).toHaveLength(5);
+    for (const flags of [[], ["--no-example"], ["--template", "embed", "--framework", "react"], ["--template", "library"]]) {
+      const text = make(flags).read("AGENTS.md");
+      expect(text, flags.join(" ")).toContain("npx kvesto validate");
+      expect(text).toContain("https://pavlovt.github.io/kvesto/format.md");
+      for (const title of titles) expect(text, title).toContain(title);
+      expect(text.split("\n").length).toBeLessThan(60);
+    }
+    expect(make([]).read("AGENTS.md")).toContain("npx kvesto validate surveys/customer-feedback.json");
+    expect(make(["--no-example"]).read("AGENTS.md")).not.toContain("surveys/");
+  });
   it("every Kvesto package version used is the one this repo has", () => {
     expect(own.version).toBe(core.version);
   });

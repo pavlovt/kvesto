@@ -2,6 +2,8 @@ export * from "./schemas.js";
 export * from "./elements.js";
 export { resolveChoiceLists, resolvedChoices } from "./choices.js";
 export { migrateSurvey } from "./migrate.js";
+export { surveyIssues, type SurveyIssue } from "./explain.js";
+export { findUnknownKeys, type UnknownKey } from "./unknown-keys.js";
 export * from "./expression.js";
 export * from "./placeholders.js";
 export * from "./i18n.js";

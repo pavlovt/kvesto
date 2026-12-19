@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import axe from "axe-core";
 import { describe, expect, it } from "vitest";
-import { createSurvey, getTemplate, libraryElement, lintSurvey, localStorageStorage, memoryStorage, renderSurvey, SurveySchema, surveyTemplates } from "../src/index.js";
+import { createSurvey, getTemplate, libraryElement, findUnknownKeys, lintSurvey, localStorageStorage, memoryStorage, renderSurvey, SurveySchema, surveyTemplates } from "../src/index.js";
 
 describe("survey templates", () => {
   it("has the four starters", () => {
@@ -14,6 +14,7 @@ describe("survey templates", () => {
         const parsed = SurveySchema.safeParse(template.survey);
         expect(parsed.success ? [] : parsed.error.issues).toEqual([]);
         expect(template.survey.id).toBe(template.id);
+        expect(findUnknownKeys(template.survey)).toEqual([]);
         expect(template.description.length).toBeGreaterThan(0);
         expect(lintSurvey(SurveySchema.parse(template.survey)).filter((i) => i.severity === "warning")).toEqual([]);
       });

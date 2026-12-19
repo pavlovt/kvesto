@@ -3,7 +3,7 @@
  * trusts what comes back: it is parsed as JSON and checked by the survey schema before it enters the document, and it
  * enters as one command, so one undo takes it out again.
  */
-import { SURVEY_SCHEMA_VERSION, surveyJsonSchema, SurveySchema, type ElementInput, type SurveyInput } from "@kvesto/core";
+import { SURVEY_SCHEMA_VERSION, surveyIssues, surveyJsonSchema, SurveySchema, type ElementInput, type SurveyInput } from "@kvesto/core";
 import type { SurveyDocument } from "./document.js";
 import { translate, type Translate } from "../labels.js";
 
@@ -64,8 +64,8 @@ function elementsOf(value: unknown): unknown[] | null {
   return null;
 }
 
-const issues = (error: { issues: { path: PropertyKey[]; message: string }[] }, t: Translate) =>
-  error.issues.slice(0, 20).map((i) => `${i.path.map(String).join(".") || t("generate.rootPath")}: ${i.message}`);
+const issues = (error: Parameters<typeof surveyIssues>[0], t: Translate) =>
+  surveyIssues(error).slice(0, 20).map((i) => `${i.path.join(".") || t("generate.rootPath")}: ${i.message}`);
 
 /** Ask `generate`, check the answer and apply it to `doc` as one undoable command. The document is untouched on any error. */
 export async function generateInto(doc: SurveyDocument, generate: GenerateFn, kind: GenerateRequest["kind"], prompt: string, t: Translate = translate): Promise<GenerateResult> {

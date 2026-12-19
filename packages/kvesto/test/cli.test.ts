@@ -56,6 +56,33 @@ describe("kvesto CLI", () => {
     expect(err[0]).toContain('unknown type "radio": did you mean "single-choice"?');
   });
 
+  it("validate reports a bad field at its own path", async () => {
+    const bad = { ...survey, pages: [{ id: "p", elements: [{ id: "q", type: "text", title: "Q", visibleIf: { question: "a", op: "zz", value: 1 } }] }] };
+    const { io, err } = setup({ "bad.json": JSON.stringify(bad) });
+    expect(await run(["validate", "bad.json"], io)).toBe(1);
+    expect(err).toHaveLength(1);
+    expect(err[0]).toMatch(/^bad\.json: pages\.0\.elements\.0\.visibleIf\.op: /);
+  });
+
+  it("validate warns about a property the format drops, and still passes", async () => {
+    const odd = { ...survey, pages: [{ id: "p", elements: [{ type: "text", id: "t", title: "T", isRequired: true }] }] };
+    const { io, out } = setup({ "s.json": JSON.stringify(odd) });
+    expect(await run(["validate", "s.json"], io)).toBe(0);
+    expect(out).toEqual([
+      's.json: warning pages.0.elements.0.isRequired: unknown property "isRequired" (ignored): did you mean "required"?',
+      "s.json: valid",
+    ]);
+  });
+
+  it("validate warns about a dropped property in a survey that is not valid too", async () => {
+    const odd = { ...survey, pages: [{ id: "p", elements: [{ type: "text", id: "t", isRequired: true }] }] };
+    const { io, out, err } = setup({ "s.json": JSON.stringify(odd) });
+    expect(await run(["validate", "s.json"], io)).toBe(1);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toContain("warning pages.0.elements.0.isRequired");
+    expect(err.length).toBeGreaterThan(0);
+  });
+
   it("lint reports the same issues as lintSurvey and fails on warnings", async () => {
     const { io, out } = setup({ "s.json": JSON.stringify(survey) });
     expect(await run(["lint", "s.json", "--json"], io)).toBe(1);

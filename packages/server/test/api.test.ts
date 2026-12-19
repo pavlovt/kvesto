@@ -92,6 +92,13 @@ describe("surveys", () => {
     expect(body.issues[0].path).toEqual(["pages"]);
   });
 
+  it("reports a bad field of a question at its own path", async () => {
+    const bad = { ...survey, pages: [{ id: "p", elements: [{ id: "q", type: "text", title: "Q", visibleIf: { question: "a", op: "zz", value: 1 } }] }] };
+    const res = await send("POST", "/surveys", bad);
+    expect(res.status).toBe(400);
+    expect((await res.json()).issues.map((i: { path: unknown[] }) => i.path)).toEqual([["pages", 0, "elements", 0, "visibleIf", "op"]]);
+  });
+
   it("rejects a PUT whose body id differs from the path", async () => {
     expect((await send("PUT", "/surveys/other", survey)).status).toBe(400);
   });

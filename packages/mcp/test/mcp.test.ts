@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createApp, createSqliteDb, drizzleRepository, tokenAuth } from "@kvesto/server";
+import { findUnknownKeys, SurveySchema, surveyJsonSchema } from "@kvesto/core";
 import { createMcpServer, PROTOCOL_VERSIONS } from "../src/index.js";
 
 const survey = {
@@ -45,6 +46,135 @@ const respondentData = (text: string) => {
   return { boundary: m[2]!, data: JSON.parse(m[3]!) };
 };
 
+describe("survey_format", () => {
+  const server = createMcpServer({ url: "http://kvesto.test", token: "t", fetch: (() => {
+    throw new Error("no requests expected");
+  }) as typeof fetch });
+  type Json = Record<string, unknown>;
+  const refsOf = (node: unknown, out = new Set<string>()): Set<string> => {
+    if (Array.isArray(node)) node.forEach((n) => refsOf(n, out));
+    else if (node && typeof node === "object") {
+      for (const [k, v] of Object.entries(node)) {
+        if (k === "$ref" && typeof v === "string") out.add(v.replace("#/$defs/", ""));
+        else refsOf(v, out);
+      }
+    }
+    return out;
+  };
+  const fragment = async (type: string) => {
+    const result = await call(server, "survey_format", { type });
+    expect(result.isError, result.content[0]!.text).toBeUndefined();
+    return JSON.parse(result.content[0]!.text) as Json;
+  };
+
+  it("returns the whole schema, minified, without a type", async () => {
+    const text = (await call(server, "survey_format")).content[0]!.text;
+    expect(text).not.toContain("\n");
+    expect(JSON.parse(text)).toEqual(surveyJsonSchema());
+    const tool = server.tools.find((t) => t.name === "survey_format")!;
+    expect(tool.inputSchema).toMatchObject({ properties: { type: { type: "string" } }, required: [] });
+  });
+
+  it("names the valid types when the type is not one", async () => {
+    const result = await call(server, "survey_format", { type: "radio" });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toMatch(/Unknown type "radio".*single-choice.*rating.*panel.*condition.*settings/s);
+    expect(await call(server, "survey_format", { type: 5 })).toMatchObject({ isError: true });
+  });
+
+  const types = async () => {
+    const list = (await call(server, "survey_format", { type: "?" })).content[0]!.text.split("Use one of: ")[1]!;
+    return list.split(", ");
+  };
+
+  it("gives each type as a self-contained schema with the definitions it needs and no others", async () => {
+    const all = await types();
+    expect(all.length).toBeGreaterThan(20);
+    expect(all).toEqual(expect.arrayContaining(["text", "single-choice", "rating", "panel", "content", "image", "condition", "settings"]));
+    const whole = surveyJsonSchema() as Json;
+    for (const type of all) {
+      const part = await fragment(type);
+      const defs = (part.$defs ?? {}) as Json;
+      expect(part.$schema).toBe(whole.$schema);
+      // Every reference resolves inside the fragment, and every definition is used.
+      const reached = new Set<string>();
+      const visit = (name: string) => {
+        if (reached.has(name)) return;
+        expect(Object.keys(defs), `${type}: ${name}`).toContain(name);
+        reached.add(name);
+        refsOf(defs[name]).forEach(visit);
+      };
+      refsOf({ ...part, $defs: undefined }).forEach(visit);
+      expect(Object.keys(defs).filter((d) => !reached.has(d)), type).toEqual([]);
+      if (type !== "condition" && type !== "settings") expect((part.properties as Json).type, type).toMatchObject({ const: type });
+      // Smaller than the whole schema, except for a panel, which holds every element.
+      if (type !== "panel") expect(JSON.stringify(part).length, type).toBeLessThan(JSON.stringify(whole).length / 2);
+    }
+  });
+
+  it("describes what a minimal example of the type has", async () => {
+    const examples: Record<string, Json> = {
+      text: { id: "q", type: "text", title: "Q" },
+      rating: { id: "q", type: "rating", title: "Q" },
+      "single-choice": { id: "q", type: "single-choice", title: "Q", choices: [{ value: "a", label: "A" }] },
+      panel: { id: "q", type: "panel", elements: [{ id: "t", type: "text", title: "T" }] },
+    };
+    for (const [type, example] of Object.entries(examples)) {
+      const doc = { schemaVersion: 1, id: "s", title: "S", pages: [{ id: "p", elements: [example] }] };
+      expect(SurveySchema.safeParse(doc).success, type).toBe(true);
+      const part = await fragment(type);
+      for (const key of (part.required ?? []) as string[]) expect(example, `${type}.${key}`).toHaveProperty(key);
+      for (const key of Object.keys(example)) expect(Object.keys(part.properties as Json), `${type}.${key}`).toContain(key);
+    }
+  });
+
+  it("gives a condition and the settings", async () => {
+    const condition = await fragment("condition");
+    expect(condition.$ref).toBe("#/$defs/Condition");
+    expect(Object.keys(condition.$defs as Json)).toContain("Condition");
+    const settings = await fragment("settings");
+    expect(Object.keys(settings.properties as Json)).toContain("theme");
+  });
+});
+
+describe("survey_examples", () => {
+  const server = createMcpServer({ url: "http://kvesto.test", token: "t", fetch: (() => {
+    throw new Error("no requests expected");
+  }) as typeof fetch });
+
+  it("lists the use cases when none is asked for", async () => {
+    const result = await call(server, "survey_examples");
+    expect(result.isError).toBeUndefined();
+    const list = JSON.parse(result.content[0]!.text) as { useCase: string; description: string }[];
+    expect(list.map((e) => e.useCase)).toEqual(["feedback", "nps", "quiz", "registration"]);
+    for (const e of list) expect(e.description.length).toBeGreaterThan(10);
+  });
+
+  it("returns a survey for each use case that SurveySchema accepts and has no property the format drops", async () => {
+    for (const useCase of ["feedback", "nps", "quiz", "registration"]) {
+      const result = await call(server, "survey_examples", { useCase });
+      expect(result.isError, useCase).toBeUndefined();
+      const survey = JSON.parse(result.content[0]!.text);
+      const parsed = SurveySchema.safeParse(survey);
+      expect(parsed.success ? [] : parsed.error.issues, useCase).toEqual([]);
+      expect(findUnknownKeys(survey), useCase).toEqual([]);
+    }
+    const quiz = JSON.parse((await call(server, "survey_examples", { useCase: "quiz" })).content[0]!.text);
+    expect(quiz.settings.quiz).toBeDefined();
+  });
+
+  it("names the use cases when the one asked for is unknown", async () => {
+    const result = await call(server, "survey_examples", { useCase: "poll" });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toMatch(/Unknown use case "poll".*feedback.*nps.*quiz.*registration/s);
+  });
+
+  it("is what the server's instructions point to, with survey_format and validate_survey", async () => {
+    const init = (await server.handle({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } })) as { result: { instructions: string } };
+    expect(init.result.instructions).toMatch(/survey_examples.*survey_format.*type.*validate_survey/s);
+  });
+});
+
 describe("protocol", () => {
   it("initializes, lists tools, answers ping and ignores notifications", async () => {
     const server = createMcpServer({ url: "http://kvesto.test", token: "t", fetch: (() => {
@@ -58,7 +188,7 @@ describe("protocol", () => {
     expect(await server.handle({ jsonrpc: "2.0", id: "p", method: "ping" })).toEqual({ jsonrpc: "2.0", id: "p", result: {} });
     const list = (await server.handle({ jsonrpc: "2.0", id: 3, method: "tools/list" })) as { result: { tools: { name: string; annotations: { readOnlyHint: boolean } }[] } };
     const names = list.result.tools.map((t) => t.name);
-    expect(names).toEqual(["list_surveys", "get_survey", "survey_format", "validate_survey", "create_survey", "update_survey", "publish_survey", "list_responses", "summarize_responses"]);
+    expect(names).toEqual(["list_surveys", "get_survey", "survey_format", "survey_examples", "validate_survey", "create_survey", "update_survey", "publish_survey", "list_responses", "summarize_responses"]);
     expect(list.result.tools.filter((t) => !t.annotations.readOnlyHint).map((t) => t.name)).toEqual(["create_survey", "update_survey", "publish_survey"]);
   });
 
@@ -70,7 +200,7 @@ describe("protocol", () => {
     }) as typeof fetch;
     const server = createMcpServer({ url: "http://kvesto.test", token: "t", fetch: spy, readOnly: true });
     const list = (await server.handle({ jsonrpc: "2.0", id: 1, method: "tools/list" })) as { result: { tools: { name: string }[] } };
-    expect(list.result.tools.map((t) => t.name)).toEqual(["list_surveys", "get_survey", "survey_format", "validate_survey", "list_responses", "summarize_responses"]);
+    expect(list.result.tools.map((t) => t.name)).toEqual(["list_surveys", "get_survey", "survey_format", "survey_examples", "validate_survey", "list_responses", "summarize_responses"]);
     for (const name of ["create_survey", "update_survey", "publish_survey"]) {
       expect(await server.handle({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: { id: "a", survey: { id: "a" } } } })).toMatchObject({ error: { code: -32602 } });
       await expect(server.callTool(name, { id: "a", survey: { id: "a" } })).rejects.toThrow();
@@ -120,9 +250,22 @@ describe("tools against a Kvesto server", () => {
     const valid = await call(editor, "validate_survey", { survey });
     expect(valid.isError).toBeUndefined();
     expect(JSON.parse(valid.content[0]!.text)).toMatchObject({ valid: true });
+    expect(JSON.parse(valid.content[0]!.text)).not.toHaveProperty("warnings");
+    const odd = { ...survey, pages: [{ id: "p", elements: [{ id: "q", type: "text", title: "Q", isRequired: true }] }] };
+    expect(JSON.parse((await call(editor, "validate_survey", { survey: odd })).content[0]!.text)).toMatchObject({
+      valid: true,
+      warnings: [{ path: "pages.0.elements.0.isRequired", message: expect.stringContaining('did you mean "required"') }],
+    });
+    const oddBad = await call(editor, "validate_survey", { survey: { ...odd, pages: [{ id: "p", elements: [{ id: "q", type: "text", isRequired: true }] }] } });
+    expect(oddBad.isError).toBe(true);
+    expect(JSON.parse(oddBad.content[0]!.text)).toMatchObject({ valid: false, warnings: [{ path: "pages.0.elements.0.isRequired" }] });
     const invalid = await call(editor, "validate_survey", { survey: { ...survey, pages: "x" } });
     expect(invalid.isError).toBe(true);
     expect(invalid.content[0]!.text).toContain('"valid": false');
+    const precise = await call(editor, "validate_survey", {
+      survey: { ...survey, pages: [{ id: "p", elements: [{ id: "q", type: "text", title: "Q", visibleIf: { question: "a", op: "zz", value: 1 } }] }] },
+    });
+    expect(JSON.parse(precise.content[0]!.text).issues).toEqual([expect.objectContaining({ path: "pages.0.elements.0.visibleIf.op" })]);
 
     expect((await call(editor, "create_survey", { survey })).isError).toBeUndefined();
     // The server's own validation still applies to what the agent sends.

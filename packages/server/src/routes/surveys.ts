@@ -1,5 +1,5 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import { diffSurvey, surveyAvailability, matchesAnyTrigger, inSample, matchingQuotas, refusalOf, SurveySchema, type Answers } from "@kvesto/core";
+import { diffSurvey, surveyAvailability, matchesAnyTrigger, inSample, matchingQuotas, refusalOf, SurveySchema, surveyIssues, type Answers } from "@kvesto/core";
 import type { Context } from "hono";
 import { startToken } from "../abuse.js";
 import { timeLimitOf, withoutAnswerKeys } from "../app-helpers.js";
@@ -21,7 +21,7 @@ export function registerSurveys(app: OpenAPIHono, ctx: AppContext): void {
     // Valid as part of a survey (its own id and the ids inside it checked together).
     const probe = SurveySchema.safeParse({ schemaVersion: 1, id: "library", title: "Library", pages: [{ id: "page", elements: [element] }] });
     if (!probe.success) {
-      return c.json({ error: "Not a valid question or panel", issues: probe.error.issues.map((i) => ({ path: i.path.slice(4).map(String), message: i.message })) }, 400);
+      return c.json({ error: "Not a valid question or panel", issues: surveyIssues(probe.error).map((i) => ({ path: i.path.slice(4).map(String), message: i.message })) }, 400);
     }
     return c.json(await library.addLibraryItem({ name, element }, workspaceOf(c) ?? null, userOf(c)?.id ?? null), 201);
   });

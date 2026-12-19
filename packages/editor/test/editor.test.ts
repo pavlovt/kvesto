@@ -101,4 +101,36 @@ describe("issues panel", () => {
     expect(target.querySelector(".kv-issue")).toBeNull(); // back on the design tab
     editor.destroy();
   });
+
+  it("warns about a property the format drops, with a did-you-mean and no Show button", () => {
+    const target = document.createElement("div");
+    document.body.append(target);
+    const survey = {
+      schemaVersion: 1 as const,
+      id: "s",
+      title: "S",
+      pages: [{ id: "p", elements: [{ type: "text" as const, id: "q", title: "Q", isRequired: true }] }],
+    } as unknown as Survey;
+    const editor = mountEditor(target, { survey, preview: false, view: "issues" });
+    flushSync();
+    const items = target.querySelectorAll('.kv-issue[data-rule="unknown-property"]');
+    expect(items).toHaveLength(1);
+    expect(items[0]!.textContent).toContain('did you mean "required"');
+    expect(items[0]!.textContent).toContain("pages.0.elements.0.isRequired");
+    expect(items[0]!.querySelector("button")).toBeNull();
+    expect(target.querySelector(".kv-issues-none")).toBeNull();
+    expect([...target.querySelectorAll("[role=tab]")].some((t) => t.textContent === "Issues (1)")).toBe(true);
+    editor.destroy();
+  });
+
+  it("lists a dropped property above the 'fix the errors first' text when the survey is invalid", () => {
+    const target = document.createElement("div");
+    document.body.append(target);
+    const survey = { schemaVersion: 1, id: "s", pages: [{ id: "p", elements: [{ type: "text", id: "q", title: "Q", isRequired: true }] }] } as unknown as Survey;
+    const editor = mountEditor(target, { survey, preview: false, view: "issues" });
+    flushSync();
+    expect(target.querySelectorAll('.kv-issue[data-rule="unknown-property"]')).toHaveLength(1);
+    expect(target.querySelector(".kv-issues-none")?.textContent).toMatch(/Fix the errors/);
+    editor.destroy();
+  });
 });

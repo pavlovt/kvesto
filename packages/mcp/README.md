@@ -39,8 +39,9 @@ It speaks MCP over stdio (one JSON-RPC message per line) and supports protocol v
 | --- | --- | --- |
 | `list_surveys` | The surveys the token can see. | |
 | `get_survey` | A survey's draft, or with `published: true` what respondents see. | |
-| `survey_format` | The JSON Schema of a survey document. | |
-| `validate_survey` | Schema check and lint of a document, saving nothing (runs locally). | |
+| `survey_format` | The JSON Schema of a survey document (minified). With `type` (a question type such as `rating`, `panel`, `content`, `image`, `condition` or `settings`) only that part, with the definitions it refers to: 6 KB for a rating instead of 46 KB. | |
+| `survey_examples` | A valid survey to start from for a use case: `feedback`, `nps`, `quiz` or `registration` (without `useCase`, the list of them). | |
+| `validate_survey` | Schema check and lint of a document, and a list of properties the format doesn't have (ignored, so likely a mistake such as `isRequired`), saving nothing (runs locally). | |
 | `create_survey` | Saves a new survey. | yes |
 | `update_survey` | Replaces a survey's draft. Respondents see it only after `publish_survey`. | yes |
 | `publish_survey` | Publishes the draft as a new version. | yes |

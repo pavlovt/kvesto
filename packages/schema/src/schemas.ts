@@ -77,19 +77,19 @@ export const ConditionOperatorSchema = z.enum([
 
 /** Compares the answer to one question (or one matrix row) with a value. */
 export const ComparisonSchema = z.object({
-  question: id,
+  question: id.meta({ description: "The id of the question whose answer is compared." }),
   /** For matrix questions: the row whose answer is compared. */
-  row: z.string().min(1).optional(),
+  row: z.string().min(1).optional().meta({ description: "For matrix questions: the row whose answer is compared." }),
   /**
    * Inside a repeating panel: `"item"` compares the answer in the same item
    * (an earlier question of that panel), and `"parent"` the answer in the
    * item around it (when the panel is inside another repeating panel).
    * Without a scope, the question must be outside every repeating panel.
    */
-  scope: z.enum(["item", "parent"]).optional(),
-  op: ConditionOperatorSchema,
+  scope: z.enum(["item", "parent"]).optional().meta({ description: "Inside a repeating panel: `\"item\"` compares the answer in the same item (an earlier question of that panel), and `\"parent\"` the answer in the item around it (when the panel is inside another repeating panel)." }),
+  op: ConditionOperatorSchema.meta({ description: "How to compare: \"eq\", \"neq\", \"gt\", \"gte\", \"lt\", \"lte\", \"contains\", \"notContains\", \"in\", \"notIn\", \"empty\" or \"notEmpty\"." }),
   /** Omitted for `empty` / `notEmpty`; an array for `in` / `notIn`. */
-  value: z.union([ConditionValueSchema, z.array(ConditionValueSchema)]).optional(),
+  value: z.union([ConditionValueSchema, z.array(ConditionValueSchema)]).optional().meta({ description: "Omitted for `empty` / `notEmpty`; an array for `in` / `notIn`." }),
 });
 
 export type ConditionValue = z.infer<typeof ConditionValueSchema>;
@@ -136,7 +136,11 @@ export const ConditionSchema: z.ZodType<Condition> = z.lazy(() =>
     ],
     { error: (iss) => explainCondition(iss.input, iss.errors) },
   ),
-).meta({ id: "Condition", description: "Conditional logic: a comparison, or all / any / not of conditions." });
+).meta({
+  id: "Condition",
+  description:
+    "Conditional logic, only about earlier questions: { \"question\": \"role\", \"op\": \"eq\", \"value\": \"dev\" }, an expression { \"expr\": \"{age} >= 18\" }, or { \"all\": [...] }, { \"any\": [...] } or { \"not\": {...} } of conditions.",
+});
 
 /** An optional error message shown instead of the validator's default one. */
 const validatorMessage = { message: DisplayTextSchema.optional() };
@@ -161,17 +165,17 @@ export const PatternValidatorSchema = z.object({
     .superRefine((p, ctx) => {
       const risk = regexRisk(p);
       if (risk) ctx.addIssue({ code: "custom", message: risk });
-    }),
+    }).meta({ description: "A regular expression the whole answer must match, such as \"^[A-Z]{3}$\"." }),
   /** Regular expression flags: any of `i`, `m`, `s`, `u`. */
-  flags: z.string().regex(/^[imsu]*$/, "Use only the flags i, m, s and u").optional(),
+  flags: z.string().regex(/^[imsu]*$/, "Use only the flags i, m, s and u").optional().meta({ description: "Regular expression flags: any of `i`, `m`, `s`, `u`." }),
   ...validatorMessage,
 });
 
 /** Number of characters. For text and comment. */
 export const LengthValidatorSchema = z.object({
   type: z.literal("length"),
-  min: bound.optional(),
-  max: bound.optional(),
+  min: bound.optional().meta({ description: "Fewest characters." }),
+  max: bound.optional().meta({ description: "Most characters." }),
   ...validatorMessage,
 });
 
@@ -181,16 +185,16 @@ export const LengthValidatorSchema = z.object({
  */
 export const RangeValidatorSchema = z.object({
   type: z.literal("range"),
-  min: z.union([z.number(), isoDate, isoTime]).optional(),
-  max: z.union([z.number(), isoDate, isoTime]).optional(),
+  min: z.union([z.number(), isoDate, isoTime]).optional().meta({ description: "Lowest allowed number (or date, or time)." }),
+  max: z.union([z.number(), isoDate, isoTime]).optional().meta({ description: "Highest allowed number (or date, or time)." }),
   ...validatorMessage,
 });
 
 /** How many options are picked (multiple choice), files attached, or matrix rows answered. */
 export const CountValidatorSchema = z.object({
   type: z.literal("count"),
-  min: bound.optional(),
-  max: bound.optional(),
+  min: bound.optional().meta({ description: "Fewest items picked." }),
+  max: bound.optional().meta({ description: "Most items picked." }),
   ...validatorMessage,
 });
 
@@ -212,9 +216,9 @@ export const ExpressionValidatorSchema = z.object({ type: z.literal("expression"
  */
 export const CustomValidatorSchema = z.object({
   type: z.literal("custom"),
-  name: id,
+  name: id.meta({ description: "The name of a function registered with `createSurvey({ validators })`." }),
   /** Passed to the registered function as-is. */
-  options: z.record(z.string(), z.unknown()).optional(),
+  options: z.record(z.string(), z.unknown()).optional().meta({ description: "Passed to the registered function as-is." }),
   ...validatorMessage,
 });
 
@@ -239,62 +243,62 @@ export type CustomValidator = z.infer<typeof CustomValidatorSchema>;
 export type ExpressionValidator = z.infer<typeof ExpressionValidatorSchema>;
 
 const questionBase = {
-  id,
-  title: RequiredDisplayTextSchema,
-  description: DisplayTextSchema.optional(),
-  required: z.boolean().optional(),
+  id: id.meta({ description: "Unique id of the question: letters, digits, '_' or '-' (at most 128), no spaces. Answers are keyed by it." }),
+  title: RequiredDisplayTextSchema.meta({ description: "The question text shown to the respondent: a string, or one string per language such as { \"en\": \"Name\", \"de\": \"Name\" }." }),
+  description: DisplayTextSchema.optional().meta({ description: "Optional help text under the title (a string or one string per language)." }),
+  required: z.boolean().optional().meta({ description: "The respondent must answer this question. Default false." }),
   /** Show the question only while this condition holds. Hidden questions are not validated or submitted. */
-  visibleIf: ConditionSchema.optional(),
+  visibleIf: ConditionSchema.optional().meta({ description: "Show the question only while this condition holds. Hidden questions are not validated or submitted." }),
   /** Make the question required while this condition holds (in addition to `required`). */
-  requiredIf: ConditionSchema.optional(),
+  requiredIf: ConditionSchema.optional().meta({ description: "Make the question required while this condition holds (in addition to `required`)." }),
   /** Extra rules for a non-empty answer. Empty answers are only checked by `required`. */
-  validators: z.array(ValidatorSchema).optional(),
+  validators: z.array(ValidatorSchema).optional().meta({ description: "Extra rules for a non-empty answer. Empty answers are only checked by `required`." }),
   /** The starting answer. */
   // Lazy: the answer schemas are defined further down.
-  defaultValue: z.lazy(() => ItemAnswerValueSchema).optional(),
+  defaultValue: z.lazy(() => ItemAnswerValueSchema).optional().meta({ description: "The starting answer." }),
   /** A starting answer worked out when the question is first shown, e.g. `"{price} * {quantity}"`. */
-  defaultExpr: ExpressionTextSchema.optional(),
+  defaultExpr: ExpressionTextSchema.optional().meta({ description: "A starting answer worked out when the question is first shown, e.g. `\"{price} * {quantity}\"`." }),
   /** Shown but not editable. The server refuses an answer that differs from the default. */
-  readOnly: z.boolean().optional(),
+  readOnly: z.boolean().optional().meta({ description: "Shown but not editable. The server refuses an answer that differs from the default." }),
   /**
    * Personal data. The server masks the answer in response lists, exports and webhooks unless the caller may
    * `response:read-pii`.
    */
-  pii: z.boolean().optional(),
+  pii: z.boolean().optional().meta({ description: "Personal data. The server masks the answer in response lists, exports and webhooks unless the caller may `response:read-pii`." }),
   /** An attention check (M79): a response that answers this otherwise is flagged `attentionFailed`. Never blocks a submission. */
-  attentionCheck: z.object({ expected: z.lazy(() => ItemAnswerValueSchema) }).optional(),
+  attentionCheck: z.object({ expected: z.lazy(() => ItemAnswerValueSchema) }).optional().meta({ description: "An attention check (M79): a response that answers this otherwise is flagged `attentionFailed`." }),
   /** Editable only while this condition holds; otherwise shown read-only. */
-  enableIf: ConditionSchema.optional(),
+  enableIf: ConditionSchema.optional().meta({ description: "Editable only while this condition holds; otherwise shown read-only." }),
   /** Clear the answer whenever this condition becomes true (for example when an earlier choice changes). */
-  resetIf: ConditionSchema.optional(),
+  resetIf: ConditionSchema.optional().meta({ description: "Clear the answer whenever this condition becomes true (for example when an earlier choice changes)." }),
   /** Quizzes: the right answer (a list for several choices, an object of row → column for a matrix). */
-  correctAnswer: z.lazy(() => ItemAnswerValueSchema).optional(),
+  correctAnswer: z.lazy(() => ItemAnswerValueSchema).optional().meta({ description: "Quizzes: the right answer (a list for several choices, an object of row → column for a matrix)." }),
   /** What a right answer is worth. Default 1. */
-  points: z.number().nonnegative().optional(),
+  points: z.number().nonnegative().optional().meta({ description: "What a right answer is worth. Default 1." }),
   /** Lists and matrices: points for each right part instead of all or nothing. */
-  partialCredit: z.boolean().optional(),
+  partialCredit: z.boolean().optional().meta({ description: "Lists and matrices: points for each right part instead of all or nothing." }),
   /** With partial credit: points taken off for each wrong choice (never below zero). */
-  penalty: z.number().nonnegative().optional(),
+  penalty: z.number().nonnegative().optional().meta({ description: "With partial credit: points taken off for each wrong choice (never below zero)." }),
   /** Shown after submitting, when the quiz shows correct answers. */
-  feedback: z.object({ correct: DisplayTextSchema.optional(), wrong: DisplayTextSchema.optional() }).optional(),
+  feedback: z.object({ correct: DisplayTextSchema.optional(), wrong: DisplayTextSchema.optional() }).optional().meta({ description: "Shown after submitting, when the quiz shows correct answers." }),
 };
 
 export const ChoiceSchema = z.object({
-  value: z.string().min(1),
-  label: RequiredDisplayTextSchema,
+  value: z.string().min(1).meta({ description: "What answers store when this choice is picked: a short id such as \"a\"." }),
+  label: RequiredDisplayTextSchema.meta({ description: "The text shown to the respondent (a string or one string per language)." }),
   /** Assessments: what picking this choice scores. */
-  score: z.number().optional(),
+  score: z.number().optional().meta({ description: "Assessments: what picking this choice scores." }),
   /**
    * "None of the above": on a multiple-choice question, picking this choice clears the others and picking
    * another clears this one, and an answer that combines it with another choice is refused.
    */
-  exclusive: z.boolean().optional(),
+  exclusive: z.boolean().optional().meta({ description: "\"None of the above\": on a multiple-choice question, picking this choice clears the others and picking another clears this one, and an answer that combines it with another choice is refused." }),
   /** Offer this choice (or matrix row or column) only while this condition holds. A hidden pick is dropped from the answer. */
-  visibleIf: ConditionSchema.optional(),
+  visibleIf: ConditionSchema.optional().meta({ description: "Offer this choice (or matrix row or column) only while this condition holds. A hidden pick is dropped from the answer." }),
   /** Show this choice, but not selectable, until this condition holds. */
-  enableIf: ConditionSchema.optional(),
+  enableIf: ConditionSchema.optional().meta({ description: "Show this choice, but not selectable, until this condition holds." }),
   /** Keep this choice in its place when the question's choices are shuffled or sorted (`choicesOrder`). */
-  pinned: z.boolean().optional(),
+  pinned: z.boolean().optional().meta({ description: "Keep this choice in its place when the question's choices are shuffled or sorted (`choicesOrder`)." }),
 });
 
 /** The value an answer holds when the respondent picks the "Other" choice (see `other` on choice questions). */
@@ -308,14 +312,14 @@ export const otherKey = (questionId: string): string =>
 /** An "Other" choice with a text box. */
 export const OtherOptionSchema = z.object({
   /** The label of the choice. Default "Other". */
-  label: DisplayTextSchema.optional(),
+  label: DisplayTextSchema.optional().meta({ description: "The label of the choice. Default \"Other\"." }),
   /** The text must be filled in when "Other" is picked. */
-  required: z.boolean().optional(),
+  required: z.boolean().optional().meta({ description: "The text must be filled in when \"Other\" is picked." }),
 });
 
 /** Use one of the survey's shared `choiceLists` instead of listing the choices here. */
 export const ChoiceListRefSchema = z.object({
-  list: z.string().min(1).max(128),
+  list: z.string().min(1).max(128).meta({ description: "The name of a list in the survey's `choiceLists`." }),
 });
 export type ChoiceListRef = z.infer<typeof ChoiceListRefSchema>;
 
@@ -338,8 +342,8 @@ const ChoicesSchema = z.union([z.array(ChoiceSchema), ChoiceListRefSchema], {
  * `selected`, and everything for `unselected`.
  */
 export const ChoicesFromQuestionSchema = z.object({
-  question: id,
-  filter: z.enum(["selected", "unselected", "all"]).default("selected"),
+  question: id.meta({ description: "The id of an earlier choice, ranking or matrix question." }),
+  filter: z.enum(["selected", "unselected", "all"]).default("selected").meta({ description: "Which of its choices to offer: \"selected\" (default), \"unselected\" or \"all\"." }),
 });
 
 /**
@@ -351,8 +355,8 @@ export const ChoicesFromQuestionSchema = z.object({
 export const ChoicesFromSourceSchema = z.object({
   source: z
     .string()
-    .regex(/^[A-Za-z][\w.-]{0,63}$/, "Use letters, digits, '.', '_' or '-'"),
-  dependsOn: z.array(id).max(5).optional(),
+    .regex(/^[A-Za-z][\w.-]{0,63}$/, "Use letters, digits, '.', '_' or '-'").meta({ description: "The name of a source registered with `createSurvey({ choiceSources })`." }),
+  dependsOn: z.array(id).max(5).optional().meta({ description: "Earlier questions whose answers are passed to the source as parameters (at most 5)." }),
 });
 
 export const ChoicesFromSchema = z.union([
@@ -364,16 +368,16 @@ export type ChoicesFrom = z.infer<typeof ChoicesFromSchema>;
 /** Options the single-choice, multiple-choice and dropdown questions share. */
 const choiceOptions = {
   /** Take the choices from an earlier question instead of writing them (leave `choices` out). */
-  choicesFrom: ChoicesFromSchema.optional(),
+  choicesFrom: ChoicesFromSchema.optional().meta({ description: "Take the choices from an earlier question instead of writing them (leave `choices` out)." }),
   /** Add an "Other" choice with a text box. The typed text is kept under the answer key `<question id>.other`. */
-  other: OtherOptionSchema.optional(),
+  other: OtherOptionSchema.optional().meta({ description: "Add an \"Other\" choice with a text box. The typed text is kept under the answer key `<question id>.other`." }),
   /** How many columns to lay a long list of choices out in. */
-  columns: z.number().int().min(1).max(6).optional(),
+  columns: z.number().int().min(1).max(6).optional().meta({ description: "How many columns to lay a long list of choices out in." }),
   /**
    * The order the choices are shown in: shuffled for each respondent (`random`), or sorted by label. Choices with
    * `pinned`, the "Other" choice and exclusive choices ("None of the above") keep their place.
    */
-  choicesOrder: z.enum(["random", "asc", "desc"]).optional(),
+  choicesOrder: z.enum(["random", "asc", "desc"]).optional().meta({ description: "The order the choices are shown in: shuffled for each respondent (`random`), or sorted by label." }),
 };
 
 /** An image source: an http(s) URL, a relative path, or a `data:image/…` URL. Never `javascript:` and the like. */
@@ -436,104 +440,104 @@ export type PhoneOptions = z.infer<typeof PhoneOptionsSchema>;
 export const TextQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("text"),
-  placeholder: DisplayTextSchema.optional(),
+  placeholder: DisplayTextSchema.optional().meta({ description: "Hint text shown in the empty input." }),
   inputType: z
     .enum(["text", "email", "number", "date", "time", "url", "tel", "phone"])
-    .optional(),
+    .optional().meta({ description: "The kind of input: \"text\" (default), \"email\", \"number\", \"date\", \"time\", \"url\", \"tel\" or \"phone\"." }),
   /** Shape typing as it goes (a pattern, a number or an amount). The stored answer has no separators. */
-  mask: MaskSchema.optional(),
+  mask: MaskSchema.optional().meta({ description: "Shape typing as it goes (a pattern, a number or an amount). The stored answer has no separators." }),
   /** For `inputType: "phone"`: the countries to pick the dial code from, and the one to start with. */
-  phone: PhoneOptionsSchema.optional(),
+  phone: PhoneOptionsSchema.optional().meta({ description: "For `inputType: \"phone\"`: the countries to pick the dial code from, and the one to start with." }),
   /**
    * The HTML `autocomplete` token, so browsers can fill personal data (WCAG 1.3.5), e.g. "name", "email",
    * "postal-code". Email, phone and URL inputs get one by default.
    */
-  autocomplete: z.string().max(100).regex(/^[a-z0-9 -]+$/).optional(),
+  autocomplete: z.string().max(100).regex(/^[a-z0-9 -]+$/).optional().meta({ description: "The HTML `autocomplete` token, so browsers can fill personal data (WCAG 1.3.5), e.g. \"name\", \"email\", \"postal-code\"." }),
 });
 
 export const CommentQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("comment"),
-  placeholder: DisplayTextSchema.optional(),
-  rows: z.number().int().positive().optional(),
+  placeholder: DisplayTextSchema.optional().meta({ description: "Hint text shown in the empty input." }),
+  rows: z.number().int().positive().optional().meta({ description: "Visible lines of the text area." }),
 });
 
 export const SingleChoiceQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("single-choice"),
-  choices: ChoicesSchema.default([]),
+  choices: ChoicesSchema.default([]).meta({ description: "The options: a list of { \"value\": \"a\", \"label\": \"A\" } (the value is what answers store), or { \"list\": \"name\" } for a shared choice list." }),
   ...choiceOptions,
 });
 
 export const MultipleChoiceQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("multiple-choice"),
-  choices: ChoicesSchema.default([]),
+  choices: ChoicesSchema.default([]).meta({ description: "The options: a list of { \"value\": \"a\", \"label\": \"A\" } (the value is what answers store), or { \"list\": \"name\" } for a shared choice list." }),
   ...choiceOptions,
   /** Add a "Select all" control. It is not stored as a value. */
-  selectAll: z.boolean().optional(),
+  selectAll: z.boolean().optional().meta({ description: "Add a \"Select all\" control. It is not stored as a value." }),
 });
 
 export const DropdownQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("dropdown"),
-  choices: ChoicesSchema.default([]),
+  choices: ChoicesSchema.default([]).meta({ description: "The options: a list of { \"value\": \"a\", \"label\": \"A\" } (the value is what answers store), or { \"list\": \"name\" } for a shared choice list." }),
   other: choiceOptions.other,
   choicesFrom: choiceOptions.choicesFrom,
   choicesOrder: choiceOptions.choicesOrder,
   /** Type to filter the choices, for long lists. */
-  searchable: z.boolean().optional(),
+  searchable: z.boolean().optional().meta({ description: "Type to filter the choices, for long lists." }),
 });
 
 /** One input of a multi-text question. */
 export const MultiTextItemSchema = z.object({
-  value: z.string().min(1),
-  label: RequiredDisplayTextSchema,
-  inputType: z.enum(["text", "number", "email", "tel", "url", "date"]).optional(),
+  value: z.string().min(1).meta({ description: "The key of this input in the answer." }),
+  label: RequiredDisplayTextSchema.meta({ description: "The text shown next to the input (a string or one string per language)." }),
+  inputType: z.enum(["text", "number", "email", "tel", "url", "date"]).optional().meta({ description: "The kind of input: \"text\" (default), \"number\", \"email\", \"tel\", \"url\" or \"date\"." }),
   /** This input must be filled in whenever the question is answered (or required). */
-  required: z.boolean().optional(),
+  required: z.boolean().optional().meta({ description: "This input must be filled in whenever the question is answered (or required)." }),
   /**
    * The HTML `autocomplete` token, so browsers can fill personal data (WCAG 1.3.5), e.g. "name", "email",
    * "postal-code". Email, phone and URL inputs get one by default.
    */
-  autocomplete: z.string().max(100).regex(/^[a-z0-9 -]+$/).optional(),
+  autocomplete: z.string().max(100).regex(/^[a-z0-9 -]+$/).optional().meta({ description: "The HTML `autocomplete` token, so browsers can fill personal data (WCAG 1.3.5), e.g. \"name\", \"email\", \"postal-code\"." }),
 });
 
 /** Several labelled inputs in one question. Answer: `{ [itemValue]: string }`. */
 export const MultiTextQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("multi-text"),
-  items: z.array(MultiTextItemSchema).min(1),
+  items: z.array(MultiTextItemSchema).min(1).meta({ description: "The inputs, at least one: [{ \"value\": \"first\", \"label\": \"First name\" }]. The answer is keyed by value." }),
 });
 
 /** A number picked on a slider. Answer: a number. */
 export const SliderQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("slider"),
-  min: z.number().default(0),
-  max: z.number().default(100),
-  step: z.number().positive().default(1),
+  min: z.number().default(0).meta({ description: "Lowest value. Default 0." }),
+  max: z.number().default(100).meta({ description: "Highest value. Default 100." }),
+  step: z.number().positive().default(1).meta({ description: "Size of one step. Default 1." }),
   /** Shown after the value, such as "%" or "km". */
-  unit: DisplayTextSchema.optional(),
+  unit: DisplayTextSchema.optional().meta({ description: "Shown after the value, such as \"%\" or \"km\"." }),
 });
 
 /** Pick several from a searchable list, optionally adding your own. Answer: choice values (and typed entries). */
 export const TagsQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("tags"),
-  choices: z.array(ChoiceSchema).min(1),
+  choices: z.array(ChoiceSchema).min(1).meta({ description: "The entries to pick from, at least one: [{ \"value\": \"a\", \"label\": \"A\" }]." }),
   /** Let respondents add entries that aren't in the list. */
-  allowCustom: z.boolean().optional(),
+  allowCustom: z.boolean().optional().meta({ description: "Let respondents add entries that aren't in the list." }),
   /** Most entries. */
-  maxTags: z.number().int().positive().optional(),
+  maxTags: z.number().int().positive().optional().meta({ description: "Most entries." }),
 });
 
 /** Choose pictures. Answer: a choice value, or several with `multiple`. */
 export const ImageChoiceQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("image-choice"),
-  choices: z.array(ImageChoiceSchema).min(1),
-  multiple: z.boolean().optional(),
+  choices: z.array(ImageChoiceSchema).min(1).meta({ description: "The pictures, at least one: [{ \"value\": \"a\", \"label\": \"Cat\", \"imageUrl\": \"https://example.com/cat.png\" }]. The label is the text alternative." }),
+  multiple: z.boolean().optional().meta({ description: "Let the respondent pick several pictures." }),
 });
 
 /**
@@ -549,25 +553,25 @@ export const RATING_METRIC_SCALES: Record<"nps" | "csat" | "ces", [number, numbe
 export const RatingQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("rating"),
-  min: z.number().int().default(1),
-  max: z.number().int().default(5),
+  min: z.number().int().default(1).meta({ description: "Lowest point of the scale. Default 1." }),
+  max: z.number().int().default(5).meta({ description: "Highest point of the scale. Default 5." }),
   /** Report a standard score for this question (see `RatingMetricSchema`). */
-  metric: RatingMetricSchema.optional(),
+  metric: RatingMetricSchema.optional().meta({ description: "Report a standard score for this question: \"nps\" (0 to 10), \"csat\", \"ces\" or \"likert\"." }),
   /** What the lowest and highest points mean ("Not at all likely", "Extremely likely"). */
-  lowLabel: DisplayTextSchema.optional(),
-  highLabel: DisplayTextSchema.optional(),
+  lowLabel: DisplayTextSchema.optional().meta({ description: "What the lowest point means, such as \"Not at all likely\"." }),
+  highLabel: DisplayTextSchema.optional().meta({ description: "What the highest point means, such as \"Extremely likely\"." }),
 });
 
 export const BooleanQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("boolean"),
-  labelTrue: DisplayTextSchema.optional(),
-  labelFalse: DisplayTextSchema.optional(),
+  labelTrue: DisplayTextSchema.optional().meta({ description: "Text of the yes option (a string or one per language)." }),
+  labelFalse: DisplayTextSchema.optional().meta({ description: "Text of the no option (a string or one per language)." }),
   /**
    * A consent checkbox: the title is what the respondent agrees to. It must be ticked before the survey can be
    * submitted, and the server records the text and the time with the response (`meta.consent`).
    */
-  consent: z.boolean().optional(),
+  consent: z.boolean().optional().meta({ description: "A consent checkbox: the title is what the respondent agrees to. It must be ticked before the survey can be submitted, and the server records the text and the time with the response (`meta.consent`)." }),
 });
 
 /**
@@ -578,24 +582,24 @@ export const BooleanQuestionSchema = z.object({
 export const MatrixQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("matrix"),
-  rows: z.array(ChoiceSchema).min(1),
-  columns: z.array(ChoiceSchema).min(1),
+  rows: z.array(ChoiceSchema).min(1).meta({ description: "The statements, one per row, at least one: [{ \"value\": \"service\", \"label\": \"Service\" }]." }),
+  columns: z.array(ChoiceSchema).min(1).meta({ description: "The answers every row chooses from, at least one: [{ \"value\": \"good\", \"label\": \"Good\" }]." }),
   /** Allow several columns per row (checkboxes instead of radio buttons). */
-  multiple: z.boolean().optional(),
+  multiple: z.boolean().optional().meta({ description: "Allow several columns per row (checkboxes instead of radio buttons)." }),
 });
 
 /** One column of a grid question: what kind of input each cell of the column has. */
 export const GridColumnSchema = z.object({
-  value: z.string().min(1),
-  label: RequiredDisplayTextSchema,
+  value: z.string().min(1).meta({ description: "The key of this column in the answer." }),
+  label: RequiredDisplayTextSchema.meta({ description: "The column heading (a string or one string per language)." }),
   /** The input in each cell. */
-  cellType: z.enum(["text", "number", "dropdown", "boolean"]),
+  cellType: z.enum(["text", "number", "dropdown", "boolean"]).meta({ description: "The input in each cell." }),
   /** The options of a `dropdown` column. */
-  choices: z.array(ChoiceSchema).min(1).optional(),
+  choices: z.array(ChoiceSchema).min(1).optional().meta({ description: "The options of a `dropdown` column." }),
   /** Every row the respondent fills in must have this column too. */
-  required: z.boolean().optional(),
+  required: z.boolean().optional().meta({ description: "Every row the respondent fills in must have this column too." }),
   /** Rules for each non-empty cell (pattern and length for text, range for number). */
-  validators: z.array(ValidatorSchema).optional(),
+  validators: z.array(ValidatorSchema).optional().meta({ description: "Rules for each non-empty cell (pattern and length for text, range for number)." }),
 });
 
 /**
@@ -607,23 +611,23 @@ export const GridQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("grid"),
   /** The fixed rows. May be empty when respondents add their own with `addRows`. */
-  rows: z.array(ChoiceSchema).default([]),
-  columns: z.array(GridColumnSchema).min(1),
+  rows: z.array(ChoiceSchema).default([]).meta({ description: "The fixed rows. May be empty when respondents add their own with `addRows`." }),
+  columns: z.array(GridColumnSchema).min(1).meta({ description: "The columns, each with the kind of input in its cells: [{ \"value\": \"qty\", \"label\": \"Quantity\", \"cellType\": \"number\" }]." }),
   /** Let respondents add rows of their own. Their rows are keyed by generated ids (`r1`, `r2`, …). */
-  addRows: z.boolean().optional(),
+  addRows: z.boolean().optional().meta({ description: "Let respondents add rows of their own. Their rows are keyed by generated ids (`r1`, `r2`, …)." }),
   /** With `addRows`: the runner starts with this many added rows, and answers need at least this many. */
-  minRows: z.number().int().nonnegative().optional(),
+  minRows: z.number().int().nonnegative().optional().meta({ description: "With `addRows`: the runner starts with this many added rows, and answers need at least this many." }),
   /** With `addRows`: most rows a respondent can add. */
-  maxRows: z.number().int().positive().optional(),
+  maxRows: z.number().int().positive().optional().meta({ description: "With `addRows`: most rows a respondent can add." }),
   /** Text of the add button. */
-  addRowLabel: DisplayTextSchema.optional(),
+  addRowLabel: DisplayTextSchema.optional().meta({ description: "Text of the add button." }),
 });
 
 /** Order a list of choices. Answer: every choice value, most preferred first. */
 export const RankingQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("ranking"),
-  choices: z.array(ChoiceSchema).min(2),
+  choices: z.array(ChoiceSchema).min(2).meta({ description: "The items to put in order, at least two: [{ \"value\": \"a\", \"label\": \"A\" }]." }),
 });
 
 /**
@@ -633,11 +637,11 @@ export const RankingQuestionSchema = z.object({
 export const ConstantSumQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("constant-sum"),
-  choices: z.array(ChoiceSchema).min(2),
+  choices: z.array(ChoiceSchema).min(2).meta({ description: "The options that share the total, at least two: [{ \"value\": \"a\", \"label\": \"A\" }]." }),
   /** What the shares add up to. Default 100. */
-  total: z.number().positive().default(100),
+  total: z.number().positive().default(100).meta({ description: "What the shares add up to. Default 100." }),
   /** Shown after each share, such as "%" or "points". */
-  unit: DisplayTextSchema.optional(),
+  unit: DisplayTextSchema.optional().meta({ description: "Shown after each share, such as \"%\" or \"points\"." }),
 });
 
 const percent = z.number().min(0).max(100);
@@ -674,11 +678,11 @@ export type HotspotRegion = z.infer<typeof HotspotRegionSchema>;
 export const HotspotQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("hotspot"),
-  image: ImageSourceSchema,
+  image: ImageSourceSchema.meta({ description: "The picture: an http(s) URL, a relative path or a data:image URL." }),
   /** Describes the image for screen readers. */
-  alt: DisplayTextSchema,
-  regions: z.array(HotspotRegionSchema).min(1),
-  multiple: z.boolean().optional(),
+  alt: DisplayTextSchema.meta({ description: "Describes the image for screen readers." }),
+  regions: z.array(HotspotRegionSchema).min(1).meta({ description: "The clickable areas, in percent of the image: [{ \"shape\": \"rect\", \"value\": \"head\", \"label\": \"Head\", \"x\": 10, \"y\": 5, \"width\": 20, \"height\": 20 }]." }),
+  multiple: z.boolean().optional().meta({ description: "Let the respondent pick several regions." }),
 });
 
 /**
@@ -688,8 +692,8 @@ export const HotspotQuestionSchema = z.object({
 export const CardSortQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("card-sort"),
-  cards: z.array(ChoiceSchema).min(2),
-  groups: z.array(ChoiceSchema).min(2),
+  cards: z.array(ChoiceSchema).min(2).meta({ description: "The cards to sort, at least two: [{ \"value\": \"a\", \"label\": \"A\" }]." }),
+  groups: z.array(ChoiceSchema).min(2).meta({ description: "The groups to sort the cards into, at least two: [{ \"value\": \"g1\", \"label\": \"Group 1\" }]." }),
 });
 
 /**
@@ -700,14 +704,14 @@ export const CardSortQuestionSchema = z.object({
 export const MaxDiffQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("maxdiff"),
-  choices: z.array(ChoiceSchema).min(3),
+  choices: z.array(ChoiceSchema).min(3).meta({ description: "The options to compare, at least three: [{ \"value\": \"a\", \"label\": \"A\" }]." }),
   /** How many sets a respondent answers. Default 8. */
-  sets: z.number().int().min(1).max(30).default(8),
+  sets: z.number().int().min(1).max(30).default(8).meta({ description: "How many sets a respondent answers. Default 8." }),
   /** How many options each set shows. Default 4. */
-  perSet: z.number().int().min(3).max(7).default(4),
+  perSet: z.number().int().min(3).max(7).default(4).meta({ description: "How many options each set shows. Default 4." }),
   /** Labels for the two picks. Default "Best" and "Worst". */
-  bestLabel: DisplayTextSchema.optional(),
-  worstLabel: DisplayTextSchema.optional(),
+  bestLabel: DisplayTextSchema.optional().meta({ description: "Label of the best pick. Default \"Best\"." }),
+  worstLabel: DisplayTextSchema.optional().meta({ description: "Label of the worst pick. Default \"Worst\"." }),
 });
 
 /**
@@ -718,15 +722,15 @@ export const FileQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("file"),
   /** Accepted MIME types or extensions, e.g. ["image/*", "application/pdf", ".csv"]. Default: anything. */
-  accept: z.array(z.string().min(1)).optional(),
+  accept: z.array(z.string().min(1)).optional().meta({ description: "Accepted MIME types or extensions, e.g. [\"image/*\", \"application/pdf\", \".csv\"]. Default: anything." }),
   /** Maximum size per file in bytes. */
-  maxSize: z.number().int().positive().optional(),
+  maxSize: z.number().int().positive().optional().meta({ description: "Maximum size per file in bytes." }),
   /** How many files a respondent may attach. Default 1. */
-  maxFiles: z.number().int().positive().default(1),
+  maxFiles: z.number().int().positive().default(1).meta({ description: "How many files a respondent may attach. Default 1." }),
   /** Open the camera on a phone: `"environment"` (the back camera) or `"user"` (the front one). */
-  capture: z.enum(["environment", "user"]).optional(),
+  capture: z.enum(["environment", "user"]).optional().meta({ description: "Open the camera on a phone: `\"environment\"` (the back camera) or `\"user\"` (the front one)." }),
   /** Photos wider than this (pixels) are shrunk in the browser before upload, and the server refuses a wider PNG, JPEG, GIF, WebP or BMP. */
-  maxImageWidth: z.number().int().min(100).max(8000).optional(),
+  maxImageWidth: z.number().int().min(100).max(8000).optional().meta({ description: "Photos wider than this (pixels) are shrunk in the browser before upload, and the server refuses a wider PNG, JPEG, GIF, WebP or BMP." }),
 });
 
 /**
@@ -737,10 +741,10 @@ export const LocationQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("location"),
   /** Personal data by default: masked unless the caller may read PII. */
-  pii: z.boolean().default(true),
-  mode: z.enum(["point", "path", "area"]).default("point"),
+  pii: z.boolean().default(true).meta({ description: "Personal data by default: masked unless the caller may read PII." }),
+  mode: z.enum(["point", "path", "area"]).default("point").meta({ description: "What is picked: \"point\" (default), \"path\" or \"area\"." }),
   /** For a point from the device's position: the largest accuracy radius accepted, in metres. */
-  minAccuracy: z.number().positive().optional(),
+  minAccuracy: z.number().positive().optional().meta({ description: "For a point from the device's position: the largest accuracy radius accepted, in metres." }),
 });
 
 /** A barcode or QR code, scanned with the camera where the browser can, or typed. */
@@ -748,9 +752,9 @@ export const BarcodeQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("barcode"),
   /** BarcodeDetector format names to look for (`"qr_code"`, `"ean_13"`, …). Default: all the browser knows. */
-  formats: z.array(z.string().min(1).max(40)).max(30).optional(),
+  formats: z.array(z.string().min(1).max(40)).max(30).optional().meta({ description: "BarcodeDetector format names to look for (`\"qr_code\"`, `\"ean_13\"`, …). Default: all the browser knows." }),
   /** Whether the respondent may type the code when scanning isn't possible. Default true. */
-  allowTyped: z.boolean().default(true),
+  allowTyped: z.boolean().default(true).meta({ description: "Whether the respondent may type the code when scanning isn't possible. Default true." }),
 });
 
 /**
@@ -761,12 +765,12 @@ export const BarcodeQuestionSchema = z.object({
 export const ComputedQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("computed"),
-  expr: ExpressionTextSchema,
+  expr: ExpressionTextSchema.meta({ description: "The expression to calculate, with answers as {id}: \"{price} * {quantity}\"." }),
   /** Round numbers to this many decimals for display. */
-  decimals: z.number().int().min(0).max(10).optional(),
+  decimals: z.number().int().min(0).max(10).optional().meta({ description: "Round numbers to this many decimals for display." }),
   /** Text before and after the value, such as a currency sign or a unit. */
-  prefix: DisplayTextSchema.optional(),
-  suffix: DisplayTextSchema.optional(),
+  prefix: DisplayTextSchema.optional().meta({ description: "Text shown before the value, such as a currency sign." }),
+  suffix: DisplayTextSchema.optional().meta({ description: "Text shown after the value." }),
 });
 
 /** A named value worked out from answers, usable in expressions and piping as `{name}`. */
@@ -807,12 +811,12 @@ export const SignatureQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("signature"),
   /** Drawing area in CSS pixels. */
-  width: z.number().int().min(100).max(2000).default(400),
-  height: z.number().int().min(50).max(1000).default(160),
+  width: z.number().int().min(100).max(2000).default(400).meta({ description: "Drawing area in CSS pixels." }),
+  height: z.number().int().min(50).max(1000).default(160).meta({ description: "Height of the drawing area in CSS pixels. Default 160." }),
   /** Pen colour, a CSS colour. Default black. */
-  penColor: z.string().regex(/^#[0-9a-fA-F]{3,8}$/).optional(),
+  penColor: z.string().regex(/^#[0-9a-fA-F]{3,8}$/).optional().meta({ description: "Pen colour, a CSS colour. Default black." }),
   /** Largest PNG in bytes. Default 512 KB. */
-  maxSize: z.number().int().positive().optional(),
+  maxSize: z.number().int().positive().optional().meta({ description: "Largest PNG in bytes. Default 512 KB." }),
 });
 
 /**
@@ -824,11 +828,11 @@ export const SignatureQuestionSchema = z.object({
 export const RecordingQuestionSchema = z.object({
   ...questionBase,
   type: z.literal("recording"),
-  media: z.enum(["audio", "video"]).default("audio"),
+  media: z.enum(["audio", "video"]).default("audio").meta({ description: "What is recorded: \"audio\" (default) or \"video\"." }),
   /** Longest recording in seconds. Default 120. */
-  maxDuration: z.number().int().min(1).max(3600).default(120),
+  maxDuration: z.number().int().min(1).max(3600).default(120).meta({ description: "Longest recording in seconds. Default 120." }),
   /** Largest recording in bytes. Default 10 MB for audio, 50 MB for video. */
-  maxSize: z.number().int().positive().optional(),
+  maxSize: z.number().int().positive().optional().meta({ description: "Largest recording in bytes. Default 10 MB for audio, 50 MB for video." }),
 });
 
 /** The type name of a custom question type: `x-` and then lower-case letters, digits and dashes. */
@@ -994,21 +998,21 @@ export const MAX_CONTENT_LENGTH = 20_000;
  */
 export const ContentElementSchema = z.object({
   type: z.literal("content"),
-  id,
-  visibleIf: ConditionSchema.optional(),
-  markdown: boundedText(MAX_CONTENT_LENGTH).optional(),
-  html: z.string().max(MAX_CONTENT_LENGTH).optional(),
+  id: id.meta({ description: "Unique id of the block: letters, digits, '_' or '-', no spaces." }),
+  visibleIf: ConditionSchema.optional().meta({ description: "Show the block only while this condition holds." }),
+  markdown: boundedText(MAX_CONTENT_LENGTH).optional().meta({ description: "The text, in a small Markdown subset (bold, italic, links, lists) with answer placeholders such as {name}." }),
+  html: z.string().max(MAX_CONTENT_LENGTH).optional().meta({ description: "Raw HTML, shown only when the host passes a sanitizer to the renderer; otherwise ignored." }),
 });
 
 /** An image. `alt` describes it for screen readers; use `""` only for a purely decorative image. */
 export const ImageElementSchema = z.object({
   type: z.literal("image"),
-  id,
-  visibleIf: ConditionSchema.optional(),
-  src: ImageSourceSchema,
-  alt: DisplayTextSchema,
+  id: id.meta({ description: "Unique id of the image: letters, digits, '_' or '-', no spaces." }),
+  visibleIf: ConditionSchema.optional().meta({ description: "Show the image only while this condition holds." }),
+  src: ImageSourceSchema.meta({ description: "The picture: an http(s) URL, a relative path or a data:image URL." }),
+  alt: DisplayTextSchema.meta({ description: "What the image shows, for screen readers. Use \"\" only for a purely decorative image." }),
   /** Width in CSS pixels. Default: the image's own width, never wider than the survey. */
-  width: z.number().int().positive().max(4000).optional(),
+  width: z.number().int().positive().max(4000).optional().meta({ description: "Width in CSS pixels. Default: the image's own width, never wider than the survey." }),
 });
 
 export type ContentElement = z.infer<typeof ContentElementSchema>;
@@ -1020,14 +1024,14 @@ export type DisplayElement = ContentElement | ImageElement;
 export const SurveySettingsSchema = z
   .looseObject({
     /** `"page"` shows a page at a time (default); `"question"` one question (or panel, or block) at a time. */
-    layout: z.enum(["page", "question"]).optional(),
+    layout: z.enum(["page", "question"]).optional().meta({ description: "`\"page\"` shows a page at a time (default); `\"question\"` one question (or panel, or block) at a time." }),
     /** Show a progress bar. Default: on in the question layout, off in the page layout. */
-    progressBar: z.boolean().optional(),
+    progressBar: z.boolean().optional().meta({ description: "Show a progress bar. Default: on in the question layout, off in the page layout." }),
     /** In the question layout, go on by itself after a single-choice, yes/no or rating answer. Default true. */
-    autoAdvance: z.boolean().optional(),
+    autoAdvance: z.boolean().optional().meta({ description: "In the question layout, go on by itself after a single-choice, yes/no or rating answer. Default true." }),
     /** Make the survey a quiz: scores, a pass mark, time limits. */
     get quiz() {
-      return QuizSettingsSchema.optional();
+      return QuizSettingsSchema.optional().meta({ description: "Make the survey a quiz: scores, a pass mark, time limits." });
     },
     /**
      * The look: a preset ("light", "dark", "auto", "compact", "contrast"), or theme variables without their
@@ -1049,13 +1053,13 @@ export const SurveySettingsSchema = z
             .regex(/^[^;{}<>\\]*$/, "Not a CSS value"),
         ),
       ])
-      .optional(),
+      .optional().meta({ description: "The look: a preset (\"light\", \"dark\", \"auto\", \"compact\", \"contrast\"), or theme variables without their `--kv-` prefix, optionally with a `preset` to start from." }),
     /** When the survey opens (ISO date-time with a zone). Before then it shows `closedMessage` and takes no responses. */
-    opensAt: z.iso.datetime({ offset: true }).optional(),
+    opensAt: z.iso.datetime({ offset: true }).optional().meta({ description: "When the survey opens (ISO date-time with a zone). Before then it shows `closedMessage` and takes no responses." }),
     /** When the survey closes (ISO date-time with a zone). */
-    closesAt: z.iso.datetime({ offset: true }).optional(),
+    closesAt: z.iso.datetime({ offset: true }).optional().meta({ description: "When the survey closes (ISO date-time with a zone)." }),
     /** Stop taking responses after this many complete ones. */
-    maxResponses: z.number().int().positive().max(100_000_000).optional(),
+    maxResponses: z.number().int().positive().max(100_000_000).optional().meta({ description: "Stop taking responses after this many complete ones." }),
     /**
      * In-app targeting (M57): when `@kvesto/intercept` shows this survey inside the host app. The survey is shown
      * when any trigger matches, then the sample, frequency and waiting rules apply.
@@ -1090,14 +1094,14 @@ export const SurveySettingsSchema = z
         /** Ignore the global waiting period the host sets across all surveys. */
         overrideGlobalWait: z.boolean().optional(),
       })
-      .optional(),
+      .optional().meta({ description: "In-app targeting (M57): when `@kvesto/intercept` shows this survey inside the host app. The survey is shown when any trigger matches, then the sample, frequency and waiting rules apply." }),
     /**
      * One response per browser (kept in the browser, so easy to get around) or per respondent (the id the server's
      * `identifyRespondent` gives, enforced by the server).
      */
-    oneResponsePer: z.enum(["browser", "respondent"]).optional(),
+    oneResponsePer: z.enum(["browser", "respondent"]).optional().meta({ description: "One response per browser (kept in the browser, so easy to get around) or per respondent (the id the server's `identifyRespondent` gives, enforced by the server)." }),
     /** Shared reports (M61) hide any breakdown, filter or cross-tab with fewer responses than this. Default 5. */
-    reportMinimum: z.number().int().min(1).max(1000).optional(),
+    reportMinimum: z.number().int().min(1).max(1000).optional().meta({ description: "Shared reports (M61) hide any breakdown, filter or cross-tab with fewer responses than this." }),
     /**
      * Quality flags (M79): with this set (even as `{}`), the server stores `meta.quality` on each completed response
      * with the flags it triggers. Flags never block a submission.
@@ -1111,11 +1115,11 @@ export const SurveySettingsSchema = z
         /** `duplicate`: the same answers as another response within this many minutes. Default 60. */
         duplicateWindowMinutes: z.number().int().min(1).max(10080).optional(),
       })
-      .optional(),
+      .optional().meta({ description: "Quality flags (M79): with this set (even as `{}`), the server stores `meta.quality` on each completed response with the flags it triggers." }),
     /** Extra review statuses besides `new`, `in-review`, `approved` and `rejected` (M78). */
-    reviewStatuses: z.array(z.string().min(1).max(40).regex(/^[a-z0-9][a-z0-9-]*$/)).max(20).optional(),
+    reviewStatuses: z.array(z.string().min(1).max(40).regex(/^[a-z0-9][a-z0-9-]*$/)).max(20).optional().meta({ description: "Extra review statuses besides `new`, `in-review`, `approved` and `rejected` (M78)." }),
     /** Whether an administrator may correct a response's answers (every edit is kept as a revision). Off unless set (M78). */
-    responseEdits: z.boolean().optional(),
+    responseEdits: z.boolean().optional().meta({ description: "Whether an administrator may correct a response's answers (every edit is kept as a revision)." }),
     /**
      * Approval steps (M78): each response goes through them in order. A step applies when its `when` holds for the
      * response; `approvers` are user ids or email addresses (also the people mailed when it becomes the current step).
@@ -1129,21 +1133,21 @@ export const SurveySettingsSchema = z
         }),
       )
       .max(10)
-      .optional(),
+      .optional().meta({ description: "Approval steps (M78): each response goes through them in order." }),
     /** The sites an end screen may redirect to (`example.com`, or `*.example.com` for its subdomains). None: no redirects. */
     redirectHosts: z
       .array(z.string().max(255).regex(REDIRECT_HOST_PATTERN))
       .max(50)
-      .optional(),
+      .optional().meta({ description: "The sites an end screen may redirect to (`example.com`, or `*.example.com` for its subdomains)." }),
     /** Show the pages in a different random order for each respondent (the first and last page stay in place). */
-    randomizePages: z.boolean().optional(),
+    randomizePages: z.boolean().optional().meta({ description: "Show the pages in a different random order for each respondent (the first and last page stay in place)." }),
     /** Before submitting, show every answer on one page with a way back to change it. */
-    reviewPage: z.boolean().optional(),
+    reviewPage: z.boolean().optional().meta({ description: "Before submitting, show every answer on one page with a way back to change it." }),
     /**
      * A respondent may change a submitted response with the token they got (the server accepts the edit and keeps
      * the response complete).
      */
-    allowEdit: z.boolean().optional(),
+    allowEdit: z.boolean().optional().meta({ description: "A respondent may change a submitted response with the token they got (the server accepts the edit and keeps the response complete)." }),
     /** Tell these addresses about each completed response (needs the server's `sendMail`). */
     notify: z
       .object({
@@ -1151,7 +1155,7 @@ export const SurveySettingsSchema = z
         /** Put the answers in the email, as far as `pii` masking allows. Default true. */
         includeAnswers: z.boolean().optional(),
       })
-      .optional(),
+      .optional().meta({ description: "Tell these addresses about each completed response (needs the server's `sendMail`)." }),
     /** Email the respondent after they submit (needs the server's `sendMail`), to the address they gave. */
     autoresponder: z
       .object({
@@ -1163,20 +1167,20 @@ export const SurveySettingsSchema = z
         /** Add a copy of their answers. Default false, since the address might not be theirs. */
         includeAnswers: z.boolean().optional(),
       })
-      .optional(),
+      .optional().meta({ description: "Email the respondent after they submit (needs the server's `sendMail`), to the address they gave." }),
     /** Only respondents the server identifies (signed in to the host system) may answer. */
-    requireRespondent: z.boolean().optional(),
+    requireRespondent: z.boolean().optional().meta({ description: "Only respondents the server identifies (signed in to the host system) may answer." }),
     /**
      * Keep nothing that identifies the respondent: no respondent id (only a salted hash, enough to enforce
      * `oneResponsePer`), no hidden fields except those in `anonymousHidden`, and no client meta beyond progress.
      */
-    anonymous: z.boolean().optional(),
+    anonymous: z.boolean().optional().meta({ description: "Keep nothing that identifies the respondent: no respondent id (only a salted hash, enough to enforce `oneResponsePer`), no hidden fields except those in `anonymousHidden`, and no client meta beyond progress." }),
     /** Hidden fields an anonymous survey still keeps because they don't identify anyone, such as a campaign. */
-    anonymousHidden: z.array(id).optional(),
+    anonymousHidden: z.array(id).optional().meta({ description: "Hidden fields an anonymous survey still keeps because they don't identify anyone, such as a campaign." }),
     /** Delete responses (and their files) this many days after they were created. */
-    retentionDays: z.number().int().min(1).max(36_500).optional(),
+    retentionDays: z.number().int().min(1).max(36_500).optional().meta({ description: "Delete responses (and their files) this many days after they were created." }),
     /** Shown instead of the survey when it isn't open, is full, or was already answered. */
-    closedMessage: DisplayTextSchema.optional(),
+    closedMessage: DisplayTextSchema.optional().meta({ description: "Shown instead of the survey when it isn't open, is full, or was already answered." }),
     /** Bot friction, enforced by the server. All optional. */
     antiSpam: z
       .object({
@@ -1189,7 +1193,7 @@ export const SurveySettingsSchema = z
         /** Refuse the same answers from the same address and browser within this many seconds. */
         duplicateWindow: z.number().int().min(1).max(86_400).optional(),
       })
-      .optional(),
+      .optional().meta({ description: "Bot friction, enforced by the server. All optional." }),
   })
   .refine(
     (s) =>
@@ -1205,14 +1209,14 @@ export type SurveySettings = z.infer<typeof SurveySettingsSchema>;
 
 /** A screen before the first page: a title, a text, a picture and a start button. */
 export const StartScreenSchema = z.object({
-  title: DisplayTextSchema.optional(),
-  description: DisplayTextSchema.optional(),
-  imageUrl: ImageSourceSchema.optional(),
+  title: DisplayTextSchema.optional().meta({ description: "Heading of the start screen." }),
+  description: DisplayTextSchema.optional().meta({ description: "Text under the heading." }),
+  imageUrl: ImageSourceSchema.optional().meta({ description: "A picture on the start screen: an http(s) URL, a relative path or a data:image URL." }),
   /** The picture's text alternative. */
-  imageAlt: DisplayTextSchema.optional(),
-  buttonLabel: DisplayTextSchema.optional(),
+  imageAlt: DisplayTextSchema.optional().meta({ description: "The picture's text alternative." }),
+  buttonLabel: DisplayTextSchema.optional().meta({ description: "Text of the start button." }),
   /** Show "About N minutes", worked out from the questions the respondent will see. Default true. */
-  showEstimate: z.boolean().optional(),
+  showEstimate: z.boolean().optional().meta({ description: "Show \"About N minutes\", worked out from the questions the respondent will see. Default true." }),
 });
 export type StartScreen = z.infer<typeof StartScreenSchema>;
 
@@ -1221,13 +1225,13 @@ export type StartScreen = z.infer<typeof StartScreenSchema>;
  * holds), and the survey's `completedText` when none does.
  */
 export const EndScreenSchema = z.object({
-  id,
-  when: ConditionSchema.optional(),
-  title: DisplayTextSchema.optional(),
+  id: id.meta({ description: "Unique id of the screen: letters, digits, '_' or '-', no spaces." }),
+  when: ConditionSchema.optional().meta({ description: "Show this screen when the condition holds; without it the screen always holds." }),
+  title: DisplayTextSchema.optional().meta({ description: "Heading of the screen." }),
   /** Takes answer placeholders such as `{name}`. */
-  text: DisplayTextSchema.optional(),
-  imageUrl: ImageSourceSchema.optional(),
-  imageAlt: DisplayTextSchema.optional(),
+  text: DisplayTextSchema.optional().meta({ description: "Takes answer placeholders such as `{name}`." }),
+  imageUrl: ImageSourceSchema.optional().meta({ description: "A picture on the screen: an http(s) URL, a relative path or a data:image URL." }),
+  imageAlt: DisplayTextSchema.optional().meta({ description: "The picture's text alternative." }),
   /**
    * Send the respondent on to another site after `delay` seconds (default 0). The URL starts with a fixed
    * `https://host/` whose host is in `settings.redirectHosts`; after that it may hold `{question}` and
@@ -1238,7 +1242,7 @@ export const EndScreenSchema = z.object({
       url: z.string().min(1).max(2000),
       delay: z.number().int().min(0).max(60).optional(),
     })
-    .optional(),
+    .optional().meta({ description: "Send the respondent on to another site after `delay` seconds (default 0)." }),
 });
 export type EndScreen = z.infer<typeof EndScreenSchema>;
 
@@ -1248,33 +1252,33 @@ export type EndScreen = z.infer<typeof EndScreenSchema>;
  * on to another page (`skipToPage`) as soon as the runner has asked the server, which it does when they leave a page.
  */
 export const QuotaSchema = z.object({
-  id,
+  id: id.meta({ description: "Unique id of the quota: letters, digits, '_' or '-', no spaces." }),
   /** Shown in the dashboard. */
-  name: z.string().min(1).max(100),
+  name: z.string().min(1).max(100).meta({ description: "Shown in the dashboard." }),
   /** Which responses count towards it, and which ones it keeps out once it is full. */
-  when: ConditionSchema,
+  when: ConditionSchema.meta({ description: "Which responses count towards it, and which ones it keeps out once it is full." }),
   /** The most completed responses that satisfy `when`. */
-  limit: z.number().int().min(1).max(1_000_000),
-  action: z.enum(["end", "skipToPage"]),
+  limit: z.number().int().min(1).max(1_000_000).meta({ description: "The most completed responses that satisfy `when`." }),
+  action: z.enum(["end", "skipToPage"]).meta({ description: "What a respondent in a full quota gets: \"end\" (ended) or \"skipToPage\" (sent to the page in `page`)." }),
   /** For `skipToPage`: the id of the page to go to. */
-  page: id.optional(),
+  page: id.optional().meta({ description: "For `skipToPage`: the id of the page to go to." }),
   /** Shown to a respondent who is ended because the quota is full. Default: the survey's closed message. */
-  message: DisplayTextSchema.optional(),
+  message: DisplayTextSchema.optional().meta({ description: "Shown to a respondent who is ended because the quota is full. Default: the survey's closed message." }),
 });
 export type Quota = z.infer<typeof QuotaSchema>;
 
 /** Quiz settings: scoring is on when this is set. */
 export const QuizSettingsSchema = z.object({
   /** Show the score after submitting. Default true. */
-  showScore: z.boolean().optional(),
+  showScore: z.boolean().optional().meta({ description: "Show the score after submitting. Default true." }),
   /** Show each question's correct answer and feedback after submitting. Default false. */
-  showCorrect: z.boolean().optional(),
+  showCorrect: z.boolean().optional().meta({ description: "Show each question's correct answer and feedback after submitting. Default false." }),
   /** The share of the maximum score needed to pass, from 0 to 1. */
-  passMark: z.number().min(0).max(1).optional(),
+  passMark: z.number().min(0).max(1).optional().meta({ description: "The share of the maximum score needed to pass, from 0 to 1." }),
   /** Seconds for the whole survey; then it submits what was answered. */
-  timeLimit: z.number().int().positive().max(86_400).optional(),
+  timeLimit: z.number().int().positive().max(86_400).optional().meta({ description: "Seconds for the whole survey; then it submits what was answered." }),
   /** "immediately" (default), or "manual": scores are kept back until someone releases them. */
-  releaseScores: z.enum(["immediately", "manual"]).optional(),
+  releaseScores: z.enum(["immediately", "manual"]).optional().meta({ description: "\"immediately\" (default), or \"manual\": scores are kept back until someone releases them." }),
 });
 
 /** Survey JSON for a panel as authored, before defaults are applied. */
@@ -1302,13 +1306,13 @@ export type ElementType = Element["type"];
 export const PanelSchema: z.ZodType<Panel, PanelInput> = z
   .object({
     type: z.literal("panel"),
-    id,
-    title: DisplayTextSchema.optional(),
-    description: DisplayTextSchema.optional(),
-    visibleIf: ConditionSchema.optional(),
-    repeat: RepeatSchema.optional(),
+    id: id.meta({ description: "Unique id of the panel: letters, digits, '_' or '-', no spaces." }),
+    title: DisplayTextSchema.optional().meta({ description: "Heading of the panel (a string or one string per language)." }),
+    description: DisplayTextSchema.optional().meta({ description: "Optional help text under the heading." }),
+    visibleIf: ConditionSchema.optional().meta({ description: "Show the panel only while this condition holds." }),
+    repeat: RepeatSchema.optional().meta({ description: "Make the panel repeat, so a respondent can add several items: { \"min\": 1, \"max\": 5 }." }),
     /** Show the questions of this panel in a different random order for each respondent. */
-    randomize: z.boolean().optional(),
+    randomize: z.boolean().optional().meta({ description: "Show the questions of this panel in a different random order for each respondent." }),
     /**
      * Give several panels with the same group name and each respondent sees only one of them, picked at random
      * (an A/B test). The group is the panels next to each other that share the name.
@@ -1316,9 +1320,9 @@ export const PanelSchema: z.ZodType<Panel, PanelInput> = z
     randomGroup: z
       .string()
       .regex(/^[A-Za-z0-9_-]{1,64}$/)
-      .optional(),
+      .optional().meta({ description: "Give several panels with the same group name and each respondent sees only one of them, picked at random (an A/B test)." }),
     get elements() {
-      return z.array(ElementSchema);
+      return z.array(ElementSchema).meta({ description: "The questions, panels, content blocks and images of the panel, in order." });
     },
   })
   .meta({ id: "Panel", description: "A titled group of questions and panels." }) as unknown as z.ZodType<Panel, PanelInput>;
@@ -1332,14 +1336,14 @@ export const ElementSchema: z.ZodType<Element, ElementInput> = z
   .meta({ id: "Element", description: "A question, a panel, or a content block or image." });
 
 export const PageSchema = z.object({
-  id,
-  title: DisplayTextSchema.optional(),
+  id: id.meta({ description: "Unique id of the page: letters, digits, '_' or '-', no spaces." }),
+  title: DisplayTextSchema.optional().meta({ description: "Heading of the page (a string or one string per language)." }),
   /** Show the page only while this condition holds. Hidden pages are skipped. */
-  visibleIf: ConditionSchema.optional(),
+  visibleIf: ConditionSchema.optional().meta({ description: "Show the page only while this condition holds. Hidden pages are skipped." }),
   /** Seconds the respondent has for this page; then the survey moves on (or submits on the last page). */
-  timeLimit: z.number().int().positive().max(86_400).optional(),
+  timeLimit: z.number().int().positive().max(86_400).optional().meta({ description: "Seconds the respondent has for this page; then the survey moves on (or submits on the last page)." }),
   /** Show the questions of this page in a different random order for each respondent. */
-  randomize: z.boolean().optional(),
+  randomize: z.boolean().optional().meta({ description: "Show the questions of this page in a different random order for each respondent." }),
   /**
    * Give several pages with the same group name and each respondent sees only one of them, picked at random
    * (an A/B test). The group is the pages next to each other that share the name.
@@ -1347,9 +1351,9 @@ export const PageSchema = z.object({
   randomGroup: z
     .string()
     .regex(/^[A-Za-z0-9_-]{1,64}$/)
-    .optional(),
+    .optional().meta({ description: "Give several pages with the same group name and each respondent sees only one of them, picked at random (an A/B test)." }),
   /** Questions and panels, in order. */
-  elements: z.array(ElementSchema),
+  elements: z.array(ElementSchema).meta({ description: "Questions and panels, in order." }),
 });
 
 /**
@@ -1474,40 +1478,40 @@ function depthChecked<T extends z.ZodType>(schema: T, jsonDepth: number) {
 const SurveyObjectSchema = z
   .object({
     /** Optional link to the published JSON Schema, so editors can autocomplete and check the file. Ignored by Kvesto. */
-    $schema: z.string().optional(),
-    schemaVersion: z.literal(SURVEY_SCHEMA_VERSION),
-    id,
-    title: RequiredDisplayTextSchema,
-    description: DisplayTextSchema.optional(),
-    pages: z.array(PageSchema).min(1),
+    $schema: z.string().optional().meta({ description: "Optional link to the published JSON Schema, so editors can autocomplete and check the file." }),
+    schemaVersion: z.literal(SURVEY_SCHEMA_VERSION).meta({ description: "The format version. Always 1." }),
+    id: id.meta({ description: "Unique id of the survey: letters, digits, '_' or '-', no spaces. Used in URLs." }),
+    title: RequiredDisplayTextSchema.meta({ description: "The survey title: a string, or one string per language such as { \"en\": \"Feedback\" }." }),
+    description: DisplayTextSchema.optional().meta({ description: "Optional text under the title (a string or one string per language)." }),
+    pages: z.array(PageSchema).min(1).meta({ description: "The pages, in order, at least one: [{ \"id\": \"p1\", \"elements\": [...] }]." }),
     /** Shown after the respondent submits. Takes answer placeholders such as `{name}`. */
-    completedText: DisplayTextSchema.optional(),
+    completedText: DisplayTextSchema.optional().meta({ description: "Shown after the respondent submits. Takes answer placeholders such as `{name}`." }),
     /** A screen shown before the first page. */
-    startScreen: StartScreenSchema.optional(),
+    startScreen: StartScreenSchema.optional().meta({ description: "A screen shown before the first page." }),
     /** Screens shown after submitting, chosen by condition. */
-    endScreens: z.array(EndScreenSchema).max(20).optional(),
+    endScreens: z.array(EndScreenSchema).max(20).optional().meta({ description: "Screens shown after submitting, chosen by condition." }),
     /** Limits on how many completed responses of a kind the survey takes (M46). */
-    quotas: z.array(QuotaSchema).max(50).optional(),
+    quotas: z.array(QuotaSchema).max(50).optional().meta({ description: "Limits on how many completed responses of a kind the survey takes (M46)." }),
     /** Lists of choices shared by several questions, used as `choices: { "list": "name" }`. */
-    choiceLists: z.record(id, z.array(ChoiceSchema).min(1)).optional(),
+    choiceLists: z.record(id, z.array(ChoiceSchema).min(1)).optional().meta({ description: "Lists of choices shared by several questions, used as `choices: { \"list\": \"name\" }`." }),
     /** Named values worked out from answers, usable in expressions and piping as `{name}`. */
-    variables: z.array(VariableSchema).optional(),
+    variables: z.array(VariableSchema).optional().meta({ description: "Named values worked out from answers, usable in expressions and piping as `{name}`." }),
     /** Actions run when a condition becomes true: set or copy a value, skip to a page, or submit. */
-    triggers: z.array(TriggerSchema).optional(),
+    triggers: z.array(TriggerSchema).optional().meta({ description: "Actions run when a condition becomes true: set or copy a value, skip to a page, or submit." }),
     /** Presentation and behaviour settings. */
-    settings: SurveySettingsSchema.optional(),
+    settings: SurveySettingsSchema.optional().meta({ description: "Presentation and behaviour settings." }),
     /** The locale of plain-string texts, and the fallback for missing translations. Default "en". */
-    defaultLocale: z.string().regex(LOCALE_PATTERN).optional(),
+    defaultLocale: z.string().regex(LOCALE_PATTERN).optional().meta({ description: "The locale of plain-string texts, and the fallback for missing translations. Default \"en\"." }),
     /** The locales this survey is translated into (the default locale included). */
-    locales: z.array(z.string().regex(LOCALE_PATTERN)).optional(),
+    locales: z.array(z.string().regex(LOCALE_PATTERN)).optional().meta({ description: "The locales this survey is translated into (the default locale included)." }),
     /**
      * Values the host fills in without a visible question (a campaign, a user id), from the `hidden`
      * option or, when allowed, URL parameters. Usable in conditions, expressions and piping as `{name}`;
      * stored in the response's `meta.hidden`.
      */
-    hiddenFields: z.array(id).optional(),
+    hiddenFields: z.array(id).optional().meta({ description: "Values the host fills in without a visible question (a campaign, a user id), from the `hidden` option or, when allowed, URL parameters." }),
     /** Machine-translated texts that nobody has checked yet, as text keys per locale. Ignored by the runner. */
-    translationsToReview: z.record(z.string().regex(LOCALE_PATTERN), z.array(z.string())).optional(),
+    translationsToReview: z.record(z.string().regex(LOCALE_PATTERN), z.array(z.string())).optional().meta({ description: "Machine-translated texts that nobody has checked yet, as text keys per locale. Ignored by the runner." }),
   })
   .superRefine((survey, ctx) => {
     for (const issue of surveyLimitIssues(survey))
@@ -2236,7 +2240,7 @@ export const LocationAnswerSchema = z.looseObject({
   type: z.enum(["Point", "LineString", "Polygon"]),
   coordinates: z.union([z.array(z.number()), z.array(z.array(z.number())), z.array(z.array(z.array(z.number())))]),
   accuracy: z.number().nonnegative().optional(),
-});
+}).meta({ id: "LocationAnswer" });
 
 /** A scanned or typed code: its text and, when scanned, the format the browser reported. */
 export const BarcodeAnswerSchema = z.object({ text: z.string(), format: z.string().optional() });
@@ -2251,7 +2255,7 @@ export const ItemAnswerValueSchema = z.union([
   GridAnswerSchema,
   LocationAnswerSchema,
   z.null(),
-]);
+]).meta({ id: "ItemAnswerValue" });
 
 /** One item of a repeating panel: answers keyed by question id. */
 export type RepeatItem = {

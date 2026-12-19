@@ -8,14 +8,61 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ## Unreleased
 
+### Added
+
+- `@kvesto/mcp` has a `survey_examples` tool (M92): a valid survey to start from for a use case (`feedback`, `nps`, `quiz` or
+  `registration`; without `useCase`, the list). The surveys are the starter templates of `@kvesto/core` and a quiz, and a
+  test checks each against the schema. The server's instructions now say to call `survey_examples` for a starting point,
+  `survey_format` with a `type` for one part of the schema, and `validate_survey` before saving.
+- `create-kvesto` writes a short `AGENTS.md` into every project (M92): how to check a survey (`npx kvesto validate`, `lint`), a
+  link to the format reference, and the five mistakes models make, the same ones as the reference lists.
+- The docs site serves itself to models (M92): `/llms.txt` (an index in the llmstxt.org shape, the format reference first),
+  `/llms-full.txt` (every page in one file) and every page as raw Markdown at its URL plus `.md` (`/format.md`,
+  `/survey-json.md`; the home page is `/index.md`). They are prerendered with the site.
+- A one-page format reference for people and models, `docs/guide/format.md` (M92), on the docs site as "Format reference": every
+  question type with its required fields, a table of its fields from the schema's descriptions and a minimal example,
+  panels, content and images, the condition shapes, the survey and page fields, and the five mistakes models make
+  (SurveyJS names, `isRequired`, text where `{ "label" }` goes, a condition as a string, an id with spaces), each with its
+  wrong and right form. It is generated from the schema (`packages/schema/scripts/write-format-doc.mjs`, run by the
+  schema build) and a small examples file; a test validates every example and every wrong form and fails when the
+  committed page differs from what the generator writes.
+- `survey_format` of `@kvesto/mcp` takes an optional `type` (M92): one question type, `panel`, `content`, `image`,
+  `condition` or `settings`. It returns only that part as a self-contained JSON Schema, with the definitions it refers to
+  (6 KB for a rating, 1 KB for a condition, instead of the whole 46 KB), so a model can ask for the one thing it is
+  writing. An unknown type is an error that lists the valid ones. Without `type` the tool works as before, now minified.
+- A warning for a property the format drops (M92). Zod ignores a key it doesn't know, so `"isRequired": true` was accepted
+  and did nothing. `findUnknownKeys(raw)` in `@kvesto/schema` (and `@kvesto/core`) walks the document alongside the schema and
+  lists each such key with its path and a did-you-mean (`isRequired` → `required`, `choices[].text` → `label`,
+  `questions` → `elements`). `kvesto validate` prints them as warnings (the exit code stays 0), `validate_survey` of
+  `@kvesto/mcp` returns them as `warnings`, and the editor's Issues tab lists them, also while the survey is invalid.
+  Parsing, the server and the JSON Schema are unchanged. A misspelled key directly inside `settings` or on a custom
+  question type is not reported: those accept any key by design.
+
 ### Changed
 
+- The fields of the survey format carry their explanations (M92). 4 of about 1,540 properties had a `description`; now every
+  field of every question type, the shared question fields (`id`, `title`, `required`, `visibleIf`, `validators`, …),
+  choices, conditions, validators, pages, panels, content and image blocks, the start and end screens, quotas, the quiz
+  and the survey settings have one, in the words of the doc comments and with an example where the format isn't obvious
+  (`choices: [{ "value": "a", "label": "A" }]`). They show in the JSON Schema, the server's `/openapi.json` and
+  `survey_format` of `@kvesto/mcp`. The minified JSON Schema grows from 46 KB to 69 KB (the old format was 165 KB).
+- The JSON Schema of the survey format is about a quarter of its size (M92): 46 KB minified instead of 165 KB (127 KB
+  pretty-printed instead of 677 KB), so a model can read it. The answer-value union and the GeoJSON shape, which were
+  written out 76 times, are now one `ItemAnswerValue` and one `LocationAnswer` definition, and every other shape used in
+  several places is a `$ref` too. `dist/survey.schema.json` is minified. The same surveys validate; `ItemAnswerValue` and
+  `LocationAnswer` are also named components in the server's `/openapi.json`.
 - A survey that doesn't match the format now says what is wrong (M92, [plan](docs/ai-usability-plan.md)). A question,
   panel, condition, text or `choices` that failed used to come back as `Invalid input` at the element; the message now
   names the question (`text "q1": …`), says `unknown type "radio": did you mean "single-choice"?`, says when `type` is
   missing and lists the types, explains a condition written as text (`{ "expr": "…" }`), and points at the bad part of
   a comparison (`op`). The text is the same in `kvesto validate`, the server's `400`, the editor and `@kvesto/mcp`.
   The JSON Schema is unchanged.
+- Every problem is reported at the field that is wrong (M92). `surveyIssues(error)` in `@kvesto/schema` (and
+  `@kvesto/core`) walks the nested issues of a failed parse and returns `{ path, message }` with the real path, such as
+  `pages.0.elements.0.visibleIf.op`, where `error.issues` still stops at the element. `kvesto validate`, `validate_survey`
+  of `@kvesto/mcp`, the editor and the server's `400` answers use it, so **the `issues[].path` of the server's `400`
+  is longer** than before (`["pages", 0, "elements", 0, "visibleIf", "op"]` instead of
+  `["pages", 0, "elements", 0]`). `error.issues` itself is unchanged.
 
 ## [0.6.0] - 2026-12-19
 

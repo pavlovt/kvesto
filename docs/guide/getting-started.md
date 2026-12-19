@@ -271,6 +271,8 @@ Bundled adapters: `memoryStorage()`, `localStorageStorage()`, and `httpStorage({
 ## Next steps
 
 - [Survey JSON](survey-json.md): question types, logic, expressions, languages, quizzes and the rest of the format.
+- [Format reference](format.md): every question type with its required fields and a minimal example, the condition
+  shapes and the mistakes to avoid. Generated from the schema.
 - [Editor](../../packages/editor/README.md) and [dashboard](../../packages/dashboard/README.md): build surveys
   visually and explore the results, embedded in your own app.
 - [Server](server.md): the REST API, hosting and security.

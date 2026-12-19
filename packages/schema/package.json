@@ -46,7 +46,7 @@
   ],
   "sideEffects": false,
   "scripts": {
-    "build": "tsc -p tsconfig.json && node scripts/write-json-schema.mjs",
+    "build": "tsc -p tsconfig.json && node scripts/write-json-schema.mjs && node scripts/write-format-doc.mjs",
     "prepack": "pnpm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"

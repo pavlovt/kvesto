@@ -662,6 +662,10 @@ npx kvesto export survey.json responses.json --out responses.csv
 npx kvesto serve
 ```
 
+`validate` also prints a warning (the exit code stays 0) for each property the format doesn't have, such as `isRequired`: the
+schema ignores it, so it does nothing. The warning suggests the real name (`required`). A misspelled key directly inside
+`settings`, or on a custom question type, is not reported, since those accept any key.
+
 `lint` exits with 1 when there is a warning (with `--strict`, a hint too), `--json` prints the issues as JSON.
 `lintSurvey(survey, { actions: ["notify"] })` and `kvesto lint survey.json --actions notify,track` list the host
 functions your page registers with `createSurvey({ actions })`, so a trigger that calls another name is reported

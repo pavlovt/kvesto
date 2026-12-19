@@ -99,6 +99,7 @@ export function scaffold(options: Options, templatesDir: string, version: string
     copyTree(t("embed", options.framework));
   }
   if (hasSurvey) put(`surveys/${surveyFile}`, readFileSync(t("example", surveyFile), "utf8"));
+  put("AGENTS.md", render(readFileSync(t("AGENTS.md"), "utf8"), ctx));
 
   // --- package.json: the template's, plus what the chosen features need ---------------------------------------------
   const pkg = JSON.parse(out.get("package.json")!) as {

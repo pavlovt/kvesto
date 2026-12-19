@@ -4,7 +4,8 @@
  * take, which answers are masked, what counts as a valid survey, and what goes in the audit log. Nothing here
  * writes to storage on its own.
  */
-import { lintSurvey, surveyJsonSchema, SurveySchema, type ResultsSummary } from "@kvesto/core";
+import { exampleSurvey, listExamples, USE_CASES } from "./examples.js";
+import { findUnknownKeys, lintSurvey, surveyIssues, surveyJsonSchema, SurveySchema, type ResultsSummary } from "@kvesto/core";
 
 export interface KvestoMcpOptions {
   /** The Kvesto server's address, such as `https://surveys.example.com` (a path prefix is kept). */
@@ -72,11 +73,24 @@ export const TOOLS: McpTool[] = [
     { id: idArg, published: { type: "boolean", description: "Return the published version instead of the draft." } },
     ["id"],
   ),
-  tool("survey_format", "Survey format", "The JSON Schema of a Kvesto survey document, to write or check one against.", {}, []),
+  tool(
+    "survey_format",
+    "Survey format",
+    "The JSON Schema of a Kvesto survey document, to write or check one against. It is large: pass `type` to get only the part you are writing, with the definitions it refers to.",
+    { type: { type: "string", description: "One question type (\"rating\", \"single-choice\"…), \"panel\", \"content\", \"image\", \"condition\" or \"settings\". Leave it out for the whole schema." } },
+    [],
+  ),
+  tool(
+    "survey_examples",
+    "Example surveys",
+    "A valid survey to start from for a use case (feedback, nps, quiz or registration). Without `useCase` it lists them. Change its `id` and the texts, then validate_survey and create_survey.",
+    { useCase: { type: "string", enum: USE_CASES, description: "The use case. Leave it out to list them." } },
+    [],
+  ),
   tool(
     "validate_survey",
     "Validate a survey",
-    "Checks a survey document against the schema and runs the linter (unreachable conditions, missing references), without saving anything.",
+    "Checks a survey document against the schema and runs the linter (unreachable conditions, missing references), and lists properties the format doesn't have, which are ignored (`warnings`), without saving anything.",
     { survey: surveyArg },
     ["survey"],
   ),
@@ -141,6 +155,60 @@ function surveyFrom(args: Record<string, unknown>): Record<string, unknown> & { 
 
 const text = (data: unknown): ToolResult => ({ content: [{ type: "text", text: typeof data === "string" ? data : JSON.stringify(data, null, 2) }] });
 
+const DEFS = "#/$defs/";
+
+/** The shapes of the elements in the survey schema by their `type` (the question types, `panel`, `content`, `image`). */
+function elementShapes(schema: Record<string, unknown>): Map<string, Record<string, unknown>> {
+  const defs = schema.$defs as Record<string, unknown>;
+  const shapes = new Map<string, Record<string, unknown>>();
+  const seen = new Set<unknown>();
+  // Only the alternatives of `Element` (and the definitions they refer to), not the objects inside their properties.
+  const visit = (node: unknown): void => {
+    if (!isObject(node) || seen.has(node)) return;
+    seen.add(node);
+    if (typeof node.$ref === "string") visit(defs[node.$ref.slice(DEFS.length)]);
+    for (const list of [node.anyOf, node.oneOf]) if (Array.isArray(list)) list.forEach(visit);
+    const type = isObject(node.properties) && isObject(node.properties.type) ? node.properties.type.const : undefined;
+    if (typeof type === "string") shapes.set(type, node);
+  };
+  visit(defs.Element);
+  return shapes;
+}
+
+/** `node` as a schema of its own: with the definitions it refers to, directly or through each other, and no others. */
+function withDefinitions(schema: Record<string, unknown>, node: Record<string, unknown>): Record<string, unknown> {
+  const defs = schema.$defs as Record<string, unknown>;
+  const needed: Record<string, unknown> = {};
+  const collect = (n: unknown): void => {
+    if (Array.isArray(n)) return n.forEach(collect);
+    if (!isObject(n)) return;
+    const name = typeof n.$ref === "string" ? n.$ref.slice(DEFS.length) : undefined;
+    if (name && name in defs && !(name in needed)) {
+      needed[name] = defs[name];
+      collect(defs[name]);
+    }
+    Object.values(n).forEach(collect);
+  };
+  collect(node);
+  return { $schema: schema.$schema, ...node, ...(Object.keys(needed).length ? { $defs: needed } : {}) };
+}
+
+/** The `survey_format` reply: the whole JSON Schema, or the part for one question type, `condition` or `settings`. Minified. */
+function surveyFormat(type: unknown): ToolResult {
+  const schema = surveyJsonSchema();
+  if (type === undefined) return text(JSON.stringify(schema));
+  const shapes = elementShapes(schema);
+  const parts: Record<string, Record<string, unknown>> = {
+    ...Object.fromEntries(shapes),
+    condition: { $ref: `${DEFS}Condition` },
+    settings: (schema.properties as Record<string, Record<string, unknown>>).settings!,
+  };
+  if (typeof type !== "string" || !(type in parts)) {
+    throw new ToolError(`Unknown type ${JSON.stringify(type)}. Use one of: ${Object.keys(parts).join(", ")}`);
+  }
+  return text(JSON.stringify(withDefinitions(schema, parts[type]!)));
+}
+
 /**
  * Respondents' answers, inside a block the model is told to read as data. The boundary is new on every call, so an
  * answer can't close the block early by guessing it (and JSON keeps an answer's line breaks escaped anyway).
@@ -194,13 +262,22 @@ export function createMcpServer(options: KvestoMcpOptions) {
         return text(await api("GET", `surveys/${enc(id)}${args.published === true ? "" : "?draft=true"}`));
       }
       case "survey_format":
-        return text(surveyJsonSchema());
+        return surveyFormat(args.type);
+      case "survey_examples": {
+        if (args.useCase === undefined) return text(listExamples());
+        const survey = typeof args.useCase === "string" ? exampleSurvey(args.useCase) : undefined;
+        if (!survey) throw new ToolError(`Unknown use case ${JSON.stringify(args.useCase)}. Use one of: ${USE_CASES.join(", ")}`);
+        return text(survey);
+      }
       case "validate_survey": {
         const parsed = SurveySchema.safeParse(args.survey);
+        // Properties the schema drops silently (`isRequired`), only when there are any.
+        const unknown = findUnknownKeys(args.survey).map((k) => ({ path: k.path.join("."), message: k.message }));
+        const warnings = unknown.length ? { warnings: unknown } : {};
         if (!parsed.success) {
-          return { ...text({ valid: false, issues: parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })) }), isError: true };
+          return { ...text({ valid: false, issues: surveyIssues(parsed.error).map((i) => ({ path: i.path.join("."), message: i.message })), ...warnings }), isError: true };
         }
-        return text({ valid: true, lint: lintSurvey(parsed.data) });
+        return text({ valid: true, lint: lintSurvey(parsed.data), ...warnings });
       }
       case "create_survey":
         return text(await api("POST", "surveys", surveyFrom(args)));
@@ -251,8 +328,8 @@ export function createMcpServer(options: KvestoMcpOptions) {
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: "kvesto", title: "Kvesto", version: options.version ?? "0.0.0" },
           instructions:
-            "Kvesto surveys are JSON documents. Call survey_format for the schema and validate_survey before create_survey " +
-            "or update_survey. Edits change the draft; publish_survey makes them live. What this server may do is set by its API token.",
+            "Kvesto surveys are JSON documents. Call survey_examples for a starting point, survey_format with a `type` (a question type, " +
+            "\"condition\" or \"settings\") for one part of the schema, and validate_survey before create_survey or update_survey. Edits change the draft; publish_survey makes them live. What this server may do is set by its API token.",
         });
       }
       case "ping":

@@ -8,6 +8,42 @@ import type * as z from "zod";
 
 type Issue = z.core.$ZodIssue;
 
+/**
+ * For a union that matched no branch, the issues of the branch that was meant (the `explain` functions below pick it),
+ * keyed by the `errors` array of the union's issue, which Zod keeps by reference. `surveyIssues` goes into those.
+ */
+const intended = new WeakMap<object, readonly Issue[]>();
+function meant(errors: readonly (readonly Issue[])[], issues: readonly Issue[]): readonly Issue[] {
+  if (issues.length) intended.set(errors, issues);
+  return issues;
+}
+
+/** An issue with its full path. */
+export interface SurveyIssue {
+  path: (string | number)[];
+  message: string;
+}
+
+/**
+ * The issues of a failed `SurveySchema` parse, each at the field that is wrong (`pages.0.elements.0.visibleIf.op`).
+ * Zod keeps one `invalid_union` issue for an element, a question or a condition, at the element; this goes into the
+ * branch that was meant. Where no branch was meant (an unknown `type`, text for a condition) the explained issue
+ * stays at the element. `error.issues` is not changed.
+ */
+export function surveyIssues(error: { issues: readonly Issue[] }): SurveyIssue[] {
+  const out: SurveyIssue[] = [];
+  const walk = (issues: readonly Issue[], prefix: (string | number)[]) => {
+    for (const issue of issues) {
+      const path = [...prefix, ...issue.path.map((p) => (typeof p === "symbol" ? String(p) : p))];
+      const branch = issue.code === "invalid_union" ? intended.get(issue.errors) : undefined;
+      if (branch) walk(branch, path);
+      else out.push({ path, message: issue.message });
+    }
+  };
+  walk(error.issues, []);
+  return out;
+}
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** What an input is, for a message: `a string`, `an array`, `null`, `an object`. */
@@ -75,16 +111,21 @@ function editDistance(a: string, b: string): number {
   return prev[b.length]!;
 }
 
+/** The entry of `known` nearest to `word` (ignoring case), if it is near enough to be a typo. */
+export function closest(word: string, known: readonly string[]): string | undefined {
+  const lower = word.toLowerCase();
+  const best = known.map((k) => [k, editDistance(lower, k.toLowerCase())] as const).sort((a, b) => a[1] - b[1])[0];
+  return best && best[1] <= Math.max(2, Math.floor(best[0].length / 3)) ? best[0] : undefined;
+}
+
 /** The message for an element whose `type` is not one Kvesto has. */
 export function unknownTypeMessage(type: string, known: readonly string[]): string {
   const lower = type.toLowerCase();
   if (TEXT_INPUT_TYPES.has(lower)) return `unknown type "${type}": use "text" with "inputType": "${lower === "phone" ? "phone" : lower}"`;
   const alias = TYPE_ALIASES[lower] ?? TYPE_ALIASES[lower.replace(/[\s_]+/g, "-")];
   if (alias) return `unknown type "${type}": did you mean "${alias}"?`;
-  const best = known
-    .map((k) => [k, editDistance(lower, k)] as const)
-    .sort((a, b) => a[1] - b[1])[0];
-  if (best && best[1] <= Math.max(2, Math.floor(best[0].length / 3))) return `unknown type "${type}": did you mean "${best[0]}"?`;
+  const near = closest(lower, known);
+  if (near) return `unknown type "${type}": did you mean "${near}"?`;
   return `unknown type "${type}". Use one of: ${[...known, "panel", "content", "image"].join(", ")}, or "x-name" for a custom type`;
 }
 
@@ -99,10 +140,10 @@ export function explainQuestion(input: unknown, errors: readonly (readonly Issue
   const type = input.type;
   if (type === undefined) return `"type" is missing. Use one of: ${builtin.join(", ")}, or "x-name" for a custom type`;
   if (typeof type !== "string") return `"type" must be a string, not ${kindOf(type)}`;
-  if (builtin.includes(type)) return label(type, input) + describeIssues(errors[0] ?? []);
+  if (builtin.includes(type)) return label(type, input) + describeIssues(meant(errors, errors[0] ?? []));
   if (type.startsWith("x-")) {
     const own = (errors[1] ?? []).filter((i) => i.path[0] !== "type");
-    if (own.length) return label(type, input) + describeIssues(own);
+    if (own.length) return label(type, input) + describeIssues(meant(errors, own));
     return `custom question types are written "x-" and then lower-case letters, digits and dashes, such as "x-signature" (got "${type}")`;
   }
   return unknownTypeMessage(type, builtin);
@@ -116,8 +157,8 @@ export function explainElement(input: unknown, errors: readonly (readonly Issue[
   if (!isObject(input)) return `an element must be an object, not ${kindOf(input)}`;
   const branch = input.type === "panel" ? 1 : input.type === "content" ? 2 : input.type === "image" ? 3 : 0;
   const issues = errors[branch] ?? [];
-  if (branch === 0) return issues[0]?.message ?? "not a question, panel, content block or image";
-  return label(String(input.type), input) + describeIssues(issues);
+  if (branch === 0) return meant(errors, issues)[0]?.message ?? "not a question, panel, content block or image";
+  return label(String(input.type), input) + describeIssues(meant(errors, issues));
 }
 
 const CONDITION_SHAPES = `{ "question", "op", "value" }, { "expr": "…" }, { "all": [...] }, { "any": [...] } or { "not": {...} }`;
@@ -129,7 +170,7 @@ export function explainCondition(input: unknown, errors: readonly (readonly Issu
     return `a condition is an object: ${CONDITION_SHAPES}, not ${kindOf(input)}.${hint}`;
   }
   const branch = "expr" in input ? 1 : "all" in input ? 2 : "any" in input ? 3 : "not" in input ? 4 : 0;
-  return describeIssues(errors[branch] ?? []);
+  return describeIssues(meant(errors, errors[branch] ?? []));
 }
 
 /** Text that is a string or a string per locale. */

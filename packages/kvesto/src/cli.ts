@@ -2,7 +2,7 @@
  * The `kvesto` command line: check, lint and export surveys, and start the server. `run` takes its inputs and outputs
  * as arguments so it can be tested; `bin.ts` connects it to the process.
  */
-import { SurveySchema, lintSurvey, responsesToCsv, type Survey, type SurveyResponse } from "@kvesto/core";
+import { SurveySchema, findUnknownKeys, surveyIssues, lintSurvey, responsesToCsv, type Survey, type SurveyResponse } from "@kvesto/core";
 
 export interface CliIo {
   readFile(path: string): string;
@@ -15,7 +15,7 @@ export interface CliIo {
 
 const USAGE = `Usage: kvesto <command>
 
-  validate <survey.json>                 check the survey against the schema
+  validate <survey.json>                 check the survey against the schema, and warn about properties the format drops
   lint <survey.json> [--json] [--strict] [--actions a,b]
                                          find mistakes the schema allows (warnings fail; --strict fails on hints too).
                                          --actions lists the host functions your page registers, to check triggers that call them
@@ -24,7 +24,8 @@ const USAGE = `Usage: kvesto <command>
   serve                                  start the server (needs @kvesto/server; see its README for the settings)
 `;
 
-function loadSurvey(path: string, io: CliIo): Survey | null {
+/** Reads and checks a survey. With `warn`, also prints the properties the format doesn't have (they are ignored). */
+function loadSurvey(path: string, io: CliIo, warn = false): Survey | null {
   let json: unknown;
   try {
     json = JSON.parse(io.readFile(path));
@@ -32,9 +33,10 @@ function loadSurvey(path: string, io: CliIo): Survey | null {
     io.err(`${path}: ${e instanceof Error ? e.message : String(e)}`);
     return null;
   }
+  if (warn) for (const k of findUnknownKeys(json)) io.out(`${path}: warning ${k.path.join(".")}: ${k.message}`);
   const result = SurveySchema.safeParse(json);
   if (result.success) return result.data;
-  for (const issue of result.error.issues) io.err(`${path}: ${issue.path.join(".") || "(survey)"}: ${issue.message}`);
+  for (const issue of surveyIssues(result.error)) io.err(`${path}: ${issue.path.join(".") || "(survey)"}: ${issue.message}`);
   return null;
 }
 
@@ -51,7 +53,7 @@ export async function run(argv: string[], io: CliIo): Promise<number> {
   switch (command) {
     case "validate": {
       if (files.length !== 1) return usage(io);
-      const survey = loadSurvey(files[0]!, io);
+      const survey = loadSurvey(files[0]!, io, true);
       if (!survey) return 1;
       io.out(`${files[0]}: valid`);
       return 0;

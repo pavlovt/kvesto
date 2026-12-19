@@ -62,6 +62,13 @@ describe("generateInto", () => {
     expect(result.ok === false && result.errors.join("\n")).toMatch(/pages\.0\.elements\.0/);
   });
 
+  it("names the field that is wrong in a generated survey", async () => {
+    const doc = createDocument(base());
+    const bad = { title: "Bad", pages: [{ id: "p", elements: [{ id: "q", type: "text", title: "Q", visibleIf: { question: "a", op: "zz", value: 1 } }] }] };
+    const result = await generateInto(doc, () => bad, "survey", "x");
+    expect(result.ok === false && result.errors[0]).toMatch(/^pages\.0\.elements\.0\.visibleIf\.op: /);
+  });
+
   it("adds suggested questions after the selection, with fresh ids, as one undo step", async () => {
     const doc = createDocument(base());
     doc.select("q1");
