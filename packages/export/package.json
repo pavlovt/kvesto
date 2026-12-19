@@ -1,6 +1,6 @@
 {
   "name": "@kvesto/export",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Excel export for Kvesto survey responses, with no dependencies of its own.",
   "license": "MIT",
   "keywords": [

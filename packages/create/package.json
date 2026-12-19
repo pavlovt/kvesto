@@ -1,6 +1,6 @@
 {
   "name": "create-kvesto",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Start a Kvesto project with one command: npm create kvesto@latest",
   "license": "MIT",
   "keywords": [

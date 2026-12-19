@@ -8,6 +8,8 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ## Unreleased
 
+## [0.6.0] - 2026-12-19
+
 ### Added
 
 - Two-step sign-in for local accounts (M91): a code from any authenticator app (TOTP, RFC 6238) as well as the password,
@@ -1036,6 +1038,7 @@ The first version on npm: `kvesto`, `@kvesto/core`, `@kvesto/schema` and `@kvest
 
 - A README with a banner (`docs/assets/kvesto-banner.svg`), and AGENTS.md. ([c6c46f1], [0fd13a0])
 
+[0.6.0]: https://github.com/pavlovt/kvesto/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/pavlovt/kvesto/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/pavlovt/kvesto/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/pavlovt/kvesto/compare/v0.2.0...v0.3.0

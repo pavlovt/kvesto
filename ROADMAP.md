@@ -4,7 +4,7 @@ This is the plan that grew Kvesto from a skeleton into a full survey toolkit, on
 Each milestone is meant to be one focused change on `main`: it builds, type-checks and passes tests on its own, and
 can ship in a patch or minor release without waiting for the next one.
 
-> **Where we are now:** every milestone up to M89 is released (M42–M89 in 0.4.0; the gaps of each are in the
+> **Where we are now:** every milestone up to M89 is released (M42–M89 in 0.4.0; the third audit's fixes, M90 and M91, in 0.6.0; the gaps of each are in the
 > [Status](#status) table). No milestone is still planned. What is open is in
 > [docs/audit-2026-12-18.md](docs/audit-2026-12-18.md). The [Status](#status) table at the bottom lists every
 > milestone.

@@ -1,6 +1,6 @@
 {
   "name": "@kvesto/core",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Framework-agnostic survey runtime: reads Kvesto survey JSON, renders it, and saves responses through a pluggable storage adapter.",
   "license": "MIT",
   "keywords": [
