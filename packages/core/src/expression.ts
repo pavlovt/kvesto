@@ -4,6 +4,7 @@
  * compiled or run as code.
  */
 import {
+  ANSWER_LIMITS,
   isQuestion,
   conditionExpressions,
   expressionFunctions,
@@ -47,6 +48,13 @@ export class ExpressionEvaluationError extends Error {
     super(message);
     this.name = "ExpressionEvaluationError";
   }
+}
+
+/** Longest string an expression may build (the same as the longest answer string), so a chain of doublings stays cheap. */
+const MAX_RESULT_LENGTH = ANSWER_LIMITS.stringLength;
+
+function tooLong(): never {
+  throw new ExpressionEvaluationError(`Result is longer than ${MAX_RESULT_LENGTH} characters`);
 }
 
 const cache = new Map<string, ExpressionNode>();
@@ -191,7 +199,16 @@ const BUILTINS: Record<string, Builtin> = {
   lower: ([x]) => (typeof x === "string" ? x.toLowerCase() : x ?? null),
   upper: ([x]) => (typeof x === "string" ? x.toUpperCase() : x ?? null),
   trim: ([x]) => (typeof x === "string" ? x.trim() : x ?? null),
-  concat: (args) => args.map((a) => (isEmptyValue(a) ? "" : Array.isArray(a) ? a.join(", ") : String(a))).join(""),
+  concat: (args) => {
+    const parts = args.map((a) => (isEmptyValue(a) ? "" : Array.isArray(a) ? a.join(", ") : String(a)));
+    // Check the total before joining, so nothing huge is built only to be refused.
+    let total = 0;
+    for (const p of parts) {
+      total += p.length;
+      if (total > MAX_RESULT_LENGTH) tooLong();
+    }
+    return parts.join("");
+  },
   contains: ([haystack, needle]) => {
     if (isEmptyValue(haystack) || isEmptyValue(needle)) return false;
     if (typeof haystack === "string") return haystack.includes(String(needle));
@@ -278,7 +295,12 @@ export function evaluateNode(
             const na = toNumber(a);
             const nb = toNumber(b);
             if (na !== null && nb !== null) return na + nb;
-            if (typeof a === "string" || typeof b === "string") return `${a ?? ""}${b ?? ""}`;
+            if (typeof a === "string" || typeof b === "string") {
+              const sa = `${a ?? ""}`;
+              const sb = `${b ?? ""}`;
+              if (sa.length + sb.length > MAX_RESULT_LENGTH) tooLong();
+              return sa + sb;
+            }
             return null;
           }
           default: {

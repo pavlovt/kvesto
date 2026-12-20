@@ -209,6 +209,24 @@ describe("users and workspaces", () => {
     expect((await send("GET", "/surveys/a-survey/responses", again)).status).toBe(200);
   });
 
+  it("lets a session make tokens within its role, and a user's token make none beyond itself (audit S6a)", async () => {
+    const { send, team, join } = setup();
+    const a = await team("ann", "a-survey");
+    // A session is limited by its role only: an owner may make a token that never expires.
+    const lasting = await send("POST", "/tokens", a.who, { name: "ci", role: "owner", expiresInDays: 0 }, a.ws);
+    expect(lasting.status).toBe(201);
+    const ed = await join(a.who, a.ws, "ed", "editor");
+    expect((await send("POST", "/tokens", ed, { name: "ci", role: "viewer" }, a.ws)).status).toBe(403); // editors don't manage tokens
+    // A token of that owner, which expires, is held to itself as well as to the role.
+    const { token } = (await (await send("POST", "/tokens", a.who, { name: "ci", actions: ["token:manage", "survey:read"], expiresInDays: 30 }, a.ws)).json()) as { token: string };
+    expect((await send("POST", "/tokens", { token }, { name: "x", role: "owner", expiresInDays: 10 })).status).toBe(403);
+    expect((await send("POST", "/tokens", { token }, { name: "x", actions: ["survey:read"], expiresInDays: 0 })).status).toBe(403);
+    expect((await send("POST", "/tokens", { token }, { name: "x", actions: ["survey:read"], expiresInDays: 31 })).status).toBe(403);
+    const made = await send("POST", "/tokens", { token }, { name: "x", actions: ["survey:read"], expiresInDays: 10 });
+    expect(made.status).toBe(201);
+    expect(await made.json()).toMatchObject({ workspaceId: a.ws, actions: ["survey:read"] });
+  });
+
   it("never lets a token do more than its creator's role, even after a demotion", async () => {
     const { send, team, join } = setup();
     const a = await team("ann", "a-survey");

@@ -24,12 +24,14 @@ async function stopTrace(context) {
   }
 }
 
-function watch(context) {
+// Resolves once tracing runs: a page must not navigate while it is still starting (in Firefox that left `goto` waiting
+// for a `load` that never came).
+async function watch(context) {
   if (seen.has(context)) return;
   seen.add(context);
   mkdirSync(TRACES, { recursive: true });
   open.add(context);
-  context.tracing.start({ screenshots: true, snapshots: true }).catch(() => open.delete(context));
+  const started = context.tracing.start({ screenshots: true, snapshots: true }).catch(() => open.delete(context));
   const close = context.close.bind(context);
   context.close = async (options) => {
     if (open.has(context)) await stopTrace(context);
@@ -40,6 +42,7 @@ function watch(context) {
     // The browser's own note about a request that failed or was answered with an error status: tests cause those on purpose.
     if (m.type() === "error" && !/^Failed to load resource/.test(m.text())) problems.push(`console error: ${m.text()}`);
   });
+  await started;
 }
 
 /** The same browser, with every context and page made from it watched. */
@@ -48,12 +51,12 @@ export function watched(browser) {
   const newPage = browser.newPage.bind(browser);
   browser.newContext = async (options) => {
     const context = await newContext(options);
-    watch(context);
+    await watch(context);
     return context;
   };
   browser.newPage = async (options) => {
     const page = await newPage(options);
-    watch(page.context());
+    await watch(page.context());
     return page;
   };
   return browser;

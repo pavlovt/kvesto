@@ -22,6 +22,11 @@ const survey = {
     },
   ],
 };
+const withOther = {
+  ...survey,
+  id: "other",
+  pages: [{ id: "p", elements: [{ id: "color", type: "single-choice", title: "Colour", pii: true, other: {}, choices: [{ value: "red", label: "Red" }] }] }],
+};
 const key = () => randomBytes(32).toString("base64");
 
 let dir = "";
@@ -67,6 +72,26 @@ describe("encryption at rest", () => {
     const raw = onDisk(file);
     for (const secret of ["ana.secret@example.com", "Boris Hidden", "PASSPORT-SCAN-1234"]) expect(raw).not.toContain(secret);
     expect(raw).toContain("kv:enc:1:k1:");
+  });
+
+  it("seals the \"Other\" text of a pii choice question, and reencrypt seals an old plaintext one", async () => {
+    dir = mkdtempSync(join(tmpdir(), "kvesto-enc-"));
+    const file = join(dir, "kvesto.db");
+    const plain = open(file);
+    await plain.json("POST", "/surveys", withOther);
+    await plain.json("POST", "/surveys/other/responses", { answers: { color: "_other", "color.other": "Old Mauve" } });
+    plain.close();
+    const s = open(file, { keys: { k1: key() }, current: "k1" });
+    expect((await s.json("POST", "/surveys/other/responses", { answers: { color: "_other", "color.other": "Hidden Teal" } })).status).toBe(201);
+    const stored = () => (s.db.$client.prepare("select answers from responses").all() as { answers: string }[]).map((r) => r.answers);
+    expect(stored().filter((a) => a.includes("Hidden Teal"))).toEqual([]);
+    expect(stored().some((a) => a.includes("Old Mauve"))).toBe(true);
+    expect((await s.repository.reencrypt()).responses).toBe(1);
+    expect(stored().some((a) => a.includes("Old Mauve"))).toBe(false);
+    const items = (await (await s.json("GET", "/surveys/other/responses")).json()).items as { answers: Record<string, string> }[];
+    expect(items.map((r) => r.answers["color.other"]).sort()).toEqual(["Hidden Teal", "Old Mauve"]);
+    s.close();
+    expect(onDisk(file)).not.toMatch(/Hidden Teal|Old Mauve/);
   });
 
   it("rotates keys: new values use the new key, old ones still read, reencrypt moves them, then the old key can go", async () => {

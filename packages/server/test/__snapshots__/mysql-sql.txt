@@ -158,6 +158,7 @@ delete from `quota_hits` where `quota_hits`.`survey_id` = ? -- ["s1"]
 delete from `survey_invites` where `survey_invites`.`survey_id` = ? -- ["s1"]
 delete from `contacts` where `contacts`.`survey_id` = ? -- ["s1"]
 delete from `contact_lists` where `contact_lists`.`survey_id` = ? -- ["s1"]
+delete from `survey_shares` where `survey_shares`.`survey_id` = ? -- ["s1"]
 delete from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => undefined
 ## listSurveys (empty)
@@ -940,6 +941,7 @@ delete from `quota_hits` where `quota_hits`.`survey_id` = ? -- ["s1"]
 delete from `survey_invites` where `survey_invites`.`survey_id` = ? -- ["s1"]
 delete from `contacts` where `contacts`.`survey_id` = ? -- ["s1"]
 delete from `contact_lists` where `contact_lists`.`survey_id` = ? -- ["s1"]
+delete from `survey_shares` where `survey_shares`.`survey_id` = ? -- ["s1"]
 delete from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => undefined
 ## listSurveys (one)

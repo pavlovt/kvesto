@@ -3,7 +3,8 @@
  * the answer. The browser only reports what the widget says, so the server checks the booking with the provider before
  * it accepts a completed response, and lets one booking belong to one response.
  */
-import { walkElements, z, type Answers, type CustomQuestion, type QuestionTypeDefinition, type Survey } from "@kvesto/core";
+import { z, type Answers, type CustomQuestion, type QuestionTypeDefinition, type Survey } from "@kvesto/core";
+import { freshAnswers } from "./answered.js";
 
 /** The type name a booking question uses in survey JSON. */
 export const BOOKING_TYPE = "x-booking";
@@ -187,7 +188,8 @@ const inProduction = () => (globalThis as { process?: { env?: Record<string, str
  * response only (it is used up when the whole response is accepted and about to be stored, and given back when it
  * can't be stored). When a completed response is edited, `stored` holds its answers now: a question that holds the
  * same booking as there keeps it, not checked or used up again, and never given back. Any other booking, also one moved
- * to another question, is checked as usual.
+ * to another question or item, is checked as usual. Bookings inside the items of repeating panels are checked too: a
+ * problem's `questionId` is then the item's key, `panel.0.question` (`outer.1.inner.0.question` deeper).
  */
 export function bookingVerifier(options: { provider: BookingProvider; store?: BookingStore }) {
   if (!options.store && !warned && inProduction()) {
@@ -195,40 +197,34 @@ export function bookingVerifier(options: { provider: BookingProvider; store?: Bo
     console.warn("[kvesto] used bookings are kept in memory and forgotten at a restart: give bookingVerifier a durable `store` (the repository of @kvesto/server has one: `repository.bookings`)");
   }
   const store = options.store ?? memoryBookingStore();
-  const booked = (survey: Survey, answers: Answers) => {
-    const found: CustomQuestion[] = [];
-    walkElements(survey, (el) => void (el.type === BOOKING_TYPE && answers[el.id] != null && found.push(el as CustomQuestion)));
-    return found;
-  };
-  /**
-   * The booking questions whose booking is new: all but those that hold the same booking as in the stored response. A
-   * booking moved to, or copied into, another question is new there, so it gets every check.
-   */
-  const fresh = (survey: Survey, answers: Answers, stored?: Answers) =>
-    booked(survey, answers).filter((q) => stored?.[q.id] == null || String(stored[q.id]) !== String(answers[q.id]));
   return {
     async verify(survey: Survey, answers: Answers, stored?: Answers): Promise<Problem[]> {
       const problems: Problem[] = [];
-      for (const q of fresh(survey, answers, stored)) {
-        const id = answers[q.id];
-        let ok = typeof id === "string" && UUID.test(id);
+      const seen = new Set<string>();
+      for (const { question: q, key, value } of freshAnswers(survey, answers, BOOKING_TYPE, stored)) {
+        let ok = typeof value === "string" && UUID.test(value);
+        if (ok && seen.has(value as string)) {
+          problems.push({ questionId: key, message: "This booking was already used." });
+          continue;
+        }
+        if (ok) seen.add(value as string);
         try {
-          ok = ok && (!options.provider.verify || (await options.provider.verify(id as string, q)));
+          ok = ok && (!options.provider.verify || (await options.provider.verify(value as string, q)));
         } catch {
           ok = false;
         }
-        if (!ok) problems.push({ questionId: q.id, message: "This booking could not be found." });
+        if (!ok) problems.push({ questionId: key, message: "This booking could not be found." });
       }
       return problems;
     },
-    /** Uses up the response's new bookings; when one was used already, gives back those it took. */
+    /** Uses up the response's new bookings; when one was used already (also by the response itself), gives back those it took. */
     async commit(survey: Survey, answers: Answers, stored?: Answers): Promise<Problem[]> {
       const claimed: string[] = [];
-      for (const q of fresh(survey, answers, stored)) {
-        const id = String(answers[q.id]);
-        if (!(await store.claim(survey.id, id))) {
+      for (const { key, value } of freshAnswers(survey, answers, BOOKING_TYPE, stored)) {
+        const id = String(value);
+        if (claimed.includes(id) || !(await store.claim(survey.id, id))) {
           for (const c of claimed) await store.release?.(survey.id, c);
-          return [{ questionId: q.id, message: "This booking was already used." }];
+          return [{ questionId: key, message: "This booking was already used." }];
         }
         claimed.push(id);
       }
@@ -236,7 +232,8 @@ export function bookingVerifier(options: { provider: BookingProvider; store?: Bo
     },
     /** Gives the response's new bookings back, when it could not be stored. */
     async release(survey: Survey, answers: Answers, stored?: Answers): Promise<void> {
-      for (const q of fresh(survey, answers, stored)) await store.release?.(survey.id, String(answers[q.id]));
+      const ids = new Set(freshAnswers(survey, answers, BOOKING_TYPE, stored).map((a) => String(a.value)));
+      for (const id of ids) await store.release?.(survey.id, id);
     },
   };
 }

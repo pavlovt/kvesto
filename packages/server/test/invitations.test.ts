@@ -137,7 +137,9 @@ describe("invitations", () => {
     const { body } = await list();
     await send("POST", `/surveys/poll/contact-lists/${body.id}/send`, { channel: "email", message: "{link}" });
     const token = invite(sent[0]!);
-    const secret = token.slice(token.lastIndexOf("_") + 1);
+    // The secret is base64url, so it can contain "_" itself: take everything after the 16-char id.
+    const secret = /^kvi_[A-Za-z0-9]{16}_(.+)$/.exec(token)![1]!;
+    expect(secret).toHaveLength(43);
     const stored = JSON.stringify(db.select().from(tables.surveyInvites).all());
     expect(stored).not.toContain(secret);
     expect(stored).toContain('"tokenHashes":["');

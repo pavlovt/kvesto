@@ -147,3 +147,54 @@ describe("variables that refer to variables", () => {
     expect(evaluateExpression("{v29}", { a: 1 }, { variables })).toBe(2 ** 29);
   });
 });
+
+describe("string results are capped", () => {
+  const LIMIT = 100_000;
+
+  it("refuses a `+` or concat() result over the limit with ExpressionEvaluationError", () => {
+    const a = "x".repeat(LIMIT / 2 + 1);
+    expect(() => ev("{a} + {a}", { a })).toThrow(ExpressionEvaluationError);
+    expect(() => ev("concat({a}, {a})", { a })).toThrow(ExpressionEvaluationError);
+  });
+
+  it("allows a string just under (and exactly at) the limit", () => {
+    const a = "x".repeat(LIMIT / 2);
+    expect((ev("{a} + {a}", { a }) as string).length).toBe(LIMIT);
+    expect((ev("concat({a}, {a})", { a }) as string).length).toBe(LIMIT);
+    expect((ev("concat({a}, 'y')", { a: "x".repeat(LIMIT - 1) }) as string).length).toBe(LIMIT);
+  });
+
+  it("stops a chain of doublings early: the over-cap variable is null, the others still resolve", () => {
+    const variables = [{ name: "v0", expr: "'xxxxxxxxxx' + {a}" }];
+    for (let i = 1; i <= 24; i++) variables.push({ name: `v${i}`, expr: `{v${i - 1}} + {v${i - 1}}` });
+    variables.push({ name: "small", expr: "{a} + '!'" });
+    const survey = migrateSurvey({
+      schemaVersion: 1,
+      id: "s",
+      title: "S",
+      variables,
+      pages: [{ id: "p1", elements: [{ id: "a", type: "text", title: "A" }] }],
+    } as never);
+    const started = Date.now();
+    const logic = resolveLogic(survey, { a: "y" });
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(logic.variables.v24).toBeNull();
+    expect(logic.variables.v10).toBe("xxxxxxxxxxy".repeat(2 ** 10));
+    expect(logic.variables.small).toBe("y!");
+  });
+
+  it("stops concat() fan-out across variables early", () => {
+    const variables: Record<string, string> = { v0: "'xxxxxxxxxx'" };
+    for (let i = 1; i <= 4; i++) variables[`v${i}`] = `concat(${Array.from({ length: 60 }, () => `{v${i - 1}}`).join(", ")})`;
+    const started = Date.now();
+    expect(() => evaluateExpression("{v4}", {}, { variables })).toThrow(ExpressionEvaluationError);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it("still gives null for a variable chain nested deeper than 32", () => {
+    const variables: Record<string, string> = { v0: "1" };
+    for (let i = 1; i <= 40; i++) variables[`v${i}`] = `{v${i - 1}} + 1`;
+    expect(() => evaluateExpression("{v40}", {}, { variables })).toThrow(ExpressionEvaluationError);
+    expect(evaluateExpression("{v10}", {}, { variables })).toBe(11);
+  });
+});

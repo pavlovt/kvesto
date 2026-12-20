@@ -5,6 +5,7 @@
  * confirmed, so a forged "paid" answer is turned away. It runs wherever `Request`, `fetch` and WebCrypto do.
  */
 import { walkElements, z, type Answers, type CustomQuestion, type QuestionTypeDefinition, type Survey } from "@kvesto/core";
+import { freshAnswers } from "./answered.js";
 
 /** The type name a payment question uses in survey JSON. */
 export const PAYMENT_TYPE = "x-payment";
@@ -334,7 +335,9 @@ export interface Payments {
    * payment is used up (`commit`) only when the whole response is accepted and about to be stored, and given back
    * (`release`, with the store's `release`) when it can't be stored. When a completed response is edited, `stored`
    * holds its answers now: a question that holds the same payment as there keeps it, not checked or used up again, and
-   * never given back. Any other payment, also one moved to another question, is checked as usual.
+   * never given back. Any other payment, also one moved to another question or item, is checked as usual.
+   * Payments inside the items of repeating panels are checked too: a problem's `questionId` is then the item's key,
+   * `panel.0.question` (`outer.1.inner.0.question` deeper), as in the answers' validation.
    */
   verifier: {
     verify(survey: Survey, answers: Answers, stored?: Answers): Promise<Problem[]>;
@@ -345,21 +348,6 @@ export interface Payments {
 }
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
-
-/** The payment questions a response has answered. */
-function paid(survey: Survey, answers: Answers): CustomQuestion[] {
-  const found: CustomQuestion[] = [];
-  walkElements(survey, (el) => void (el.type === PAYMENT_TYPE && answers[el.id] != null && found.push(el as CustomQuestion)));
-  return found;
-}
-
-/**
- * The payment questions whose payment is new: all but those that hold the same payment as in the stored response (an
- * edited one). A payment moved to, or copied into, another question is new there, so it gets every check.
- */
-function newlyPaid(survey: Survey, answers: Answers, stored?: Answers): CustomQuestion[] {
-  return paid(survey, answers).filter((q) => stored?.[q.id] == null || String(stored[q.id]) !== String(answers[q.id]));
-}
 
 let warned = false;
 /** These packages have no Node types, and their question type also runs in the browser, where there is no `process`. */
@@ -428,36 +416,38 @@ export function createPayments(options: PaymentsOptions): Payments {
     verifier: {
       async verify(survey, answers, stored) {
         const problems: Problem[] = [];
-        for (const q of newlyPaid(survey, answers, stored)) {
-          const id = answers[q.id];
-          const payment = typeof id === "string" ? await store.get(id) : undefined;
+        const seen = new Set<string>();
+        for (const { question: q, key, value } of freshAnswers(survey, answers, PAYMENT_TYPE, stored)) {
+          const payment = typeof value === "string" ? await store.get(value) : undefined;
           const { amount, currency } = q as { amount?: number; currency?: string };
-          const fail = (message: string) => problems.push({ questionId: q.id, message });
+          const fail = (message: string) => problems.push({ questionId: key, message });
           if (!payment || payment.surveyId !== survey.id || payment.questionId !== q.id) fail("This payment is not for this question.");
           else if (payment.amount !== amount || payment.currency !== String(currency).toLowerCase()) fail("This payment is not for the price the question asks.");
           else if (payment.status !== "paid") fail(payment.status === "pending" ? "The payment has not been confirmed yet." : "The payment was not completed.");
-          else if (payment.claimed) fail("This payment was already used.");
+          else if (payment.claimed || seen.has(payment.id)) fail("This payment was already used.");
+          if (payment) seen.add(payment.id);
         }
         return problems;
       },
       // The claim is atomic, so of two responses sent with one payment at once, only one gets it. When one payment of
-      // the response can't be claimed, those it claimed are given back.
+      // the response can't be claimed (also one it holds twice), those it claimed are given back.
       async commit(survey, answers, stored) {
         const claimed: string[] = [];
-        for (const q of newlyPaid(survey, answers, stored)) {
-          const id = String(answers[q.id]);
-          if (await store.claim(id)) {
+        for (const { key, value } of freshAnswers(survey, answers, PAYMENT_TYPE, stored)) {
+          const id = String(value);
+          if (!claimed.includes(id) && (await store.claim(id))) {
             claimed.push(id);
             continue;
           }
           for (const c of claimed) await store.release?.(c);
           const payment = await store.get(id);
-          return [{ questionId: q.id, message: payment && payment.status !== "paid" ? "The payment was not completed." : "This payment was already used." }];
+          return [{ questionId: key, message: payment && payment.status !== "paid" ? "The payment was not completed." : "This payment was already used." }];
         }
         return [];
       },
       async release(survey, answers, stored) {
-        for (const q of newlyPaid(survey, answers, stored)) await store.release?.(String(answers[q.id]));
+        const ids = new Set(freshAnswers(survey, answers, PAYMENT_TYPE, stored).map((a) => String(a.value)));
+        for (const id of ids) await store.release?.(id);
       },
     },
   };

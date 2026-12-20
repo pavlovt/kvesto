@@ -50,6 +50,45 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - A choice written as a plain string (`choices: ["Espresso", "Latte"]`) is reported as `pages.0.elements.1.choices.0: a choice
   is an object: { "value": "espresso", "label": "Espresso" }, not the text "Espresso"` instead of `Invalid input` at
   `choices` (M92). The same for a matrix row, column or card, and a choice without a `value` now says what it needs.
+- The inputs of a `multi-text` question no longer make the survey page scroll sideways on a narrow phone (M93, audit
+  fourth). The second column of an item was a plain `1fr`, whose minimum is the input's own width (about 200 px), so the
+  question was 342 px wide at least and a 375 px screen, with its padding, had 343 px.
+- Deleting a survey now deletes its shares (M93, audit fourth S4). They stayed behind, so a survey created later under the same
+  id was shared with the people of the old one, with their old role (up to owner). A migration in all three databases
+  removes the shares left by earlier deletes.
+- The "Other" text of a `pii` choice question is sealed with `KVESTO_ENCRYPTION_KEYS` like the other `pii` answers, and
+  `reencrypt` seals the old ones (M93, audit fourth S7b). It was stored in the clear.
+- `POST /surveys/{id}/responses/{responseId}/release` masks the `pii` answers in what it returns, unless the caller has
+  `response:read-pii` (M93, audit fourth S3). An `editor` got them in the clear.
+- A token made with a token has no more actions, no more surveys and no longer life than the token that makes it (M93,
+  audit fourth S6a): a token with only `token:manage` could make an `owner` token that never expires. It is refused with
+  `403`; without `expiresInDays`, the new token gets the shorter of 90 days and the rest of the caller's life.
+- An expression can't build a string of more than 100,000 characters (M93, audit fourth S9): `+` and `concat()` refuse
+  it (the variable is `null`, as for any failed expression), checking the length before building the string. A chain of
+  24 variables that each doubled the one before made 16 MB, more with `concat`, on the server for every submission.
+- A payment (`@kvesto/payments`) or a booking (`@kvesto/scheduling`) inside a repeating panel is checked, used up and given
+  back like one at the top (M93, audit fourth S1). The verifiers looked only at `answers[id]`, so a made-up id in an item
+  passed without a check and without being used up. The same payment or booking twice in one response is refused as used.
+  A refusal inside an item names it by the validator's key (`guests.0.ticket`).
+
+### Infrastructure
+
+- The release workflow (M93, audit fourth): it packs and publishes every package of `packages/` that isn't private (it
+  left out `@kvesto/import`, `@kvesto/integrations` and `@kvesto/mcp`), in the order their dependencies give, from a list
+  it computes and checks, so a new package can't be forgotten. The GitHub release now gets the notes of its version:
+  `awk` looked for `## 0.6.0` and the headings are `## [0.6.0] - date`, so they were always empty.
+- The Docker workflow's check of the app page accepts the hashed asset name (`app/assets/app.<hash>.js`, since M91), which it
+  failed on, and it also runs for a pull request that changes `packages/core`, `schema`, `kvesto`, `export`, `import`, the
+  root manifests or `pnpm-lock.yaml` (M93).
+
+### Tests
+
+- The invitations test took the secret of a token after the last `_`, which the secret can contain, so it failed at random
+  and stopped the release of 0.6.0: it takes everything after the id now (M93).
+- The dashboard and editor tests run without Node's own `localStorage` (Node 25 and later, undefined without a file), as
+  the core tests already did, so they pass on Node 26 (M93).
+- The browser tests' helper waits for the trace to start before a test opens a page (M93): in Firefox a `goto` started while
+  tracing was still starting sometimes never saw the page load. Not yet confirmed in CI.
 
 ### Changed
 

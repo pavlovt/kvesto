@@ -41,16 +41,44 @@ jobs:
             if [ "v$v" != "$GITHUB_REF_NAME" ]; then echo "::error::$f is $v, tag is $GITHUB_REF_NAME"; exit 1; fi
           done
 
+      # The packages to release: every non-private packages/* folder, dependencies first (dependencies and
+      # peerDependencies on @kvesto/* decide the order). Computed, so a new package cannot be forgotten.
+      - name: List the packages to release
+        run: |
+          mkdir -p .release
+          node -e '
+            const fs = require("fs");
+            const pkgs = {};
+            for (const d of fs.readdirSync("packages").sort()) {
+              const f = `packages/${d}/package.json`;
+              if (!fs.existsSync(f)) continue;
+              const j = JSON.parse(fs.readFileSync(f, "utf8"));
+              if (!j.private) pkgs[j.name] = { d, j };
+            }
+            const out = [], seen = new Set();
+            const visit = (n) => {
+              if (seen.has(n) || !pkgs[n]) return;
+              seen.add(n);
+              const { dependencies = {}, peerDependencies = {} } = pkgs[n].j;
+              for (const dep of Object.keys({ ...dependencies, ...peerDependencies })) visit(dep);
+              out.push(pkgs[n].d);
+            };
+            Object.keys(pkgs).forEach(visit);
+            const missing = Object.values(pkgs).map((p) => p.d).filter((d) => !out.includes(d));
+            if (missing.length) { console.error(`::error::not in the release list: ${missing.join(" ")}`); process.exit(1); }
+            fs.writeFileSync(".release/packages.txt", out.join("\n") + "\n");
+          '
+          echo "Releasing:"; cat .release/packages.txt
+
       # pnpm pack swaps workspace:* for real versions; npm publish then uses OIDC.
       - name: Pack
         run: |
-          mkdir -p .release
-          for d in schema core server kvesto editor dashboard react vue svelte ui-kits payments scheduling export intercept create; do (cd packages/$d && pnpm pack --pack-destination ../../.release); done
+          for d in $(cat .release/packages.txt); do (cd packages/$d && pnpm pack --pack-destination ../../.release); done
           ls -l .release
 
       - name: Publish (skips versions already on npm)
         run: |
-          for d in schema core server kvesto editor dashboard react vue svelte ui-kits payments scheduling export intercept create; do
+          for d in $(cat .release/packages.txt); do
             name=$(node -p "require('./packages/$d/package.json').name")
             version=$(node -p "require('./packages/$d/package.json').version")
             if npm view "$name@$version" version >/dev/null 2>&1; then
@@ -68,6 +96,6 @@ jobs:
           version=$(node -p "require('./packages/core/package.json').version")
           if gh release view "v$version" >/dev/null 2>&1; then echo "Release v$version exists, skipping"; exit 0; fi
           # The notes are the CHANGELOG.md section for this version.
-          awk -v v="## $version" '$0==v{on=1;next} /^## /{on=0} on' CHANGELOG.md > .release/notes.md
+          awk -v v="$version" 'index($0, "## [" v "]") == 1 {on=1; next} /^## /{on=0} on' CHANGELOG.md > .release/notes.md
           flags=""; case "$version" in *-*) flags="--prerelease";; esac
           gh release create "v$version" --target "$GITHUB_SHA" --title "v$version" --notes-file .release/notes.md $flags

@@ -1,5 +1,5 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import { ROLE_ACTIONS, newToken, type TokenStore } from "../tokens.js";
+import { ROLE_ACTIONS, beyondCallingToken, newToken, tokenOf, type TokenStore } from "../tokens.js";
 import { roleOf, userOf, workspaceOf } from "../workspaces.js";
 import * as routes from "../routes.js";
 import type { AppContext } from "../context.js";
@@ -42,12 +42,19 @@ export function registerAdmin(app: OpenAPIHono, ctx: AppContext): void {
   const NO_TOKENS = { error: "This repository doesn't store tokens" };
   app.openapi(routes.createToken, async (c) => {
     if (!tokenStore) return c.json(NO_TOKENS, 501);
-    const { name, role, actions, surveyIds, expiresInDays = 90 } = c.req.valid("json");
-    const expiresAt = expiresInDays ? new Date(Date.now() + expiresInDays * 86_400_000).toISOString() : null;
+    const { name, role, actions, surveyIds, expiresInDays } = c.req.valid("json");
+    const caller = tokenOf(c);
+    const days = expiresInDays ?? 90;
+    let expiresAt = days ? new Date(Date.now() + days * 86_400_000).toISOString() : null;
+    // Unasked, a token made with a token gets the default lifetime or what is left of the caller's, whichever is shorter.
+    if (expiresInDays === undefined && caller?.expiresAt && expiresAt && Date.parse(caller.expiresAt) < Date.parse(expiresAt)) expiresAt = caller.expiresAt;
     // A token never does more than the person who makes it (their role in the workspace), and belongs to them.
     const mine = roleOf(c);
     const wanted = actions ?? ROLE_ACTIONS[role ?? "viewer"];
     if (mine && wanted.some((a) => !ROLE_ACTIONS[mine].includes(a))) return c.json({ error: "A token can't do more than your own role" }, 403);
+    // Nor more than the token that makes it: no more actions or surveys, and no longer life (audit S6a).
+    const beyond = caller ? beyondCallingToken(caller, { actions: wanted, surveyIds, expiresAt }) : null;
+    if (beyond) return c.json({ error: beyond }, 403);
     const owner = userOf(c);
     const inWorkspace = workspaceOf(c);
     const { token, record } = newToken({ name, role, actions, surveyIds, expiresAt, ...(owner && inWorkspace ? { userId: owner.id, workspaceId: inWorkspace } : {}) });

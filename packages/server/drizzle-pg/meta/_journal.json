@@ -36,6 +36,13 @@
       "when": 1797631828380,
       "tag": "0004_watery_patriot",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797789173781,
+      "tag": "0005_survey_shares_orphans",
+      "breakpoints": true
     }
   ]
 }

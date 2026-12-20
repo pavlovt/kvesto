@@ -174,7 +174,8 @@
 .kv-image img { @apply max-w-full h-auto; }
 .kv-computed { @apply font-semibold tabular-nums; }
 .kv-multi-text { @apply grid gap-[0.4rem]; }
-.kv-multi-text-item { @apply grid grid-cols-[minmax(6rem,12rem)_1fr] gap-2 items-center; }
+.kv-multi-text-item { @apply grid grid-cols-[minmax(6rem,12rem)_minmax(0,1fr)] gap-2 items-center; }
+.kv-multi-text-item input { @apply box-border w-full min-w-0; }
 .kv-slider { @apply flex gap-3 items-center; }
 .kv-slider input { @apply flex-1; }
 .kv-slider--unset { @apply opacity-55; }

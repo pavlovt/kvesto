@@ -104,6 +104,59 @@ describe("roles and scoped tokens", () => {
   });
 });
 
+describe("tokens made with a token (audit S6a)", () => {
+  const make = (send: ReturnType<typeof setup>["send"], by: string, body: Record<string, unknown>) => send("POST", "/tokens", by, { name: "made", ...body });
+
+  it("gives a new token no more actions than the token that makes it", async () => {
+    const { send, token } = setup();
+    const manager = await token({ actions: ["token:manage"] });
+    for (const body of [{ role: "owner" }, { role: "viewer" }, {}, { actions: ["token:manage", "survey:write"] }, { actions: KVESTO_ACTIONS }]) {
+      const res = await make(send, manager.token, { ...body, expiresInDays: 30 });
+      expect([body, res.status]).toEqual([body, 403]);
+      expect((await res.json()).error).toContain("can't do more than the token that makes it");
+    }
+    const same = await make(send, manager.token, { actions: ["token:manage"], expiresInDays: 30 });
+    expect(same.status).toBe(201);
+    expect(await same.json()).toMatchObject({ actions: ["token:manage"] });
+
+    const editor = await token({ role: "editor" });
+    expect((await make(send, editor.token, { role: "editor" })).status).toBe(403); // no token:manage: the guard refuses
+    const owner = await token({ role: "owner" });
+    const fewer = await make(send, owner.token, { actions: ["survey:read", "token:manage"] });
+    expect(fewer.status).toBe(201);
+    const { token: child } = (await fewer.json()) as { token: string };
+    expect((await make(send, child, { actions: ["survey:read"] })).status).toBe(201);
+    expect((await make(send, child, { actions: ["survey:read", "survey:write"] })).status).toBe(403);
+  });
+
+  it("never lets a token that expires make one that lives longer, or forever", async () => {
+    const { send, token, repository } = setup();
+    const short = await token({ role: "owner", expiresInDays: 10 });
+    const callerExpiry = (await repository.findToken(short.id))!.expiresAt!;
+    const forever = await make(send, short.token, { role: "viewer", expiresInDays: 0 });
+    expect(forever.status).toBe(403);
+    expect((await forever.json()).error).toContain("outlive");
+    expect((await make(send, short.token, { role: "viewer", expiresInDays: 11 })).status).toBe(403);
+    const shorter = await make(send, short.token, { role: "viewer", expiresInDays: 5 });
+    expect(shorter.status).toBe(201);
+    // Unasked, it gets what is left of the caller's life, not the default 90 days.
+    const unasked = await make(send, short.token, { role: "viewer" });
+    expect(unasked.status).toBe(201);
+    expect(((await unasked.json()) as { expiresAt: string }).expiresAt).toBe(callerExpiry);
+
+    // A token that never expires may make one that never expires.
+    const lasting = await token({ role: "owner", expiresInDays: 0 });
+    expect((await make(send, lasting.token, { role: "owner", expiresInDays: 0 })).status).toBe(201);
+  });
+
+  it("keeps an admin key free to make any token", async () => {
+    const { send } = setup();
+    for (const body of [{ role: "owner", expiresInDays: 0 }, { actions: KVESTO_ACTIONS, expiresInDays: 3650 }, { role: "viewer" }]) {
+      expect((await make(send, ADMIN, body)).status).toBe(201);
+    }
+  });
+});
+
 describe("OpenID Connect sign-in", () => {
   const ISSUER = "https://id.test";
   const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });

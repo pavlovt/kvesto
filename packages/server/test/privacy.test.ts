@@ -133,6 +133,33 @@ describe("masking pii answers", () => {
   });
 });
 
+describe("releasing a quiz score", () => {
+  const quizSurvey = {
+    ...survey({ quiz: { passMark: 0.5, releaseScores: "manual" } }),
+    pages: [{ id: "p", elements: [{ id: "name", type: "text", title: "Name", pii: true }, { id: "q1", type: "single-choice", title: "Q1", choices: [{ value: "a", label: "A" }], correctAnswer: "a" }] }],
+  };
+  const release = async (authorize: Authorize) => {
+    const { send, answer, ready } = setup({}, authorize);
+    await ready;
+    await send("PUT", "/surveys/gdpr", quizSurvey);
+    const saved = await (await answer({ name: "Ana Petrova", q1: "a" })).json();
+    const res = await send("POST", `/surveys/gdpr/responses/${saved.id}/release`);
+    expect(res.status).toBe(200);
+    return res.json();
+  };
+
+  it("masks pii answers for a caller without response:read-pii", async () => {
+    const body = await release(noPii);
+    expect(body.meta.quiz.released).toBe(true);
+    expect(body.answers.name).toBe("[redacted]");
+  });
+
+  it("returns them in the clear to a caller that may read them", async () => {
+    const body = await release(openAccess);
+    expect(body.answers.name).toBe("Ana Petrova");
+  });
+});
+
 describe("deleting responses", () => {
   it("deletes a response and its files (response:delete)", async () => {
     const seen: string[] = [];

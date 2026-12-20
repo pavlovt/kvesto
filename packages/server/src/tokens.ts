@@ -4,6 +4,7 @@
  * stored; the token itself is shown once, when it is created.
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import type { Context } from "hono";
 import { KVESTO_ACTIONS, RESPONDENT_ACTIONS, type Authorize, type KvestoAction } from "./auth.js";
 import { setActor } from "./audit.js";
 import { setRequestScope, type WorkspaceStore } from "./workspaces.js";
@@ -85,6 +86,34 @@ export function newToken(input: {
   };
 }
 
+/** What a request's API token allows: set by `tokenAuth`, so a token it makes gets no more (audit S6a). */
+export type CallingToken = Pick<StoredToken, "actions" | "surveyIds" | "expiresAt">;
+const TOKEN_KEY = "kvestoToken";
+const setCallingToken = (c: Context, token: CallingToken) => (c as unknown as { set(key: string, value: unknown): void }).set(TOKEN_KEY, token);
+/** The API token this request was allowed with; undefined for an admin key, a session or open access. */
+export const tokenOf = (c: Context) => (c as unknown as { get(key: string): unknown }).get(TOKEN_KEY) as CallingToken | undefined;
+
+/**
+ * Why a token that `caller` makes may not have these actions, surveys and expiry, or null when it may: it can do
+ * no more, reach no more surveys and last no longer than the token that makes it.
+ */
+export function beyondCallingToken(
+  caller: CallingToken,
+  wanted: { actions: readonly KvestoAction[]; surveyIds?: readonly string[] | null; expiresAt: string | null },
+): string | null {
+  const extra = wanted.actions.filter((a) => !caller.actions.includes(a));
+  if (extra.length) return `A token can't do more than the token that makes it (it may not ${extra.join(", ")})`;
+  if (caller.surveyIds) {
+    const surveys = wanted.surveyIds ?? [];
+    if (!surveys.length || surveys.some((s) => !caller.surveyIds!.includes(s))) return "A token can't reach surveys that the token making it can't";
+  }
+  if (caller.expiresAt) {
+    if (!wanted.expiresAt) return `A token can't outlive the token that makes it, which expires at ${caller.expiresAt}: give expiresInDays`;
+    if (Date.parse(wanted.expiresAt) > Date.parse(caller.expiresAt)) return `A token can't outlive the token that makes it, which expires at ${caller.expiresAt}`;
+  }
+  return null;
+}
+
 export interface TokenAuthOptions {
   store: TokenStore;
   /** Keys that allow everything, e.g. to create the first tokens. Compared in constant time. */
@@ -144,6 +173,7 @@ export function tokenAuth(options: TokenAuthOptions): Authorize {
     if (found.surveyIds && (!surveyId || !found.surveyIds.includes(surveyId))) return deny(c, "This token is not for this survey", 403);
     await options.store.touchToken(found.id, now.toISOString());
     setActor(c, `token:${found.id}`);
+    setCallingToken(c, { actions: found.actions, surveyIds: found.surveyIds, expiresAt: found.expiresAt });
     return true;
   };
 }

@@ -8,7 +8,15 @@ on:
     paths:
       - Dockerfile
       - docker-compose.yml
+      - package.json
+      - pnpm-workspace.yaml
+      - pnpm-lock.yaml
       - packages/server/**
+      - packages/core/**
+      - packages/schema/**
+      - packages/kvesto/**
+      - packages/export/**
+      - packages/import/**
       - packages/editor/**
       - packages/dashboard/**
       - .github/workflows/docker.yml
@@ -27,7 +35,7 @@ jobs:
           docker run -d --name kvesto -p 3000:3000 -e KVESTO_API_KEYS=ci-key kvesto
           for i in $(seq 1 30); do curl -sf localhost:3000/health && break; sleep 1; done
           curl -sf localhost:3000/health
-          curl -sf localhost:3000/app | grep -q "app/assets/app.js"
+          curl -sf localhost:3000/app | grep -Eq 'app/assets/app(\.[0-9a-f]{10})?\.js'
           curl -sf -H "authorization: Bearer ci-key" localhost:3000/surveys
           test "$(curl -s -o /dev/null -w '%{http_code}' localhost:3000/surveys)" = 401
           docker stop -t 10 kvesto

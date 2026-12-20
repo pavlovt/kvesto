@@ -416,6 +416,12 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
     expect(await repo.shareRole("s", bob.id)).toBe("viewer");
     await repo.shareSurvey("s", bob.id, null);
     expect(await repo.shareRole("s", bob.id)).toBeNull();
+    // Deleting a survey drops its shares: one created later under the same id starts without them.
+    await repo.shareSurvey("s", bob.id, "owner");
+    await repo.deleteSurvey("s");
+    await repo.createSurvey(survey("s"));
+    expect(await repo.shareRole("s", bob.id)).toBeNull();
+    await repo.assignSurvey("s", ws.id, ann.id);
     expect((await repo.listSurveysScoped({ workspaceIds: [ws.id], includeUnassigned: false })).map((s) => s.id)).toEqual(["s"]);
     expect(await repo.listSurveysScoped({ workspaceIds: [], includeUnassigned: false })).toEqual([]);
 

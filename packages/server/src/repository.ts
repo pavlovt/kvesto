@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, count, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { CommentStorage, LibraryItem, LibraryStorage, SurveyComment, SurveyStorage, SurveySummary, VersionStorage } from "@kvesto/core";
-import { isFileLike, textOf, walkElements, type Answers, type ResponseInput, type Survey, type SurveyResponse } from "@kvesto/schema";
+import { isFileLike, otherKey, textOf, walkElements, type Answers, type ResponseInput, type Survey, type SurveyResponse } from "@kvesto/schema";
 import { createEncryption, mapAnswerValues, openAnswers, openText, REENCRYPT_PAGE, rekeyAnswers, resealText, sealText, type EncryptionOptions } from "./encryption.js";
 
 /** A listing row without the columns that are empty: a survey that was never published has no `publishedVersion`. */
@@ -12,7 +12,7 @@ export const summaryOf = <T extends { publishedVersion: number | null; published
 
 /** The survey's title in its default locale, for listings. */
 const titleOf = (survey: Survey) => textOf(survey.title, survey.defaultLocale, survey.defaultLocale);
-import { apiTokens, auditLog, comments, contactLists, contacts, files, libraryItems, quotaHits, reports, responseReviews, responseRevisions, responses, surveyInvites, surveys, surveyVersions, webhookDeliveries, webhooks } from "./db/schema.js";
+import { apiTokens, auditLog, comments, contactLists, contacts, files, libraryItems, quotaHits, reports, responseReviews, responseRevisions, responses, surveyInvites, surveyShares, surveys, surveyVersions, webhookDeliveries, webhooks } from "./db/schema.js";
 import type { StoredToken, TokenStore } from "./tokens.js";
 import type { AuditStore } from "./audit.js";
 import type { FileStore } from "./file-store.js";
@@ -400,7 +400,10 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
     const survey = enc ? await repo.loadSurvey(surveyId) : null;
     if (survey) {
       walkElements(survey, (el) => {
-        if ("pii" in el && el.pii && !isFileLike(el)) ids.add(el.id);
+        if ("pii" in el && el.pii && !isFileLike(el)) {
+          ids.add(el.id);
+          if ("other" in el && el.other) ids.add(otherKey(el.id));
+        }
       });
     }
     return ids;
@@ -785,6 +788,7 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
       await db.delete(surveyInvites).where(eq(surveyInvites.surveyId, id)).run();
       await db.delete(contacts).where(eq(contacts.surveyId, id)).run();
       await db.delete(contactLists).where(eq(contactLists.surveyId, id)).run();
+      await db.delete(surveyShares).where(eq(surveyShares.surveyId, id)).run();
       await db.delete(surveys).where(eq(surveys.id, id)).run();
       await dropObjects(stored);
     },

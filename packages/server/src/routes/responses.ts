@@ -1,6 +1,6 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { maskResponse, walkElements, surveyAvailability, textOf, validateAnswers, SEED_PATTERN, hasRandomGroups, medianSeconds, qualityFlags, randomizeSurvey, type ClosedReason, type Answers, type SurveyResponse, type Survey } from "@kvesto/core";
+import { maskResponse, piiQuestions, walkElements, surveyAvailability, textOf, validateAnswers, SEED_PATTERN, hasRandomGroups, medianSeconds, qualityFlags, randomizeSurvey, type ClosedReason, type Answers, type SurveyResponse, type Survey } from "@kvesto/core";
 import type { Context } from "hono";
 import { startTime } from "../abuse.js";
 import { CLOSED, BROWSER_ID, IDEMPOTENCY_KEY, withoutBrowserId, hiddenOf, withHidden, timedOut, timeLimitOf, withoutTimeout, TIMEOUT_SLACK_MS, withQuiz, forRespondent, hashSecret, preferredLocale, DUPLICATE, quotasOf, quotaFull, invitedAs } from "../app-helpers.js";
@@ -15,7 +15,7 @@ import type { AppContext } from "../context.js";
 
 /** Respondents' responses: sending, resuming, updating, reading their own and deleting. */
 export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
-  const { options, log, repo, dispatcher, ipOf, spamStore, signingSecret, originOfRequest, overResponseQuota, deleteWithFiles, inviteStore } = ctx;
+  const { options, log, repo, dispatcher, ipOf, spamStore, signingSecret, originOfRequest, resignFiles, canReadPii, overResponseQuota, deleteWithFiles, inviteStore } = ctx;
   /** Tell webhooks and `onResponse` about a stored response, without delaying the reply. */
   const notify = (survey: Survey, response: SurveyResponse) => {
     const event: WebhookEvent = response.status === "partial" ? "response.updated" : "response.completed";
@@ -484,7 +484,11 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
     const quiz = (found.response.meta?.quiz ?? null) as Record<string, unknown> | null;
     if (!quiz) return c.json({ error: "Not a quiz response" }, 409);
     const { id: _id, surveyId: _s, createdAt: _c, updatedAt: _u, ...input } = found.response;
-    return c.json(await repo.updateResponse(id, responseId, { ...input, meta: { ...input.meta, quiz: { ...quiz, released: true } } }), 200);
+    const updated = await repo.updateResponse(id, responseId, { ...input, meta: { ...input.meta, quiz: { ...quiz, released: true } } });
+    // Like every route that returns a stored response: without response:read-pii the pii answers are masked.
+    const survey = await repo.loadSurvey(id);
+    const shown = survey && !(await canReadPii(c, id)) ? maskResponse(survey, updated, piiQuestions(survey)) : updated;
+    return c.json(resignFiles(shown, originOfRequest(c)), 200);
   });
 
   app.openapi(routes.resumeResponse, async (c) => {

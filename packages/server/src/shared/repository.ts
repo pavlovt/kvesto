@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, count, desc, eq, exists, gt, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { LibraryItem, SurveySummary } from "@kvesto/core";
-import { isFileLike, textOf, walkElements, type Answers, type ResponseInput, type Survey, type SurveyResponse } from "@kvesto/schema";
+import { isFileLike, otherKey, textOf, walkElements, type Answers, type ResponseInput, type Survey, type SurveyResponse } from "@kvesto/schema";
 import { createEncryption, mapAnswerValues, openAnswers, openText, REENCRYPT_PAGE, rekeyAnswers, resealText, sealText } from "../encryption.js";
 import type { KvestoAction } from "../auth.js";
 import {
@@ -48,7 +48,7 @@ function toResponse(row: PgTables["responses"]["$inferSelect"]): SurveyResponse 
  * database and the tables of `../pg/schema.js` (MySQL's are cast to them), and `d` is what differs in their SQL.
  */
 export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: DrizzleRepositoryOptions): DrizzleRepository {
-  const { apiTokens, auditLog, comments, contactLists, contacts, files, libraryItems, quotaHits, reports, responseReviews, responseRevisions, responses, surveyInvites, surveys, surveyVersions, webhookDeliveries, webhooks } = t;
+  const { apiTokens, auditLog, comments, contactLists, contacts, files, libraryItems, quotaHits, reports, responseReviews, responseRevisions, responses, surveyInvites, surveyShares, surveys, surveyVersions, webhookDeliveries, webhooks } = t;
 
   const byFilter = (surveyId: string, { status = "complete", hidden = {}, answers = {}, from, to, test = "exclude", surveyVersion, reviewStatus, assignee, tag, flag, unflagged }: ResponseFilter = {}) =>
     and(
@@ -96,7 +96,10 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
     const survey = enc ? await repo.loadSurvey(surveyId) : null;
     if (survey) {
       walkElements(survey, (el) => {
-        if ("pii" in el && el.pii && !isFileLike(el)) ids.add(el.id);
+        if ("pii" in el && el.pii && !isFileLike(el)) {
+          ids.add(el.id);
+          if ("other" in el && el.other) ids.add(otherKey(el.id));
+        }
       });
     }
     return ids;
@@ -478,6 +481,7 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
       await db.delete(surveyInvites).where(eq(surveyInvites.surveyId, id));
       await db.delete(contacts).where(eq(contacts.surveyId, id));
       await db.delete(contactLists).where(eq(contactLists.surveyId, id));
+      await db.delete(surveyShares).where(eq(surveyShares.surveyId, id));
       await db.delete(surveys).where(eq(surveys.id, id));
       await dropObjects(stored);
     },
