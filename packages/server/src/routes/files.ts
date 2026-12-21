@@ -128,7 +128,11 @@ export function registerFiles(app: OpenAPIHono, ctx: AppContext): void {
     }
 
     const stored = await repo.saveFile({ surveyId: id, questionId, ...checked }, bytes);
-    const base = c.req.url.split("?")[0]!.replace(/\/+$/, "");
+    // From `publicUrl` when it is set: behind a proxy the request URL is the internal one (`http://…`), which a later
+    // purge or the response check wouldn't take for this server's own.
+    const base = options.publicUrl
+      ? `${options.publicUrl.replace(/\/+$/, "")}/surveys/${encodeURIComponent(id)}/files`
+      : c.req.url.split("?")[0]!.replace(/\/+$/, "");
     return c.json({ name: stored.name, type: stored.type, size: stored.size, url: fileUrl(`${base}/${stored.id}`, id, stored.id) }, 201);
   });
 

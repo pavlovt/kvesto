@@ -1107,6 +1107,17 @@ describe("hidden fields", () => {
     expect(await list("?hidden=source:ads")).toBe(1);
     expect(await list("?hidden=source:none")).toBe(0);
   });
+
+  it("merges the meta of an update into the stored one, hidden fields per key (B13)", async () => {
+    await send("POST", "/surveys", { ...tracked, id: "merged", hiddenFields: ["source", "campaign"] });
+    const made = await send("POST", "/surveys/merged/responses", { answers: {}, status: "partial", meta: { hidden: { source: "promo" }, ua: "t" } });
+    const { id, resumeToken } = await made.json();
+    const patch = async (body: Record<string, unknown>) => (await (await send("PATCH", `/surveys/merged/responses/${id}`, { token: resumeToken, status: "partial", answers: {}, ...body })).json()).meta;
+    expect(await patch({ meta: { hidden: { campaign: "spring" } } })).toEqual({ hidden: { source: "promo", campaign: "spring" }, ua: "t" });
+    expect(await patch({ meta: { ua: "u" } })).toEqual({ hidden: { source: "promo", campaign: "spring" }, ua: "u" });
+    expect(await patch({})).toEqual({ hidden: { source: "promo", campaign: "spring" }, ua: "u" });
+    expect(await patch({ meta: { hidden: { source: "ads" } } })).toEqual({ hidden: { source: "ads", campaign: "spring" }, ua: "u" });
+  });
 });
 
 describe("quizzes", () => {

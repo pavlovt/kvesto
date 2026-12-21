@@ -64,7 +64,9 @@ export function createContext(app: OpenAPIHono, options: CreateAppOptions) {
     }
     const relative = u.origin === FILE_BASE && /^\/(?![/\\])/.test(url);
     const own = [origin, options.publicUrl ? new URL(options.publicUrl).origin : undefined].filter((o): o is string => !!o);
-    if (!relative && own.length && !own.includes(u.origin)) return null;
+    // Without a request origin (the purge) any host passes, `publicUrl` or not: an older file's URL may be on the host
+    // the request had back then (behind a proxy, an internal one).
+    if (!relative && origin && !own.includes(u.origin)) return null;
     if (!relative && !/^https?:$/.test(u.protocol)) return null;
     return FILE_PATH.exec(u.pathname);
   };

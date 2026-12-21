@@ -293,3 +293,47 @@ describe("upload hardening", () => {
     expect(mine.answers.shot[0].url).toMatch(/\?expires=\d+&signature=/);
   });
 });
+
+describe("file URLs behind a proxy (B13)", () => {
+  const PUBLIC = "https://forms.example.com/kvesto";
+  const json = { "content-type": "application/json" };
+  function proxied(publicUrl?: string) {
+    const app = createApp({ repository: drizzleRepository(createSqliteDb(":memory:")), authorize: openAccess, publicUrl });
+    const ready = app.request("/surveys", { method: "POST", body: JSON.stringify({ ...survey, settings: { retentionDays: 30 } }), headers: json });
+    const upload = async () => {
+      const form = new FormData();
+      form.set("questionId", "shot");
+      form.set("file", new File([png() as Uint8Array<ArrayBuffer>], "a.png", { type: "image/png" }));
+      return (await app.request("http://internal:3000/surveys/up/files", { method: "POST", body: form })).json();
+    };
+    const answer = async (shot: unknown[]) =>
+      (await app.request("http://internal:3000/surveys/up/responses", { method: "POST", body: JSON.stringify({ answers: { shot } }), headers: json })).json();
+    return { app, ready, upload, answer };
+  }
+
+  it("builds an uploaded file's URL from publicUrl", async () => {
+    const { ready, upload } = proxied(`${PUBLIC}/`);
+    await ready;
+    const entry = await upload();
+    expect(entry.url).toMatch(/^https:\/\/forms\.example\.com\/kvesto\/surveys\/up\/files\/[\w-]+$/);
+  });
+
+  it("deletes the files of a response whose URL is on publicUrl, and of an older one on the request's host", async () => {
+    const { app, ready, upload, answer } = proxied(PUBLIC);
+    await ready;
+    const fresh = await upload();
+    const id = new URL(fresh.url).pathname.split("/").pop();
+    const old = await upload();
+    const oldId = new URL(old.url).pathname.split("/").pop();
+    const saved = await answer([fresh]);
+    expect((await app.request(`http://internal:3000/surveys/up/files/${id}`)).status).toBe(200);
+    expect((await app.request(`http://internal:3000/surveys/up/responses/${saved.id}`, { method: "DELETE" })).status).toBe(204);
+    expect((await app.request(`http://internal:3000/surveys/up/files/${id}`)).status).toBe(404);
+    // A URL stored by an earlier version (the internal host), found by the purge, which knows no request.
+    await answer([{ ...old, url: `http://internal:3000/surveys/up/files/${oldId}` }]);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 40 * 86_400_000);
+    expect(await app.privacy.purge()).toBe(1);
+    expect((await app.request(`http://internal:3000/surveys/up/files/${oldId}`)).status).toBe(404);
+  });
+});

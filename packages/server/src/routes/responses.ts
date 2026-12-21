@@ -416,7 +416,15 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
     if (!("respondent" in admitted)) return c.json(admitted.body, admitted.status);
     const spam = await spamCheck(c, survey, input.meta, { completing: !partial, createdAt: found.response!.createdAt });
     if (spam) return c.json(spam.body, spam.status);
-    const claimed = withoutBrowserId({ meta: input.meta ?? found.response!.meta }).meta;
+    // The sent meta is merged into the stored one (a partial save that sends only `progress` keeps the rest, such as
+    // `start` and `hidden`); `hidden` merges per key.
+    const keptMeta = found.response!.meta;
+    const asObject = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+    const merged = keptMeta || input.meta ? { ...keptMeta, ...input.meta } : undefined;
+    if (merged && "hidden" in merged) {
+      merged.hidden = { ...asObject(keptMeta?.hidden), ...asObject(input.meta?.hidden) };
+    }
+    const claimed = withoutBrowserId({ meta: merged }).meta;
     // Only a draft can run out of time; an edit of a submitted response is checked in full.
     const late = !partial && found.response!.status === "partial" && lateFor(survey, claimed, found.response!);
     const meta = late ? claimed : withoutTimeout(claimed);
