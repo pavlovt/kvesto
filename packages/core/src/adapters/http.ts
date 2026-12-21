@@ -176,7 +176,9 @@ export function httpStorage(options: HttpStorageOptions): Required<SurveyStorage
       try {
         const r = (await request<SurveyResponse>("POST", `${progressPath(surveyId, token)}/resume`, { token }))!;
         const p = (r.meta?.progress ?? {}) as { pageIndex?: number; stepId?: string | null };
-        return { answers: r.answers, pageIndex: p.pageIndex ?? 0, stepId: p.stepId ?? null, token };
+        // The meta comes back too (without `progress`, which saveProgress rebuilds): it holds the seed of the random orders.
+        const { progress: _progress, ...meta } = (r.meta ?? {}) as Record<string, unknown>;
+        return { answers: r.answers, pageIndex: p.pageIndex ?? 0, stepId: p.stepId ?? null, token, meta };
       } catch (e) {
         if (e instanceof HttpStorageError && (e.status === 403 || e.status === 404 || e.status === 409)) return null;
         throw e;
