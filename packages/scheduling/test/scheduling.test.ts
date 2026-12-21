@@ -112,6 +112,10 @@ describe("the booking question", () => {
     expect(validateAnswers(survey, {}).issues).toHaveLength(1);
     expect(validateAnswers(survey, { slot: BOOKING }).issues).toHaveLength(0);
   });
+
+  it("stays required when a time limit ran out (M93)", () => {
+    expect(bookingQuestionType({ provider: calendly() }).requiredOnTimeout).toBe(true);
+  });
 });
 
 describe("the booking verifier", () => {

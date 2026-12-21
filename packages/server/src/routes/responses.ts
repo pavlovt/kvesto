@@ -1,6 +1,6 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { maskResponse, piiQuestions, walkElements, surveyAvailability, textOf, validateAnswers, SEED_PATTERN, hasRandomGroups, medianSeconds, qualityFlags, randomizeSurvey, type ClosedReason, type Answers, type SurveyResponse, type Survey } from "@kvesto/core";
+import { maskResponse, piiQuestions, questionType, walkElements, surveyAvailability, textOf, validateAnswers, SEED_PATTERN, hasRandomGroups, medianSeconds, qualityFlags, randomizeSurvey, type ClosedReason, type Answers, type SurveyResponse, type Survey } from "@kvesto/core";
 import type { Context } from "hono";
 import { startTime } from "../abuse.js";
 import { CLOSED, BROWSER_ID, IDEMPOTENCY_KEY, withoutBrowserId, hiddenOf, withHidden, timedOut, timeLimitOf, withoutTimeout, TIMEOUT_SLACK_MS, withQuiz, forRespondent, hashSecret, preferredLocale, DUPLICATE, quotasOf, quotaFull, invitedAs } from "../app-helpers.js";
@@ -170,7 +170,10 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
     acceptLanguage: string | undefined,
     hidden: Record<string, string> = {},
     meta?: Record<string, unknown>,
-    /** A time limit ran out (see `lateFor`): required answers may be missing, consent may not. */
+    /**
+     * A time limit ran out (see `lateFor`): required answers may be missing, but not consent, nor a question whose
+     * type is registered with `requiredOnTimeout` (a payment or booking, which only the server can vouch for).
+     */
     late = false,
   ) => {
     // What this respondent was shown: A/B groups reduced to the member the seed picks (the order doesn't matter here).
@@ -186,10 +189,15 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
     const settings = { hidden, validators: options.validators, functions: options.functions, locale: preferredLocale(acceptLanguage, survey) };
     const result = validateAnswers(survey, answers, { ...settings, partial: partial || late });
     if (late && !partial) {
-      // Consent is never skipped: the full check's issues about consent boxes count.
-      const consent = new Set<string>();
-      walkElements(survey, (el) => void (el.type === "boolean" && el.consent && consent.add(el.id)));
-      if (consent.size) result.issues.push(...validateAnswers(survey, answers, { ...settings, partial: false }).issues.filter((i) => consent.has(String(i.path[0]))));
+      // Consent, payments and bookings are never skipped: the full check's issues about those questions count (also
+      // inside the items of repeating panels, where the question's id ends the issue's path).
+      const kept = new Set<string>();
+      walkElements(survey, (el) => void (((el.type === "boolean" && el.consent) || questionType(el.type)?.requiredOnTimeout) && kept.add(el.id)));
+      if (kept.size) {
+        const full = validateAnswers(survey, answers, { ...settings, partial: false }).issues;
+        const seen = new Set(result.issues.map((i) => JSON.stringify(i.path)));
+        result.issues.push(...full.filter((i) => kept.has(String(i.path.at(-1))) && !seen.has(JSON.stringify(i.path))));
+      }
     }
     if (!result.issues.length) return { answers: result.answers };
     return {

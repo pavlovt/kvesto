@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { unregisterQuestionType } from "@kvesto/core";
 import { createApp, createSqliteDb, drizzleRepository, openAccess, SurveyFullError } from "../src/index.js";
 
 const survey = {
@@ -128,5 +129,58 @@ describe("verifyAnswers", () => {
     expect((await send(app, { name: "A", code: "c1" })).status).toBe(400);
     expect(first.verifier.release).toHaveBeenCalledTimes(1);
     expect(first.used.size).toBe(0);
+  });
+
+  it("keeps a required payment or booking required when the time limit ran out, and waives the other required answers", async () => {
+    const timed = {
+      ...survey,
+      id: "t",
+      pages: [{
+        id: "p",
+        timeLimit: 60,
+        elements: [
+          { id: "name", type: "text", title: "Name", required: true },
+          { id: "pay", type: "x-test-pay", title: "Pay", required: true },
+          { id: "tip", type: "x-test-pay", title: "Tip" },
+        ],
+      }],
+    };
+    const verifier = { verify: vi.fn(async (_s: unknown, answers: Record<string, unknown>) => (["pay", "tip"].filter((k) => k in answers && answers[k] !== "paid").map((questionId) => ({ questionId, message: "Not paid" })))) };
+    const app = createApp({
+      repository: drizzleRepository(createSqliteDb(":memory:")),
+      authorize: openAccess,
+      verifyAnswers: verifier,
+      questionTypes: [{ type: "x-test-pay", requiredOnTimeout: true }],
+    });
+    try {
+      await app.request("/surveys", { method: "POST", body: JSON.stringify(timed), headers: json });
+      const start = (await app.request("/surveys/t")).headers.get("x-kvesto-start");
+      const late = (answers: Record<string, unknown>) =>
+        app.request("/surveys/t/responses", { method: "POST", body: JSON.stringify({ answers, status: "complete", meta: { timedOut: true, start } }), headers: json });
+      vi.useFakeTimers({ now: Date.now() + 61_000, toFake: ["Date"] });
+      try {
+        const unpaid = await late({ name: "A" });
+        expect(unpaid.status).toBe(400);
+        expect((await unpaid.json()).issues).toEqual([expect.objectContaining({ path: ["answers", "pay"] })]);
+        expect((await late({ name: "A", pay: "forged" })).status).toBe(400);
+        // The paid answer is enough: the required name, and the optional tip, may be missing.
+        expect((await late({ pay: "paid" })).status).toBe(201);
+      } finally {
+        vi.useRealTimers();
+      }
+      // A draft finished after the time-out is held to the same rule.
+      const draft = (await (await app.request("/surveys/t/responses", { method: "POST", body: JSON.stringify({ answers: { name: "B" }, status: "partial", meta: { start } }), headers: json })).json()) as { id: string; resumeToken: string };
+      const finish = (answers: Record<string, unknown>) =>
+        app.request(`/surveys/t/responses/${draft.id}`, { method: "PATCH", body: JSON.stringify({ token: draft.resumeToken, answers, status: "complete", meta: { timedOut: true } }), headers: json });
+      vi.useFakeTimers({ now: Date.now() + 61_000, toFake: ["Date"] });
+      try {
+        expect((await finish({ name: "B" })).status).toBe(400);
+        expect((await finish({ pay: "paid" })).status).toBe(200);
+      } finally {
+        vi.useRealTimers();
+      }
+    } finally {
+      unregisterQuestionType("x-test-pay");
+    }
   });
 });

@@ -112,6 +112,8 @@ export function bookingQuestionType(options: BookingTypeOptions): QuestionTypeDe
       height: z.number().int().min(200).max(2000).optional(),
     }),
     validate: (_q, value) => (typeof value === "string" && UUID.test(value) ? null : text.required),
+    // A time-out does not waive a required booking.
+    requiredOnTimeout: true,
     render({ question, value, setValue, document, id, labelId }) {
       const box = document.createElement("div");
       box.className = "kv-booking";

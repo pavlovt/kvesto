@@ -278,6 +278,10 @@ describe("payments", () => {
     unregisterQuestionType("x-payment");
   });
 
+  it("stays required when a time limit ran out (M93)", () => {
+    expect(paymentQuestionType().requiredOnTimeout).toBe(true);
+  });
+
   it("works with any provider and store", async () => {
     const store = memoryPaymentStore();
     const provider: PaymentProvider = {

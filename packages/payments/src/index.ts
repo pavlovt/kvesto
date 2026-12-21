@@ -248,6 +248,8 @@ export function paymentQuestionType(options: PaymentTypeOptions = {}): QuestionT
     label: "payment",
     schema: PaymentQuestionSchema,
     validate: (_q, value) => (typeof value === "string" && ID.test(value) ? null : text.required),
+    // A time-out does not waive a required payment.
+    requiredOnTimeout: true,
     render({ question, value, setValue, document, id, labelId }) {
       const box = document.createElement("div");
       box.className = "kv-payment";

@@ -138,6 +138,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - An uploaded file's URL is built from `publicUrl` when it is set (behind a proxy it was the internal `http://` URL, so the purge of a response's files missed it), and the purge also finds files stored under an older host; `PATCH …/responses/{id}` merges `meta` into the stored meta (`hidden` per key) instead of replacing it (M93).
 - `userAuth({ joinWorkspace })` adds only the people their sign-in creates, so a member an owner removed is no longer added back after a restart or on another server (M93).
 - A random page or question order (`randomizePages`, `randomize`) no longer puts a question before a question it depends on (a condition, piping, an expression or choices taken from it), which then never showed; a shuffle that already keeps them in order is unchanged (M93).
+- A respondent who lets the time limit run out can no longer submit without a required payment or booking: question types registered with the new `requiredOnTimeout` flag (`x-payment`, `x-booking`) stay required on a timed-out submission, like consent; other required questions are still waived (M93).
 
 ### Infrastructure
 

@@ -66,6 +66,13 @@ export interface QuestionTypeDefinition {
   summarize?(question: CustomQuestion, values: AnswerValue[]): CustomSummary;
   /** Extra fields for a new question of this type added from the editor palette. */
   editorDefaults?: Record<string, unknown>;
+  /**
+   * A required question of this type stays required when a time limit ran out: the server takes a timed-out
+   * submission with other required answers missing, but not without this one. Set it for answers only the server
+   * can vouch for, such as a payment or a booking (checked by `createApp({ verifyAnswers })`), so letting the time
+   * run out does not skip them. Default false.
+   */
+  requiredOnTimeout?: boolean;
 }
 
 const registry = new Map<string, QuestionTypeDefinition>();
