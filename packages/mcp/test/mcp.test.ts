@@ -388,3 +388,23 @@ describe("tools against a Kvesto server", () => {
     expect(JSON.parse((await call(server, "get_survey", { id: "fb" })).content[0]!.text).id).toBe("fb");
   });
 });
+
+describe("get_survey with a token that cannot read the draft", () => {
+  it("falls back to the published survey and says so", async () => {
+    const urls: string[] = [];
+    const fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      urls.push(url);
+      if (url.includes("draft=true")) return new Response(JSON.stringify({ error: "Forbidden" }), { status: 403 });
+      return new Response(JSON.stringify({ id: "fb", title: "Live" }), { status: 200 });
+    }) as typeof globalThis.fetch;
+    const server = createMcpServer({ url: "http://kvesto.test/", token: "viewer", fetch });
+    const result = await call(server, "get_survey", { id: "fb" });
+    expect(result.isError).toBeFalsy();
+    const body = JSON.parse(result.content[0]!.text);
+    expect(body.title).toBe("Live");
+    expect(body.note).toMatch(/published survey.*cannot read the draft/);
+    expect(urls).toHaveLength(2);
+    expect(urls[1]).not.toContain("draft");
+  });
+});

@@ -292,7 +292,16 @@ export function createMcpServer(options: KvestoMcpOptions) {
         return text(await api("GET", "surveys"));
       case "get_survey": {
         const id = pathSurveyId(args, "id");
-        return text(await api("GET", `surveys/${enc(id)}${args.published === true ? "" : "?draft=true"}`));
+        if (args.published === true) return text(await api("GET", `surveys/${enc(id)}`));
+        try {
+          return text(await api("GET", `surveys/${enc(id)}?draft=true`));
+        } catch (e) {
+          // A viewer or analyst token cannot read the draft: show the published survey and say so.
+          if (!(e instanceof ToolError) || !e.message.startsWith("403")) throw e;
+          const published = await api("GET", `surveys/${enc(id)}`);
+          const note = "Showing the published survey; your token cannot read the draft.";
+          return text(isObject(published) ? { ...published, note } : { survey: published, note });
+        }
       }
       case "survey_format":
         return surveyFormat(args.type);
