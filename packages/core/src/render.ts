@@ -250,7 +250,9 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     const items = shown.map(([key, message]) => {
       const box = root.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)!;
       const title = box.querySelector(".kv-question-title")?.firstChild?.textContent ?? "";
-      const field = box.querySelector<HTMLElement>("input, select, textarea, canvas");
+      const field = box.querySelector<HTMLElement>("input:not([type=hidden]), select, textarea, canvas, button:not(:disabled), [tabindex]:not([tabindex='-1'])");
+      // A control with no id of its own (a ranking's buttons) gets one, so the link's target exists.
+      if (field && !field.id) field.id = `kv-focus-${key.replace(/[^A-Za-z0-9_-]/g, "-")}`;
       const link = h(doc, "a", { href: `#${field?.id ?? ""}` }, `${title}: ${message}`);
       link.addEventListener("click", (e) => {
         e.preventDefault();
@@ -969,7 +971,8 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
         wrap.append(row);
         // What the two ends mean, under the scale.
         if (q.lowLabel || q.highLabel) {
-          wrap.append(h(doc, "div", { class: "kv-rating-ends", "aria-hidden": "true" }, h(doc, "span", {}, q.lowLabel ?? ""), h(doc, "span", {}, q.highLabel ?? "")));
+          row.setAttribute("aria-describedby", `${qid}-ends`);
+          wrap.append(h(doc, "div", { id: `${qid}-ends`, class: "kv-rating-ends" }, h(doc, "span", {}, q.lowLabel ?? ""), h(doc, "span", {}, q.highLabel ?? "")));
         }
         break;
       }
