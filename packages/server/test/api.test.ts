@@ -1168,6 +1168,13 @@ describe("quizzes", () => {
       expect(await (await admin("GET", "/surveys/quiz")).text()).toContain("correctAnswer");
     });
 
+    it("sends the editor's whole survey as private and no-store, so a shared cache or service worker never keeps it", async () => {
+      await admin("POST", "/surveys", quiz);
+      const res = await admin("GET", "/surveys/quiz");
+      expect(await res.text()).toContain("correctAnswer");
+      expect(res.headers.get("cache-control")).toBe("private, no-store");
+    });
+
     it("keeps them when the browser needs them to show the result", async () => {
       await admin("POST", "/surveys", keyed({ settings: { quiz: { releaseScores: "immediately" } } }));
       expect(await (await app.request("/surveys/quiz")).text()).toContain("correctAnswer");

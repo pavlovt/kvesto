@@ -216,12 +216,16 @@ describe("hosted page and embed script", () => {
     const source = await (await app.request("/s/sw.js")).text();
     const handlers: Record<string, (e: unknown) => void> = {};
     const stored: string[] = [];
+    const answers: Record<string, Response> = {
+      "/api/surveys/nostore": new Response("a", { headers: { "cache-control": "private, no-store" } }),
+      "/api/surveys/private": new Response("b", { headers: { "cache-control": "Private, max-age=60" } }),
+    };
     const cache = { addAll: async () => undefined, put: async (r: Request) => void stored.push(new URL(r.url).pathname) };
     runInNewContext(source, {
       self: { addEventListener: (type: string, fn: (e: unknown) => void) => void (handlers[type] = fn), skipWaiting: () => undefined, clients: { claim: () => undefined } },
       caches: { open: async () => cache, keys: async () => [], match: async () => undefined, delete: async () => true },
       location: new URL("https://kvesto.test/api/s/sw.js"),
-      fetch: async () => new Response("ok"),
+      fetch: async (r: Request) => answers[new URL(r.url).pathname] ?? new Response("ok"),
       URL,
       Response,
       Promise,
@@ -242,7 +246,10 @@ describe("hosted page and embed script", () => {
     await visit("/api/reports/shared?token=t");
     await visit("/api/surveys/hosted", { method: "POST", body: "{}" });
     await visit("/other/s/hosted");
-    expect(handled).toEqual(["/api/s/hosted?lang=de", "/api/s/assets/kvesto.js", "/api/surveys/hosted"]);
+    // An answer marked no-store or private (an editor's unstripped quiz) goes through, but is never kept.
+    await visit("/api/surveys/nostore");
+    await visit("/api/surveys/private");
+    expect(handled).toEqual(["/api/s/hosted?lang=de", "/api/s/assets/kvesto.js", "/api/surveys/hosted", "/api/surveys/nostore", "/api/surveys/private"]);
     expect(stored).toEqual(["/api/s/hosted", "/api/s/assets/kvesto.js", "/api/surveys/hosted"]);
   });
 });

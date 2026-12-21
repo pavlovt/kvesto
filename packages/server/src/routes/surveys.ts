@@ -118,7 +118,7 @@ export function registerSurveys(app: OpenAPIHono, ctx: AppContext): void {
     if (!survey) return c.json({ error: "Survey not found" }, 404);
     const stripped = withoutAnswerKeys(survey);
     // Editors get the whole survey, so that saving it back never loses the answer keys.
-    if (stripped !== survey && (await authorize(c, { action: "survey:write", surveyId: survey.id })) === true) return c.json(survey, 200);
+    if (stripped !== survey && (await authorize(c, { action: "survey:write", surveyId: survey.id })) === true) return c.json(survey, 200, { "cache-control": "private, no-store" });
     return c.json(stripped, 200);
   });
 

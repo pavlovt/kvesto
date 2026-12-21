@@ -261,7 +261,7 @@ export const RUN_JS = `(function () {
  * Authorization header) and every non-GET request pass through untouched, so nothing a respondent sent or saw stays
  * on a shared device. The cache's name changes when what may be in it does: the old one is deleted on activation.
  */
-export const SW_JS = `var CACHE = "kvesto-hosted-2";
+export const SW_JS = `var CACHE = "kvesto-hosted-3";
 var ROOT = new URL("..", location.href).pathname;
 function kept(path) {
   if (path.indexOf(ROOT + "s/") === 0) return true;
@@ -282,7 +282,7 @@ self.addEventListener("fetch", function (e) {
   var url = new URL(r.url);
   if (r.method !== "GET" || r.headers.has("authorization") || url.origin !== location.origin || !kept(url.pathname)) return;
   e.respondWith(fetch(r).then(function (res) {
-    if (res.ok) { var copy = res.clone(); caches.open(CACHE).then(function (c) { return c.put(r, copy); }); }
+    if (res.ok && !/no-store|private/i.test(res.headers.get("cache-control") || "")) { var copy = res.clone(); caches.open(CACHE).then(function (c) { return c.put(r, copy); }); }
     return res;
   }).catch(function () {
     return caches.match(r).then(function (hit) { return hit || Response.error(); });
