@@ -176,6 +176,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   the core tests already did, so they pass on Node 26 (M93).
 - The browser tests' helper waits for the trace to start before a test opens a page (M93): in Firefox a `goto` started while
   tracing was still starting sometimes never saw the page load. Not yet confirmed in CI.
+- Two server tests no longer depend on the order of responses saved in the same millisecond (the summary's latest sample and the list of the `__proto__` ids test) (M93).
 
 ### Changed
 

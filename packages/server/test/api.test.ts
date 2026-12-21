@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createHmac } from "node:crypto";
+import { purposeKey } from "../src/keys.js";
 import { readFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { anyAuthorize, apiKeyAuth, createApp, createSqliteDb, drizzleRepository, oidcLogin, openAccess, tokenAuth, userAuth, type KvestoAction, type Role } from "../src/index.js";
@@ -1283,12 +1284,17 @@ describe("response summary", () => {
   const noPii: Parameters<typeof createApp>[0]["authorize"] = (_c, r) => r.action !== "response:read-pii";
   const noRead: Parameters<typeof createApp>[0]["authorize"] = (_c, r) => r.action !== "response:read";
   const answer = (body: unknown) => send("POST", "/surveys/summed/responses", body);
+  // Responses saved within one millisecond share a `createdAt`, and their order then follows the random id: wait so that
+  // "the latest" is well defined.
+  const later = () => new Promise((r) => setTimeout(r, 3));
   const summary = async (query = "") => (await send("GET", `/surveys/summed/summary${query}`)).json();
 
   beforeEach(async () => {
     expect((await send("POST", "/surveys", poll)).status).toBe(201);
     await answer({ answers: { choice: "a", multi: ["x", "y"], score: 5, name: "Ada" }, meta: { hidden: { src: "mail" } } });
+    await later();
     await answer({ answers: { choice: "b", multi: ["y"], score: 3, name: "Bo" }, meta: { hidden: { src: "web" } } });
+    await later();
     await answer({ answers: { choice: "a", multi: ["z"], score: 4, name: "Cy" }, meta: { hidden: { src: "mail" } } });
     await answer({ answers: { choice: "a" }, status: "partial" });
     expect((await send("POST", "/surveys/summed/test-responses", { count: 1, seed: "t" })).status).toBe(201);
@@ -2032,7 +2038,7 @@ describe("comments and live editing with users and workspaces", () => {
   const ORIGIN = "http://kvesto.test";
   const cookieFor = (sub: string, role: Role = "editor") => {
     const body = Buffer.from(JSON.stringify({ sub, email: `${sub}@example.com`, name: sub, role, exp: Math.floor(Date.now() / 1000) + 86_400 })).toString("base64url");
-    return { cookie: `kvesto_session=${body}.${createHmac("sha256", SECRET).update(body).digest("base64url")}` };
+    return { cookie: `kvesto_session=${body}.${createHmac("sha256", purposeKey(SECRET, "session")).update(body).digest("base64url")}` };
   };
   const setup = () => {
     const repository = drizzleRepository(createSqliteDb(":memory:"));
@@ -2361,6 +2367,8 @@ describe("question ids that are Object.prototype names (S26)", () => {
     expect((await missing.json()).issues.map((i: { path: string[] }) => i.path.join("."))).toEqual(["answers.__proto__"]);
     expect((await post('{"answers":{"__proto__":"nope"}}')).status).toBe(400);
     expect((await post('{"answers":{"__proto__":"valueOf"}}')).status).toBe(201);
+    // The list is newest first: two responses of one millisecond would be ordered by their random ids.
+    await new Promise((r) => setTimeout(r, 3));
     const full = await post('{"answers":{"__proto__":"toString","constructor":"Ann","toString":"why","hasOwnProperty":{"__proto__":"constructor"}}}');
     expect(full.status).toBe(201);
 
