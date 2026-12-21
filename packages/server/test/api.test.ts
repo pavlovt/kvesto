@@ -1591,6 +1591,15 @@ describe("emails and editing a submitted response", () => {
     expect(mails).toHaveLength(0);
   });
 
+  it("lets the token holder edit a submitted response of a survey that is full (M93, audit B4)", async () => {
+    await setup(() => {}, { ...mailing, id: "capped", settings: { allowEdit: true, maxResponses: 1 } });
+    const { id, resumeToken } = await (await send("POST", "/surveys/capped/responses", { answers: { name: "Ana" } })).json();
+    expect((await send("POST", "/surveys/capped/responses", { answers: { name: "Bob" } })).status).toBe(409);
+    const edit = await send("PATCH", `/surveys/capped/responses/${id}`, { token: resumeToken, answers: { name: "Anna" } });
+    expect(edit.status).toBe(200);
+    expect((await edit.json()).answers.name).toBe("Anna");
+  });
+
   it("keeps submitted responses closed without allowEdit", async () => {
     await setup(() => {}, { ...mailing, id: "plain", settings: {} });
     const { id, resumeToken } = await (await send("POST", "/surveys/plain/responses", { answers: { name: "Ana" } })).json();

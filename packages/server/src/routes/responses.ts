@@ -409,7 +409,7 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
     if (partial && found.response!.status !== "partial") return c.json({ error: "A submitted response can't go back to a draft" }, 409);
     const invited = await inviteOf(c, id);
     if (invited && "body" in invited) return c.json(invited.body, invited.status);
-    const admitted = await admit(c, survey, input.meta, { creating: false, completing: !partial });
+    const admitted = await admit(c, survey, input.meta, { creating: false, completing: !partial && found.response!.status === "partial" });
     if (!("respondent" in admitted)) return c.json(admitted.body, admitted.status);
     const spam = await spamCheck(c, survey, input.meta, { completing: !partial, createdAt: found.response!.createdAt });
     if (spam) return c.json(spam.body, spam.status);
