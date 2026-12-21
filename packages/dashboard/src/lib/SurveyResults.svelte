@@ -349,8 +349,8 @@
   const customTypes = $derived(source ? allQuestions(source).filter((q) => questionType(q.type)?.summarize) : []);
   const needAll = $derived(serverMode && (view === "analysis" || (view === "summary" && ((!!props.mapAdapter && hasLocations) || customTypes.length > 0))));
   let fullList = $state.raw<SurveyResponse[] | null>(null);
-  /** Every response that matches the filters, a page at a time. */
-  async function loadAll(asked: ResponseQuery & { locale?: string }): Promise<SurveyResponse[]> {
+  /** Every response that matches the filters (or the newest `max`), a page at a time. */
+  async function loadAll(asked: ResponseQuery & { locale?: string }, max = Infinity): Promise<SurveyResponse[]> {
     const { storage } = props;
     const id = source?.id;
     if (!storage?.listResponsesPage || !id) return [];
@@ -359,6 +359,7 @@
     for (let cursor: string | undefined; ; ) {
       const page = await storage.listResponsesPage(id, { ...filters, limit: 500, ...(cursor ? { cursor } : {}) });
       list.push(...page.items);
+      if (list.length >= max) return list.slice(0, max);
       if (!page.nextCursor) return list;
       cursor = page.nextCursor;
     }
@@ -372,7 +373,7 @@
             const { locale: _locale, ...filters } = query;
             return (await props.storage!.listResponsesPage!(source!.id, { ...filters, limit, offset })).items;
           },
-          all: () => loadAll(query),
+          all: (limit?: number) => loadAll(query, limit),
         }
       : undefined,
   );

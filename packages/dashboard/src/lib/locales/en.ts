@@ -163,6 +163,7 @@ export const en = {
   "table.pages": "Pages",
   "table.previous": "Previous",
   "table.next": "Next",
+  "table.sortLimited": "Sorted among the newest {limit} responses of {total}.",
   "table.openResponse": "Open response {id}",
   "table.partial": "(partial)",
   "table.response": "Response {id}",

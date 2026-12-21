@@ -161,6 +161,7 @@ export const de: DashboardLabels = {
   "table.pages": "Seiten",
   "table.previous": "Zurück",
   "table.next": "Weiter",
+  "table.sortLimited": "Sortiert unter den neuesten {limit} Antworten von {total}.",
   "table.openResponse": "Antwort {id} öffnen",
   "table.partial": "(unvollständig)",
   "table.response": "Antwort {id}",

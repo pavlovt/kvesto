@@ -29,13 +29,16 @@
     server?: {
       total: number;
       page(offset: number, limit: number): Promise<SurveyResponse[]>;
-      all(): Promise<SurveyResponse[]>;
+      /** Every response (newest first), or only the newest `limit` of them. */
+      all(limit?: number): Promise<SurveyResponse[]>;
     };
     /** Interface texts; English by default (`@kvesto/dashboard/locales/de` has German). */
     labels?: Partial<DashboardLabels>;
   } = $props();
   const t = useLabels(() => labels);
   let reviewing = $state(false);
+  /** The most responses read to sort a server's table on a column other than the newest first (M93). */
+  const SORT_LIMIT = 1000;
 
   let sortKey = $state<string>("createdAt");
   let descending = $state(true);
@@ -51,7 +54,7 @@
     if (!hasServer) return;
     const paged = serverPaged;
     const at = paged ? page : 0;
-    const read = untrack(() => (paged ? server!.page(at * pageSize, pageSize) : server!.all()));
+    const read = untrack(() => (paged ? server!.page(at * pageSize, pageSize) : server!.all(SORT_LIMIT)));
     let current = true;
     read
       .then((list) => {
@@ -67,6 +70,9 @@
   });
   const list = $derived(hasServer ? (rowsPaged === serverPaged ? rows : []) : responses);
   const total = $derived(hasServer ? server!.total : responses.length);
+  // The sort covers only the newest `SORT_LIMIT` responses when there are more: the table says so.
+  const sortCut = $derived(hasServer && !serverPaged && total > SORT_LIMIT);
+  const num = (n: number) => n.toLocaleString();
   const columns = $derived(responseColumns(survey, list));
   const collator = new Intl.Collator();
   const compareValues = (x: string, y: string) => {
@@ -164,6 +170,9 @@
   .kv-dash-table-wrap {
     if loadError {
       p.kv-dash-error class="kv:text-ui-danger" role=alert '{loadError}'
+    }
+    if sortCut {
+      p.kv-dash-sort-limit.kv-dash-muted role=status '{t("table.sortLimited", { limit: num(SORT_LIMIT), total: num(total) })}'
     }
     if !total {
       p.kv-dash-muted '{t("table.noResponsesMatch")}'

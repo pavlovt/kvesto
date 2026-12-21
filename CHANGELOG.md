@@ -132,6 +132,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - Validation gaps: a text question with input type url or number, and url, date and tel fields in multi-text, are checked; read-only and enableIf are honoured inside repeating panels, on the server and in setItemValue (M93).
 - Accessibility: a rating scale's end labels are read by screen readers (tied to the radio group with `aria-describedby`), and the error summary's links focus the first control of ranking, hotspot, location and signature questions (M93).
 - Editor: the tabs have `aria-controls`, the panels `role="tabpanel"` with `aria-labelledby`, arrow-key navigation (Left, Right, Home, End with a roving tabindex), and each input in the theme panel has exactly one label (M93).
+- Sorting the results table by a column other than the newest first reads at most 1,000 responses and says "Sorted among the newest 1,000 responses of N" when the list is longer, instead of loading every response (M93).
 
 ### Infrastructure
 
