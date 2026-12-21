@@ -46,7 +46,8 @@
   "sideEffects": [
     "**/*.css",
     "**/*.svelte",
-    "./dist/index.js"
+    "./dist/index.js",
+    "./dist/standalone/index.js"
   ],
   "scripts": {
     "build": "node ../../scripts/svelte-package-braceml.mjs && tailwindcss -i src/lib/editor.css -o dist/editor.css --minify && vite build -c vite.standalone.config.ts && node ../../scripts/standalone-types.mjs",

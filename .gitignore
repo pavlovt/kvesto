@@ -11,5 +11,6 @@ coverage/
 .DS_Store
 .release/
 .braceml-package/
+.braceml-check/
 coverage.log
 test-results/

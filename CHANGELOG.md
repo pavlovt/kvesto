@@ -131,6 +131,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - The Docker workflow's check of the app page accepts the hashed asset name (`app/assets/app.<hash>.js`, since M91), which it
   failed on, and it also runs for a pull request that changes `packages/core`, `schema`, `kvesto`, `export`, `import`, the
   root manifests or `pnpm-lock.yaml` (M93).
+- The Docker health check asks `/health/ready` instead of `/health`; `.braceml-check/` is git-ignored; the editor and dashboard standalone bundles are listed in `sideEffects` so bundlers keep them (M93).
 
 ### Tests
 
