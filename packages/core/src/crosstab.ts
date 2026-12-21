@@ -5,7 +5,7 @@
  * that takes the responses one at a time and keeps only counts (step 4.6).
  */
 import { own, setOwn, allQuestions, localizeSurvey, textOf, type Question, type Survey, type SurveyResponse } from "@kvesto/schema";
-import { feed, ratingMetricOfCounts, type Accumulator } from "./summary-stream.js";
+import { feed, OrderedSum, ratingMetricOfCounts, type Accumulator, type FeedOrder } from "./summary-stream.js";
 import type { MetricSummary } from "./summary.js";
 
 // ── Statistics ──
@@ -480,25 +480,28 @@ export function metricTrend(survey: Survey, responses: SurveyResponse[], questio
   return feed(trendAccumulator(survey, questionId, period), responses);
 }
 
-/** `metricTrend` one response at a time: per period, how many gave each number. */
-export function trendAccumulator(survey: Survey, questionId: string, period: TrendPeriod = "week"): Accumulator<TrendPoint[]> {
+/**
+ * `metricTrend` one response at a time: per period, how many gave each number. `order` is the order the responses are
+ * added in (default `oldest-first`), so that a CES average comes out as `metricTrend` adds it.
+ */
+export function trendAccumulator(survey: Survey, questionId: string, period: TrendPeriod = "week", order: FeedOrder = "oldest-first"): Accumulator<TrendPoint[]> {
   const q = allQuestions(survey).find((x) => x.id === questionId);
   if (!q || q.type !== "rating" || !q.metric) return { add() {}, result: () => [] };
   const metric = q.metric;
-  const byPeriod = new Map<string, { n: number; sum: number; counts: Map<number, number> }>();
+  const byPeriod = new Map<string, { n: number; sum: OrderedSum; counts: Map<number, number> }>();
   return {
     add(r) {
       const v = own(r.answers, questionId);
       if (typeof v !== "number" || r.status === "partial") return;
       const key = periodStart(r.createdAt, period);
-      const at = byPeriod.get(key) ?? byPeriod.set(key, { n: 0, sum: 0, counts: new Map() }).get(key)!;
+      const at = byPeriod.get(key) ?? byPeriod.set(key, { n: 0, sum: new OrderedSum(order), counts: new Map() }).get(key)!;
       at.n++;
-      at.sum += v;
+      at.sum.add(v);
       at.counts.set(v, (at.counts.get(v) ?? 0) + 1);
     },
     result: () =>
       [...byPeriod.entries()]
         .sort(([a], [b]) => (a < b ? -1 : 1))
-        .map(([key, at]) => ({ period: key, n: at.n, metric: ratingMetricOfCounts(metric, q.min, q.max, at.counts, at.sum) })),
+        .map(([key, at]) => ({ period: key, n: at.n, metric: ratingMetricOfCounts(metric, q.min, q.max, at.counts, at.sum.sum) })),
   };
 }

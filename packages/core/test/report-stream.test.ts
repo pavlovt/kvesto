@@ -4,13 +4,15 @@
  * its complements (S25) are exercised.
  */
 import fc from "fast-check";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildReport, filterResponses, reportAccumulator, responseMatches, type Accumulator, type ReportConfig, type SurveyResponse } from "../src/index.js";
 import * as oracle from "./oracle/report.js";
 import { filterResponses as oracleFilter } from "./oracle/table.js";
-import { everyType, expectClose, responses, shape } from "./stream-fixtures.js";
+import { everyType, responses } from "./stream-fixtures.js";
 
 const RUNS = Number(process.env.KVESTO_STREAM_RUNS ?? 60);
+// More runs take longer: KVESTO_STREAM_RUNS=600 needs more than the default five seconds.
+vi.setConfig({ testTimeout: Math.max(5_000, RUNS * 100) });
 const feed = <T>(acc: Accumulator<T>, list: SurveyResponse[]) => {
   for (const r of list) acc.add(r);
   return acc;
@@ -79,14 +81,11 @@ describe("reportAccumulator", () => {
     );
   });
 
-  it("fed newest first gives the same, the averages to the last bits", () => {
+  it("fed newest first gives the same, to the last bit of every average and score", () => {
     fc.assert(
       fc.property(data, config, ({ seed, count, minimum }, cfg) => {
         const list = responses(seed, count);
-        const actual = feed(reportAccumulator(everyType, cfg, minimum), [...list].reverse()).result();
-        const expected = oracle.buildReport(everyType, list, cfg, minimum);
-        expectClose(actual, expected);
-        expect(shape(actual)).toBe(shape(expected));
+        same(feed(reportAccumulator(everyType, cfg, minimum, "newest-first"), [...list].reverse()).result(), oracle.buildReport(everyType, list, cfg, minimum));
       }),
       { numRuns: RUNS },
     );

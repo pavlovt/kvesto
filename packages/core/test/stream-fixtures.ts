@@ -3,7 +3,6 @@
  * `generateResponses` and then spoiled at random with values of the wrong type, empty values, unknown choices,
  * numbers out of range, broken metadata, ties in `createdAt` and dates that don't parse.
  */
-import { expect } from "vitest";
 import { SurveySchema, OTHER_CHOICE, generateResponses, registerQuestionType, type QuestionTypeDefinition, type Survey, type SurveyResponse } from "../src/index.js";
 
 const abc = [
@@ -221,29 +220,4 @@ export function responses(seed: number, count: number): SurveyResponse[] {
       ...(m ? { meta: m } : {}),
     } as SurveyResponse;
   });
-}
-
-/** The keys of `value` in order, with every number as 0: what must match exactly when the sums may not. */
-export const shape = (value: unknown): string => JSON.stringify(value, (_k, v: unknown) => (typeof v === "number" ? 0 : v));
-
-/** Deep equality where numbers may differ by `relative` (sums added in another order). */
-export function expectClose(actual: unknown, expected: unknown, relative = 1e-9, path = "$"): void {
-  if (typeof expected === "number" && typeof actual === "number") {
-    if (Object.is(actual, expected)) return;
-    const scale = Math.max(1, Math.abs(actual), Math.abs(expected));
-    if (Math.abs(actual - expected) > relative * scale) expect.fail(`${path}: ${actual} is not close to ${expected}`);
-    return;
-  }
-  if (Array.isArray(expected)) {
-    if (!Array.isArray(actual) || actual.length !== expected.length) expect.fail(`${path}: ${JSON.stringify(actual)?.slice(0, 200)} is not like ${JSON.stringify(expected)?.slice(0, 200)}`);
-    expected.forEach((e, i) => expectClose((actual as unknown[])[i], e, relative, `${path}[${i}]`));
-    return;
-  }
-  if (expected && typeof expected === "object") {
-    if (!actual || typeof actual !== "object") expect.fail(`${path}: ${String(actual)} is not an object`);
-    const keys = new Set([...Object.keys(expected), ...Object.keys(actual as object)]);
-    for (const k of keys) expectClose((actual as Record<string, unknown>)[k], (expected as Record<string, unknown>)[k], relative, `${path}.${k}`);
-    return;
-  }
-  expect(actual, path).toEqual(expected);
 }

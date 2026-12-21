@@ -77,13 +77,70 @@ export class Tail<T> {
   }
 }
 
-/** A sum and a count, added in the order the numbers come. */
-class Mean {
-  sum = 0;
+/**
+ * Numbers in the order they were added, as compactly as they allow: one byte each while they are whole numbers from
+ * -128 to 127 (ratings, most shares), four while they fit an `Int32Array`, eight otherwise.
+ */
+class NumberLog {
+  length = 0;
+  private data: Int8Array | Int32Array | Float64Array = new Int8Array(16);
+
+  push(v: number): void {
+    const wide = Number.isInteger(v) && Math.abs(v) <= 0x7fffffff ? (v >= -128 && v <= 127 ? Int8Array : Int32Array) : Float64Array;
+    const rank = (type: unknown) => (type === Int8Array ? 0 : type === Int32Array ? 1 : 2);
+    const current = this.data.constructor;
+    if (rank(wide) > rank(current) || this.length === this.data.length) {
+      const type = rank(wide) > rank(current) ? wide : (current as typeof Float64Array);
+      const next = new type(this.length === this.data.length ? this.data.length * 2 : this.data.length);
+      for (let i = 0; i < this.length; i++) next[i] = this.data[i]!;
+      this.data = next;
+    }
+    this.data[this.length++] = v;
+  }
+
+  at(i: number): number {
+    return this.data[i]!;
+  }
+}
+
+/** Above this, a sum of whole numbers may round, and the order of adding then matters. */
+const EXACT = 2 ** 53;
+
+/**
+ * A sum that is, to the last bit, what adding the numbers one by one from 0 in oldest-first order gives, whatever the
+ * order they are added in: a rounded average, a share or a score is then the same as `summarizeResponses` gives it.
+ * Oldest first, it is a running sum. Newest first, the numbers are kept (not the responses: see `NumberLog`) and
+ * added from the last one back when the sum is asked for, unless they are all whole and small enough that every
+ * order gives the same exact sum.
+ */
+export class OrderedSum {
   n = 0;
+  private running = 0;
+  /** Newest first: the numbers, and whether they are all whole with their absolute sum under 2^53. */
+  private readonly log: NumberLog | undefined;
+  private whole = true;
+  private magnitude = 0;
+
+  constructor(order: FeedOrder) {
+    if (order === "newest-first") this.log = new NumberLog();
+  }
+
   add(v: number): void {
-    this.sum += v;
     this.n++;
+    this.running += v;
+    if (!this.log) return;
+    this.log.push(v);
+    if (this.whole) {
+      this.magnitude += Math.abs(v);
+      if (!Number.isInteger(v) || this.magnitude >= EXACT) this.whole = false;
+    }
+  }
+
+  get sum(): number {
+    if (!this.log || this.whole) return this.running;
+    let sum = 0;
+    for (let i = this.log.length - 1; i >= 0; i--) sum += this.log.at(i);
+    return sum;
   }
 }
 
@@ -191,10 +248,10 @@ export function createSummaryAccumulator(source: Survey, options: SummaryAccumul
   const questions = allQuestions(survey).map((question) => ({ question, answered: 0, state: stateOf(question) }));
 
   function stateOf(question: Question): QuestionState {
-    const numbers = (mean: Mean, values: unknown[]) => {
+    const numbers = (mean: OrderedSum, values: unknown[]) => {
       for (const v of values) if (typeof v === "number") mean.add(v);
     };
-    const average = (summary: QuestionSummary, mean: Mean) => {
+    const average = (summary: QuestionSummary, mean: OrderedSum) => {
       if (mean.n) summary.average = mean.sum / mean.n;
     };
     switch (question.type) {
@@ -230,7 +287,7 @@ export function createSummaryAccumulator(source: Survey, options: SummaryAccumul
       case "rating": {
         const opts = Array.from({ length: question.max - question.min + 1 }, (_, i) => String(question.min + i));
         const counts = tally(opts.map((o) => ({ value: o, label: o })), (v) => [String(v)]);
-        const mean = new Mean();
+        const mean = new OrderedSum(order);
         const given = new Map<number, number>();
         return {
           add(values) {
@@ -253,7 +310,7 @@ export function createSummaryAccumulator(source: Survey, options: SummaryAccumul
       case "comment":
       case "computed": {
         // A number or amount mask stores numbers: average them. A computed question's other values are shown like text.
-        const mean = new Mean();
+        const mean = new OrderedSum(order);
         const kept = tail<unknown>();
         const show = question.type === "computed" ? (v: unknown) => (Array.isArray(v) ? v.join(", ") : String(v)) : String;
         return {
@@ -310,7 +367,7 @@ export function createSummaryAccumulator(source: Survey, options: SummaryAccumul
         );
         const state = gridRows.map(() => ({
           answered: 0,
-          columns: question.columns.map((_, j) => ({ answered: 0, mean: new Mean(), counts: optionsOf[j]?.map(() => 0) })),
+          columns: question.columns.map((_, j) => ({ answered: 0, mean: new OrderedSum(order), counts: optionsOf[j]?.map(() => 0) })),
         }));
         return {
           add(values) {
@@ -410,7 +467,7 @@ export function createSummaryAccumulator(source: Survey, options: SummaryAccumul
         return { add: (values) => kept.push(values), fill: (summary) => void (summary.samples = kept.result().map(show)) };
       }
       case "slider": {
-        const mean = new Mean();
+        const mean = new OrderedSum(order);
         return { add: (values) => numbers(mean, values), fill: (summary) => average(summary, mean) };
       }
       case "tags": {
@@ -434,20 +491,20 @@ export function createSummaryAccumulator(source: Survey, options: SummaryAccumul
         return { add: (values) => values.forEach(counts.add), fill: (summary) => void (summary.counts = counts.result()) };
       }
       case "constant-sum": {
-        const sums = question.choices.map(() => 0);
+        const sums = question.choices.map(() => new OrderedSum(order));
         let records = 0;
         return {
           add(values) {
             for (const v of values) {
               if (typeof v !== "object" || v === null || Array.isArray(v)) continue;
               records++;
-              question.choices.forEach((c, k) => void (sums[k] = sums[k]! + (Number(own(v as Record<string, string>, c.value)) || 0)));
+              question.choices.forEach((c, k) => sums[k]!.add(Number(own(v as Record<string, string>, c.value)) || 0));
             }
           },
           fill(summary) {
             summary.shares = question.choices
               .map((c, k) => {
-                const average = records ? sums[k]! / records : 0;
+                const average = records ? sums[k]!.sum / records : 0;
                 return { value: c.value, label: textOf(c.label), average, percent: (average / question.total) * 100 };
               })
               .sort((a, b) => b.average - a.average);
@@ -590,10 +647,10 @@ export function completionAccumulator(survey: Survey, options: { locale?: string
   };
 }
 
-/** `quizScores` one response at a time. */
-export function quizAccumulator(): Accumulator<QuizScores | null> {
+/** `quizScores` one response at a time. `order` is the order the responses are added in (default `oldest-first`). */
+export function quizAccumulator(options: { order?: FeedOrder } = {}): Accumulator<QuizScores | null> {
   let n = 0;
-  let sum = 0;
+  const sum = new OrderedSum(options.order ?? "oldest-first");
   let withPass = 0;
   let passed = 0;
   const counts = new Map<number, number>();
@@ -602,7 +659,7 @@ export function quizAccumulator(): Accumulator<QuizScores | null> {
       const q = r.meta?.quiz as { score?: number; max?: number; passed?: boolean } | undefined;
       if (typeof q?.score !== "number" || typeof q?.max !== "number") return;
       n++;
-      sum += q.max ? q.score / q.max : 0;
+      sum.add(q.max ? q.score / q.max : 0);
       if (q.passed !== undefined) {
         withPass++;
         if (q.passed) passed++;
@@ -613,7 +670,7 @@ export function quizAccumulator(): Accumulator<QuizScores | null> {
       n
         ? {
             n,
-            average: Math.round((sum / n) * 100),
+            average: Math.round((sum.sum / n) * 100),
             passRate: withPass ? Math.round((passed / withPass) * 100) : null,
             distribution: [...counts.entries()].sort((a, b) => a[0] - b[0]).map(([score, count]) => ({ score, count })),
           }

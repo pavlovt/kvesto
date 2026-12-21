@@ -3,7 +3,7 @@
  * (`test/oracle/crosstab.ts`), over random responses spoiled with values of the wrong type.
  */
 import fc from "fast-check";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   SurveySchema,
   crossTab,
@@ -18,9 +18,11 @@ import {
   type SurveyResponse,
 } from "../src/index.js";
 import * as oracle from "./oracle/crosstab.js";
-import { everyType, expectClose, responses, shape } from "./stream-fixtures.js";
+import { everyType, responses } from "./stream-fixtures.js";
 
 const RUNS = Number(process.env.KVESTO_STREAM_RUNS ?? 60);
+// More runs take longer: KVESTO_STREAM_RUNS=600 needs more than the default five seconds.
+vi.setConfig({ testTimeout: Math.max(5_000, RUNS * 100) });
 const feed = <T>(acc: Accumulator<T>, list: SurveyResponse[]) => {
   for (const r of list) acc.add(r);
   return acc;
@@ -101,10 +103,8 @@ describe("trendAccumulator", () => {
         const expected = oracle.metricTrend(everyType, list, question, period);
         same(metricTrend(everyType, list, question, period), expected);
         same(feed(trendAccumulator(everyType, question, period), list.slice(0, cut)).result(), oracle.metricTrend(everyType, list.slice(0, cut), question, period));
-        // The CES average adds non-whole numbers: in another order, the same to the last bits.
-        const newest = feed(trendAccumulator(everyType, question, period), [...list].reverse()).result();
-        expectClose(newest, expected);
-        expect(shape(newest)).toBe(shape(expected));
+        // The CES average adds non-whole numbers: fed newest first, they are added oldest first all the same.
+        same(feed(trendAccumulator(everyType, question, period, "newest-first"), [...list].reverse()).result(), expected);
       }),
       { numRuns: RUNS },
     );

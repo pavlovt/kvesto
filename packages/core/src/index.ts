@@ -17,7 +17,7 @@ export {
   type TranslateFn,
 } from "./translations.js";
 export { completionStats, type CompletionStats, quizScores, type QuizScores, type ResultsSummary, summarizeResponses, type QuestionSummary, type MetricSummary, ratingMetric, type PanelHeading, type MatrixRowSummary, type GridRowSummary, type GridCellSummary, type RankingSummary, type ShareSummary, type MaxDiffSummary } from "./summary.js";
-export { completionAccumulator, quizAccumulator, ratingMetricOfCounts, summaryAccumulator, type Accumulator, type FeedOrder, type SummaryAccumulatorOptions } from "./summary-stream.js";
+export { completionAccumulator, OrderedSum, quizAccumulator, ratingMetricOfCounts, summaryAccumulator, type Accumulator, type FeedOrder, type SummaryAccumulatorOptions } from "./summary-stream.js";
 export { resultsAccumulator, type ResultsAccumulatorOptions } from "./results-stream.js";
 export { filterResponses, responseMatcher, responseMatches, responseColumns, responseRow, type ResponseColumn, type ResponseFilter } from "./table.js";
 export { columnShape, columnShapeKeys, csvWriter, exportTable, responsesToCsv, safeCell, type ExportOptions } from "./export.js";

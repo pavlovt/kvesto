@@ -8,7 +8,7 @@
  */
 import { allQuestions, localizeSurvey, textOf, type Condition, type Survey, type SurveyResponse } from "@kvesto/schema";
 import { crossTabAccumulator, funnelAccumulator, timingAccumulator, type CrossTab, type CrossTabCell, type TimingSummary } from "./crosstab.js";
-import { createSummaryAccumulator, feed, type Accumulator } from "./summary-stream.js";
+import { createSummaryAccumulator, feed, type Accumulator, type FeedOrder } from "./summary-stream.js";
 import type { MetricSummary } from "./summary.js";
 import { responseMatcher } from "./table.js";
 import { piiQuestions } from "./privacy.js";
@@ -93,16 +93,17 @@ export function buildReport(survey: Survey, responses: SurveyResponse[], config:
 /**
  * `buildReport` one response at a time. Each response is checked against the report's filter as it comes and only
  * counts are kept (no answer, no sample). The minimum and the complementary suppression (S25) are applied once, in
- * `result()`, on the counts of every response added so far: nothing is hidden while counting.
+ * `result()`, on the counts of every response added so far: nothing is hidden while counting. `order` is the order the
+ * responses are added in (default `oldest-first`), so that the averages and scores come out as `buildReport` gives them.
  */
-export function reportAccumulator(survey: Survey, config: ReportConfig = {}, minimumOverride?: number): Accumulator<Report> {
+export function reportAccumulator(survey: Survey, config: ReportConfig = {}, minimumOverride?: number, order: FeedOrder = "oldest-first"): Accumulator<Report> {
   const minimum = Math.max(1, minimumOverride ?? survey.settings?.reportMinimum ?? DEFAULT_REPORT_MINIMUM);
   const localized = localizeSurvey(survey, config.locale);
   const pii = piiQuestions(survey);
   // The funnel needs the partial responses too: the same filter without the status.
   const matches = responseMatcher({ status: "all", from: config.from, to: config.to, hidden: config.hidden ?? {}, where: config.where });
   const status = config.status ?? "complete";
-  const summary = createSummaryAccumulator(survey, { locale: config.locale }, false);
+  const summary = createSummaryAccumulator(survey, { locale: config.locale, order }, false);
   const tables = (config.crossTabs ?? []).map(({ row, column }) => ({ row, column, table: pii.has(row) || pii.has(column) ? null : crossTabAccumulator(survey, row, column, { locale: config.locale, status: "all" }) }));
   const timing = config.timing ? timingAccumulator(survey, config.locale) : undefined;
   const pages = config.funnel ? funnelAccumulator(survey, config.locale) : undefined;

@@ -3,7 +3,7 @@
  * over random responses spoiled with values of the wrong type.
  */
 import fc from "fast-check";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   completionAccumulator,
   completionStats,
@@ -11,6 +11,7 @@ import {
   quizScores,
   ratingMetric,
   ratingMetricOfCounts,
+  OrderedSum,
   resultsAccumulator,
   summarizeResponses,
   summaryAccumulator,
@@ -19,9 +20,11 @@ import {
 } from "../src/index.js";
 import * as oracle from "./oracle/summary.js";
 import { resultsSummary } from "./oracle/results.js";
-import { everyType, expectClose, responses, shape } from "./stream-fixtures.js";
+import { everyType, responses } from "./stream-fixtures.js";
 
 const RUNS = Number(process.env.KVESTO_STREAM_RUNS ?? 60);
+// More runs take longer: KVESTO_STREAM_RUNS=600 needs more than the default five seconds.
+vi.setConfig({ testTimeout: Math.max(5_000, RUNS * 100) });
 const feed = <T>(acc: Accumulator<T>, list: SurveyResponse[]) => {
   for (const r of list) acc.add(r);
   return acc;
@@ -50,14 +53,12 @@ describe("summaryAccumulator", () => {
     );
   });
 
-  it("fed newest first with any numbers, within the rounding of a sum", () => {
+  it("fed newest first gives the same, to the last bit of every sum", () => {
     fc.assert(
       fc.property(params, ({ seed, count, sampleSize, locale }) => {
         const list = responses(seed, count);
         const acc = feed(summaryAccumulator(everyType, { sampleSize, locale, order: "newest-first" }), [...list].reverse());
-        const expected = oracle.summarizeResponses(everyType, list, sampleSize, locale);
-        expectClose(acc.result(), expected);
-        expect(shape(acc.result())).toBe(shape(expected));
+        same(acc.result(), oracle.summarizeResponses(everyType, list, sampleSize, locale));
       }),
       { numRuns: RUNS },
     );
@@ -102,10 +103,35 @@ describe("completionAccumulator and quizAccumulator", () => {
         same(completionStats(everyType, list, locale), oracle.completionStats(everyType, list, locale));
         same(feed(completionAccumulator(everyType, { locale }), [...list].reverse()).result(), oracle.completionStats(everyType, list, locale));
         same(quizScores(list), oracle.quizScores(list));
-        same(feed(quizAccumulator(), [...list].reverse()).result(), oracle.quizScores(list));
+        same(feed(quizAccumulator({ order: "newest-first" }), [...list].reverse()).result(), oracle.quizScores(list));
       }),
       { numRuns: RUNS },
     );
+  });
+});
+
+describe("OrderedSum", () => {
+  it("is the oldest-first sum to the last bit, in either order", () => {
+    const number = fc.oneof(fc.integer({ min: -200, max: 200 }), fc.integer(), fc.double({ noNaN: true, noDefaultInfinity: true }), fc.double({ min: 0, max: 10 }), fc.constantFrom(2 ** 53, -(2 ** 53), 0.1, 1e300, -0));
+    fc.assert(
+      fc.property(fc.array(number, { maxLength: 60 }), (nums) => {
+        const expected = nums.reduce((a, b) => a + b, 0);
+        const oldest = new OrderedSum("oldest-first");
+        const newest = new OrderedSum("newest-first");
+        for (const v of nums) oldest.add(v);
+        for (const v of [...nums].reverse()) newest.add(v);
+        expect(oldest.sum).toBe(expected);
+        expect(newest.sum).toBe(expected);
+        expect(newest.n).toBe(nums.length);
+      }),
+      { numRuns: RUNS * 5 },
+    );
+  });
+
+  it("keeps the quiz average of the case that once came out one off", () => {
+    const list = responses(1839098008, 36);
+    const acc = feed(resultsAccumulator(everyType, { status: "partial", order: "newest-first" }), [...list].reverse());
+    same(acc.result(), resultsSummary(everyType, list, "partial", undefined));
   });
 });
 
@@ -117,7 +143,12 @@ describe("ratingMetricOfCounts", () => {
         expect(ratingMetric(type, min, max, nums)).toEqual(oracle.ratingMetric(type, min, max, nums));
         const counts = new Map<number, number>();
         for (const v of nums) counts.set(v, (counts.get(v) ?? 0) + 1);
-        expectClose(ratingMetricOfCounts(type, min, max, counts), oracle.ratingMetric(type, min, max, nums), 1e-9);
+        // With the sum added in the order the numbers came, exactly; without it, exactly too when they are whole.
+        expect(ratingMetricOfCounts(type, min, max, counts, nums.reduce((a, b) => a + b, 0))).toEqual(oracle.ratingMetric(type, min, max, nums));
+        const whole = nums.map(Math.round);
+        const wholeCounts = new Map<number, number>();
+        for (const v of whole) wholeCounts.set(v, (wholeCounts.get(v) ?? 0) + 1);
+        expect(ratingMetricOfCounts(type, min, max, wholeCounts)).toEqual(oracle.ratingMetric(type, min, max, whole));
       }),
       { numRuns: RUNS * 3 },
     );
@@ -130,9 +161,7 @@ describe("resultsAccumulator", () => {
       fc.property(params, fc.constantFrom("complete", "partial", "all" as const), fc.constantFrom(undefined, true, false), ({ seed, count, locale }, status, quiz) => {
         const list = responses(seed, count);
         const acc = feed(resultsAccumulator(everyType, { status, locale, order: "newest-first", ...(quiz === undefined ? {} : { quiz }) }), [...list].reverse());
-        const expected = resultsSummary(everyType, list, status, locale, quiz ?? true);
-        expectClose(acc.result(), expected);
-        expect(shape(acc.result())).toBe(shape(expected));
+        same(acc.result(), resultsSummary(everyType, list, status, locale, quiz ?? true));
         same(acc.result(), acc.result());
       }),
       { numRuns: RUNS },

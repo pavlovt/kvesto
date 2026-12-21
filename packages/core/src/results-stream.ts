@@ -25,7 +25,7 @@ export function resultsAccumulator(survey: Survey, options: ResultsAccumulatorOp
   const status = options.status ?? "complete";
   const questions = summaryAccumulator(survey, { sampleSize: options.sampleSize ?? 5, locale: options.locale, order: options.order ?? "oldest-first" });
   const completion = completionAccumulator(survey, { locale: options.locale });
-  const scores = (options.quiz ?? Boolean(survey.settings?.quiz)) ? quizAccumulator() : null;
+  const scores = (options.quiz ?? Boolean(survey.settings?.quiz)) ? quizAccumulator({ order: options.order ?? "oldest-first" }) : null;
   const hidden = new Map<string, Set<string>>();
   let total = 0;
   let flagged = 0;
