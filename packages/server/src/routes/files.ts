@@ -9,7 +9,7 @@ import type { AppContext } from "../context.js";
 
 /** Remote choice sources, file uploads and downloads. */
 export function registerFiles(app: OpenAPIHono, ctx: AppContext): void {
-  const { options, repo, maxFileSize, signingSecret, fileUrl } = ctx;
+  const { options, repo, maxFileSize, signingSecret, legacyKeys, fileUrl } = ctx;
   app.use(
     "/surveys/:id/files",
     bodyLimit({
@@ -140,7 +140,7 @@ export function registerFiles(app: OpenAPIHono, ctx: AppContext): void {
     const { id, fileId } = c.req.valid("param");
     if (options.uploads?.signedUrls) {
       const { expires, signature } = c.req.valid("query");
-      if (!fileUrlValid(signingSecret, id, fileId, expires, signature)) return c.json({ error: "This file link has expired" }, 403);
+      if (!fileUrlValid(signingSecret, id, fileId, expires, signature, Date.now(), { legacy: legacyKeys })) return c.json({ error: "This file link has expired" }, 403);
     }
     const found = await repo.loadFile(id, fileId);
     if (!found) return c.json({ error: "File not found" }, 404);

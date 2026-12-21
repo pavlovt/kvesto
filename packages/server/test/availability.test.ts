@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createApp, createSqliteDb, drizzleRepository, openAccess } from "../src/index.js";
+import { createApp, createSqliteDb, drizzleRepository, openAccess, type CreateAppOptions, type Message } from "../src/index.js";
+import { oldRespondentHash } from "./legacy-keys.js";
 
 const survey = (settings: Record<string, unknown>) => ({
   schemaVersion: 1,
@@ -10,13 +11,14 @@ const survey = (settings: Record<string, unknown>) => ({
 });
 
 /** An app whose respondent is whatever the `x-user` header says. */
-function setup(settings: Record<string, unknown>) {
+function setup(settings: Record<string, unknown>, extra: Partial<CreateAppOptions> = {}) {
   const db = createSqliteDb(":memory:");
   const app = createApp({
     repository: drizzleRepository(db),
     authorize: openAccess,
     identifyRespondent: (c) => c.req.header("x-user") ?? null,
     respondentSecret: "test-secret",
+    ...extra,
   });
   const send = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>
     app.request(path, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: { "content-type": "application/json", ...headers } });
@@ -141,8 +143,62 @@ describe("survey availability", () => {
     const rows = db.$client.prepare("select respondent_id, respondent_key from responses").all() as { respondent_id: string | null; respondent_key: string }[];
     expect(rows).toHaveLength(1);
     expect(rows[0]!.respondent_id).toBeNull();
-    expect(rows[0]!.respondent_key).toMatch(/^[0-9a-f]{64}$/);
+    expect(rows[0]!.respondent_key).toMatch(/^r2:[0-9a-f]{64}$/);
     expect(JSON.stringify(rows)).not.toContain("alice");
     expect((await answer({ "x-user": "alice@example.com" })).status).toBe(409);
+  });
+});
+
+describe("respondent hashes from before the upgrade (M93)", () => {
+  const keys = (db: ReturnType<typeof setup>["db"]) =>
+    (db.$client.prepare("select respondent_key from responses order by created_at").all() as { respondent_key: string | null }[]).map((r) => r.respondent_key);
+  /** Makes the stored response look as 0.6 stored it: with the hash made from the secret as it is. */
+  const downgrade = (db: ReturnType<typeof setup>["db"], old: string) => db.$client.prepare("update responses set respondent_key = ?").run(old);
+
+  for (const legacyKeys of [true, false]) {
+    it(`${legacyKeys ? "still refuses" : "with legacyKeys off, no longer refuses"} a second response from someone who answered before it, by respondent and by browser`, async () => {
+      const byUser = setup({ oneResponsePer: "respondent" }, { legacyKeys });
+      await byUser.ready;
+      expect((await byUser.answer({ "x-user": "u1" })).status).toBe(201);
+      downgrade(byUser.db, oldRespondentHash("test-secret", "limited", "respondent", "u1"));
+      expect((await byUser.answer({ "x-user": "u1" })).status).toBe(legacyKeys ? 409 : 201);
+      expect((await byUser.answer({ "x-user": "u2" })).status).toBe(201);
+
+      const browserId = "b".repeat(24);
+      const byBrowser = setup({ oneResponsePer: "browser" }, { legacyKeys });
+      await byBrowser.ready;
+      expect((await byBrowser.answer({}, { meta: { browserId } })).status).toBe(201);
+      downgrade(byBrowser.db, oldRespondentHash("test-secret", "limited", "browser", browserId));
+      const again = await byBrowser.answer({}, { meta: { browserId } });
+      expect(again.status).toBe(legacyKeys ? 409 : 201);
+      if (legacyKeys) expect((await again.json()).reason).toBe("answered");
+    });
+
+    it(`${legacyKeys ? "still refuses" : "with legacyKeys off, no longer refuses"} a second response from a personal link whose draft was started before it`, async () => {
+      const sent: Message[] = [];
+      const t = setup({}, { legacyKeys, publicUrl: "https://kvesto.test", sendMessage: async (m) => void sent.push(m) });
+      await t.ready;
+      const made = await (await t.send("POST", "/surveys/limited/contact-lists", { name: "Staff", contacts: [{ email: "ana@example.com" }] })).json();
+      await t.send("POST", `/surveys/limited/contact-lists/${made.id}/send`, { channel: "email", message: "{link}" });
+      const token = /#invite=(kvi_[\w-]+)/.exec(sent[0]!.link)![1]!;
+      const headers = { "x-kvesto-invite": token };
+      expect((await t.answer(headers, { status: "partial" })).status).toBe(201);
+      const inviteId = (t.db.$client.prepare("select id from survey_invites").get() as { id: string }).id;
+      downgrade(t.db, oldRespondentHash("test-secret", "limited", "invite", inviteId));
+      expect((await t.answer(headers)).status).toBe(legacyKeys ? 409 : 201);
+    });
+  }
+
+  it("stores the new hash with r2:, refuses a second response with it, and keeps one of two sent at once", async () => {
+    const { answer, db, ready } = setup({ oneResponsePer: "respondent" });
+    await ready;
+    expect((await answer({ "x-user": "u1" })).status).toBe(201);
+    const [stored] = keys(db);
+    expect(stored).toMatch(/^r2:[0-9a-f]{64}$/);
+    expect(stored).not.toContain(oldRespondentHash("test-secret", "limited", "respondent", "u1"));
+    expect((await answer({ "x-user": "u1" })).status).toBe(409);
+    const both = await Promise.all([answer({ "x-user": "u2" }), answer({ "x-user": "u2" })]);
+    expect(both.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(keys(db)).toHaveLength(2);
   });
 });

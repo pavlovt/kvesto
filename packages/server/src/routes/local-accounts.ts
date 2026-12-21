@@ -3,6 +3,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { Context } from "hono";
 import { tooLarge, userBody, nowIso } from "../app-helpers.js";
 import { setActor } from "../audit.js";
+import { purposeKey } from "../keys.js";
 import { hashPassword, NO_ACCOUNT_HASH, sameSecret, verifyPassword } from "../local-accounts.js";
 import { clearSession, issueSession, LOCAL_SUBJECT, sameOriginWrite } from "../oidc.js";
 import { checkTotp, looksLikeRecoveryCode, newRecoveryCodes, newTotpSecret, otpauthUri, recoveryHash } from "../totp.js";
@@ -69,8 +70,12 @@ export function registerLocalAccounts(app: OpenAPIHono, ctx: AppContext): void {
       }
       return false;
     };
-    /** A secret waiting for its first code is kept in the token the person sends back, signed so that it can't be swapped. */
-    const sign = (text: string) => createHmac("sha256", local.sessionSecret).update(`two-factor:${text}`).digest("base64url");
+    /**
+     * A secret waiting for its first code is kept in the token the person sends back, signed so that it can't be swapped,
+     * with a key of its own (M93): one made before it no longer passes, and the setup is started again.
+     */
+    const enrollmentKey = purposeKey(local.sessionSecret, "two-factor-enrollment");
+    const sign = (text: string) => createHmac("sha256", enrollmentKey).update(`two-factor:${text}`).digest("base64url");
     const makeEnrollment = (userId: string, secret: string) => {
       const text = `${userId}.${secret}.${Date.now() + 600_000}`;
       return `${text}.${sign(text)}`;

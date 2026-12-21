@@ -10,6 +10,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { RESPONDENT_ACTIONS, type Authorize } from "./auth.js";
 import { ROLE_ACTIONS, type Role } from "./tokens.js";
 import { setActor } from "./audit.js";
+import { purposeKey } from "./keys.js";
 import * as api from "./routes.js";
 
 export interface OidcOptions {
@@ -25,7 +26,10 @@ export interface OidcOptions {
    * provider hasn't verified is left out of the claims (see `requireVerifiedEmail`).
    */
   role: (claims: Record<string, unknown>) => Role | null | Promise<Role | null>;
-  /** Signs the session cookie: a long random string. */
+  /**
+   * A long random string: the session cookie and the sign-in flow cookie are signed with keys derived from it, one for
+   * each (M93).
+   */
   sessionSecret: string;
   /** How long a session lasts. Default 8 hours. */
   sessionSeconds?: number;
@@ -71,14 +75,15 @@ const COOKIE = { httpOnly: true, secure: true, sameSite: "Lax" as const, path: "
 /** A session subject starting with this is a local account of this server (M85), never a provider's. */
 export const LOCAL_SUBJECT = "local:";
 
-function signed(secret: string, value: object): string {
+/** `key`: the session's or the sign-in flow's (`purposeKey`), never the secret itself, so neither passes for the other. */
+function signed(key: Buffer, value: object): string {
   const body = b64(JSON.stringify(value));
-  return `${body}.${createHmac("sha256", secret).update(body).digest("base64url")}`;
+  return `${body}.${createHmac("sha256", key).update(body).digest("base64url")}`;
 }
-function unsigned<T>(secret: string, cookie: string | undefined): T | null {
+function unsigned<T>(key: Buffer, cookie: string | undefined): T | null {
   if (!cookie) return null;
   const [body = "", sig = ""] = cookie.split(".");
-  const expected = Buffer.from(createHmac("sha256", secret).update(body).digest("base64url"));
+  const expected = Buffer.from(createHmac("sha256", key).update(body).digest("base64url"));
   if (expected.length !== sig.length || !timingSafeEqual(expected, Buffer.from(sig))) return null;
   try {
     const value = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as T & { exp?: number };
@@ -120,16 +125,19 @@ export async function verifyIdToken(
 export function issueSession(c: Context, secret: string, session: Omit<Session, "exp" | "iat">, seconds: number, endedAt?: number): void {
   const now = Date.now();
   const iat = endedAt === undefined ? now : Math.max(now, endedAt + 1);
-  setCookie(c, SESSION, signed(secret, { ...session, iat, exp: Math.floor(now / 1000) + seconds }), { ...COOKIE, maxAge: seconds });
+  setCookie(c, SESSION, signed(purposeKey(secret, "session"), { ...session, iat, exp: Math.floor(now / 1000) + seconds }), { ...COOKIE, maxAge: seconds });
 }
 export function clearSession(c: Context): void {
   deleteCookie(c, SESSION, { path: "/" });
 }
 
-/** The session in the request's cookie, if it is valid. */
+/**
+ * The session in the request's cookie, if it is valid. `secret` is the `sessionSecret`: the cookie is signed with the
+ * session key derived from it, so one signed with the secret itself (before M93) is refused, and the person signs in again.
+ */
 export function sessionOf(c: Context, secret: string): Session | null {
-  const session = unsigned<Session>(secret, getCookie(c, SESSION));
-  // The sign-in flow cookie is signed with the same secret: only a value with a user and a known role is a session.
+  const session = unsigned<Session>(purposeKey(secret, "session"), getCookie(c, SESSION));
+  // The sign-in flow cookie has a key of its own; only a value with a user and a known role is a session all the same.
   return session && typeof session.sub === "string" && Object.hasOwn(ROLE_ACTIONS, session.role) ? session : null;
 }
 
@@ -162,6 +170,7 @@ export function oidcLogin(options: OidcOptions): { routes: OpenAPIHono; authoriz
   // `redirectUri` is the address browsers use. Behind a proxy that ends HTTPS, the server's own request URL says http.
   const trusted = [new URL(options.redirectUri).origin, ...(options.trustedOrigins ?? [])];
   const routes = new OpenAPIHono();
+  const flowKey = purposeKey(options.sessionSecret, "oidc-flow");
   /** The session with its role now (see `recheckRole`); null when the person has no access any more. */
   const current = async (session: Session): Promise<Session | null> => {
     if (!options.recheckRole || session.sub.startsWith(LOCAL_SUBJECT)) return session;
@@ -174,7 +183,7 @@ export function oidcLogin(options: OidcOptions): { routes: OpenAPIHono; authoriz
     const state = b64(randomBytes(16));
     const nonce = b64(randomBytes(16));
     const verifier = b64(randomBytes(32));
-    setCookie(c, FLOW, signed(options.sessionSecret, { state, nonce, verifier, exp: Math.floor(Date.now() / 1000) + 600 }), { ...COOKIE, maxAge: 600 });
+    setCookie(c, FLOW, signed(flowKey, { state, nonce, verifier, exp: Math.floor(Date.now() / 1000) + 600 }), { ...COOKIE, maxAge: 600 });
     const url = new URL(config.authorization_endpoint);
     url.search = new URLSearchParams({
       response_type: "code",
@@ -190,7 +199,7 @@ export function oidcLogin(options: OidcOptions): { routes: OpenAPIHono; authoriz
   });
 
   routes.openapi(api.oidcCallback, async (c) => {
-    const flow = unsigned<{ state?: unknown; nonce?: unknown; verifier?: unknown }>(options.sessionSecret, getCookie(c, FLOW));
+    const flow = unsigned<{ state?: unknown; nonce?: unknown; verifier?: unknown }>(flowKey, getCookie(c, FLOW));
     deleteCookie(c, FLOW, { path: "/" });
     const code = c.req.query("code");
     if (!flow || typeof flow.state !== "string" || typeof flow.nonce !== "string" || typeof flow.verifier !== "string") return c.json({ error: "The sign-in expired or was tampered with; try again" }, 400);

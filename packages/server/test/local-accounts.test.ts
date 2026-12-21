@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { totpCode, totpStep } from "../src/totp.js";
 import { anyAuthorize, createApp, createSqliteDb, drizzleRepository, newSetupCode, oidcLogin, tokenAuth, userAuth, type CreateAppOptions, type DrizzleRepositoryOptions, type Mail } from "../src/index.js";
 import { users } from "../src/db/schema.js";
+import { purposeKey } from "../src/keys.js";
+import { oldSessionCookie } from "./legacy-keys.js";
 
 const SECRET = "session-secret-for-tests";
 const ORIGIN = "http://kvesto.test";
@@ -394,9 +396,39 @@ describe("local accounts (M85)", { timeout: 60_000 }, () => {
     });
     expect((await plain.request(`${ORIGIN}/surveys`, { headers: { cookie: boss.who.cookie } })).status).toBe(401);
     const body = Buffer.from(JSON.stringify({ sub: "local:usr_ghost", role: "owner", iat: Date.now(), exp: Math.floor(Date.now() / 1000) + 60 })).toString("base64url");
-    const ghost = `kvesto_session=${body}.${createHmac("sha256", SECRET).update(body).digest("base64url")}`;
+    const ghost = `kvesto_session=${body}.${createHmac("sha256", purposeKey(SECRET, "session")).update(body).digest("base64url")}`;
     expect((await send("GET", "/me", { cookie: ghost })).status).toBe(401);
     expect(await repository.countUsers()).toBe(1);
+  });
+
+  it("signs out a session signed with the secret as it is (0.6), and signing in again works (M93)", async () => {
+    const { send, owner, login } = setup();
+    const boss = await owner();
+    expect((await send("GET", "/me", boss.who)).status).toBe(200);
+    const old = oldSessionCookie(SECRET, { sub: `local:${boss.id}`, role: "viewer", iat: Date.now(), exp: Math.floor(Date.now() / 1000) + 3600 });
+    const refused = await send("GET", "/me", { cookie: old });
+    expect(refused.status).toBe(401);
+    expect(refused.body).toEqual({ error: "Please sign in" });
+    const again = await login("ana@example.com");
+    expect(again.status).toBe(200);
+    expect((await send("GET", "/me", { cookie: again.cookie })).status).toBe(200);
+  });
+
+  it("signs the two-factor enrollment token with a key of its own, not the session's or the secret (M93)", async () => {
+    const { send, owner } = setup();
+    const boss = await owner();
+    const started = await send("POST", "/auth/local/two-factor", boss.who, { password: PASSWORD });
+    expect(started.status).toBe(200);
+    const enrollment = started.body.enrollment as string;
+    const text = enrollment.slice(0, enrollment.lastIndexOf("."));
+    const mac = enrollment.slice(enrollment.lastIndexOf(".") + 1);
+    const sign = (key: Buffer | string) => createHmac("sha256", key).update(`two-factor:${text}`).digest("base64url");
+    expect(mac).toBe(sign(purposeKey(SECRET, "two-factor-enrollment")));
+    // One signed the 0.6 way is refused.
+    const old = `${text}.${sign(SECRET)}`;
+    const code = totpCode(started.body.secret, totpStep(Date.now()));
+    expect((await send("POST", "/auth/local/two-factor/confirm", boss.who, { enrollment: old, code })).status).not.toBe(200);
+    expect((await send("POST", "/auth/local/two-factor/confirm", boss.who, { enrollment, code })).status).toBe(200);
   });
 });
 

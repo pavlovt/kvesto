@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { httpStorage, createSurvey } from "@kvesto/core";
 import { clientAddress, createApp, createSqliteDb, drizzleRepository, memoryRateLimitStore, openAccess, turnstileChallenge } from "../src/index.js";
+import { startTime, startToken } from "../src/abuse.js";
+import { oldStartToken } from "./legacy-keys.js";
 
 const survey = (settings: Record<string, unknown> = {}) => ({
   schemaVersion: 1,
@@ -156,6 +158,49 @@ describe("bot friction", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("accepts a start token made before the upgrade (0.6) while legacyKeys is on, and stores the response (M93)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const secret = "a-long-signing-secret-for-the-tests";
+      const old = oldStartToken(secret, "spam", Date.now() - 10_000);
+      const other = oldStartToken(secret, "another-survey", Date.now() - 10_000);
+      const on = setup({ signingSecret: secret }, { antiSpam: { minSeconds: 5 } });
+      await on.ready;
+      // Made by this version: a token for another survey is refused, and its signature isn't the old one.
+      const fresh = (await on.send("GET", "/surveys/spam")).headers.get("x-kvesto-start")!;
+      expect(fresh.split(".")[1]).not.toBe(oldStartToken(secret, "spam", Number(fresh.split(".")[0])).split(".")[1]);
+      expect((await on.answer({ start: other })).status).toBe(400);
+      const stored = await on.answer({ start: old });
+      expect(stored.status).toBe(201);
+      const list = await (await on.send("GET", "/surveys/spam/responses")).json();
+      expect(list.items).toHaveLength(1);
+
+      const off = setup({ signingSecret: secret, legacyKeys: false }, { antiSpam: { minSeconds: 5 } });
+      await off.ready;
+      const refused = await off.answer({ start: old });
+      expect(refused.status).toBe(400);
+      expect((await refused.json()).error).toBe("Submitted too fast");
+      expect((await off.answer({ start: other })).status).toBe(400);
+      // A token made now still works with it off.
+      const now = (await off.send("GET", "/surveys/spam")).headers.get("x-kvesto-start")!;
+      vi.setSystemTime(Date.now() + 6_000);
+      expect((await off.answer({ start: now })).status).toBe(201);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("checks a start token with the start-token key, and the old key only when asked (M93)", () => {
+    const secret = "a-long-signing-secret-for-the-tests";
+    const at = Date.now() - 1000;
+    expect(startTime(secret, "s", startToken(secret, "s", at))).toBe(at);
+    expect(startTime(secret, "t", startToken(secret, "s", at))).toBeNull();
+    expect(startTime(secret, "s", oldStartToken(secret, "s", at))).toBeNull();
+    expect(startTime(secret, "s", oldStartToken(secret, "s", at), { legacy: true })).toBe(at);
+    expect(startTime(secret, "t", oldStartToken(secret, "s", at), { legacy: true })).toBeNull();
+    expect(startTime(`${secret}!`, "s", oldStartToken(secret, "s", at), { legacy: true })).toBeNull();
   });
 
   it("sends the start token from httpStorage, so the runner passes", async () => {

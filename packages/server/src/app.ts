@@ -132,8 +132,9 @@ export interface CreateAppOptions {
    */
   captcha?: { provider: "turnstile"; siteKey: string };
   /**
-   * Signs the "loaded at" tokens that `settings.antiSpam.minSeconds` checks. Default: random for this process, so
-   * set one when several servers share the work or restarts are common.
+   * The secret the keys for the "loaded at" tokens that `settings.antiSpam.minSeconds` checks and for signed file links
+   * are derived from (a key for each, M93). Default: random for this process, so set one when several servers share
+   * the work or restarts are common.
    */
   signingSecret?: string;
   /** Upload limits and checks beyond each question's `accept` and `maxSize`. */
@@ -161,7 +162,10 @@ export interface CreateAppOptions {
    * unless set. `authorize` must include `userAuth` with the same `sessionSecret`.
    */
   localAccounts?: {
-    /** Signs the session cookie: a long random string. */
+    /**
+     * A long random string: the session cookie and the two-factor setup token are signed with keys derived from it,
+     * one for each (M93).
+     */
     sessionSecret: string;
     /** How long a session lasts. Default 8 hours. */
     sessionSeconds?: number;
@@ -244,10 +248,17 @@ export interface CreateAppOptions {
    */
   identifyRespondent?: (c: Context) => string | null | undefined | Promise<string | null | undefined>;
   /**
-   * The key for the respondent and browser hashes that `oneResponsePer` compares. Set a long random secret so
-   * nobody with the database can test guessed ids against the hashes. Default: a fixed key.
+   * The secret the key for the respondent and browser hashes that `oneResponsePer` compares is derived from (M93). Set
+   * a long random secret so nobody with the database can test guessed ids against the hashes. Default: a fixed key.
    */
   respondentSecret?: string;
+  /**
+   * Still accept what was made with the secrets themselves, before each use got a key of its own (M93): start tokens
+   * and signed file links made before the upgrade, and the "one response per person" hashes stored before it, which
+   * are looked up next to the new ones (`r2:…`) so earlier respondents can't answer again. Default true. The old
+   * tokens and links are accepted for this release only; the old hashes are looked up until 1.0.
+   */
+  legacyKeys?: boolean;
 }
 
 /** `stored`: the answers a completed response being edited has now (see `CreateAppOptions.verifyAnswers`). */

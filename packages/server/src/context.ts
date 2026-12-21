@@ -47,6 +47,8 @@ export function createContext(app: OpenAPIHono, options: CreateAppOptions) {
   // Duplicate detection counts in the same store (or its own one when rate limits are off).
   const spamStore = limiter?.store ?? memoryRateLimitStore();
   const signingSecret = options.signingSecret ?? randomBytes(32).toString("hex");
+  // Start tokens, file links and respondent hashes made before the keys per purpose (M93) are still accepted.
+  const legacyKeys = options.legacyKeys ?? true;
   // ── Uploads ──
   const FILE_PATH = /\/surveys\/([^/?]+)\/files\/([^/?]+)$/;
   const FILE_BASE = "http://file.invalid";
@@ -263,6 +265,7 @@ export function createContext(app: OpenAPIHono, options: CreateAppOptions) {
     limiter,
     spamStore,
     signingSecret,
+    legacyKeys,
     originOfRequest,
     fileUrl,
     resignFiles,

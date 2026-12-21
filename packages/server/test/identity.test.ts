@@ -257,6 +257,23 @@ describe("OpenID Connect sign-in", () => {
     expect((await app.request("http://kvesto.test/surveys", { headers })).status).toBe(401);
   });
 
+  it("signs out a session signed with the secret as it is (0.6), and signing in again works (M93)", async () => {
+    const { oldSessionCookie } = await import("./legacy-keys.js");
+    for (const users of [false, true]) {
+      const { app, signIn } = setupLogin((n) => good(n), ISSUER, undefined, { users });
+      const old = { cookie: oldSessionCookie("session-secret-for-tests", { sub: "u1", email: "ed@example.com", role: "editor", iat: Date.now(), exp: Math.floor(Date.now() / 1000) + 3600 }) };
+      const me = await app.request("http://kvesto.test/auth/me", { headers: old });
+      expect(me.status).toBe(401);
+      expect(await me.json()).toEqual({ error: "Not signed in" });
+      const list = await app.request("http://kvesto.test/surveys", { headers: old });
+      expect(list.status).toBe(401);
+      expect(await list.json()).toEqual({ error: "Please sign in" });
+      const { back, cookie } = await signIn();
+      expect(back.status).toBe(302);
+      expect((await app.request("http://kvesto.test/surveys", { headers: { cookie: cookie! } })).status).toBe(200);
+    }
+  });
+
   it("refuses cookie writes from another site (CSRF)", async () => {
     const { app, signIn } = setupLogin((n) => good(n));
     const { cookie } = await signIn();
@@ -377,10 +394,11 @@ describe("OpenID Connect sign-in", () => {
 
   it("refuses a sign-in flow cookie without text for state, nonce and verifier", async () => {
     const { createHmac } = await import("node:crypto");
+    const { purposeKey } = await import("../src/keys.js");
     const { oidcLogin: make } = await import("../src/index.js");
     const app = make({ issuer: ISSUER, clientId: "kvesto", redirectUri: "http://kvesto.test/auth/callback", sessionSecret: "session-secret-for-tests", role: () => "viewer", fetch: provider((n) => good(n)).fetch as unknown as typeof fetch }).routes;
     const body = b64({ exp: Math.floor(Date.now() / 1000) + 600 });
-    const cookie = `kvesto_oidc=${body}.${createHmac("sha256", "session-secret-for-tests").update(body).digest("base64url")}`;
+    const cookie = `kvesto_oidc=${body}.${createHmac("sha256", purposeKey("session-secret-for-tests", "oidc-flow")).update(body).digest("base64url")}`;
     const back = await app.request("http://kvesto.test/auth/callback?code=good-code", { headers: { cookie } });
     expect(back.status).toBe(400);
   });

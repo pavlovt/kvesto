@@ -34,6 +34,18 @@ function positive(name: string, fallback?: number): number | undefined {
   return value;
 }
 
+/** An optional on/off setting (also true/false, 1/0); anything else stops the start. */
+function onOff(name: string, fallback: boolean): boolean {
+  const raw = (process.env[name] ?? "").trim().toLowerCase();
+  if (!raw) return fallback;
+  if (["on", "true", "1"].includes(raw)) return true;
+  if (!["off", "false", "0"].includes(raw)) {
+    console.error(`${name} must be on or off`);
+    process.exit(1);
+  }
+  return false;
+}
+
 const port = positive("PORT", 3000)!;
 const sessionHours = positive("KVESTO_SESSION_HOURS");
 const minPasswordLength = positive("KVESTO_MIN_PASSWORD_LENGTH");
@@ -46,6 +58,10 @@ if (!Number.isInteger(trustProxy) || trustProxy < 0) {
   process.exit(1);
 }
 const dbFile = process.env.KVESTO_DB ?? "kvesto.db";
+// KVESTO_LEGACY_KEYS=off stops accepting what was made with KVESTO_SECRET itself before each use got a key of its own
+// (M93): start tokens and file links from before the upgrade, and the lookup of the "one response per person" hashes
+// stored before it (earlier respondents could then answer once more).
+const legacyKeys = onOff("KVESTO_LEGACY_KEYS", true);
 
 // Comma-separated admin keys. Without them the server is open (fine on localhost, not on the internet).
 const keys = (process.env.KVESTO_API_KEYS ?? "").split(",").map((k) => k.trim()).filter(Boolean);
@@ -172,6 +188,8 @@ if (surveysDir) {
 const oidcIssuer = process.env.KVESTO_OIDC_ISSUER;
 const list = (v: string | undefined) => (v ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
 const secret = process.env.KVESTO_SECRET;
+// Every key is derived from it, and the derivation doesn't make a weak secret stronger (M93).
+if (secret && secret.length < 32) console.warn("[kvesto] KVESTO_SECRET is shorter than 32 characters: use a long random string (openssl rand -base64 32)");
 const publicUrl = process.env.KVESTO_PUBLIC_URL;
 // Sign-in with an email and password kept by this server, for a team with no identity provider. The first owner is
 // created on the app's first-run screen with a setup code, which is KVESTO_SETUP_CODE or one made at each start
@@ -306,6 +324,7 @@ const app = createApp({
   webhooks: { pollEverySeconds: 60 },
   signingSecret: tokenSecret,
   respondentSecret: tokenSecret,
+  legacyKeys,
 });
 
 if (purgeHours) void app.privacy.purge().catch((e) => console.error("[kvesto] purging old responses failed", e));

@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkUploadType, createApp, createSqliteDb, drizzleRepository, imageSize, openAccess, safeFileName, sniffType, type UploadOptions } from "../src/index.js";
+import { fileUrlValid, signFileUrl } from "../src/uploads.js";
+import { oldFileQuery } from "./legacy-keys.js";
 
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const png = (size = 16) => {
@@ -273,6 +275,50 @@ describe("upload hardening", () => {
     const fresh = list.items[0].answers.shot[0].url;
     expect(fresh).not.toBe(entry.url);
     expect((await app.request(fresh)).status).toBe(200);
+  });
+
+  it("accepts a file link signed before the upgrade (0.6) until it expires, while legacyKeys is on (M93)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const secret = "a-long-signing-secret-for-the-tests";
+    for (const legacyKeys of [true, false]) {
+      const app = createApp({ repository: drizzleRepository(createSqliteDb(":memory:")), authorize: openAccess, uploads: { signedUrls: { ttlSeconds: 60 } }, signingSecret: secret, legacyKeys });
+      await app.request("/surveys", { method: "POST", body: JSON.stringify(survey), headers: { "content-type": "application/json" } });
+      const form = new FormData();
+      form.set("questionId", "shot");
+      form.set("file", new File([png() as Uint8Array<ArrayBuffer>], "a.png", { type: "image/png" }));
+      const entry = await (await app.request("http://kvesto.test/surveys/up/files", { method: "POST", body: form })).json();
+      const base = entry.url.split("?")[0] as string;
+      const fileId = base.split("/").pop()!;
+      const expires = Math.floor(Date.now() / 1000) + 60;
+      // This version's own link is not the one 0.6 would have made.
+      expect(entry.url).not.toContain(oldFileQuery(secret, "up", fileId, expires));
+      expect((await app.request(entry.url)).status).toBe(200);
+      expect((await app.request(`${base}?${oldFileQuery(secret, "up", fileId, expires)}`)).status).toBe(legacyKeys ? 200 : 403);
+      // Signed for another file or survey, or with another secret: refused either way.
+      expect((await app.request(`${base}?${oldFileQuery(secret, "up", "another-file", expires)}`)).status).toBe(403);
+      expect((await app.request(`${base}?${oldFileQuery(secret, "other", fileId, expires)}`)).status).toBe(403);
+      expect((await app.request(`${base}?${oldFileQuery(`${secret}!`, "up", fileId, expires)}`)).status).toBe(403);
+      // It stops at `expires` like any link.
+      const soon = Math.floor(Date.now() / 1000) + 5;
+      const late = `${base}?${oldFileQuery(secret, "up", fileId, soon)}`;
+      expect((await app.request(late)).status).toBe(legacyKeys ? 200 : 403);
+      vi.setSystemTime(Date.now() + 10_000);
+      expect((await app.request(late)).status).toBe(403);
+    }
+  });
+
+  it("checks a file link with the file-link key, and the old key only when asked (M93)", () => {
+    const secret = "a-long-signing-secret-for-the-tests";
+    const expires = Math.floor(Date.now() / 1000) + 60;
+    const sig = (query: string) => new URLSearchParams(query).get("signature")!;
+    const fresh = sig(signFileUrl(secret, "s", "f", expires));
+    expect(fileUrlValid(secret, "s", "f", String(expires), fresh)).toBe(true);
+    expect(fileUrlValid(secret, "s", "g", String(expires), fresh)).toBe(false);
+    const old = sig(oldFileQuery(secret, "s", "f", expires));
+    expect(fresh).not.toBe(old);
+    expect(fileUrlValid(secret, "s", "f", String(expires), old)).toBe(false);
+    expect(fileUrlValid(secret, "s", "f", String(expires), old, Date.now(), { legacy: true })).toBe(true);
+    expect(fileUrlValid(secret, "s", "f", String(expires), old, expires * 1000 + 1000, { legacy: true })).toBe(false);
   });
 
   it("takes only this server's own URLs for its files: not signed again, not counted", async () => {

@@ -4,6 +4,7 @@
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Context } from "hono";
+import { purposeKey } from "./keys.js";
 
 /** Counts hits per key in fixed windows. Implement it on Redis (or anything shared) when you run several servers. */
 export interface RateLimitStore {
@@ -122,19 +123,26 @@ export const hcaptchaChallenge = (secret: string, f?: typeof fetch) => siteVerif
 export const recaptchaChallenge = (secret: string, f?: typeof fetch) =>
   siteVerifyChallenge({ url: "https://www.google.com/recaptcha/api/siteverify", secret, fetch: f });
 
-/** A signed "survey loaded at" token: `time.signature`. */
+const startSignature = (key: Buffer | string, surveyId: string, at: number) => createHmac("sha256", key).update(`start\0${surveyId}\0${at}`).digest("base64url");
+
+/** A signed "survey loaded at" token: `time.signature`, signed with the start-token key derived from `secret` (M93). */
 export function startToken(secret: string, surveyId: string, now = Date.now()): string {
-  const sig = createHmac("sha256", secret).update(`start\0${surveyId}\0${now}`).digest("base64url");
-  return `${now}.${sig}`;
+  return `${now}.${startSignature(purposeKey(secret, "start-token"), surveyId, now)}`;
 }
 
-/** When the survey was loaded, if `token` is a valid start token for it. */
-export function startTime(secret: string, surveyId: string, token: unknown): number | null {
+/**
+ * When the survey was loaded, if `token` is a valid start token for it. `legacy` also accepts one signed with the
+ * secret itself, as before M93: a page loaded before the upgrade and sent after it (`legacyKeys`).
+ */
+export function startTime(secret: string, surveyId: string, token: unknown, { legacy = false }: { legacy?: boolean } = {}): number | null {
   if (typeof token !== "string" || token.length > 100) return null;
   const [time, sig = ""] = token.split(".");
   const at = Number(time);
   if (!Number.isSafeInteger(at)) return null;
-  const expected = Buffer.from(startToken(secret, surveyId, at).split(".")[1]!);
   const given = Buffer.from(sig);
-  return expected.length === given.length && timingSafeEqual(expected, given) ? at : null;
+  const signedWith = (key: Buffer | string) => {
+    const expected = Buffer.from(startSignature(key, surveyId, at));
+    return expected.length === given.length && timingSafeEqual(expected, given);
+  };
+  return signedWith(purposeKey(secret, "start-token")) || (legacy && signedWith(secret)) ? at : null;
 }

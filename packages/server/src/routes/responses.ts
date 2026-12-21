@@ -3,6 +3,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { answerFacts, maskResponse, piiQuestions, questionType, setOwn, walkElements, surveyAvailability, textOf, validateAnswers, SEED_PATTERN, hasRandomGroups, medianSeconds, qualityFlags, randomizeSurvey, type ClosedReason, type Answers, type SurveyResponse, type Survey } from "@kvesto/core";
 import type { Context } from "hono";
 import { startTime } from "../abuse.js";
+import { purposeKey } from "../keys.js";
 import { CLOSED, BROWSER_ID, IDEMPOTENCY_KEY, withoutBrowserId, hiddenOf, withHidden, timedOut, timeLimitOf, withoutTimeout, TIMEOUT_SLACK_MS, withQuiz, forRespondent, hashSecret, preferredLocale, DUPLICATE, quotasOf, quotaFull, invitedAs } from "../app-helpers.js";
 import type { AnswerVerifier, AnswerProblem, VerifyAnswers } from "../app.js";
 import { parseInviteToken } from "../invitations.js";
@@ -15,7 +16,7 @@ import type { AppContext } from "../context.js";
 
 /** Respondents' responses: sending, resuming, updating, reading their own and deleting. */
 export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
-  const { options, log, repo, dispatcher, ipOf, spamStore, signingSecret, originOfRequest, resignFiles, canReadPii, overResponseQuota, deleteWithFiles, inviteStore, qualityWindow } = ctx;
+  const { options, log, repo, dispatcher, ipOf, spamStore, signingSecret, legacyKeys, originOfRequest, resignFiles, canReadPii, overResponseQuota, deleteWithFiles, inviteStore, qualityWindow } = ctx;
   /** Tell webhooks and `onResponse` about a stored response, without delaying the reply. */
   const notify = (survey: Survey, response: SurveyResponse) => {
     const event: WebhookEvent = response.status === "partial" ? "response.updated" : "response.completed";
@@ -50,6 +51,8 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
       }
     })();
   };
+  const respondentSecret = options.respondentSecret ?? "kvesto-respondent";
+  const respondentKey = purposeKey(respondentSecret, "respondent");
   /**
    * Whether the survey takes this response now (its availability settings), and who it is from. `creating` for a
    * new response, `completing` when it is submitted.
@@ -63,41 +66,59 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
     const s = survey.settings ?? {};
     const given = options.identifyRespondent ? await options.identifyRespondent(c) : null;
     const id = typeof given === "string" && given.length > 0 && given.length <= 200 ? given : null;
-    const hash = (kind: string, value: string) =>
-      createHmac("sha256", options.respondentSecret ?? "kvesto-respondent").update(`${survey.id}\0${kind}\0${value}`).digest("hex");
-    let key: string | null = null;
-    if (creating && s.oneResponsePer === "respondent" && id) key = hash("respondent", id);
+    // What is hashed: the survey, the kind (`respondent`, `browser` or `invite`) and the value.
+    let hashed: string | null = null;
+    if (creating && s.oneResponsePer === "respondent" && id) hashed = `${survey.id}\0respondent\0${id}`;
     if (creating && s.oneResponsePer === "browser") {
       const browser = meta?.browserId;
       if (typeof browser !== "string" || !BROWSER_ID.test(browser)) {
         return { status: 400, body: { error: "This survey takes one response per browser: send meta.browserId (the runner does)" } };
       }
-      key = hash("browser", browser);
+      hashed = `${survey.id}\0browser\0${browser}`;
     }
     // A personal link works once: a second response from it (draft or not) is refused by the unique key. A draft gets
     // the key when it starts, so finishing it without the header still uses the link up.
-    if (creating && invite && !key) key = hash("invite", invite.id);
+    if (creating && invite && !hashed) hashed = `${survey.id}\0invite\0${invite.id}`;
+    // Stored: `r2:` and the hash with the respondent key (M93). A response stored before has the hash made with the
+    // secret itself, which can't be converted (it is one-way): with `legacyKeys` it is looked up as well.
+    const key = hashed === null ? null : `r2:${createHmac("sha256", respondentKey).update(hashed).digest("hex")}`;
     const counted = s.maxResponses !== undefined && (creating || completing);
+    const completeResponses = counted ? await repo.countResponses(survey.id) : undefined;
+    let answered = false;
+    /** Answered under the hash stored before M93. */
+    let answeredBefore = false;
+    if (hashed !== null && key !== null) {
+      answered = await repo.hasRespondent(survey.id, key);
+      if (!answered && legacyKeys) answered = answeredBefore = await repo.hasRespondent(survey.id, createHmac("sha256", respondentSecret).update(hashed).digest("hex"));
+    }
     const available = surveyAvailability(survey, {
-      ...(counted ? { completeResponses: await repo.countResponses(survey.id) } : {}),
-      answered: key ? await repo.hasRespondent(survey.id, key) : false,
+      ...(completeResponses !== undefined ? { completeResponses } : {}),
+      answered,
       identified: id !== null,
     });
     if (!available.open) {
       const [status, error] = CLOSED[available.reason];
       return { status, body: { error, reason: available.reason } };
     }
+    // Without `oneResponsePer` only the unique key stops a second response from a personal link, and a hash stored
+    // before M93 is another string, which it doesn't meet: such a draft refuses the second response here.
+    if (answeredBefore && !s.oneResponsePer) {
+      const [status, error] = CLOSED.answered;
+      return { status, body: { error, reason: "answered" } };
+    }
     return { respondent: { id: s.anonymous ? null : (id ?? (invite ? `contact:${invite.contactId}` : null)), key } };
   };
   /** A second response with the same respondent key, stored at the same moment, fails the unique index. */
   const duplicate = isUniqueViolation;
+  /** Start tokens made before the keys per purpose (M93) are still taken with `legacyKeys`. */
+  const legacy = { legacy: legacyKeys };
   /**
    * Whether a claimed time-out is believed: only when the signed start time (sent back as `meta.start`; for a draft,
    * the one it was created with, else when it was created) shows that the survey's shortest time limit has passed.
    */
   const lateFor = (survey: Survey, meta: Record<string, unknown> | undefined, draft?: { meta?: Record<string, unknown>; createdAt: string }) => {
     if (!timedOut(survey, meta)) return false;
-    const started = startTime(signingSecret, survey.id, meta?.start) ?? startTime(signingSecret, survey.id, draft?.meta?.start) ?? (draft ? Date.parse(draft.createdAt) : null);
+    const started = startTime(signingSecret, survey.id, meta?.start, legacy) ?? startTime(signingSecret, survey.id, draft?.meta?.start, legacy) ?? (draft ? Date.parse(draft.createdAt) : null);
     return started !== null && Date.now() - started >= timeLimitOf(survey)! * 1000 - TIMEOUT_SLACK_MS;
   };
 
@@ -117,7 +138,7 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
     if (rules.honeypot && typeof meta?.honeypot === "string" && meta.honeypot !== "") return spam("Refused as spam");
     if (!completing) return null;
     if (rules.minSeconds) {
-      const started = startTime(signingSecret, survey.id, meta?.start) ?? (createdAt ? Date.parse(createdAt) : null);
+      const started = startTime(signingSecret, survey.id, meta?.start, legacy) ?? (createdAt ? Date.parse(createdAt) : null);
       if (started === null || Date.now() - started < rules.minSeconds * 1000) return spam("Submitted too fast");
     }
     if (rules.challenge) {

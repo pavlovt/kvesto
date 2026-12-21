@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { purposeKey } from "../src/keys.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { anyAuthorize, createApp, createSqliteDb, drizzleRepository, newToken, openAccess, ROLE_ACTIONS, ROLES, tokenAuth, userAuth, type Mail, type Role } from "../src/index.js";
 
@@ -11,7 +12,7 @@ afterEach(() => vi.useRealTimers());
 /** A session cookie as `oidcLogin` would set it, for a person the identity provider already vouched for. */
 function cookieFor(sub: string, email: string, role: Role = "editor", iat?: number) {
   const body = Buffer.from(JSON.stringify({ sub, email, name: sub, role, iat, exp: Math.floor(Date.now() / 1000) + 30 * 86_400 })).toString("base64url");
-  return `kvesto_session=${body}.${createHmac("sha256", SECRET).update(body).digest("base64url")}`;
+  return `kvesto_session=${body}.${createHmac("sha256", purposeKey(SECRET, "session")).update(body).digest("base64url")}`;
 }
 
 function setup(options: { sendMail?: (m: Mail) => void; admins?: Set<string> } = {}) {

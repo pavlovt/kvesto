@@ -253,6 +253,56 @@ describe("kvesto-server", () => {
     expect(await given.stop()).toBe(0);
   }, 20_000);
 
+  it("warns once about a KVESTO_SECRET shorter than 32 characters, and starts anyway (M93)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kvesto-serve-"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    cleanup.push(() => {
+      warn.mockRestore();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    });
+    const short = await command(join(dir, "kvesto.db"), { KVESTO_SECRET: "only-twenty-chars-ok" });
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes("KVESTO_SECRET"))).toHaveLength(1);
+    expect(String(warn.mock.calls[0]![0])).toContain("32");
+    expect(String(warn.mock.calls[0]![0])).not.toContain("only-twenty-chars-ok");
+    expect((await short.request("/health")).status).toBe(200);
+    expect(await short.stop()).toBe(0);
+
+    warn.mockClear();
+    const long = await command(join(dir, "kvesto.db"), { KVESTO_SECRET: "x".repeat(32) });
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes("KVESTO_SECRET"))).toHaveLength(0);
+    expect(await long.stop()).toBe(0);
+  }, 20_000);
+
+  it.each(["maybe", "2"])("refuses KVESTO_LEGACY_KEYS=%s: it must be on or off (M93)", async (value) => {
+    const dir = mkdtempSync(join(tmpdir(), "kvesto-serve-"));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    cleanup.push(() => {
+      errors.mockRestore();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    });
+    const server = await command(join(dir, "kvesto.db"), { KVESTO_LEGACY_KEYS: value });
+    expect(server.exit).toHaveBeenCalledWith(1);
+    expect(errors.mock.calls.map((c) => String(c[0])).join("\n")).toContain("KVESTO_LEGACY_KEYS must be on or off");
+    await server.stop();
+  }, 15_000);
+
+  it("passes KVESTO_LEGACY_KEYS to createApp, on unless it says off (M93)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kvesto-serve-"));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+    const seen: (boolean | undefined)[] = [];
+    vi.doMock("../src/app.js", async (original) => {
+      const real = await original<typeof import("../src/app.js")>();
+      return { ...real, createApp: (o: Parameters<typeof real.createApp>[0]) => (seen.push(o.legacyKeys), real.createApp(o)) };
+    });
+    cleanup.push(() => vi.doUnmock("../src/app.js"));
+    for (const value of ["", "off", "on"]) {
+      const server = await command(join(dir, "kvesto.db"), { KVESTO_LEGACY_KEYS: value });
+      expect((await server.request("/health")).status).toBe(200);
+      expect(await server.stop()).toBe(0);
+    }
+    expect(seen).toEqual([true, false, true]);
+  }, 30_000);
+
   it("accepts tokens made with POST /tokens when only KVESTO_API_KEYS is set, limited as in the sign-in setup (M92)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "kvesto-serve-"));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));

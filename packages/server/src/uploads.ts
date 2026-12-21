@@ -3,6 +3,7 @@
  * and signed, short-lived file URLs.
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { purposeKey } from "./keys.js";
 
 const startsWith = (bytes: Uint8Array, sig: number[], at = 0) => sig.every((b, i) => bytes[at + i] === b);
 const ascii = (s: string) => [...s].map((c) => c.charCodeAt(0));
@@ -303,16 +304,33 @@ export function safeFileName(name: string): string {
   return clean.slice(0, 200 - ext.length) + ext;
 }
 
-/** `expires` and `signature` query values for a file URL that works until `expires` (seconds since epoch). */
+const fileSignature = (key: Buffer | string, surveyId: string, fileId: string, expires: number) =>
+  createHmac("sha256", key).update(`file\0${surveyId}\0${fileId}\0${expires}`).digest("base64url");
+
+/**
+ * `expires` and `signature` query values for a file URL that works until `expires` (seconds since epoch), signed with
+ * the file-link key derived from `secret` (M93).
+ */
 export function signFileUrl(secret: string, surveyId: string, fileId: string, expires: number): string {
-  const signature = createHmac("sha256", secret).update(`file\0${surveyId}\0${fileId}\0${expires}`).digest("base64url");
-  return `expires=${expires}&signature=${signature}`;
+  return `expires=${expires}&signature=${fileSignature(purposeKey(secret, "file-link"), surveyId, fileId, expires)}`;
 }
 
-export function fileUrlValid(secret: string, surveyId: string, fileId: string, expires: string | undefined, signature: string | undefined, now = Date.now()): boolean {
+/** `legacy` also accepts a link signed with the secret itself, as before M93, until its `expires` (`legacyKeys`). */
+export function fileUrlValid(
+  secret: string,
+  surveyId: string,
+  fileId: string,
+  expires: string | undefined,
+  signature: string | undefined,
+  now = Date.now(),
+  { legacy = false }: { legacy?: boolean } = {},
+): boolean {
   const at = Number(expires);
   if (!Number.isSafeInteger(at) || at * 1000 < now || !signature) return false;
-  const expected = Buffer.from(new URLSearchParams(signFileUrl(secret, surveyId, fileId, at)).get("signature")!);
   const given = Buffer.from(signature);
-  return expected.length === given.length && timingSafeEqual(expected, given);
+  const signedWith = (key: Buffer | string) => {
+    const expected = Buffer.from(fileSignature(key, surveyId, fileId, at));
+    return expected.length === given.length && timingSafeEqual(expected, given);
+  };
+  return signedWith(purposeKey(secret, "file-link")) || (legacy && signedWith(secret));
 }

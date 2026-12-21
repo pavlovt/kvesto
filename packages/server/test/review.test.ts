@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { purposeKey } from "../src/keys.js";
 import { describe, expect, it, vi } from "vitest";
 import { anyAuthorize, createApp, createSqliteDb, drizzleRepository, newToken, tokenAuth, userAuth, type Mail, type Role } from "../src/index.js";
 
@@ -31,7 +32,7 @@ const survey = {
 
 const cookieFor = (sub: string, email: string, role: Role) => {
   const body = Buffer.from(JSON.stringify({ sub, email, name: sub, role, exp: Math.floor(Date.now() / 1000) + 86_400 })).toString("base64url");
-  return `kvesto_session=${body}.${createHmac("sha256", SECRET).update(body).digest("base64url")}`;
+  return `kvesto_session=${body}.${createHmac("sha256", purposeKey(SECRET, "session")).update(body).digest("base64url")}`;
 };
 
 async function setup(extra: { survey?: unknown } = {}) {
