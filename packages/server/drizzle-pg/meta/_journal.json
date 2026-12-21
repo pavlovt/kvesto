@@ -43,6 +43,13 @@
       "when": 1797789173781,
       "tag": "0005_survey_shares_orphans",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797833881531,
+      "tag": "0006_brown_daredevil",
+      "breakpoints": true
     }
   ]
 }

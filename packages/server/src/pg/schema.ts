@@ -125,7 +125,7 @@ export const apiTokens = pgTable("api_tokens", {
   /** The user who created the token (M85), and the workspace it works in. Neither: a token from an admin key. */
   userId: text("user_id"),
   workspaceId: text("workspace_id"),
-}, (t) => [index("api_tokens_workspace_idx").on(t.workspaceId)]);
+}, (t) => [index("api_tokens_workspace_idx").on(t.workspaceId), index("api_tokens_user_idx").on(t.userId)]);
 
 /** Where to send events about a survey's responses. */
 export const webhooks = pgTable(
@@ -242,7 +242,7 @@ export const invitations = pgTable("invitations", {
   createdAt: text("created_at").notNull(),
   usedAt: text("used_at"),
   revokedAt: text("revoked_at"),
-});
+}, (t) => [index("invitations_workspace_idx").on(t.workspaceId)]);
 
 /** Questions and panels saved for reuse (M64), per workspace (null: shared by surveys that belong to none). */
 export const libraryItems = pgTable(
@@ -391,7 +391,7 @@ export const surveyInvites = pgTable(
     completedAt: text("completed_at"),
     responseId: text("response_id"),
   },
-  (t) => [uniqueIndex("survey_invites_contact_idx").on(t.surveyId, t.contactId), index("survey_invites_list_idx").on(t.listId)],
+  (t) => [uniqueIndex("survey_invites_contact_idx").on(t.surveyId, t.contactId), index("survey_invites_list_idx").on(t.listId), index("survey_invites_response_idx").on(t.surveyId, t.responseId)],
 );
 
 /** Values the server keeps for itself (M90): the secret it made when none was given. */

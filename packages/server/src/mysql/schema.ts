@@ -130,7 +130,7 @@ export const apiTokens = mysqlTable("api_tokens", {
   /** The user who created the token (M85), and the workspace it works in. Neither: a token from an admin key. */
   userId: key("user_id"),
   workspaceId: key("workspace_id"),
-}, (t) => [index("api_tokens_workspace_idx").on(t.workspaceId)]);
+}, (t) => [index("api_tokens_workspace_idx").on(t.workspaceId), index("api_tokens_user_idx").on(t.userId)]);
 
 /** Where to send events about a survey's responses. */
 export const webhooks = mysqlTable(
@@ -249,7 +249,7 @@ export const invitations = mysqlTable("invitations", {
   createdAt: stamp("created_at").notNull(),
   usedAt: stamp("used_at"),
   revokedAt: stamp("revoked_at"),
-});
+}, (t) => [index("invitations_workspace_idx").on(t.workspaceId)]);
 
 /** Questions and panels saved for reuse (M64), per workspace (null: shared by surveys that belong to none). */
 export const libraryItems = mysqlTable(
@@ -399,7 +399,7 @@ export const surveyInvites = mysqlTable(
     completedAt: stamp("completed_at"),
     responseId: key("response_id"),
   },
-  (t) => [uniqueIndex("survey_invites_contact_idx").on(t.surveyId, t.contactId), index("survey_invites_list_idx").on(t.listId)],
+  (t) => [uniqueIndex("survey_invites_contact_idx").on(t.surveyId, t.contactId), index("survey_invites_list_idx").on(t.listId), index("survey_invites_response_idx").on(t.surveyId, t.responseId)],
 );
 
 /**
