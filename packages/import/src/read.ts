@@ -14,7 +14,7 @@ const u32 = (b: Uint8Array, at: number) => (b[at]! | (b[at + 1]! << 8) | (b[at +
 /** Rows and columns a sheet can have (Excel's own limits); a reference beyond them is not a real sheet. */
 const MAX_ROWS = 1_048_576;
 const MAX_COLUMNS = 16_384;
-/** Cells in all the rows read, empty ones included: sparse references would otherwise be padded out without bound. */
+/** Cells in all the rows of all the sheets read, empty ones included: sparse references would otherwise be padded out without bound. */
 const MAX_CELLS = 5_000_000;
 
 const tooLarge = () => new Error("The file is too large to import");
@@ -91,11 +91,52 @@ const unescapeXml = (s: string) =>
       const code = e[1] === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
       return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "�";
     }
-    return ENTITIES[e] ?? whole;
+    // Own names only: `&constructor;` is not an entity.
+    return Object.hasOwn(ENTITIES, e) ? ENTITIES[e]! : whole;
   });
 
+/**
+ * The elements called `name` in a fragment, in order: the attribute text after the name and the text between the tags
+ * (`undefined` for `<name/>`). Found with `indexOf`, so every part of the text is read once: lazy patterns pair each
+ * unclosed tag with the end of the file, which is quadratic (391 KB took 9.6 s). A tag that never closes ends the scan.
+ */
+function* elements(xml: string, name: string): Generator<{ head: string; body: string | undefined }> {
+  const open = `<${name}`;
+  const close = `</${name}>`;
+  let at = 0;
+  for (;;) {
+    const start = xml.indexOf(open, at);
+    if (start < 0) return;
+    const after = start + open.length;
+    const next = xml[after];
+    // `<c` is not `<col`: the name must end here.
+    if (next !== ">" && next !== "/" && next !== " " && next !== "\t" && next !== "\n" && next !== "\r") {
+      at = after;
+      continue;
+    }
+    const gt = xml.indexOf(">", after);
+    if (gt < 0) return;
+    if (xml[gt - 1] === "/") {
+      yield { head: xml.slice(after, gt - 1), body: undefined };
+      at = gt + 1;
+      continue;
+    }
+    const end = xml.indexOf(close, gt + 1);
+    if (end < 0) return;
+    yield { head: xml.slice(after, gt), body: xml.slice(gt + 1, end) };
+    at = end + close.length;
+  }
+}
+
 /** All `<t>` texts inside a fragment, joined (rich text has several runs). */
-const texts = (xml: string) => [...xml.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map((m) => unescapeXml(m[1]!)).join("");
+const texts = (xml: string) => [...elements(xml, "t")].map((t) => unescapeXml(t.body ?? "")).join("");
+
+/** The text of a cell's `<v>`, if it has one. */
+const valueOf = (body: string) => {
+  const start = body.indexOf("<v>");
+  const end = start < 0 ? -1 : body.indexOf("</v>", start + 3);
+  return end < 0 ? undefined : body.slice(start + 3, end);
+};
 
 const attr = (tag: string, name: string) => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
 
@@ -106,21 +147,24 @@ const column = (ref: string) => {
   return n - 1;
 };
 
-function sheetRows(xml: string, shared: string[]): Rows {
+/** What is left of the cell allowance (`MAX_CELLS`) for the whole workbook, all its sheets together. */
+interface Budget {
+  left: number;
+}
+
+function sheetRows(xml: string, shared: string[], budget: Budget): Rows {
   const rows: Rows = [];
-  let total = 0;
-  for (const row of xml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)) {
-    const r = Number(attr(row[1]!, "r") ?? rows.length + 1) - 1;
+  for (const row of elements(xml, "row")) {
+    const r = Number(attr(row.head, "r") ?? rows.length + 1) - 1;
     if (!Number.isInteger(r) || r < 0 || r >= MAX_ROWS) throw tooLarge();
     const cells: string[] = [];
-    for (const cell of row[2]!.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
-      const head = cell[1]!;
-      const body = cell[2] ?? "";
-      const ref = attr(head, "r");
+    for (const cell of elements(row.body ?? "", "c")) {
+      const body = cell.body ?? "";
+      const ref = attr(cell.head, "r");
       const at = ref ? column(ref) : cells.length;
       if (at >= MAX_COLUMNS) throw tooLarge();
-      const type = attr(head, "t");
-      const v = /<v>([\s\S]*?)<\/v>/.exec(body)?.[1];
+      const type = attr(cell.head, "t");
+      const v = valueOf(body);
       let text = "";
       if (type === "s") text = shared[Number(v)] ?? "";
       else if (type === "inlineStr") text = texts(body);
@@ -128,11 +172,12 @@ function sheetRows(xml: string, shared: string[]): Rows {
       else if (v !== undefined) text = unescapeXml(v);
       cells[at] = text;
     }
-    total += cells.length;
-    if (total > MAX_CELLS) throw tooLarge();
+    budget.left -= cells.length;
+    if (budget.left < 0) throw tooLarge();
     rows[r] = Array.from(cells, (c) => c ?? "");
   }
-  if (total + rows.length > MAX_CELLS) throw tooLarge();
+  budget.left -= rows.length;
+  if (budget.left < 0) throw tooLarge();
   return Array.from(rows, (r) => r ?? []);
 }
 
@@ -147,17 +192,28 @@ export async function readXlsx(input: Uint8Array | ArrayBuffer): Promise<Map<str
   };
   const workbook = read("xl/workbook.xml");
   if (!workbook) throw new Error("Not an Excel workbook (.xlsx)");
-  const shared = [...(read("xl/sharedStrings.xml") ?? "").matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => texts(m[1]!));
-  const rels = new Map(
-    [...(read("xl/_rels/workbook.xml.rels") ?? "").matchAll(/<Relationship\b[^>]*>/g)].map((m) => [attr(m[0], "Id") ?? "", attr(m[0], "Target") ?? ""]),
-  );
+  const shared = [...elements(read("xl/sharedStrings.xml") ?? "", "si")].map((si) => texts(si.body ?? ""));
+  const rels = new Map([...elements(read("xl/_rels/workbook.xml.rels") ?? "", "Relationship")].map((r) => [attr(r.head, "Id") ?? "", attr(r.head, "Target") ?? ""]));
   const sheets = new Map<string, Rows>();
-  for (const m of workbook.matchAll(/<sheet\b[^>]*>/g)) {
-    const name = unescapeXml(attr(m[0], "name") ?? "");
-    const target = rels.get(attr(m[0], "r:id") ?? "") ?? "";
+  // One allowance for the workbook: sheets that point at the same file are each charged, though the file is read once.
+  const budget: Budget = { left: MAX_CELLS };
+  const parsed = new Map<string, { rows: Rows; cost: number }>();
+  for (const sheet of elements(workbook, "sheet")) {
+    const name = unescapeXml(attr(sheet.head, "name") ?? "");
+    const target = rels.get(attr(sheet.head, "r:id") ?? "") ?? "";
     const path = target.startsWith("/") ? target.slice(1) : `xl/${target}`;
-    const xml = read(path);
-    if (xml) sheets.set(name, sheetRows(xml, shared));
+    let sheetXml = parsed.get(path);
+    if (sheetXml) {
+      budget.left -= sheetXml.cost;
+      if (budget.left < 0) throw tooLarge();
+    } else {
+      const xml = read(path);
+      if (xml === undefined || xml === "") continue;
+      const before = budget.left;
+      sheetXml = { rows: sheetRows(xml, shared, budget), cost: before - budget.left };
+      parsed.set(path, sheetXml);
+    }
+    sheets.set(name, sheetXml.rows);
   }
   return sheets;
 }

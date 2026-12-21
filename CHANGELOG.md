@@ -104,6 +104,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - `@kvesto/integrations`: the relay remembers a delivery by the hash of its signed body instead of the unsigned `Kvesto-Delivery` header; a `null` `response` gets 400 instead of a crash; outgoing requests use `redirect: "error"`. New options: `maxBodyBytes` (default 1 MiB, 413 above it) and a `name` per target; two targets with the same name are refused (M93).
 - Translations: the CSV export neutralises cells that start with `=`, `+`, `-`, `@` (the same `safeCell` as the responses export) and the import undoes it, so a round trip returns the original text; XLIFF import reads units by scanning instead of a lazy pattern, so a large malformed file is no longer slow (M93).
 - SMTP client (`KVESTO_SMTP_URL`): the new `?tls=required` refuses to send unless the connection is encrypted; a server's reply is capped (8 KB a line, 200 lines); a whole message has a 60 s deadline, not only an idle time-out; `AUTH=PLAIN LOGIN` lines in the EHLO reply are read as well as `AUTH PLAIN LOGIN` (M93).
+- `@kvesto/import`: reading an .xlsx file is no longer quadratic on unclosed XML tags (a 391 KB file took 9.6 s), the cell limit covers the whole workbook instead of each sheet, the byte length is checked before a CSV is decoded, and `&constructor;` is no longer taken for an entity (M93).
 
 ### Infrastructure
 

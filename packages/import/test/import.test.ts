@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SurveySchema, type Survey } from "@kvesto/core";
 import { responsesToXlsx } from "@kvesto/export";
-import { fromXlsForm, importSurvey, readCsv, readXlsx, splitChoices, xpathToExpression } from "../src/index.js";
+import { fromXlsForm, importSurvey, MAX_IMPORT_BYTES, readCsv, readXlsx, splitChoices, xpathToExpression } from "../src/index.js";
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url));
 
@@ -195,14 +195,15 @@ describe("readers", () => {
   });
 
   /** A one-sheet workbook whose files are deflated; `sheet` is the text of the sheet, `extra` more files of zeros. */
-  const workbook = async (sheet: string, extra: Record<string, number> = {}) => {
+  const workbook = async (sheet: string, extra: Record<string, number> = {}, own: { workbook?: string; shared?: string } = {}) => {
     const enc = new TextEncoder();
     const deflate = async (data: Uint8Array) =>
       new Uint8Array(await new Response(new Blob([data as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer());
     const files: [string, Uint8Array][] = [
-      ["xl/workbook.xml", enc.encode('<workbook><sheets><sheet name="S" r:id="rId1"/></sheets></workbook>')],
+      ["xl/workbook.xml", enc.encode(own.workbook ?? '<workbook><sheets><sheet name="S" r:id="rId1"/></sheets></workbook>')],
       ["xl/_rels/workbook.xml.rels", enc.encode('<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>')],
       ["xl/worksheets/sheet1.xml", enc.encode(sheet)],
+      ...(own.shared === undefined ? [] : [["xl/sharedStrings.xml", enc.encode(own.shared)] as [string, Uint8Array]]),
       ...Object.entries(extra).map(([name, size]) => [name, new Uint8Array(size)] as [string, Uint8Array]),
     ];
     const parts: Uint8Array[] = [];
@@ -248,5 +249,38 @@ describe("readers", () => {
   it("refuses a sheet that points far outside what a spreadsheet can hold", async () => {
     await expect(readXlsx(await workbook('<sheetData><row r="2000000"><c r="A2000000"><v>1</v></c></row></sheetData>'))).rejects.toThrow("too large");
     await expect(readXlsx(await workbook('<sheetData><row r="1"><c r="ZZZZ1"><v>1</v></c></row></sheetData>'))).rejects.toThrow("too large");
+  });
+  it("scans unclosed tags in linear time", async () => {
+    // Lazy patterns paired every unclosed <c> or <t> with the end of the file: 391 KB took 9.6 s.
+    const cells = await workbook(`<sheetData><row r="1">${'<c r="A1">'.repeat(40_000)}</row></sheetData>`);
+    const shared = await workbook("<sheetData/>", {}, { shared: `<sst><si>${"<t>".repeat(100_000)}</si></sst>` });
+    const started = performance.now();
+    expect((await readXlsx(cells)).get("S")).toEqual([[]]);
+    expect((await readXlsx(shared)).get("S")).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(1500);
+  }, 60_000);
+
+  it("keeps the cell budget for the whole workbook, not for each sheet", async () => {
+    // Each sheet holds 100 rows of 16 384 cells (1.6 million): fine alone, but four of them are over 5 million.
+    const rows = Array.from({ length: 100 }, (_, i) => `<row r="${i + 1}"><c r="XFD${i + 1}"><v>1</v></c></row>`).join("");
+    const sheet = `<sheetData>${rows}</sheetData>`;
+    const names = (n: number) => `<workbook><sheets>${Array.from({ length: n }, (_, i) => `<sheet name="S${i}" r:id="rId1"/>`).join("")}</sheets></workbook>`;
+    expect((await readXlsx(await workbook(sheet, {}, { workbook: names(2) }))).size).toBe(2);
+    await expect(readXlsx(await workbook(sheet, {}, { workbook: names(4) }))).rejects.toThrow("too large");
+  }, 60_000);
+
+  it("checks the byte length before decoding it as text", async () => {
+    const decode = vi.spyOn(TextDecoder.prototype, "decode");
+    try {
+      await expect(importSurvey(new Uint8Array(MAX_IMPORT_BYTES + 1).fill(0x61), { fileName: "big.csv" })).rejects.toThrow("too large");
+      expect(decode.mock.calls.length).toBe(0);
+    } finally {
+      decode.mockRestore();
+    }
+  });
+
+  it("looks entities up by their own names only", async () => {
+    const sheets = await readXlsx(await workbook('<sheetData><row r="1"><c r="A1"><v>&constructor; &amp; &lt;</v></c></row></sheetData>'));
+    expect(sheets.get("S")).toEqual([["&constructor; & <"]]);
   });
 });

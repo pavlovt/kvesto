@@ -2,7 +2,7 @@
  * Import surveys into Kvesto (M66): XLSForm workbooks and plain question lists, from `.xlsx` or `.csv`. The result is
  * a valid draft survey and a report of everything that couldn't be taken over as it was.
  */
-import { readCsv, readXlsx } from "./read.js";
+import { MAX_IMPORT_BYTES, readCsv, readXlsx } from "./read.js";
 import { fromQuestionList } from "./list.js";
 import { fromXlsForm } from "./xlsform.js";
 import type { ImportResult } from "./build.js";
@@ -32,6 +32,7 @@ export async function importSurvey(data: Uint8Array | ArrayBuffer | string, opti
   const named = { ...(options.id ? { id: options.id } : {}), ...(title ? { title } : {}) };
   if (typeof data === "string") return fromQuestionList(readCsv(data), named);
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+  if (bytes.byteLength > MAX_IMPORT_BYTES) throw new Error("The file is too large to import");
   if (!isZip(bytes)) {
     if (/\.xlsx?$/i.test(options.fileName ?? "")) throw new Error("This isn't an .xlsx file. Save it as .xlsx (Excel 2007 or later) or .csv and try again.");
     return fromQuestionList(readCsv(new TextDecoder().decode(bytes)), named);
