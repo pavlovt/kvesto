@@ -76,12 +76,19 @@ export function fileMatchesAccept(file: { name: string; type: string }, accept: 
   });
 }
 
-/** Bytes encoded in a base64 `data:` URL, or null for other URLs. */
-function dataUrlBytes(url: string): number | null {
-  const m = /^data:[^,]*;base64,(.*)$/s.exec(url);
+/**
+ * The media type and size of a `data:` URL, or null for other URLs. A base64 payload is sized by its
+ * decoded bytes, any other payload by its length (an upper bound on the bytes it stands for).
+ */
+function dataUrlInfo(url: string): { type: string; bytes: number } | null {
+  const m = /^data:([^,]*),(.*)$/s.exec(url);
   if (!m) return null;
-  const b64 = m[1]!.replace(/\s/g, "");
-  return Math.floor((b64.length * 3) / 4) - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0);
+  const params = m[1]!.split(";").map((p) => p.trim());
+  const base64 = params.length > 1 && params[params.length - 1]!.toLowerCase() === "base64";
+  const type = (params[0] || "text/plain").toLowerCase();
+  if (!base64) return { type, bytes: m[2]!.length };
+  const b64 = m[2]!.replace(/\s/g, "");
+  return { type, bytes: Math.floor((b64.length * 3) / 4) - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0) };
 }
 
 export function formatBytes(n: number): string {
@@ -384,8 +391,10 @@ function checkShape(question: Question, value: AnswerValue, required: boolean, o
         return question.maxFiles === 1 ? message(L, "fileOne") : message(L, "fileMax", { max: question.maxFiles });
       }
       for (const file of value) {
-        const inline = dataUrlBytes(file.url);
-        const err = validateFile(question, inline === null ? file : { ...file, size: Math.max(file.size, inline) }, L);
+        const inline = dataUrlInfo(file.url);
+        // An inline file's real type must be the type it claims, or the accept list is checked against a lie.
+        if (inline && inline.type !== file.type.toLowerCase()) return message(L, "fileType", { name: file.name });
+        const err = validateFile(question, inline === null ? file : { ...file, size: Math.max(file.size, inline.bytes) }, L);
         if (err) return err;
       }
       return null;

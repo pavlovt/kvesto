@@ -97,6 +97,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   texts no longer get fresh budgets. `memoryRateLimitStore` keeps at most `maxKeys` windows (default 100,000), dropping
   the oldest. An audit row names the survey only for a valid id, and `GET /surveys/{id}?draft=true` is written to the
   audit log and counted in the `admin` budget, like the other requests for editors.
+- Inline files: a `data:` URL that is not base64 is sized by its length, and its type must be the file's type (M93).
 
 ### Infrastructure
 

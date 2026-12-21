@@ -89,6 +89,17 @@ describe("validateAnswer for new types", () => {
     expect(validateAnswer(q("screenshot"), [{ ...png, url: big }])).toMatch(/larger than/);
     expect(validateAnswer(q("screenshot"), ["a.png"])).toMatch(/Expected uploaded files/);
   });
+
+  it("sizes a non-base64 data URL by its length and requires its type to match the file's", () => {
+    const png = { name: "a.png", type: "image/png", size: 100, url: "https://x/a" };
+    const plain = `data:image/png,${"A".repeat(4000)}`;
+    expect(validateAnswer(q("screenshot"), [{ ...png, url: plain }])).toMatch(/larger than/);
+    expect(validateAnswer(q("screenshot"), [{ ...png, url: "data:image/png,abc" }])).toBeNull();
+    expect(validateAnswer(q("screenshot"), [{ ...png, url: "data:image/png;base64,AA==" }])).toBeNull();
+    expect(validateAnswer(q("screenshot"), [{ ...png, url: "data:image/png;charset=utf-8;base64,AA==" }])).toBeNull();
+    expect(validateAnswer(q("screenshot"), [{ ...png, url: "data:text/html;base64,AA==" }])).toMatch(/not an accepted/);
+    expect(validateAnswer(q("screenshot"), [{ ...png, url: "data:text/html,<b>x</b>" }])).toMatch(/not an accepted/);
+  });
 });
 
 describe("validateAnswers", () => {
