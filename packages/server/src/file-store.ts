@@ -14,6 +14,12 @@ export interface FileStore {
   delete(keys: string[]): Promise<void>;
 }
 
+/** Whether a store's error means "no such object" (a file deleted meanwhile): `ENOENT`, S3's `NoSuchKey`, HTTP 404. */
+export function isNotFound(e: unknown): boolean {
+  const x = e as { code?: unknown; name?: unknown; status?: unknown; statusCode?: unknown } | null;
+  return !!x && (x.code === "ENOENT" || x.code === "NoSuchKey" || x.name === "NoSuchKey" || x.status === 404 || x.statusCode === 404);
+}
+
 /** A store in memory, for tests. */
 export function memoryFileStore(): FileStore & { objects: Map<string, Uint8Array> } {
   const objects = new Map<string, Uint8Array>();

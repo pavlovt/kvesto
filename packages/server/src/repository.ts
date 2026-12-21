@@ -15,7 +15,7 @@ const titleOf = (survey: Survey) => textOf(survey.title, survey.defaultLocale, s
 import { apiTokens, auditLog, comments, contactLists, contacts, files, libraryItems, quotaHits, reports, responseReviews, responseRevisions, responses, surveyInvites, surveyShares, surveys, surveyVersions, webhookDeliveries, webhooks } from "./db/schema.js";
 import type { StoredToken, TokenStore } from "./tokens.js";
 import type { AuditStore } from "./audit.js";
-import type { FileStore } from "./file-store.js";
+import { isNotFound, type FileStore } from "./file-store.js";
 import { workspaceStore, type LocalAccountStore, type WorkspaceStore } from "./workspaces.js";
 import { invitationStore, type InvitationStore } from "./invitations.js";
 import { durableStores, type DurableStores } from "./stores.js";
@@ -375,7 +375,7 @@ export type DrizzleRepository = SurveyRepository & Required<Pick<SurveyRepositor
    * Encrypt everything again with the current key (and encrypt what was stored before encryption was on, or
    * before a question was marked `pii`). Run it after adding a new current key, before dropping the old one.
    */
-  reencrypt(): Promise<{ responses: number; files: number; webhooks: number; contacts: number }>;
+  reencrypt(): Promise<{ responses: number; files: number; webhooks: number; contacts: number; skippedFiles?: number }>;
 };
 
 export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOptions = {}): DrizzleRepository {
@@ -692,11 +692,15 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
         }
       }
       let changedFiles = 0;
+      let skippedFiles = 0;
       for (const { id, surveyId } of await db.select({ id: files.id, surveyId: files.surveyId }).from(files).all()) {
-        const row = (await db.select({ data: files.data }).from(files).where(eq(files.id, id)).get())!;
+        const row = await db.select({ data: files.data }).from(files).where(eq(files.id, id)).get();
+        if (!row) { skippedFiles++; continue; } // deleted meanwhile
         const external = store !== null && row.data.length === 0;
-        const data = external ? await store.get(objectKey(surveyId, id)) : new Uint8Array(row.data);
-        if (!data || enc.keyOf(data) === enc.current) continue;
+        // A file deleted meanwhile (its object is gone) is skipped and counted, not a reason to abort the run.
+        const data = external ? await store.get(objectKey(surveyId, id)).catch((e: unknown) => { if (isNotFound(e)) return null; throw e; }) : new Uint8Array(row.data);
+        if (!data) { skippedFiles++; continue; }
+        if (enc.keyOf(data) === enc.current) continue;
         const sealed = enc.sealBytes(enc.openBytes(data));
         if (external) await store.put(objectKey(surveyId, id), sealed, "application/octet-stream");
         else await db.update(files).set({ data: sealed }).where(eq(files.id, id)).run();
@@ -722,7 +726,7 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
           changedContacts++;
         }
       }
-      return { responses: changedResponses, files: changedFiles, webhooks: changedWebhooks, contacts: changedContacts };
+      return { responses: changedResponses, files: changedFiles, webhooks: changedWebhooks, contacts: changedContacts, ...(skippedFiles ? { skippedFiles } : {}) };
     },
     async surveyExists(id) {
       return (await db.select({ id: surveys.id }).from(surveys).where(eq(surveys.id, id)).get()) !== undefined;

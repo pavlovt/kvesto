@@ -168,4 +168,16 @@ describe("files in a file store", () => {
     expect(Buffer.from(store.objects.get(`up/${file.id}`)!).toString("latin1")).not.toBe(before);
     expect([...(await b.loadFile("up", file.id))!.data]).toEqual([...PNG]);
   });
+
+  it("skips a file the store no longer has while re-encrypting, and counts it", async () => {
+    const store = memoryFileStore();
+    const first = { k1: randomBytes(32).toString("base64") };
+    const both = { ...first, k2: randomBytes(32).toString("base64") };
+    const a = setup(store, { keys: first, current: "k1" });
+    await a.json("POST", "/surveys", survey);
+    await a.upload();
+    const gone: FileStore = { ...store, get: async () => Promise.reject(Object.assign(new Error("no such key"), { code: "NoSuchKey" })) };
+    const b = drizzleRepository(a.db, { fileStore: gone, encryption: { keys: both, current: "k2" } });
+    expect(await b.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 0, contacts: 0, skippedFiles: 1 });
+  });
 });

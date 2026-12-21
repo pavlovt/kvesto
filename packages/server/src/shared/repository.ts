@@ -20,6 +20,7 @@ import {
   commentThread,
 } from "../repository.js";
 import type { StoredToken } from "../tokens.js";
+import { isNotFound } from "../file-store.js";
 import type { PgDb } from "../pg/db.js";
 import type { Dialect, PgTables } from "./dialect.js";
 import { sharedInvitationStore } from "./invitations.js";
@@ -388,11 +389,15 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
         }
       }
       let changedFiles = 0;
+      let skippedFiles = 0;
       for (const { id, surveyId } of await db.select({ id: files.id, surveyId: files.surveyId }).from(files)) {
-        const row = ((await db.select({ data: files.data }).from(files).where(eq(files.id, id)))[0])!;
+        const row = (await db.select({ data: files.data }).from(files).where(eq(files.id, id)))[0];
+        if (!row) { skippedFiles++; continue; } // deleted meanwhile
         const external = store !== null && row.data.length === 0;
-        const data = external ? await store.get(objectKey(surveyId, id)) : new Uint8Array(row.data);
-        if (!data || enc.keyOf(data) === enc.current) continue;
+        // A file deleted meanwhile (its object is gone) is skipped and counted, not a reason to abort the run.
+        const data = external ? await store.get(objectKey(surveyId, id)).catch((e: unknown) => { if (isNotFound(e)) return null; throw e; }) : new Uint8Array(row.data);
+        if (!data) { skippedFiles++; continue; }
+        if (enc.keyOf(data) === enc.current) continue;
         const sealed = enc.sealBytes(enc.openBytes(data));
         if (external) await store.put(objectKey(surveyId, id), sealed, "application/octet-stream");
         else await db.update(files).set({ data: sealed }).where(eq(files.id, id));
@@ -418,7 +423,7 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
           changedContacts++;
         }
       }
-      return { responses: changedResponses, files: changedFiles, webhooks: changedWebhooks, contacts: changedContacts };
+      return { responses: changedResponses, files: changedFiles, webhooks: changedWebhooks, contacts: changedContacts, ...(skippedFiles ? { skippedFiles } : {}) };
     },
     async surveyExists(id) {
       return ((await db.select({ id: surveys.id }).from(surveys).where(eq(surveys.id, id)))[0]) !== undefined;

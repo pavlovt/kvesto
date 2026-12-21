@@ -27,10 +27,13 @@ export async function createMysqlDb(connection: string | PoolOptions | Pool): Pr
   // create the tables. A named lock, held on its own connection, makes the second wait and find nothing left to do.
   const lock = await pool.getConnection();
   try {
-    await lock.query("select get_lock('kvesto-migrate', 120)");
+    // GET_LOCK gives 1 when it got the lock, 0 on a timeout and NULL on an error: only 1 may go on to migrate.
+    const [rows] = await lock.query("select get_lock('kvesto-migrate', 120) as got");
+    const got = Number((rows as { got: unknown }[] | undefined)?.[0]?.got);
+    if (got !== 1) throw new Error("Could not get the MySQL migration lock 'kvesto-migrate' (GET_LOCK did not return 1): another server may be migrating; try again");
     await migrate(db, { migrationsFolder: mysqlMigrationsFolder });
   } finally {
-    await lock.query("select release_lock('kvesto-migrate')").catch(() => undefined);
+    await lock.query("select release_lock('kvesto-migrate')").catch(() => undefined); // a no-op when the lock was never ours
     lock.release();
   }
   return db;
