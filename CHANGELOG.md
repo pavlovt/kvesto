@@ -194,6 +194,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - A survey with quality checks keeps the 500 responses it compares with for 5 seconds per survey instead of loading them on every submission; the window is renewed with each accepted response and dropped when a response is edited or deleted or the survey changes (M93).
 - A shared report keeps only the answers it shows while it reads responses page by page, and `answers_as=original` selects only the first revision's answers instead of every revision's (M93).
 - create-kvesto: the app template with `--auth accounts` no longer writes a root admin key (`KVESTO_API_KEYS`) to `.env`; people sign in with accounts and the first owner is created on the first screen (M93).
+- The dashboard app mounts `<Dashboard>` from `@kvesto/dashboard` instead of its own two routes, so it gets the dark theme, workspaces, members, API tokens and the audit log; the old `/surveys/<id>` route of the app is gone (M93).
 
 ### Docs
 

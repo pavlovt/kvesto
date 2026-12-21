@@ -1,9 +1,8 @@
 <script lang="ts">
-  import { SurveyList } from "@kvesto/dashboard";
-  import { storage } from "$lib/storage";
+  import { Dashboard } from "@kvesto/dashboard";
+  import { apiOptions, storage } from "$lib/storage";
 </script>
 
 <template lang="braceml">
-  h1 'Surveys'
-  SurveyList storage={storage} href={(id) => `/surveys/${id}`} emptyText="No surveys yet. Create one in the editor."
+  Dashboard storage={storage} api={apiOptions} theme="auto"
 </template>
