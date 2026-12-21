@@ -13,6 +13,12 @@
     mapAdapter?: import("@kvesto/core").MapAdapter;
     /** Interface texts; inside the dashboard it uses the dashboard's. Missing keys fall back to English. See @kvesto/dashboard/locales/de. */
     labels?: Partial<DashboardLabels>;
+    /**
+     * Origins besides the page's own and `api`'s whose files a respondent's answer may show (M93), exact origins such
+     * as `"https://files.example.com"`. A file anywhere else is listed by name only, so an answer can't load an image
+     * from a host of the respondent's choosing.
+     */
+    allowedFileOrigins?: string[];
   } & (
     | {
         /**
@@ -47,6 +53,40 @@
 
   let props: SurveyResultsProps = $props();
   const t = useLabels(() => props.labels);
+
+  // A respondent's file answer (M93) is shown only from the page's own origin, the API's (where the server keeps
+  // uploads), the host's `allowedFileOrigins`, or a base64 `data:` URL that holds no page or script.
+  const pageUrl = () => (typeof location === "undefined" ? "http://page.invalid/" : location.href);
+  const originOf = (url: string) => {
+    try {
+      return new URL(url, pageUrl()).origin;
+    } catch {
+      return null;
+    }
+  };
+  const fileOrigins = $derived(
+    new Set([originOf(pageUrl()), props.api ? originOf(props.api.baseUrl) : null, ...(props.allowedFileOrigins ?? []).map(originOf)].filter((o): o is string => !!o && o !== "null")),
+  );
+  const ACTIVE_TYPE = /^(?:text\/(?:html|xml|javascript|ecmascript)|application\/(?:xhtml\+xml|xml|javascript|ecmascript)|image\/svg\+xml)$|\+xml$/;
+  const MEDIA = ["image", "audio", "video"] as const;
+  function fileView(file: { url: string; type: string }): { media: (typeof MEDIA)[number] | null } | null {
+    if (!isFileUrl(file.url)) return null;
+    let u: URL;
+    try {
+      u = new URL(file.url, pageUrl());
+    } catch {
+      return null;
+    }
+    const claimed = file.type.toLowerCase();
+    const major = MEDIA.find((m) => claimed.startsWith(`${m}/`)) ?? null;
+    if (u.protocol === "data:") {
+      const type = (/^data:([^;,]*)/i.exec(u.href)?.[1] ?? "").trim().toLowerCase();
+      if (!type || ACTIVE_TYPE.test(type)) return null;
+      return { media: major && type.startsWith(`${major}/`) ? major : null };
+    }
+    if (!/^https?:$/.test(u.protocol) || !fileOrigins.has(u.origin)) return null;
+    return { media: claimed === "image/svg+xml" ? null : major };
+  }
 
   let loaded = $state.raw<{ survey: Survey; responses: SurveyResponse[] } | null>(null);
   let error = $state<string | null>(null);
@@ -736,19 +776,20 @@
             p.kv-dash-muted class={mutedClass} '{t.plural("results.files", item.fileCount ?? 0)}'
             ul {
               each item.files as file {
+                @const view = fileView(file)
                 li {
-                  // A stored answer can hold any link: show only http(s), data: and relative ones as links.
-                  if isFileUrl(file.url) {
-                    if file.type.startsWith("image/") {
-                      img.kv-dash-thumb class="kv:block kv:max-w-[12rem] kv:max-h-[5rem] kv:border kv:border-ui-border kv:rounded-[0.25rem] kv:mb-[0.2rem] kv:bg-[#fff]" src={file.url} alt={file.name} loading=lazy
-                    } else if file.type.startsWith("audio/") {
+                  // A stored answer can hold any link: show only our own origins' files and safe data: URLs.
+                  if view {
+                    if view.media === "image" {
+                      img.kv-dash-thumb class="kv:block kv:max-w-[12rem] kv:max-h-[5rem] kv:border kv:border-ui-border kv:rounded-[0.25rem] kv:mb-[0.2rem] kv:bg-[#fff]" src={file.url} alt={file.name} loading=lazy referrerpolicy=no-referrer
+                    } else if view.media === "audio" {
                       audio.kv-dash-player class="kv:block kv:w-[min(100%,20rem)] kv:mb-[0.2rem]" src={file.url} controls preload=none aria-label={file.name}
-                    } else if file.type.startsWith("video/") {
+                    } else if view.media === "video" {
                       // A respondent's own recording comes with no captions to offer.
                       /* svelte-ignore a11y_media_has_caption */
                       video.kv-dash-player class="kv:block kv:w-[min(100%,20rem)] kv:max-h-48 kv:mb-[0.2rem] kv:rounded-[0.25rem] kv:bg-[#000]" src={file.url} controls preload=none aria-label={file.name}
                     }
-                    a href={file.url} download={file.name} target=_blank rel=noopener '{file.name}'
+                    a href={file.url} download={file.name} target=_blank rel="noopener noreferrer" '{file.name}'
                   } else {
                     span '{file.name}'
                   }

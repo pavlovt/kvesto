@@ -18,13 +18,20 @@ export async function fileToDataUrl(file: Blob & { name?: string }): Promise<Fil
 }
 
 /**
- * Is this a link a file answer may carry: http(s), a `data:` URL, or a relative address? Anything else (such as
- * `javascript:`) is refused when answers are checked, and never shown as a link.
+ * Is this a link a file answer may carry: http(s), a base64 `data:` URL with a media type (what `fileToDataUrl`
+ * makes), or a path on the same host? Anything else (such as `javascript:`, `data:text/html,…`, or `//other.host/…`
+ * and `\…`, which browsers read as another host) is refused when answers are checked, and never shown as a link.
  */
 export function isFileUrl(url: string): boolean {
   // Browsers drop tabs and line breaks anywhere in a URL and control characters before it: "java\nscript:" is a scheme.
-  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(url.replace(/[\t\n\r]/g, "").replace(/^[\u0000-\u0020]+/, ""));
-  return !scheme || ["http", "https", "data"].includes(scheme[1]!.toLowerCase());
+  const clean = url.replace(/[\t\n\r]/g, "").replace(/^[\u0000-\u0020]+/, "");
+  // "//host", "/\host", "\\host" and "\path" all leave the page's host (a backslash is a slash to browsers).
+  if (/^[/\\][/\\]|^\\/.test(clean)) return false;
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(clean);
+  if (!scheme) return true;
+  const name = scheme[1]!.toLowerCase();
+  if (name === "data") return /^data:[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+(?:;[^,;]*)*;base64,/i.test(clean);
+  return name === "http" || name === "https";
 }
 
 /** What `downsizeImage` needs from the browser; tests pass their own. */

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   SurveySchema,
   createSurvey,
+  isFileUrl,
   validateAnswer,
   validateAnswers,
   type Question,
@@ -66,6 +67,22 @@ describe("validators", () => {
     expect(validateAnswer(files, file("https://files.example/a.png"))).toBeNull();
     expect(validateAnswer(files, file("/surveys/s/files/f1"))).toBeNull();
     expect(validateAnswer(files, file("data:image/png;base64,iVBORw0KGgo="))).toBeNull();
+  });
+
+  it("refuses file links to another host without a scheme, and data: URLs that are not base64 (M93)", () => {
+    const files = q({ type: "file", maxFiles: 5 }, []);
+    const file = (url: string) => [{ name: "a.png", type: "image/png", size: 1, url }];
+    for (const url of ["//evil.example/a.png", " //evil.example/a.png", "/\\evil.example/a.png", "\\\\evil.example/a.png", "\\a.png", "/\t/evil.example/a.png"]) {
+      expect(validateAnswer(files, file(url)), url).toBe("Expected uploaded files.");
+    }
+    for (const url of ["data:image/png,abc", "data:,abc", "data:image/svg+xml,<svg onload=alert(1)>", "data:image/png;base64", "data:;base64,AA=="]) {
+      expect(validateAnswer(files, file(url)), url).toBe("Expected uploaded files.");
+    }
+    expect(isFileUrl("data:image/png;charset=utf-8;base64,AA==")).toBe(true);
+    expect(isFileUrl("DATA:application/pdf;BASE64,AA==")).toBe(true);
+    expect(isFileUrl("a.png")).toBe(true);
+    expect(isFileUrl("./files/a.png")).toBe(true);
+    expect(isFileUrl("?x=1")).toBe(true);
   });
 
   it("only tests patterns on answers up to 2000 characters", () => {

@@ -58,8 +58,8 @@ describe("mountDashboard", () => {
     const saved = await storage.saveSurvey(rec as never);
     await storage.saveResponse(saved.id, {
       answers: {
-        voice: [{ name: "a.webm", type: "audio/webm", size: 10, url: "https://files/a.webm" }],
-        clip: [{ name: "v.webm", type: "video/webm", size: 10, url: "https://files/v.webm" }],
+        voice: [{ name: "a.webm", type: "audio/webm", size: 10, url: "/surveys/rec/files/a.webm" }],
+        clip: [{ name: "v.webm", type: "video/webm", size: 10, url: "/surveys/rec/files/v.webm" }],
       },
     });
     await storage.saveResponse(saved.id, { answers: { voice: [{ name: "bad.webm", type: "audio/webm", size: 10, url: "javascript:alert(1)" }] } });
@@ -69,11 +69,57 @@ describe("mountDashboard", () => {
     [...target.querySelectorAll("button")].find((b) => b.textContent === "Recordings")!.click();
     await settle();
     const audio = [...target.querySelectorAll<HTMLAudioElement>("audio.kv-dash-player")];
-    expect(audio.map((a) => [a.getAttribute("src"), a.getAttribute("preload"), a.hasAttribute("controls")])).toEqual([["https://files/a.webm", "none", true]]);
-    expect(target.querySelector("video.kv-dash-player")?.getAttribute("src")).toBe("https://files/v.webm");
+    expect(audio.map((a) => [a.getAttribute("src"), a.getAttribute("preload"), a.hasAttribute("controls")])).toEqual([["/surveys/rec/files/a.webm", "none", true]]);
+    expect(target.querySelector("video.kv-dash-player")?.getAttribute("src")).toBe("/surveys/rec/files/v.webm");
     expect(target.textContent).toContain("bad.webm");
     expect(target.innerHTML).not.toContain("javascript:");
     dash.destroy();
+  });
+
+  it("shows a respondent's files only from its own origins or safe data: URLs, and links without a referrer (M93)", async () => {
+    const own = location.origin;
+    const survey = { schemaVersion: 1, id: "up", title: "Uploads", pages: [{ id: "p", elements: [{ id: "f", type: "file", title: "Files", maxFiles: 20 }] }] };
+    const file = (name: string, type: string, url: string) => ({ name, type, size: 1, url });
+    const { mount, unmount } = await import("svelte");
+    const { SurveyResults } = await import("../src/lib/index.js");
+    // The summary shows a sample of a few files, so each one is shown on its own.
+    const shown = (f: ReturnType<typeof file>, props: Record<string, unknown> = { api: { baseUrl: "https://api.example/kv" } }) => {
+      const responses = [{ id: "1", surveyId: "up", createdAt: "", status: "complete", answers: { f: [f] } }];
+      const target = document.createElement("div");
+      const view = mount(SurveyResults, { target, props: { survey: survey as never, responses: responses as never, ...props } });
+      flushSync();
+      const media = target.querySelector("img, audio, video");
+      const link = target.querySelector<HTMLAnchorElement>("a[download]");
+      const out = { media: media ? `${media.tagName.toLowerCase()} ${media.getAttribute("src")}` : null, rel: link?.getAttribute("rel") ?? null, html: target.innerHTML, text: target.textContent };
+      unmount(view);
+      return out;
+    };
+    // The server's own files, by path or on the page's or the API's origin, and base64 media.
+    expect(shown(file("rel.png", "image/png", "/surveys/up/files/rel"))).toMatchObject({ media: "img /surveys/up/files/rel", rel: "noopener noreferrer" });
+    expect(shown(file("own.png", "image/png", `${own}/surveys/up/files/own`)).media).toBe(`img ${own}/surveys/up/files/own`);
+    expect(shown(file("api.webm", "audio/webm", "https://api.example/kv/surveys/up/files/api"))).toMatchObject({ media: "audio https://api.example/kv/surveys/up/files/api", rel: "noopener noreferrer" });
+    expect(shown(file("data.png", "image/png", "data:image/png;base64,AA==")).media).toBe("img data:image/png;base64,AA==");
+    // A PDF is a link, not media.
+    expect(shown(file("doc.pdf", "application/pdf", "data:application/pdf;base64,AA=="))).toMatchObject({ media: null, rel: "noopener noreferrer" });
+    // Anywhere else, or a data: URL holding a page or an SVG: the name only.
+    for (const f of [
+      file("track.png", "image/png", "https://evil.example/pixel.png"),
+      file("pr.png", "image/png", "//evil.example/pixel.png"),
+      file("bs.png", "image/png", "/\\evil.example/pixel.png"),
+      file("svg.png", "image/png", "data:image/svg+xml;base64,PHN2Zy8+"),
+      file("page.html", "text/html", "data:text/html;base64,PGI+eDwvYj4="),
+      file("cdn.webm", "video/webm", "https://cdn.example/v.webm"),
+    ]) {
+      const out = shown(f);
+      expect(out, f.url).toMatchObject({ media: null, rel: null });
+      expect(out.html, f.url).not.toContain(f.url.slice(0, 12));
+      expect(out.text, f.url).toContain(f.name);
+    }
+    // Without `api`, the API's origin is not the dashboard's; a host can allow more origins, and only those.
+    expect(shown(file("api.webm", "audio/webm", "https://api.example/kv/surveys/up/files/api"), {}).media).toBeNull();
+    const allowed = { allowedFileOrigins: ["https://cdn.example"] };
+    expect(shown(file("cdn.webm", "video/webm", "https://cdn.example/v.webm"), allowed).media).toBe("video https://cdn.example/v.webm");
+    expect(shown(file("track.png", "image/png", "https://evil.example/pixel.png"), allowed).media).toBeNull();
   });
 
   it("shows the research questions: shares, hotspots, card placement and MaxDiff scores", async () => {
