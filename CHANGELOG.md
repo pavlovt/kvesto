@@ -129,6 +129,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - The S3 file store puts a time limit on every request (`timeoutMs`, default 30 s) and deletes with `DeleteObjects` in batches of 1,000 instead of one request per key (M93).
 - Editor, JSON tab: text without pages and elements (such as `{}`) or with an id used twice (a pasted question) is no longer committed, which broke the Design and other tabs; it stays as a draft in the JSON tab with the reason shown (M93).
 - Renderer: a grid shows the values a reset clears; the signature pad, ranking and card sort follow `readOnly` and `enableIf`; a searchable dropdown and tags offer only choices that can be picked; `image-choice` and `tags` support choice `visibleIf` and `enableIf` (M93).
+- Validation gaps: a text question with input type url or number, and url, date and tel fields in multi-text, are checked; read-only and enableIf are honoured inside repeating panels, on the server and in setItemValue (M93).
 
 ### Infrastructure
 

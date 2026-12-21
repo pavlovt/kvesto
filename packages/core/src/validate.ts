@@ -22,7 +22,7 @@ import {
 import { fitsDecimals, matchesPattern } from "./mask.js";
 import { ITEM_CHOICE, PHONE_PATTERN } from "@kvesto/schema";
 import { isEmptyAnswer, pickedIn, repeatChoices, repeatItems, repeatTarget, resolveLogic, type LogicOptions, type ItemLogic, type QuestionChoiceStates, type SurveyLogic } from "./logic.js";
-import { runValidators, type CustomValidators } from "./validators.js";
+import { isHttpUrl, runValidators, type CustomValidators } from "./validators.js";
 import { questionType } from "./question-types.js";
 import { labelsFor, message } from "./i18n.js";
 import { isFileUrl } from "./files.js";
@@ -52,6 +52,9 @@ const cellTypeHint = {
   dropdown: "cellDropdown",
   boolean: "cellBoolean",
 } as const;
+
+/** A telephone number as typed: digits with spaces, dashes, dots or brackets, and an optional leading +. */
+const TEL_PATTERN = /^\+?(?=(?:[^\d]*\d){5,15}$)[\d\s().-]+$/;
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -189,6 +192,8 @@ function checkShape(question: Question, value: AnswerValue, required: boolean, o
       if (question.type === "text" && question.inputType === "date" && !validDate(value)) return message(L, "date");
       if (question.type === "text" && question.inputType === "time" && !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return message(L, "time");
       if (question.type === "text" && question.inputType === "phone" && !PHONE_PATTERN.test(value)) return message(L, "phone");
+      if (question.type === "text" && question.inputType === "url" && !isHttpUrl(value)) return message(L, "url");
+      if (question.type === "text" && question.inputType === "number" && toNumber(value) === null) return message(L, "number");
       if (mask?.type === "pattern" && !matchesPattern(mask.pattern, value)) return message(L, "maskPattern", { pattern: mask.pattern });
       return null;
     }
@@ -293,6 +298,10 @@ function checkShape(question: Question, value: AnswerValue, required: boolean, o
         if (v === "") continue;
         if (item.inputType === "number" && toNumber(v) === null) return message(L, "fieldNumber", { label: textOf(item.label, L) });
         if (item.inputType === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return message(L, "fieldEmail", { label: textOf(item.label, L) });
+        const prefixed = (key: "url" | "date" | "phone") => `${textOf(item.label, L)}: ${message(L, key)}`;
+        if (item.inputType === "url" && !isHttpUrl(v)) return prefixed("url");
+        if (item.inputType === "date" && !validDate(v)) return prefixed("date");
+        if (item.inputType === "tel" && !TEL_PATTERN.test(v)) return prefixed("phone");
       }
       for (const item of question.items) {
         if (item.required && isEmptyAnswer(value[item.value] as AnswerValue | undefined)) return message(L, "fieldRequired", { label: textOf(item.label, L) });
@@ -502,7 +511,16 @@ function repeatIssues(
     if (!il) return;
     for (const q of questions) {
       if (!il.visibleQuestions.has(q.id)) continue;
-      const message = validateAnswer(q, il.answers[q.id], {
+      // Read-only and disabled answers must be left as they started, as at the top level.
+      const given = raw[i]?.[q.id] as AnswerValue | undefined;
+      if (q.type !== "computed" && il.disabledQuestions.has(q.id) && !isEmptyValue(given)) {
+        const itemExpression = { ...options.expression, item: il.answers, ...(parent ? { parent } : {}) };
+        if (!sameAnswer(given, defaultAnswer(q, { ...logic.answers, ...parent, ...il.answers }, itemExpression))) {
+          add(itemKey(key, i, q.id), message(L, "readOnly"), [...path, i, q.id]);
+          continue;
+        }
+      }
+      const error = validateAnswer(q, il.answers[q.id], {
         required: !options.partial && il.requiredQuestions.has(q.id),
         validators: options.validators,
         answers: { ...logic.answers, ...parent, ...il.answers },
@@ -510,7 +528,7 @@ function repeatIssues(
         locale: L,
       });
       const refused = unavailablePick(q, raw[i]?.[q.id] as AnswerValue | undefined, il.choiceStates[q.id], L);
-      if (message || refused) add(itemKey(key, i, q.id), (refused ?? message)!, [...path, i, q.id]);
+      if (error || refused) add(itemKey(key, i, q.id), (refused ?? error)!, [...path, i, q.id]);
     }
     for (const p of inner) {
       if (!il.visiblePanels.has(p.id)) continue;

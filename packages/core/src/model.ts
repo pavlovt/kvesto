@@ -904,6 +904,13 @@ export class SurveyModel {
     if (this.repeatOf.get(id) !== panelId) throw new Error(`"${questionId}" is not a question of "${panelId}"`);
     const items = this.getItems(panelId, parent);
     if (index < 0 || index >= items.length) throw new Error(`"${panelId}" has no item ${index}`);
+    const q = this.question(id);
+    if (q.type === "computed") throw new Error(`"${questionId}" is computed from other answers`);
+    if (q.readOnly) throw new Error(`"${questionId}" is read-only`);
+    // enableIf is the item's own: a question that is disabled right now takes no answer (the model's own clearing doesn't come through here).
+    let holder: SurveyLogic["items"] | undefined = this.state.logic.items;
+    for (const seg of parent) holder = holder?.[seg.panel]?.[seg.index]?.items;
+    if (holder?.[panelId]?.[index]?.disabledQuestions.has(id)) throw new Error(`"${questionId}" is disabled`);
     if (!isOther) value = this.applyExclusive(this.question(id), items[index]![id] as AnswerValue | undefined, value);
     const answers = this.editItems(this.state.answers, panelId, parent, (list) =>
       list.map((it, i) => {
