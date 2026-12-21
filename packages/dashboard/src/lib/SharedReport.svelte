@@ -34,7 +34,7 @@
   const bar = "kv:[background:var(--kv-ui-accent-soft,#eef2ff)] kv:rounded-[999px] kv:h-[0.6rem] kv:overflow-hidden";
   const cardClass = "kv:bg-ui-surface kv:border kv:border-ui-border kv:rounded-lg kv:p-4 kv:mb-4 kv:max-w-[48rem]";
   const h2Class = "kv:text-[1.05rem] kv:[margin:0_0_0.25rem]";
-  const cell = "kv:py-[0.35rem] kv:px-3 kv:border-b kv:border-b-ui-border kv:text-end kv:tabular-nums";
+  const cell = "kv:py-[0.35rem] kv:px-3 kv:border-b kv:border-b-ui-border kv:tabular-nums";
 </script>
 
 <template lang="braceml">
@@ -77,9 +77,9 @@
             h2 class={h2Class} '{t("report.rowByColumn", { row: ct.row.title, column: ct.column.title })}'
             table.kv-dash-matrix class="kv:border-collapse" {
               thead > tr {
-                th class={cell} ''
+                th class="{cell} kv:text-end" ''
                 each ct.columns as col (col.value) {
-                  th class={cell} '{col.label}'
+                  th class="{cell} kv:text-end" '{col.label}'
                 }
               }
               tbody {
@@ -87,7 +87,7 @@
                   tr {
                     th class="{cell} kv:text-start kv:font-normal" '{row.label}'
                     each ct.cells[i] ?? [] as c, j (j) {
-                      td class={cell} '{c.hidden ? `< ${report.minimum}` : c.count}'
+                      td class="{cell} kv:text-end" '{c.hidden ? `< ${report.minimum}` : c.count}'
                     }
                   }
                 }

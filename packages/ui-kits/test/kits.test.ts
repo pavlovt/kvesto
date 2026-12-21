@@ -135,3 +135,26 @@ describe("kits", () => {
     view.destroy();
   });
 });
+
+describe("one utility per property (B16, M93)", () => {
+  const controlsKey = Object.keys(tailwindKit).find((k) => k.includes("textarea") && k.includes("select") && !k.includes("aria-invalid"))!;
+  const invalidKey = Object.keys(tailwindKit).find((k) => k.includes("aria-invalid"))!;
+  const noInvalid = "[&:not([aria-invalid=true])]";
+
+  it("keeps the border and ring colours of a control off an invalid one, in both kits and in dark mode", () => {
+    const tw = tailwindKit[controlsKey]!.split(" ");
+    for (const c of tw.filter((c) => /(^|:)border-(gray|blue)|ring-blue/.test(c))) expect(c).toContain(noInvalid);
+    const sh = shadcnKit[controlsKey]!.split(" ");
+    for (const c of sh.filter((c) => /border-input|ring-ring/.test(c))) expect(c).toContain(noInvalid);
+    expect(tailwindKit[invalidKey]).toMatch(/border-red-500/);
+    expect(shadcnKit[invalidKey]).toMatch(/border-destructive/);
+  });
+
+  it("gives a picked hotspot region one background, not two", () => {
+    for (const kit of [tailwindKit, shadcnKit]) {
+      expect(kit["kv-hotspot-region"]).toContain("[&:not(.kv-hotspot-picked)]:bg-");
+      expect(kit["kv-hotspot-region"]!.split(" ").filter((c) => /^bg-/.test(c))).toEqual([]);
+      expect(kit["kv-hotspot-picked"]).toMatch(/^bg-/);
+    }
+  });
+});

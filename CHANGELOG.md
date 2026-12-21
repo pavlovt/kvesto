@@ -117,6 +117,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - MCP `get_survey` falls back to the published survey, with a note saying so, when the token (viewer or analyst) cannot read the draft, instead of failing with 403 (M93).
 - `@kvesto/payments`: `GET …/status/<malformed %-encoding>` answers 400 instead of 500; `create-kvesto --pm bun` writes a valid Dockerfile (it installs bun in the node image); the embed template's README says where its built site and `/api` go in production (M93).
 - Editing a completed response of a survey that has reached its response limit is no longer refused with 409: an edit of an already-counted response does not count as a new one (M93).
+- UI kits and shared report: the invalid state of a control wins over the border and ring colours in the shadcn kit and in the Tailwind kit's dark mode; a picked hotspot region has one background; the shared report's table headings no longer carry both `text-end` and `text-start` (M93).
 
 ### Infrastructure
 

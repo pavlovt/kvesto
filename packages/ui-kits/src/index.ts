@@ -103,14 +103,14 @@ const ENTRIES: [match: string, tailwind: string, shadcn: string][] = [
   ["kv-loading", "text-gray-500", "text-muted-foreground"],
   ["kv-hp", "absolute -start-[10000px] h-px w-px overflow-hidden", "absolute -start-[10000px] h-px w-px overflow-hidden"],
   ["kv-hotspot", "relative inline-block max-w-full", "relative inline-block max-w-full"],
-  ["kv-hotspot-region", "cursor-pointer rounded border-2 border-blue-600 bg-blue-600/15 p-0", "cursor-pointer rounded border-2 border-primary bg-primary/15 p-0"],
+  ["kv-hotspot-region", "cursor-pointer rounded border-2 border-blue-600 [&:not(.kv-hotspot-picked)]:bg-blue-600/15 p-0", "cursor-pointer rounded border-2 border-primary [&:not(.kv-hotspot-picked)]:bg-primary/15 p-0"],
   ["kv-hotspot-picked", "bg-blue-600/45", "bg-primary/45"],
   ["kv-sr-only", "sr-only", "sr-only"],
   // Form controls have no classes of their own, so they are matched by selector.
   [
     CONTROLS,
-    "w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 shadow-sm placeholder:text-gray-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100",
-    "flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+    "w-full rounded-md border bg-white px-3 py-2 text-sm text-gray-900 shadow-sm placeholder:text-gray-400 [&:not([aria-invalid=true])]:border-gray-300 [&:not([aria-invalid=true])]:focus:border-blue-500 focus:outline-none focus:ring-2 [&:not([aria-invalid=true])]:focus:ring-blue-500/30 disabled:cursor-not-allowed disabled:opacity-50 dark:[&:not([aria-invalid=true])]:border-gray-700 dark:bg-gray-900 dark:text-gray-100",
+    "flex h-9 w-full rounded-md border [&:not([aria-invalid=true])]:border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 [&:not([aria-invalid=true])]:focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
   ],
   [".kv-survey textarea", "min-h-24", "h-auto min-h-24 py-2"],
   [PICKERS, "size-4 accent-blue-600", "size-4 shrink-0 accent-primary"],
