@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { describe, expect, it, vi } from "vitest";
 import { createApp, createSqliteDb, drizzleRepository, guardOutboundUrl, isPrivateAddress, openAccess, signWebhook, verifyWebhook } from "../src/index.js";
-import { getGuarded } from "../src/outbound.js";
+import { getGuarded, postGuarded } from "../src/outbound.js";
 
 const survey = {
   schemaVersion: 1,
@@ -52,8 +52,44 @@ describe("outbound URL guard", () => {
     ["2002:7f00:1::", true],
     ["::ffff:808:808", false],
     ["2606:4700::1111", false],
+    // Teredo 2001::/32, the discard prefix 100::/64 and the deprecated site-local fec0::/10.
+    ["2001::1", true],
+    ["2001:0:4136:e378:8000:63bf:3fff:fdd2", true],
+    ["2001:2::1", false],
+    ["100::1", true],
+    ["100:0:0:0:1::", true],
+    ["100:0:0:1::", false],
+    ["fec0::1", true],
+    ["feff::1", true],
+    ["fbff::1", false],
   ])("%s private: %s", (ip, expected) => {
     expect(isPrivateAddress(ip)).toBe(expected);
+  });
+
+  it("postGuarded closes the connection once it has the status, even if the body keeps coming", async () => {
+    let serverSideClosed!: () => void;
+    const closed = new Promise<void>((r) => (serverSideClosed = r));
+    const server = createServer((req, res) => {
+      req.socket.on("close", serverSideClosed);
+      res.writeHead(200, { "content-type": "text/plain" });
+      const timer = setInterval(() => res.write("x".repeat(1024)), 10);
+      res.on("close", () => clearInterval(timer));
+      req.socket.on("error", () => {});
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const { port } = server.address() as { port: number };
+      const status = await postGuarded(
+        new URL(`http://127.0.0.1:${port}/hook`),
+        { headers: {}, body: "{}", signal: AbortSignal.timeout(5000) },
+        { allowHttp: true, allowPrivate: true },
+      );
+      expect(status).toBe(200);
+      await expect(Promise.race([closed.then(() => "closed"), new Promise((r) => setTimeout(() => r("open"), 1000))])).resolves.toBe("closed");
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
   });
 
   it("refuses http, credentials, local names and names that resolve to private addresses", async () => {

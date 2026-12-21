@@ -99,6 +99,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   audit log and counted in the `admin` budget, like the other requests for editors.
 - Inline files: a `data:` URL that is not base64 is sized by its length, and its type must be the file's type (M93).
 - OIDC sign-in: the callback requires the flow cookie's `state`, `nonce` and `verifier` to be text; discovery, the token request and the key request time out (`timeoutMs`, default 10 s); an ID token with `nbf` in the future is refused (M93).
+- Outbound guard: the webhook POST drops the connection once it has the status (`res.destroy()`), and refuses the IPv6 ranges `2001::/32`, `100::/64` and `fec0::/10` (M93).
 
 ### Infrastructure
 

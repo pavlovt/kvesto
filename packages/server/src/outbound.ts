@@ -68,7 +68,10 @@ export function isPrivateAddress(ip: string): boolean {
       (top & 0xfe00) === 0xfc00 || // unique local fc00::/7
       (top & 0xffc0) === 0xfe80 || // link-local fe80::/10
       (top & 0xff00) === 0xff00 || // multicast
-      (top === 0x2001 && g[1] === 0xdb8) // documentation
+      (top === 0x2001 && g[1] === 0xdb8) || // documentation
+      (top === 0x2001 && g[1] === 0) || // Teredo 2001::/32
+      (top === 0x100 && g[1] === 0 && g[2] === 0 && g[3] === 0) || // discard-only 100::/64
+      (top & 0xffc0) === 0xfec0 // deprecated site-local fec0::/10
     );
   }
   return true;
@@ -127,8 +130,10 @@ export function postGuarded(
     // `agent: false`: a new connection every time, never one that something else opened without the check.
     const req = request(url, { method: "POST", headers, signal, lookup: checkedLookup(options), agent: false }, (res) => {
       res.on("error", () => {});
-      res.resume();
-      resolve(res.statusCode ?? 0);
+      // Only the status matters: drop the connection rather than read whatever else the receiver sends.
+      const status = res.statusCode ?? 0;
+      res.destroy();
+      resolve(status);
     });
     req.on("error", reject);
     req.end(body);
