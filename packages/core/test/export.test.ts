@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { columnShape, columnShapeKeys, csvWriter, migrateSurvey, responsesToCsv, safeCell } from "../src/index.js";
+import { columnShape, columnShapeAccumulator, columnShapeKeys, csvWriter, migrateSurvey, responsesToCsv, safeCell } from "../src/index.js";
 
 const abc = [{ value: "a", label: "Apple, red" }, { value: "b", label: 'Banana "yellow"' }];
 const survey = migrateSurvey({
@@ -104,5 +104,68 @@ describe("csvWriter", () => {
     expect(csvWriter(plain, []).head).toBe("\uFEFFid,submitted,status,T\r\n");
     const grid = migrateSurvey({ schemaVersion: 1, id: "g", title: "G", pages: [{ id: "p1", elements: [{ id: "g", type: "grid", title: "G", addRows: true, rows: [{ value: "r", label: "R" }], columns: [{ value: "c", label: "C", cellType: "text" }] }] }] });
     expect(columnShapeKeys(grid)).toEqual(["g"]);
+  });
+});
+
+describe("columnShapeAccumulator", () => {
+  const rich = migrateSurvey({
+    schemaVersion: 1,
+    id: "rich",
+    title: "Rich",
+    hiddenFields: ["src"],
+    pages: [
+      {
+        id: "p1",
+        elements: [
+          { id: "t", type: "text", title: "T" },
+          { id: "m", type: "matrix", title: "M", rows: [{ value: "r", label: "Row" }], columns: abc },
+          { id: "file", type: "file", title: "File" },
+          { id: "g", type: "grid", title: "G", addRows: true, rows: [{ value: "r", label: "Row" }], columns: [{ value: "c", label: "C", cellType: "text" }] },
+          { id: "g2", type: "grid", title: "G2", addRows: true, rows: [{ value: "r", label: "Row" }], columns: [{ value: "c", label: "C", cellType: "text" }] },
+          { id: "kids", type: "panel", repeat: {}, elements: [{ id: "kid", type: "text", title: "Kid" }, { id: "toys", type: "panel", repeat: {}, elements: [{ id: "toy", type: "text", title: "Toy" }] }] },
+          { id: "pets", type: "panel", repeat: {}, elements: [{ id: "pet", type: "text", title: "Pet" }] },
+        ],
+      },
+    ],
+  });
+  const at = (n: number) => `2026-01-${String(n).padStart(2, "0")}T00:00:00.000Z`;
+  const base = (id: string, n: number, answers: Record<string, unknown>, hidden?: Record<string, unknown>) => ({ id, surveyId: "rich", createdAt: at(n), ...(hidden ? { meta: { hidden } } : {}), answers }) as never;
+  const data = [
+    base("a", 1, { t: "x", m: { r: "a" }, g: { r: { c: "1" }, b: { c: "2" }, "7": { c: "3" } }, kids: [{ kid: "A", toys: [{ toy: "t1" }] }, { kid: "B" }] }, { src: "s" }),
+    base("b", 2, { g: { "3": { c: "z" }, b: {}, a: { c: "q" } }, g2: { w: { c: "1" } }, kids: [{ kid: "C", toys: [{ toy: "1" }, { toy: "2" }, { toy: "3" }] }], pets: [{ pet: "p" }, { pet: "q" }, { pet: "r" }] }),
+    // Garbage in every place the layout reads.
+    base("c", 3, { g: "nope", g2: ["x"], kids: "many", pets: [1, null, [], { pet: "z" }], file: [{ name: "a.png", url: "u" }], m: 5, t: "=1+1" }),
+    base("d", 4, { g: null, kids: [null, "x", { toys: "none" }, { toys: [1, { toy: "k" }] }], pets: {} }, { src: 5 }),
+    base("e", 5, { g2: { __proto__x: { c: "1" }, "2": {}, "10": {} }, kids: [{ toys: [{}, {}, {}, {}] }] }),
+  ];
+  const sets: { name: string; rows: ReturnType<typeof base>[] }[] = [
+    { name: "varied data", rows: data },
+    { name: "reversed", rows: [...data].reverse() },
+    { name: "no responses", rows: [] },
+    { name: "one response", rows: [data[2]!] },
+  ];
+  for (const { name, rows } of sets) {
+    it(`gives the same CSV as the shape of every response does (${name})`, () => {
+      const keys = columnShapeKeys(rich);
+      const every = rows.map((r) => columnShape(r, keys));
+      const acc = columnShapeAccumulator(rich);
+      // Added in pages, as the export reads them.
+      for (const r of rows) acc.add(r);
+      expect(acc.shape().length).toBeLessThan(rows.length + 20);
+      if (name === "varied data") expect(csvWriter(rich, acc.shape()).head).toContain("Toy (2.4)"); // the widest panel items, from different responses
+      for (const options of [{}, { values: true }, { locale: "bg" }]) {
+        const full = csvWriter(rich, every, options);
+        const slim = csvWriter(rich, acc.shape(), options);
+        expect(slim.head).toBe(full.head);
+        expect(rows.map(slim.row).join("")).toBe(rows.map(full.row).join(""));
+        expect(slim.head + rows.map(slim.row).join("")).toBe(responsesToCsv(rich, rows, options));
+      }
+    });
+  }
+  it("keeps nothing for a survey whose layout does not depend on the answers", () => {
+    const plain = migrateSurvey({ schemaVersion: 1, id: "p", title: "P", pages: [{ id: "p1", elements: [{ id: "t", type: "text", title: "T" }] }] });
+    const acc = columnShapeAccumulator(plain);
+    acc.add(data[0]!);
+    expect(acc.shape()).toEqual([]);
   });
 });

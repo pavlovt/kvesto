@@ -384,8 +384,11 @@ export interface ReviewStore {
    */
   editAnswers(surveyId: string, responseId: string, answers: Answers | ((current: Answers) => Answers), by: string, reason: string | null): Promise<ResponseRevision | null>;
   listRevisions(surveyId: string, responseId: string): Promise<ResponseRevision[]>;
-  /** The answers as first submitted, for the responses that were edited since. */
-  originalAnswers(surveyId: string): Promise<Map<string, Answers>>;
+  /**
+   * The answers as first submitted, for the responses that were edited since. Given `responseIds`, only those of them
+   * (a page of an export), so the whole survey's originals need not be held at once.
+   */
+  originalAnswers(surveyId: string, responseIds?: string[]): Promise<Map<string, Answers>>;
 }
 
 export type DrizzleRepository = SurveyRepository & Required<Pick<SurveyRepository, "listComments" | "getComment" | "addComment" | "updateComment" | "removeComment">> & TokenStore & AuditStore & WorkspaceStore & LocalAccountStore & LibraryStore & ReportStore & ReviewStore & InvitationStore & DurableStores & {
@@ -604,13 +607,14 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
       const open = await opener(surveyId);
       return rows.map(({ surveyId: _s, ...r }) => ({ ...r, before: open(r.before), after: open(r.after) }));
     },
-    async originalAnswers(surveyId) {
+    async originalAnswers(surveyId, responseIds) {
+      if (responseIds && !responseIds.length) return new Map<string, Answers>();
       // Only the first revision of each response, and only its `before`: the later revisions' answers are not read.
       const earlier = aliasedTable(responseRevisions, "earlier_revision");
       const rows = await db
         .select({ responseId: responseRevisions.responseId, before: responseRevisions.before })
         .from(responseRevisions)
-        .where(and(eq(responseRevisions.surveyId, surveyId), notExists(db.select({ id: earlier.id }).from(earlier).where(and(eq(earlier.responseId, responseRevisions.responseId), lt(earlier.at, responseRevisions.at))))))
+        .where(and(eq(responseRevisions.surveyId, surveyId), responseIds ? inArray(responseRevisions.responseId, responseIds) : undefined, notExists(db.select({ id: earlier.id }).from(earlier).where(and(eq(earlier.responseId, responseRevisions.responseId), lt(earlier.at, responseRevisions.at))))))
         .orderBy(responseRevisions.at).all();
       const out = new Map<string, Answers>();
       const open = await opener(surveyId);

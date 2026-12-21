@@ -291,13 +291,14 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
       const open = await opener(surveyId);
       return rows.map(({ surveyId: _s, ...r }) => ({ ...r, before: open(r.before), after: open(r.after) }));
     },
-    async originalAnswers(surveyId) {
+    async originalAnswers(surveyId, responseIds) {
+      if (responseIds && !responseIds.length) return new Map<string, Answers>();
       // Only the first revision of each response, and only its `before`: the later revisions' answers are not read.
       const earlier = aliasedTable(responseRevisions, "earlier_revision");
       const rows = await db
         .select({ responseId: responseRevisions.responseId, before: responseRevisions.before })
         .from(responseRevisions)
-        .where(and(eq(responseRevisions.surveyId, surveyId), notExists(db.select({ id: earlier.id }).from(earlier).where(and(eq(earlier.responseId, responseRevisions.responseId), lt(earlier.at, responseRevisions.at))))))
+        .where(and(eq(responseRevisions.surveyId, surveyId), responseIds ? inArray(responseRevisions.responseId, responseIds) : undefined, notExists(db.select({ id: earlier.id }).from(earlier).where(and(eq(earlier.responseId, responseRevisions.responseId), lt(earlier.at, responseRevisions.at))))))
         .orderBy(responseRevisions.at);
       const out = new Map<string, Answers>();
       const open = await opener(surveyId);

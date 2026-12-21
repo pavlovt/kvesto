@@ -273,6 +273,9 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
     expect(originals.size).toBe(2);
     expect(originals.get(r.id)).toEqual({ q: "before" });
     expect(originals.get(other.id)).toEqual({ q: "other" });
+    // Asked for a page of responses: only those, and nothing for none.
+    expect([...(await repo.originalAnswers("s", [other.id, "missing"]))]).toEqual([[other.id, { q: "other" }]]);
+    expect((await repo.originalAnswers("s", [])).size).toBe(0);
     expect(await repo.editAnswers("s", "missing", {}, "ann", null)).toBeNull();
     await repo.deleteResponse("s", r.id);
     expect(await repo.getReview("s", r.id)).toBeNull(); // goes with the response

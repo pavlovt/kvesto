@@ -20,7 +20,7 @@ export { completionStats, type CompletionStats, quizScores, type QuizScores, typ
 export { completionAccumulator, OrderedSum, quizAccumulator, ratingMetricOfCounts, summaryAccumulator, type Accumulator, type FeedOrder, type SummaryAccumulatorOptions } from "./summary-stream.js";
 export { resultsAccumulator, type ResultsAccumulatorOptions } from "./results-stream.js";
 export { filterResponses, responseMatcher, responseMatches, responseColumns, responseRow, type ResponseColumn, type ResponseFilter } from "./table.js";
-export { columnShape, columnShapeKeys, csvWriter, exportTable, responsesToCsv, safeCell, type ExportOptions } from "./export.js";
+export { columnShape, columnShapeAccumulator, columnShapeKeys, csvWriter, exportTable, responsesToCsv, safeCell, type ExportOptions } from "./export.js";
 export { answerSchema, answersJsonSchema, surveyFromJsonSchema } from "./json-schema-interop.js";
 export { mapAnswerPaths, maskAnswers, maskResponse, MASKED, piiPaths, piiQuestions } from "./privacy.js";
 export { answerFacts, fileUrlsIn, mapAnswersAt, mapFileAnswers, type AnswerFacts, type StoredFileAnswer } from "./answer-facts.js";

@@ -40,7 +40,7 @@ const calls: Record<string, (r: DrizzleRepository) => Promise<unknown>> = {
   changeReview: (r) => r.changeReview("s1", "r1", (current) => current ?? review),
   editAnswers: async (r) => (await r.editAnswers("s1", "r1", answers, "u1", "typo"), r.editAnswers("s1", "r1", (a) => ({ ...a, q: "b" }), "u1", null)),
   listRevisions: (r) => r.listRevisions("s1", "r1"),
-  originalAnswers: (r) => r.originalAnswers("s1"),
+  originalAnswers: async (r) => (await r.originalAnswers("s1"), r.originalAnswers("s1", ["r1", "r2"])),
   createReport: (r) => r.createReport({ id: "rp1", surveyId: "s1", name: "R", config: {}, minimum: null, expiresAt: null, createdBy: "u1", createdAt: at, revokedAt: null, hash: "h" }),
   findReport: (r) => r.findReport("rp1"),
   listReports: (r) => r.listReports("s1"),

@@ -3,6 +3,7 @@
  * dashboard table and the Excel export (in `@kvesto/export`) agree.
  */
 import { own, setOwn, walkElements, type Survey, type SurveyResponse } from "@kvesto/schema";
+import { repeatItems } from "./logic.js";
 import { responseColumns, responseRow } from "./table.js";
 
 export interface ExportOptions {
@@ -75,6 +76,67 @@ export function columnShape(response: SurveyResponse, keys: string[]): SurveyRes
   const answers: SurveyResponse["answers"] = {};
   for (const key of keys) if (own(response.answers, key) !== undefined) setOwn(answers, key, own(response.answers, key)!);
   return { ...response, answers, meta: undefined } as SurveyResponse;
+}
+/**
+ * What `columnShape` of every response says, kept as a union instead of a list with one entry per response: the row
+ * keys a grid's answers had (first seen first), the most items of each repeating panel, and of each panel inside one.
+ * `add` each response (a page at a time, then let it go); `shape()` is a short list that gives `csvWriter` exactly the
+ * columns the full list would.
+ */
+export function columnShapeAccumulator(survey: Survey): { needed: boolean; add(response: SurveyResponse): void; shape(): SurveyResponse[] } {
+  const grids = new Map<string, Set<string>>();
+  const chains = new Map<string, [string, string | undefined]>();
+  const repeats = new Map<string, number>();
+  walkElements(survey, (el, at) => {
+    if (el.type === "grid" && el.addRows) grids.set(el.id, new Set());
+    if (at.repeats?.length) {
+      chains.set(at.repeats.slice(0, 2).join(">"), [at.repeats[0]!, at.repeats[1]]);
+      repeats.set(at.repeats[0]!, 0);
+    }
+  });
+  const bump = (panel: string, n: number) => repeats.set(panel, Math.max(repeats.get(panel) ?? 0, n));
+  return {
+    /** False when the survey's columns do not depend on the answers: there is nothing to read first. */
+    needed: grids.size > 0 || chains.size > 0,
+    add(response) {
+      for (const [id, found] of grids) {
+        const v = own(response.answers, id);
+        if (v && typeof v === "object" && !Array.isArray(v)) for (const k of Object.keys(v)) found.add(k);
+      }
+      for (const [outer, inner] of chains.values()) {
+        const items = repeatItems(own(response.answers, outer));
+        bump(outer, items.length);
+        if (inner) for (const item of items) bump(inner, repeatItems(own(item, inner)).length);
+      }
+    },
+    shape() {
+      const out: SurveyResponse[] = [];
+      const make = (key: string, value: unknown) => {
+        const answers: SurveyResponse["answers"] = {};
+        setOwn(answers, key, value as never);
+        out.push({ id: "", surveyId: survey.id, createdAt: "", answers } as SurveyResponse);
+      };
+      const single = (key: string, value: unknown) => {
+        const o: Record<string, unknown> = {};
+        setOwn(o, key, value);
+        return o;
+      };
+      // One response for each row key, in the order they were first seen (an object would sort numeric keys first).
+      for (const [id, found] of grids) for (const k of found) make(id, single(k, 1));
+      const inners = new Map<string, number>();
+      for (const [, inner] of chains.values()) if (inner) inners.set(inner, repeats.get(inner) ?? 0);
+      const outers = new Set([...chains.values()].map(([o]) => o));
+      for (const outer of outers) {
+        const n = repeats.get(outer) ?? 0;
+        if (!n) continue;
+        // The first item holds the inner panels' counts, the others only count.
+        const first: Record<string, unknown> = {};
+        for (const [o, inner] of chains.values()) if (o === outer && inner && (inners.get(inner) ?? 0) > 0) setOwn(first, inner, Array.from({ length: inners.get(inner)! }, () => ({})));
+        make(outer, [first, ...Array.from({ length: n - 1 }, () => ({}))]);
+      }
+      return out;
+    },
+  };
 }
 /**
  * Responses as CSV a page at a time: `head` first, then `row` for each response, in the order wanted. The output of

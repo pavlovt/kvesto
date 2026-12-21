@@ -49,6 +49,8 @@ select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`
 ## originalAnswers (empty)
 select `response_id`, `before` from `response_revisions` where (`response_revisions`.`survey_id` = ? and not exists (select `id` from `response_revisions` `earlier_revision` where (`earlier_revision`.`response_id` = `response_revisions`.`response_id` and `earlier_revision`.`at` < `response_revisions`.`at`))) order by `response_revisions`.`at` -- ["s1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `response_id`, `before` from `response_revisions` where (`response_revisions`.`survey_id` = ? and `response_revisions`.`response_id` in (?, ?) and not exists (select `id` from `response_revisions` `earlier_revision` where (`earlier_revision`.`response_id` = `response_revisions`.`response_id` and `earlier_revision`.`at` < `response_revisions`.`at`))) order by `response_revisions`.`at` -- ["s1","r1","r2"]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => {}
 ## createReport (empty)
 insert into `reports` (`id`, `survey_id`, `name`, `config`, `minimum`, `hash`, `expires_at`, `created_by`, `created_at`, `revoked_at`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["rp1","s1","R","{}",null,"h",null,"u1","2026-01-01T00:00:00.000Z",null]
@@ -553,6 +555,8 @@ select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`
 => [{"id":null,"responseId":null,"at":null,"by":null,"reason":null,"before":null,"after":null}]
 ## originalAnswers (one)
 select `response_id`, `before` from `response_revisions` where (`response_revisions`.`survey_id` = ? and not exists (select `id` from `response_revisions` `earlier_revision` where (`earlier_revision`.`response_id` = `response_revisions`.`response_id` and `earlier_revision`.`at` < `response_revisions`.`at`))) order by `response_revisions`.`at` -- ["s1"]
+select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `response_id`, `before` from `response_revisions` where (`response_revisions`.`survey_id` = ? and `response_revisions`.`response_id` in (?, ?) and not exists (select `id` from `response_revisions` `earlier_revision` where (`earlier_revision`.`response_id` = `response_revisions`.`response_id` and `earlier_revision`.`at` < `response_revisions`.`at`))) order by `response_revisions`.`at` -- ["s1","r1","r2"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => {}
 ## createReport (one)

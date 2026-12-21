@@ -1,5 +1,5 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import { answerFacts, columnShape, columnShapeKeys, csvWriter, maskResponse, piiQuestions, resultsAccumulator, generateResponses, newSeed, type SurveyResponse } from "@kvesto/core";
+import { answerFacts, columnShapeAccumulator, csvWriter, maskResponse, piiQuestions, resultsAccumulator, generateResponses, newSeed, type SurveyResponse } from "@kvesto/core";
 import { encodeCursor, decodeCursor, preferredLocale, filterOf, responsePages, PII_FILTER } from "../app-helpers.js";
 import type { ReviewStore } from "../repository.js";
 import * as routes from "../routes.js";
@@ -22,29 +22,30 @@ export function registerResults(app: OpenAPIHono, ctx: AppContext): void {
     const pii = piiQuestions(survey);
     const origin = originOfRequest(c);
     const facts = answerFacts(survey);
-    const originals = query.answers_as === "original" && "originalAnswers" in repo ? await (repo as unknown as ReviewStore).originalAnswers(id) : null;
-    const prepare = (r: SurveyResponse) => {
+    const reviews = query.answers_as === "original" && "originalAnswers" in repo ? (repo as unknown as ReviewStore) : null;
+    const prepare = (r: SurveyResponse, originals: Map<string, SurveyResponse["answers"]> | null) => {
       const original = originals?.get(r.id);
       const shown = original ? { ...r, answers: original } : r;
       return resignFiles(masked ? maskResponse(survey, shown, pii, facts) : shown, origin, facts);
     };
-    /** One page after `after`, newest first, ready to show. */
+    /** One page after `after`, newest first, ready to show. The first answers of its responses are read for the page only. */
     const pageAfter = async (after?: { createdAt: string; id: string }) => {
       const page = await repo.listResponsesPage(id, { limit: 500, offset: 0, ...filter, ...(after ? { after } : {}) });
-      return { rows: page.map(prepare), last: page.length === 500 ? page.at(-1)! : undefined };
+      const originals = reviews ? await reviews.originalAnswers(id, page.map((r) => r.id)) : null;
+      return { rows: page.map((r) => prepare(r, originals)), last: page.length === 500 ? page.at(-1)! : undefined };
     };
     // The columns depend on some answers of every response (rows added to a grid, items of a repeating panel): they are
-    // read first, nothing else is kept, and then the rows go out a page at a time, so a large survey is never in memory.
-    const keys = columnShapeKeys(survey);
-    const shape: SurveyResponse[] = [];
-    if (keys.length) {
+    // read first, as a union (the row keys seen and the most items), and then the rows go out a page at a time, so a
+    // large survey is never in memory.
+    const shape = columnShapeAccumulator(survey);
+    if (shape.needed) {
       for (let page = await pageAfter(); ; page = await pageAfter(page.last)) {
-        for (const r of page.rows) shape.push(columnShape(r, keys));
+        for (const r of page.rows) shape.add(r);
         if (!page.last) break;
         await new Promise((resolve) => setImmediate(resolve));
       }
     }
-    const writer = csvWriter(survey, shape, { values: query.values === "true", locale: preferredLocale(c.req.header("accept-language"), survey) });
+    const writer = csvWriter(survey, shape.shape(), { values: query.values === "true", locale: preferredLocale(c.req.header("accept-language"), survey) });
     const encoder = new TextEncoder();
     let next: { createdAt: string; id: string } | undefined;
     let started = false;
