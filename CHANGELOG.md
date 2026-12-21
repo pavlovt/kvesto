@@ -135,6 +135,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - Editor: the tabs have `aria-controls`, the panels `role="tabpanel"` with `aria-labelledby`, arrow-key navigation (Left, Right, Home, End with a roving tabindex), and each input in the theme panel has exactly one label (M93).
 - Sorting the results table by a column other than the newest first reads at most 1,000 responses and says "Sorted among the newest 1,000 responses of N" when the list is longer, instead of loading every response (M93).
 - An uploaded file's URL is built from `publicUrl` when it is set (behind a proxy it was the internal `http://` URL, so the purge of a response's files missed it), and the purge also finds files stored under an older host; `PATCH …/responses/{id}` merges `meta` into the stored meta (`hidden` per key) instead of replacing it (M93).
+- `userAuth({ joinWorkspace })` adds only the people their sign-in creates, so a member an owner removed is no longer added back after a restart or on another server (M93).
 
 ### Infrastructure
 

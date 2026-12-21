@@ -314,6 +314,8 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
     const at = "2026-01-01T00:00:00.000Z";
     const [one, two] = await Promise.all([a.signIn({ subject: "s|ann", email: "ann@x.test" }, at), b.signIn({ subject: "s|ann", email: "ann@x.test" }, at)]);
     expect(one.id).toBe(two.id);
+    // Only the sign-in that made the user says so.
+    expect([one.created, two.created].filter(Boolean)).toHaveLength(1);
     expect(await a.listUsers()).toHaveLength(1);
     const made = await Promise.all([a.createWorkspace({ name: "Team", slug: "team" }, one.id, at), b.createWorkspace({ name: "Team", slug: "team" }, one.id, at)]);
     expect(made.filter(Boolean)).toHaveLength(1);
@@ -396,7 +398,8 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
     const repo = await make();
     const at = "2026-01-01T00:00:00.000Z";
     const ann = await repo.signIn({ subject: "s|ann", email: "ann@x.test", name: "Ann" }, at);
-    expect(await repo.signIn({ subject: "s|ann", name: "Ann B" }, "2026-01-02T00:00:00.000Z")).toMatchObject({ id: ann.id, name: "Ann B" });
+    expect(ann.created).toBe(true);
+    expect(await repo.signIn({ subject: "s|ann", name: "Ann B" }, "2026-01-02T00:00:00.000Z")).toMatchObject({ id: ann.id, name: "Ann B", created: false });
     const bob = await repo.signIn({ subject: "s|bob", email: "bob@x.test" }, at);
     expect((await repo.listUsers()).map((u) => u.id).sort()).toEqual([ann.id, bob.id].sort());
     const ws = (await repo.createWorkspace({ name: "Team", slug: "team" }, ann.id, at))!;

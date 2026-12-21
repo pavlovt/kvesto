@@ -245,6 +245,32 @@ describe("users and workspaces", () => {
     expect(b.ws).not.toBe(a.ws);
   });
 
+  it("lets `joinWorkspace` add a new person once, and a removed member stays removed after a restart (audit S24)", async () => {
+    const repository = drizzleRepository(createSqliteDb(":memory:"));
+    const at = new Date().toISOString();
+    const owner = await repository.signIn({ subject: "owner", email: "owner@example.com" }, at);
+    const ws = (await repository.createWorkspace({ name: "Everyone", slug: "everyone" }, owner.id, at))!;
+    // Each `start` is a server starting with the same database.
+    const start = () => {
+      const app = createApp({ repository, publicUrl: ORIGIN, authorize: userAuth({ store: repository, sessionSecret: SECRET, joinWorkspace: ws.id }) });
+      return (who: { cookie: string }) => app.request(`${ORIGIN}/me`, { headers: { origin: ORIGIN, cookie: who.cookie } });
+    };
+    const ann = { cookie: cookieFor("ann", "ann@example.com", "editor") };
+    const me = await (await start()(ann)).json();
+    expect(me).toMatchObject({ workspaces: [{ id: ws.id, role: "editor" }] });
+    expect(me.user).not.toHaveProperty("created");
+    const annId = (me as { user: { id: string } }).user.id;
+    expect(await repository.removeMember(ws.id, annId, at)).toBe(true);
+    // Signing in again, on this server or on one started later, doesn't bring the member back.
+    const later = start();
+    expect((await (await later(ann)).json()).workspaces).toEqual([]);
+    expect(await repository.roleIn(annId, ws.id)).toBeNull();
+    // Someone who was there before `joinWorkspace` was set doesn't join either; only a person the sign-in makes.
+    await repository.signIn({ subject: "cy", email: "cy@example.com" }, at);
+    expect((await (await later({ cookie: cookieFor("cy", "cy@example.com") })).json()).workspaces).toEqual([]);
+    expect((await (await later({ cookie: cookieFor("bob", "bob@example.com", "viewer") })).json()).workspaces).toMatchObject([{ id: ws.id, role: "viewer" }]);
+  });
+
   it("keeps at least one owner", async () => {
     const { send, team } = setup();
     const a = await team("ann", "a-survey");

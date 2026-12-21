@@ -285,7 +285,7 @@ select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled
 insert into `users` (`id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["usr_uuid-10","sub","ann@example.com","Ann","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",false,null,null,null,null,null,null]
 select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`subject` = ? -- ["sub"]
 insert into `users` (`id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["usr_uuid-11","sub",null,null,"2026-01-01T00:05:00.000Z","2026-01-01T00:05:00.000Z",false,null,null,null,null,null,null]
-=> {"sessionsValidAfter":null,"id":"usr_uuid-11","subject":"sub","email":null,"name":null,"createdAt":"2026-01-01T00:05:00.000Z","lastSeenAt":"2026-01-01T00:05:00.000Z","disabled":false,"local":false,"twoFactor":false,"siteRole":null}
+=> {"sessionsValidAfter":null,"id":"usr_uuid-11","subject":"sub","email":null,"name":null,"createdAt":"2026-01-01T00:05:00.000Z","lastSeenAt":"2026-01-01T00:05:00.000Z","disabled":false,"local":false,"twoFactor":false,"siteRole":null,"created":true}
 ## getUser (empty)
 select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`id` = ? -- ["u1"]
 => null
@@ -1091,7 +1091,7 @@ select `id`, `survey_id`, `question_id`, `name`, `type`, `size`, `data`, `create
 select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`subject` = ? -- ["sub"]
 update `users` set `email` = ?, `name` = ? where `users`.`id` = ? -- ["ann@example.com","Ann",null]
 select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`subject` = ? -- ["sub"]
-=> {"id":null,"subject":null,"email":null,"name":null,"createdAt":null,"lastSeenAt":null,"disabled":null,"sessionsValidAfter":null,"local":false,"twoFactor":false,"siteRole":null}
+=> {"id":null,"subject":null,"email":null,"name":null,"createdAt":null,"lastSeenAt":null,"disabled":null,"sessionsValidAfter":null,"local":false,"twoFactor":false,"siteRole":null,"created":false}
 ## getUser (one)
 select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`id` = ? -- ["u1"]
 => {"id":null,"subject":null,"email":null,"name":null,"createdAt":null,"lastSeenAt":null,"disabled":null,"sessionsValidAfter":null,"local":false,"twoFactor":false,"siteRole":null}

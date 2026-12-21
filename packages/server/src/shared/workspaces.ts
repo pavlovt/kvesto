@@ -80,14 +80,14 @@ export function sharedWorkspaceStore(db: PgDb, t: PgTables, d: Dialect): Workspa
           ...(Date.parse(at) - Date.parse(found.lastSeenAt) > 60_000 ? { lastSeenAt: at } : {}),
         };
         if (Object.keys(patch).length) await db.update(users).set(patch).where(eq(users.id, found.id));
-        return rowUser({ ...found, ...patch });
+        return { ...rowUser({ ...found, ...patch }), created: false };
       }
       const row = { ...noAccount, id: `usr_${randomUUID()}`, subject, email: email ?? null, name: name ?? null, createdAt: at, lastSeenAt: at, disabled: false };
-      if (await d.insertNew(db.insert(users).values(row), users.subject, users.id)) return rowUser(row);
+      if (await d.insertNew(db.insert(users).values(row), users.subject, users.id)) return { ...rowUser(row), created: true };
       // A first sign-in on two requests at once: the other one made the user.
       const made = (await db.select().from(users).where(eq(users.subject, subject)))[0];
       if (!made) throw new Error("[kvesto] the user just stored is gone");
-      return rowUser(made);
+      return { ...rowUser(made), created: false };
     },
     async getUser(id) {
       const row = (await db.select().from(users).where(eq(users.id, id)))[0];

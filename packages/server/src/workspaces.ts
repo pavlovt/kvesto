@@ -122,8 +122,11 @@ export interface LocalAccountStore {
 }
 
 export interface WorkspaceStore {
-  /** The user for a sign-in: created the first time, and its name, email and last seen time updated. */
-  signIn(input: { subject: string; email?: string; name?: string }, at: string): Promise<User>;
+  /**
+   * The user for a sign-in: created the first time, and its name, email and last seen time updated. `created` is true
+   * only for the sign-in that made the user (of two at once, for one of them).
+   */
+  signIn(input: { subject: string; email?: string; name?: string }, at: string): Promise<User & { created: boolean }>;
   getUser(id: string): Promise<User | null>;
   listUsers(): Promise<User[]>;
   /** Disabling a user also revokes the tokens they created. */
@@ -224,7 +227,7 @@ export function workspaceStore(db: KvestoDb): WorkspaceStore & LocalAccountStore
           ...(Date.parse(at) - Date.parse(found.lastSeenAt) > 60_000 ? { lastSeenAt: at } : {}),
         };
         if (Object.keys(patch).length) await db.update(users).set(patch).where(eq(users.id, found.id)).run();
-        return rowUser({ ...found, ...patch });
+        return { ...rowUser({ ...found, ...patch }), created: false };
       }
       const row = { ...noAccount, id: `usr_${randomUUID()}`, subject, email: email ?? null, name: name ?? null, createdAt: at, lastSeenAt: at, disabled: false };
       try {
@@ -233,9 +236,9 @@ export function workspaceStore(db: KvestoDb): WorkspaceStore & LocalAccountStore
         // A first sign-in on two requests at once: the other one made the user.
         const made = isUniqueViolation(e) ? await db.select().from(users).where(eq(users.subject, subject)).get() : undefined;
         if (!made) throw e;
-        return rowUser(made);
+        return { ...rowUser(made), created: false };
       }
-      return rowUser(row);
+      return { ...rowUser(row), created: true };
     },
     async getUser(id) {
       const row = await db.select().from(users).where(eq(users.id, id)).get();
@@ -508,7 +511,11 @@ export interface UserAuthOptions {
   sessionSecret: string;
   /** Origins (besides the server's own) whose pages may write with the session. */
   trustedOrigins?: string[];
-  /** A workspace new users join, with the role their sign-in gave (`oidcLogin`'s `role` hook is the initial role). */
+  /**
+   * A workspace new users join, with the role their sign-in gave (`oidcLogin`'s `role` hook is the initial role). Only
+   * the first sign-in, which creates the user, joins: someone removed from it later is not added again, and people
+   * who existed before this was set (and local accounts, which sign-in never creates) are added by an owner.
+   */
   joinWorkspace?: string;
   /**
    * The role of a provider's session, worked out again on each request from the claims the session keeps (`sub`,
@@ -526,7 +533,6 @@ export interface UserAuthOptions {
  */
 export function userAuth(options: UserAuthOptions): Authorize {
   const { store } = options;
-  const joined = new Set<string>();
   return async (c, { action, surveyId }) => {
     if (RESPONDENT_ACTIONS.includes(action)) return true;
     const session = sessionOf(c, options.sessionSecret);
@@ -536,7 +542,7 @@ export function userAuth(options: UserAuthOptions): Authorize {
     // A local account must already exist: its sign-in never creates one.
     const local = session.sub.startsWith(LOCAL_SUBJECT);
     if (local && !(await store.getUser(session.sub.slice(LOCAL_SUBJECT.length)))?.local) return c.json({ error: "Please sign in" }, 401);
-    const user = await store.signIn({ subject: session.sub, ...(session.email ? { email: session.email } : {}), ...(session.name ? { name: session.name } : {}) }, at);
+    const { created, ...user } = await store.signIn({ subject: session.sub, ...(session.email ? { email: session.email } : {}), ...(session.name ? { name: session.name } : {}) }, at);
     setActor(c, `user:${user.id}`);
     if (user.disabled) return c.json({ error: "This account is disabled" }, 403);
     // Ending sessions at time T covers those issued in that same millisecond: a sign-in just before the end must not
@@ -547,11 +553,10 @@ export function userAuth(options: UserAuthOptions): Authorize {
     // now, or what the sign-in said.
     const siteRole = local ? user.siteRole : options.role ? await options.role({ sub: session.sub, email: session.email, name: session.name }) : session.role;
     if (!local && !siteRole) return c.json({ error: "This account has no access" }, 403);
-    if (siteRole && options.joinWorkspace && !joined.has(user.id)) {
-      if (!(await store.roleIn(user.id, options.joinWorkspace)) && (await store.getWorkspace(options.joinWorkspace))) {
-        await store.setMember(options.joinWorkspace, user.id, siteRole, at);
-      }
-      joined.add(user.id);
+    // Only the sign-in that made the person joins them: a member an owner removed later stays removed, on every
+    // server and after a restart (audit S24).
+    if (created && siteRole && options.joinWorkspace && (await store.getWorkspace(options.joinWorkspace))) {
+      await store.setMember(options.joinWorkspace, user.id, siteRole, at);
     }
     if (SIGNED_IN_ACTIONS.has(action)) return true;
     // Managing users and reading the server's audit log are for site administrators: the global role, never a

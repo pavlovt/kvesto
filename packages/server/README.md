@@ -104,7 +104,7 @@ const authorize = anyAuthorize(
   created. A workspace always keeps one owner.
 - Tokens made inside a workspace belong to their creator and that workspace: they are refused once the creator
   leaves or is disabled, never do more than the creator's current role, and reach only that workspace's surveys.
-- The audit log records `user:<id>`. `joinWorkspace` makes new users members of a workspace with their sign-in role.
+- The audit log records `user:<id>`. `joinWorkspace` makes new users members of a workspace with their sign-in role, on the sign-in that creates them only (a member removed later stays removed).
 
 ## Audit log
 
