@@ -15,8 +15,8 @@
  * (detail: `{ answers, questionId }`).
  */
 import { httpStorage } from "./adapters/http.js";
-import { createSurvey, type CreateSurveyOptions } from "./model.js";
-import { renderSurvey, type RenderedSurvey, type RenderOptions } from "./render.js";
+import type { CreateSurveyOptions } from "./model.js";
+import { mountSurvey, type RenderedSurvey, type RenderOptions } from "./render.js";
 import type { Theme } from "./theme.js";
 
 export type SurveyElementOptions = Omit<CreateSurveyOptions, "survey"> & RenderOptions;
@@ -37,6 +37,8 @@ export function defineSurveyElement(tag = "kvesto-survey"): CustomElementConstru
     #options: SurveyElementOptions = {};
     #view: RenderedSurvey | null = null;
     #run = 0;
+    /** The inline survey, read once: the first render replaces the element's children, script included. */
+    #inline: unknown;
 
     /** Survey JSON, instead of an inline script or `api` + `survey-id`. */
     get survey(): unknown {
@@ -67,10 +69,9 @@ export function defineSurveyElement(tag = "kvesto-survey"): CustomElementConstru
     disconnectedCallback() {
       this.#teardown();
     }
-    /** The model is this element's own, so it goes with the view. */
+    /** The model is the view's own (`mountSurvey` disposes it), so it goes with the view. */
     #teardown() {
       this.#view?.destroy();
-      this.#view?.model.dispose();
       this.#view = null;
     }
     attributeChangedCallback() {
@@ -84,13 +85,30 @@ export function defineSurveyElement(tag = "kvesto-survey"): CustomElementConstru
       const storage = this.#options.storage ?? (api ? httpStorage({ baseUrl: api }) : undefined);
       let survey = this.#survey;
       if (survey === undefined) {
-        const inline = this.querySelector<HTMLScriptElement>(':scope > script[type="application/json"]');
-        if (inline?.textContent) survey = JSON.parse(inline.textContent);
+        if (this.#inline === undefined) {
+          const inline = this.querySelector<HTMLScriptElement>(':scope > script[type="application/json"]');
+          if (inline?.textContent) this.#inline = JSON.parse(inline.textContent);
+        }
+        survey = this.#inline;
       }
       const id = this.getAttribute("survey-id");
-      if (survey === undefined && id && storage) survey = await storage.loadSurvey(id);
-      // Another render started while this one waited.
-      if (run !== this.#run || survey === undefined || survey === null) return;
+      if (survey === undefined && id && storage) {
+        try {
+          survey = await storage.loadSurvey(id);
+        } catch (error) {
+          if (run !== this.#run || !this.isConnected) return;
+          this.#teardown();
+          const message = document.createElement("p");
+          message.className = "kv-error";
+          message.setAttribute("role", "alert");
+          message.textContent = "The survey could not be loaded.";
+          this.replaceChildren(message);
+          this.dispatchEvent(new CustomEvent("kvesto-error", { detail: error, bubbles: true }));
+          return;
+        }
+      }
+      // Another render started while this one waited, or the element left the page.
+      if (run !== this.#run || !this.isConnected || survey === undefined || survey === null) return;
       this.#teardown();
       const host = document.createElement("div");
       this.replaceChildren(host);
@@ -98,11 +116,14 @@ export function defineSurveyElement(tag = "kvesto-survey"): CustomElementConstru
       const layout = attr("layout");
       const theme = attr("theme");
       const locale = attr("locale");
-      const model = createSurvey({
+      // `mountSurvey` makes the model, and runs the kiosk when `mode` is "kiosk".
+      this.#view = mountSurvey(host, {
         ...this.#options,
         survey,
         ...(storage ? { storage } : {}),
         ...(locale ? { locale } : {}),
+        ...(layout === "page" || layout === "question" ? { layout } : {}),
+        ...(theme ? { theme: theme as Theme } : {}),
         onComplete: (result) => {
           this.dispatchEvent(new CustomEvent("kvesto-complete", { detail: result, bubbles: true }));
           return this.#options.onComplete?.(result);
@@ -111,11 +132,6 @@ export function defineSurveyElement(tag = "kvesto-survey"): CustomElementConstru
           this.dispatchEvent(new CustomEvent("kvesto-change", { detail: { answers, questionId }, bubbles: true }));
           this.#options.onChange?.(answers, questionId);
         },
-      });
-      this.#view = renderSurvey(host, model, {
-        ...this.#options,
-        ...(layout === "page" || layout === "question" ? { layout } : {}),
-        ...(theme ? { theme: theme as Theme } : {}),
       });
     }
   }

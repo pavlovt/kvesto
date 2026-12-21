@@ -159,4 +159,22 @@ describe("@kvesto/react", () => {
     expect(hookSecond).toHaveBeenCalledOnce();
     await act(async () => root2.unmount());
   });
+
+  it("<Survey> in kiosk mode starts over after a response", async () => {
+    const target = document.createElement("div");
+    document.body.append(target);
+    const onComplete = vi.fn();
+    const root = createRoot(target);
+    await act(async () => root.render(createElement(Survey, { survey, onComplete, mode: "kiosk", kiosk: { restartSeconds: 0.02 } })));
+    await act(async () => {
+      target.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    });
+    expect(onComplete).toHaveBeenCalledOnce();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 80));
+    });
+    expect(target.querySelector("form [data-question=name] input")).not.toBeNull();
+    await act(async () => root.unmount());
+    target.remove();
+  });
 });

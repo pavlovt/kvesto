@@ -93,4 +93,15 @@ describe("@kvesto/svelte", () => {
     expect(onComplete2).toHaveBeenCalledOnce();
     action.destroy();
   });
+
+  it("the survey action in kiosk mode starts over after a response", async () => {
+    const node = document.createElement("div");
+    const oncomplete = vi.fn();
+    const action = survey(node, { survey: definition, render: { mode: "kiosk", kiosk: { restartSeconds: 0.02 } }, oncomplete });
+    node.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await new Promise((r) => setTimeout(r, 80));
+    expect(oncomplete).toHaveBeenCalledOnce();
+    expect(node.querySelector("form [data-question=name] input")).not.toBeNull();
+    action.destroy();
+  });
 });

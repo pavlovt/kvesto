@@ -4,6 +4,7 @@
  */
 import {
   createSurvey,
+  mountSurvey,
   renderSurvey,
   type CreateSurveyOptions,
   type RenderOptions,
@@ -95,7 +96,13 @@ export function Survey(props: SurveyProps): ReactElement {
   useEffect(() => {
     if (!ref.current) return;
     const { modelOptions: m, renderOptions: r } = latest.current;
-    const own = props.model ? null : createSurvey(withLatest(m, { get current() { return latest.current.modelOptions; } }));
+    const modelWithLatest = () => withLatest(m, { get current() { return latest.current.modelOptions; } });
+    // Kiosk mode makes a new model for each respondent, so it needs the options and not one model.
+    if (!props.model && r.mode === "kiosk") {
+      const kiosk = mountSurvey(ref.current, { ...modelWithLatest(), ...r });
+      return () => kiosk.destroy();
+    }
+    const own = props.model ? null : createSurvey(modelWithLatest());
     const view = renderSurvey(ref.current, props.model ?? own!, r);
     return () => {
       view.destroy();

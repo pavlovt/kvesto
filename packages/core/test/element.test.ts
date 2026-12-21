@@ -72,4 +72,61 @@ describe("<kvesto-survey>", () => {
     el.remove();
     expect(disposeSecond).toHaveBeenCalledOnce();
   });
+
+  it("keeps its inline survey when it renders again", async () => {
+    const el = document.createElement("kvesto-survey") as HTMLElement & { model: { locale: string } | null };
+    el.innerHTML = `<script type="application/json">${JSON.stringify(survey)}</script>`;
+    document.body.append(el);
+    await tick();
+    el.setAttribute("locale", "de");
+    await tick();
+    expect(el.querySelector(".kv-title")!.textContent).toBe("Web component");
+    expect(el.model!.locale).toBe("de");
+    el.remove();
+  });
+
+  it("shows an error when the survey cannot be loaded", async () => {
+    const storage = { ...memoryStorage([]), loadSurvey: async () => Promise.reject(new Error("offline")) };
+    const el = document.createElement("kvesto-survey") as HTMLElement & { options: object };
+    el.setAttribute("survey-id", "wc");
+    el.options = { storage };
+    const failed = vi.fn();
+    el.addEventListener("kvesto-error", failed);
+    document.body.append(el);
+    await tick();
+    expect(el.querySelector(".kv-error")!.getAttribute("role")).toBe("alert");
+    expect(failed).toHaveBeenCalledOnce();
+    el.remove();
+  });
+
+  it("does not render a survey that finished loading after the element left the page", async () => {
+    let finish: (s: unknown) => void = () => {};
+    const storage = { ...memoryStorage([]), loadSurvey: () => new Promise<never>((r) => (finish = r as never)) };
+    const el = document.createElement("kvesto-survey") as HTMLElement & { options: object; model: unknown };
+    el.setAttribute("survey-id", "wc");
+    el.options = { storage };
+    document.body.append(el);
+    el.remove();
+    finish(survey);
+    await tick();
+    expect(el.querySelector("form")).toBeNull();
+    expect(el.model).toBeNull();
+  });
+
+  it("runs the kiosk when options.mode is kiosk, and disposes its model when it leaves", async () => {
+    const el = document.createElement("kvesto-survey") as HTMLElement & { survey: unknown; options: object; model: { dispose(): void } | null };
+    el.survey = survey;
+    el.options = { mode: "kiosk", kiosk: { restartSeconds: 0.02 } };
+    const done = vi.fn();
+    el.addEventListener("kvesto-complete", done);
+    document.body.append(el);
+    await tick();
+    el.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await new Promise((r) => setTimeout(r, 80));
+    expect(done).toHaveBeenCalledOnce();
+    expect(el.querySelector("form [data-question=name] input")).not.toBeNull();
+    const dispose = vi.spyOn(el.model!, "dispose");
+    el.remove();
+    expect(dispose).toHaveBeenCalled();
+  });
 });

@@ -4,6 +4,7 @@
  */
 import {
   createSurvey,
+  mountSurvey,
   renderSurvey,
   type CreateSurveyOptions,
   type RenderedSurvey,
@@ -51,26 +52,30 @@ export const Survey = defineComponent({
     const mount = () => {
       unmount();
       if (!el.value || (!props.model && props.survey === undefined)) return;
-      const model =
-        props.model ??
-        createSurvey({
-          ...props.options,
-          survey: props.survey,
-          onComplete: (result) => {
-            emit("complete", result);
-            return props.options.onComplete?.(result);
-          },
-          onChange: (answers, questionId) => {
-            emit("change", answers, questionId);
-            props.options.onChange?.(answers, questionId);
-          },
-        });
+      const modelOptions: CreateSurveyOptions = {
+        ...props.options,
+        survey: props.survey,
+        onComplete: (result) => {
+          emit("complete", result);
+          return props.options.onComplete?.(result);
+        },
+        onChange: (answers, questionId) => {
+          emit("change", answers, questionId);
+          props.options.onChange?.(answers, questionId);
+        },
+      };
+      // Kiosk mode makes a new model for each respondent, so it needs the options and not one model; it disposes them.
+      if (!props.model && props.render.mode === "kiosk") {
+        view = mountSurvey(el.value, { ...modelOptions, ...props.render });
+        return;
+      }
+      const model = props.model ?? createSurvey(modelOptions);
       if (!props.model) own = model;
       view = renderSurvey(el.value, model, props.render);
     };
     onMounted(mount);
     // Watch the values, not the objects: a new inline `options` or `render` object with the same values keeps the form.
-    watch([() => props.survey, () => props.model, () => props.options.locale, () => props.render.layout, () => JSON.stringify(props.render.theme ?? null), () => JSON.stringify(props.render.classes ?? null)], mount);
+    watch([() => props.survey, () => props.model, () => props.options.locale, () => props.render.layout, () => props.render.mode, () => JSON.stringify(props.render.theme ?? null), () => JSON.stringify(props.render.classes ?? null)], mount);
     onBeforeUnmount(unmount);
     return () => h("div", { ref: el });
   },

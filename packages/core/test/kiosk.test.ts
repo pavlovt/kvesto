@@ -69,4 +69,11 @@ describe("kiosk mode", () => {
     expect(kiosk.model.snapshot.answers).toEqual({});
     kiosk.destroy();
   });
+
+  it("disposes the model of the form on destroy", () => {
+    const kiosk = mountSurvey(target, { survey, mode: "kiosk" });
+    const dispose = vi.spyOn(kiosk.model, "dispose");
+    kiosk.destroy();
+    expect(dispose).toHaveBeenCalledOnce();
+  });
 });

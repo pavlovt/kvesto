@@ -5,6 +5,7 @@
  */
 import {
   createSurvey,
+  mountSurvey,
   renderSurvey,
   type CreateSurveyOptions,
   type RenderedSurvey,
@@ -44,26 +45,30 @@ export function survey(node: HTMLElement, params: SurveyActionParams) {
   const mount = () => {
     unmount();
     if (!current.model && current.survey === undefined) return;
-    const model =
-      current.model ??
-      createSurvey({
-        ...current.options,
-        survey: current.survey,
-        // Read `current` when called, so the callbacks of the latest update are the ones that run.
-        onComplete: (result) => {
-          current.oncomplete?.(result);
-          return current.options?.onComplete?.(result);
-        },
-        onChange: (answers, questionId) => {
-          current.onchange?.(answers as Record<string, unknown>, questionId);
-          current.options?.onChange?.(answers, questionId);
-        },
-      });
+    const modelOptions: CreateSurveyOptions = {
+      ...current.options,
+      survey: current.survey,
+      // Read `current` when called, so the callbacks of the latest update are the ones that run.
+      onComplete: (result) => {
+        current.oncomplete?.(result);
+        return current.options?.onComplete?.(result);
+      },
+      onChange: (answers, questionId) => {
+        current.onchange?.(answers as Record<string, unknown>, questionId);
+        current.options?.onChange?.(answers, questionId);
+      },
+    };
+    // Kiosk mode makes a new model for each respondent, so it needs the options and not one model; it disposes them.
+    if (!current.model && current.render?.mode === "kiosk") {
+      view = mountSurvey(node, { ...modelOptions, ...current.render });
+      return;
+    }
+    const model = current.model ?? createSurvey(modelOptions);
     if (!current.model) own = model;
     view = renderSurvey(node, model, current.render ?? {});
   };
   // `theme` and `classes` are compared by value: an inline object with the same content keeps the form and its answers.
-  const key = (p: SurveyActionParams) => [p.survey, p.model, p.options?.locale, p.render?.layout, JSON.stringify(p.render?.theme ?? null), JSON.stringify(p.render?.classes ?? null)];
+  const key = (p: SurveyActionParams) => [p.survey, p.model, p.options?.locale, p.render?.layout, p.render?.mode, JSON.stringify(p.render?.theme ?? null), JSON.stringify(p.render?.classes ?? null)];
   mount();
   return {
     update(next: SurveyActionParams) {

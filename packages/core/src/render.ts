@@ -1885,6 +1885,8 @@ function mountKiosk(target: El, options: CreateSurveyOptions & RenderOptions): R
       unsubscribe?.();
       warning?.remove();
       view?.destroy();
+      // Each form's model is made here, so it goes with the kiosk.
+      view?.model.dispose();
     },
   };
 

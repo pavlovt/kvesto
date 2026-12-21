@@ -97,4 +97,18 @@ describe("@kvesto/vue", () => {
     expect(target.querySelector("input")!.value).toBe("Ana");
     app.unmount();
   });
+
+  it("<Survey> with render.mode kiosk starts over after a response", async () => {
+    const target = document.createElement("div");
+    document.body.append(target);
+    const onComplete = vi.fn();
+    const app = createApp({ render: () => h(Survey, { survey, render: { mode: "kiosk", kiosk: { restartSeconds: 0.02 } }, onComplete }) });
+    app.mount(target);
+    await nextTick();
+    target.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await new Promise((r) => setTimeout(r, 80));
+    expect(onComplete).toHaveBeenCalledOnce();
+    expect(target.querySelector("form [data-question=name] input")).not.toBeNull();
+    app.unmount();
+  });
 });

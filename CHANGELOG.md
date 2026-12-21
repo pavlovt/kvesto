@@ -120,6 +120,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - UI kits and shared report: the invalid state of a control wins over the border and ring colours in the shadcn kit and in the Tailwind kit's dark mode; a picked hotspot region has one background; the shared report's table headings no longer carry both `text-end` and `text-start` (M93).
 - Translations reach hotspot regions, card-sort cards and groups, MaxDiff's best and worst labels, quiz feedback, quota messages and a grid column's validator message (translation export and import, the editor's translation panel and the runner) (M93).
 - MySQL: the server refuses to migrate unless `GET_LOCK` returned 1 (a time-out or NULL used to let it go on without the lock), and `reencrypt` skips a file deleted meanwhile and reports it as `skippedFiles` instead of aborting (M93).
+- `mode: "kiosk"` works in the React, Vue and Svelte wrappers and in `<kvesto-survey>` (they ignored it and showed a plain survey); a destroyed kiosk disposes its model; the element keeps its inline survey when it renders again, no longer renders a survey that finished loading after it left the page, and shows an error (and fires `kvesto-error`) when the survey cannot be loaded (M93).
 
 ### Infrastructure
 
