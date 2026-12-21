@@ -64,8 +64,8 @@ type TextValue = string | LocalizedText;
 const isText = (v: unknown): v is TextValue =>
   typeof v === "string" || (typeof v === "object" && v !== null && !Array.isArray(v) && Object.values(v).every((x) => typeof x === "string"));
 
-const ELEMENT_FIELDS = ["title", "description", "placeholder", "labelTrue", "labelFalse", "lowLabel", "highLabel", "addRowLabel", "markdown", "alt", "prefix", "suffix", "unit"];
-const LIST_FIELDS = ["choices", "rows", "columns", "items"];
+const ELEMENT_FIELDS = ["title", "description", "placeholder", "labelTrue", "labelFalse", "lowLabel", "highLabel", "addRowLabel", "markdown", "alt", "prefix", "suffix", "unit", "bestLabel", "worstLabel"];
+const LIST_FIELDS = ["choices", "rows", "columns", "items", "regions", "cards", "groups"];
 
 /**
  * Visit every display text in survey JSON with a stable key, and replace it
@@ -91,6 +91,8 @@ export function mapTexts<S>(survey: S, fn: (text: TextValue, key: string) => Tex
       const k = `${key}.${String(item.value)}`;
       field(item, "label", k);
       if (Array.isArray(item.choices)) list(item.choices, `${k}.choices`);
+      // A grid column's validators (`grid.columns.c1.validators.0.message`).
+      if (Array.isArray(item.validators)) (item.validators as Json[]).forEach((v, i) => field(v, "message", `${k}.validators.${i}.message`));
     }
   };
   const element = (el: Json) => {
@@ -101,6 +103,8 @@ export function mapTexts<S>(survey: S, fn: (text: TextValue, key: string) => Tex
     for (const name of LIST_FIELDS) list(el[name], `${id}.${name}`);
     const repeat = el.repeat as Json | undefined;
     if (repeat && typeof repeat === "object") for (const name of ["addLabel", "removeLabel", "itemTitle"]) field(repeat, name, `${id}.repeat.${name}`);
+    const feedback = el.feedback as Json | undefined;
+    if (feedback && typeof feedback === "object") for (const name of ["correct", "wrong"]) field(feedback, name, `${id}.feedback.${name}`);
     if (Array.isArray(el.validators)) (el.validators as Json[]).forEach((v, i) => field(v, "message", `${id}.validators.${i}.message`));
     if (Array.isArray(el.elements)) for (const child of el.elements as Json[]) element(child);
   };
@@ -116,6 +120,7 @@ export function mapTexts<S>(survey: S, fn: (text: TextValue, key: string) => Tex
   if (settings && typeof settings === "object") field(settings, "closedMessage", "survey.closedMessage");
   const auto = (settings as Json | undefined)?.autoresponder as Json | undefined;
   if (auto && typeof auto === "object") for (const name of ["subject", "message"]) field(auto, name, `survey.autoresponder.${name}`);
+  if (Array.isArray(doc.quotas)) for (const quota of doc.quotas as Json[]) field(quota, "message", `quota.${String(quota.id)}.message`);
   for (const page of (doc.pages as Json[] | undefined) ?? []) {
     field(page, "title", `page.${String(page.id)}.title`);
     for (const el of (page.elements as Json[] | undefined) ?? []) element(el);
