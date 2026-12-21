@@ -98,6 +98,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   the oldest. An audit row names the survey only for a valid id, and `GET /surveys/{id}?draft=true` is written to the
   audit log and counted in the `admin` budget, like the other requests for editors.
 - Inline files: a `data:` URL that is not base64 is sized by its length, and its type must be the file's type (M93).
+- OIDC sign-in: the callback requires the flow cookie's `state`, `nonce` and `verifier` to be text; discovery, the token request and the key request time out (`timeoutMs`, default 10 s); an ID token with `nbf` in the future is refused (M93).
 
 ### Infrastructure
 

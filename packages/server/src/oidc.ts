@@ -50,6 +50,8 @@ export interface OidcOptions {
    */
   recheckRole?: boolean;
   fetch?: typeof fetch;
+  /** How long discovery, the token request and the key request may each take, in ms. Default 10000. */
+  timeoutMs?: number;
 }
 
 export interface Session {
@@ -105,6 +107,7 @@ export async function verifyIdToken(
   if (claims.iss !== issuer) throw new Error("The ID token is from another issuer");
   if (!aud.includes(clientId)) throw new Error("The ID token is for another client");
   if (typeof claims.exp !== "number" || claims.exp * 1000 <= now) throw new Error("The ID token has expired");
+  if (claims.nbf !== undefined && (typeof claims.nbf !== "number" || claims.nbf * 1000 > now)) throw new Error("The ID token is not valid yet");
   if (claims.nonce !== nonce) throw new Error("The ID token's nonce doesn't match");
   return claims;
 }
@@ -142,7 +145,9 @@ export function sameOriginWrite(c: Context, trusted: readonly string[] = []): bo
 }
 
 export function oidcLogin(options: OidcOptions): { routes: OpenAPIHono; authorize: Authorize } {
-  const doFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
+  const rawFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
+  // A provider that never answers must not hold a request open for ever.
+  const doFetch: typeof fetch = (input, init) => rawFetch(input, { ...init, signal: AbortSignal.timeout(options.timeoutMs ?? 10_000) });
   // Without the trailing slash to build URLs; ID tokens are checked against the issuer exactly as configured.
   const issuer = options.issuer.replace(/\/+$/, "");
   let discovery: Promise<{ authorization_endpoint: string; token_endpoint: string; jwks_uri: string; end_session_endpoint?: string }> | null = null;
@@ -185,10 +190,11 @@ export function oidcLogin(options: OidcOptions): { routes: OpenAPIHono; authoriz
   });
 
   routes.openapi(api.oidcCallback, async (c) => {
-    const flow = unsigned<{ state: string; nonce: string; verifier: string }>(options.sessionSecret, getCookie(c, FLOW));
+    const flow = unsigned<{ state?: unknown; nonce?: unknown; verifier?: unknown }>(options.sessionSecret, getCookie(c, FLOW));
     deleteCookie(c, FLOW, { path: "/" });
     const code = c.req.query("code");
-    if (!flow || !code || c.req.query("state") !== flow.state) return c.json({ error: "The sign-in expired or was tampered with; try again" }, 400);
+    if (!flow || typeof flow.state !== "string" || typeof flow.nonce !== "string" || typeof flow.verifier !== "string") return c.json({ error: "The sign-in expired or was tampered with; try again" }, 400);
+    if (!code || c.req.query("state") !== flow.state) return c.json({ error: "The sign-in expired or was tampered with; try again" }, 400);
     const config = await discover();
     const tokenRes = await doFetch(config.token_endpoint, {
       method: "POST",

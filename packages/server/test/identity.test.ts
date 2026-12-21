@@ -367,6 +367,36 @@ describe("OpenID Connect sign-in", () => {
     expect((await me()).status).toBe(401);
   });
 
+  it("refuses an ID token that is not valid yet (nbf)", async () => {
+    const { verifyIdToken } = await import("../src/index.js");
+    const opts = { jwks: { keys: [jwk] }, issuer: ISSUER, clientId: "kvesto", nonce: "n" };
+    const soon = Math.floor(Date.now() / 1000) + 3600;
+    await expect(verifyIdToken(idToken({ ...good("n"), nbf: soon }), opts)).rejects.toThrow("not valid yet");
+    await expect(verifyIdToken(idToken({ ...good("n"), nbf: Math.floor(Date.now() / 1000) - 5 }), opts)).resolves.toMatchObject({ sub: "u1" });
+  });
+
+  it("refuses a sign-in flow cookie without text for state, nonce and verifier", async () => {
+    const { createHmac } = await import("node:crypto");
+    const { oidcLogin: make } = await import("../src/index.js");
+    const app = make({ issuer: ISSUER, clientId: "kvesto", redirectUri: "http://kvesto.test/auth/callback", sessionSecret: "session-secret-for-tests", role: () => "viewer", fetch: provider((n) => good(n)).fetch as unknown as typeof fetch }).routes;
+    const body = b64({ exp: Math.floor(Date.now() / 1000) + 600 });
+    const cookie = `kvesto_oidc=${body}.${createHmac("sha256", "session-secret-for-tests").update(body).digest("base64url")}`;
+    const back = await app.request("http://kvesto.test/auth/callback?code=good-code", { headers: { cookie } });
+    expect(back.status).toBe(400);
+  });
+
+  it("gives up on a provider that doesn't answer", async () => {
+    const hang = vi.fn((_url: string | URL, init?: RequestInit) => new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted")))));
+    const { oidcLogin: make } = await import("../src/index.js");
+    const login = make({ issuer: ISSUER, clientId: "kvesto", redirectUri: "http://kvesto.test/auth/callback", sessionSecret: "s", role: () => "viewer", fetch: hang as unknown as typeof fetch, timeoutMs: 50 });
+    const app = new (await import("@hono/zod-openapi")).OpenAPIHono();
+    app.route("/", login.routes);
+    app.onError((_e, c) => c.json({ error: "x" }, 502));
+    const started = Date.now();
+    expect((await app.request("http://kvesto.test/auth/login")).status).toBe(502);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
   it("refuses an ID token signed with another key", async () => {
     const { verifyIdToken } = await import("../src/index.js");
     const other = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey;
