@@ -205,6 +205,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - SECURITY.md and the threat model: the supported version is 0.6.x, the four missing packages are listed (`@kvesto/import`, `@kvesto/integrations`, `@kvesto/intercept`, `@kvesto/mcp`), and `users.totp` (the second step's secrets) is stated as not sealed with the encryption keys (M93).
 - The app template's `.env.example` lists the ten server settings it left out (among them `KVESTO_SMTP_URL`, `KVESTO_TRUST_PROXY` and the Turnstile keys) and says that `KVESTO_DATABASE_URL` takes MySQL too (M93).
 - The editor and dashboard READMEs match the code again: `editor.save` in the locale keys, the missing editor props and the ten views, the missing dashboard props and the exports the dashboard README left out, and the new `allowedFileOrigins` of `SurveyResults` (its name and shape may still change) (M93).
+- Self-hosting: after `reencrypt` on SQLite the old plain text stays in free pages of the file until it is vacuumed, so vacuum it and replace the old backups; the test of the sealed "Other" text vacuums before it reads the raw file (M93).
 
 ## [0.6.0] - 2026-12-19
 

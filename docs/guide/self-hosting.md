@@ -137,7 +137,8 @@ without the keys.
 The keys cover `pii` answers, uploaded files, webhook secrets and contacts (addresses and names) only. Users' emails,
 other answers, survey definitions, comments, the audit log and the secret kept in the `settings` table are stored in
 the clear, so encrypt the disk and protect the database and its backups. After turning encryption on, run
-`kvesto-server reencrypt` once to encrypt what was stored before.
+`kvesto-server reencrypt` once to encrypt what was stored before. On SQLite the old plain text stays in free pages of the database file until the file is vacuumed
+(`VACUUM`) and in older backups, so vacuum it after `reencrypt` and replace the old backups.
 
 ## Postgres
 

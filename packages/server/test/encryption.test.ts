@@ -90,6 +90,9 @@ describe("encryption at rest", () => {
     expect(stored().some((a) => a.includes("Old Mauve"))).toBe(false);
     const items = (await (await s.json("GET", "/surveys/other/responses")).json()).items as { answers: Record<string, string> }[];
     expect(items.map((r) => r.answers["color.other"]).sort()).toEqual(["Hidden Teal", "Old Mauve"]);
+    // An UPDATE leaves the old bytes in a free page until the file is vacuumed (`reencrypt` does not do that), so the
+    // raw file is checked after a VACUUM.
+    s.db.$client.exec("vacuum");
     s.close();
     expect(onDisk(file)).not.toMatch(/Hidden Teal|Old Mauve/);
   });
