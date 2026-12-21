@@ -23,7 +23,8 @@ const INSTALL_PROD: Record<PackageManager, string> = {
   npm: "npm install --omit=dev",
   pnpm: "pnpm install --prod",
   yarn: "yarn install --production",
-  bun: "bun install --production",
+  // the base image is node, which has no bun: install it first
+  bun: "npm install -g bun && bun install --production",
 };
 const FRAMEWORK_NAMES = { plain: "plain JavaScript", react: "React", vue: "Vue", svelte: "Svelte" } as const;
 const VERSIONS = { vite: "^7.3.8", typescript: "^5.9.3", pg: "^8.23.1" };

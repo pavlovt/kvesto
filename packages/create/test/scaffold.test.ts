@@ -146,6 +146,12 @@ describe("scaffold", () => {
     expect(readFileSync(join(dir, "Dockerfile"), "utf8")).toContain("pnpm install --prod");
   });
 
+  it("installs bun in the node image of the bun Dockerfile", () => {
+    const dir = join(root, "bun-one");
+    scaffold(resolveOptions(parseGiven([dir, "--pm", "bun", "--features", "docker"]), {}, "npm"), templates, own.version);
+    expect(readFileSync(join(dir, "Dockerfile"), "utf8")).toContain("npm install -g bun && bun install --production");
+  });
+
   it("leaves no template placeholder behind, and every file is valid", () => {
     const combos = [
       ["--template", "app", "--features", "docker,postgres,oidc", "--auth", "accounts"],

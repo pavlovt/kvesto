@@ -58,6 +58,11 @@ async function setup(shop: Survey = survey) {
 }
 
 describe("payments", () => {
+  it("answers 400 for a malformed percent-encoded payment id", async () => {
+    const payments = createPayments({ provider: mockStripe().provider, loadSurvey: () => null });
+    expect((await payments.handle(new Request("https://x/payments/status/%"))).status).toBe(400);
+  });
+
   it("creates the checkout from the survey's price, never from the request", async () => {
     const { start, asked, payments } = await setup();
     const res = await checkout(payments, { surveyId: "shop", questionId: "fee", amount: 1, currency: "usd" });

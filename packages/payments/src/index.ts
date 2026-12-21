@@ -410,7 +410,15 @@ export function createPayments(options: PaymentsOptions): Payments {
       if (request.method === "POST" && path.endsWith("/checkout")) return checkout(request);
       if (request.method === "POST" && path.endsWith("/webhook")) return webhook(request);
       const read = /\/status\/([^/]+)$/.exec(path);
-      if (request.method === "GET" && read) return status(decodeURIComponent(read[1]!));
+      if (request.method === "GET" && read) {
+        let id: string;
+        try {
+          id = decodeURIComponent(read[1]!);
+        } catch {
+          return json({ error: "Bad payment id" }, 400);
+        }
+        return status(id);
+      }
       return json({ error: "Not found" }, 404);
     },
     verifier: {

@@ -115,6 +115,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - Framework wrappers: a new inline `render` or `options` object with the same values no longer remounts the Vue or Svelte form and empties it (`theme` and `classes` are compared by value); Svelte reads `options` and callbacks when called; React uses the latest `onComplete` and `onChange` in `useSurvey` and `<Survey>` (M93).
 - Conditions that compare a number (`gt`, `gte`, `lt`, `lte`, `eq`, `neq`, `in`, `notIn`) now match the text answer of a number input: the answer is read as a number when the expected value is one (M93).
 - MCP `get_survey` falls back to the published survey, with a note saying so, when the token (viewer or analyst) cannot read the draft, instead of failing with 403 (M93).
+- `@kvesto/payments`: `GET …/status/<malformed %-encoding>` answers 400 instead of 500; `create-kvesto --pm bun` writes a valid Dockerfile (it installs bun in the node image); the embed template's README says where its built site and `/api` go in production (M93).
 
 ### Infrastructure
 
