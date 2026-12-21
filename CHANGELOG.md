@@ -192,6 +192,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - `kvesto-server`: `KVESTO_SESSION_HOURS` also sets the length of OIDC sessions; the localhost admin origins are no longer a default when sign-in is on; `reencrypt`, `reset-password` and `reset-two-factor` run before `KVESTO_SURVEYS_DIR` seeding, and `reencrypt` names `KVESTO_ENCRYPTION_KEYS` when it is missing; `KVESTO_TRUST_PROXY` must be a whole number, 0 or more, or the server refuses to start (M93).
 - A survey with quality checks keeps the 500 responses it compares with for 5 seconds per survey instead of loading them on every submission; the window is renewed with each accepted response and dropped when a response is edited or deleted or the survey changes (M93).
 - A shared report keeps only the answers it shows while it reads responses page by page, and `answers_as=original` selects only the first revision's answers instead of every revision's (M93).
+- create-kvesto: the app template with `--auth accounts` no longer writes a root admin key (`KVESTO_API_KEYS`) to `.env`; people sign in with accounts and the first owner is created on the first screen (M93).
 
 ### Docs
 

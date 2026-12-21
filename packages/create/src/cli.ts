@@ -70,8 +70,10 @@ function finish(options: Options): number {
   }
   console.log("\nNext:\n" + steps.filter(Boolean).map((s) => `  ${s}`).join("\n"));
   if (options.server) {
-    console.log(`\nYour admin key (also in ${result.envFile}, which git ignores):\n  ${result.adminKey}`);
-    console.log("It signs you in to the app at http://localhost:3000/app. Store it somewhere safe: it is not shown again.");
+    if (result.adminKey) {
+      console.log(`\nYour admin key (also in ${result.envFile}, which git ignores):\n  ${result.adminKey}`);
+      console.log("It signs you in to the app at http://localhost:3000/app. Store it somewhere safe: it is not shown again.");
+    }
     if (options.auth === "accounts") console.log("Accounts are on: open the app before anyone else can, to create the first owner (the setup code is printed when the server starts).");
   }
   if (options.features.includes("postgres")) console.log("\nPostgres: start one with `docker compose up -d postgres` (the address and password are in the settings).");

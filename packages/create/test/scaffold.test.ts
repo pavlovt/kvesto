@@ -66,13 +66,21 @@ describe("scaffold", () => {
     expect(p.result.files).toEqual(expect.arrayContaining([".env", ".env.example", ".gitignore", "README.md", "package.json", "surveys/customer-feedback.json"]));
     const env = p.read(".env");
     expect(env).toMatch(/^KVESTO_SECRET=[0-9a-f]{64}$/m);
-    expect(env).toContain(`KVESTO_API_KEYS=${p.result.adminKey}`);
+    expect(p.result.adminKey).toBeUndefined();
+    expect(env).not.toContain("KVESTO_API_KEYS");
+    expect(p.read(".env.example")).not.toMatch(/^KVESTO_API_KEYS=.+/m);
     expect(env).toContain("KVESTO_LOCAL_ACCOUNTS=on");
     expect(env).toContain("KVESTO_SURVEYS_DIR=./surveys");
     expect(p.read(".gitignore")).toMatch(/^\.env$/m);
     expect(p.read(".gitignore")).toMatch(/^data\/$/m);
     expect(p.read("README.md")).toContain("Open it before anyone else can");
     expect(JSON.parse(p.read("package.json")).scripts).toMatchObject({ start: expect.any(String), validate: expect.any(String), lint: expect.any(String) });
+  });
+  it("app with the key auth keeps the root admin key; embed with accounts too", () => {
+    const k = make([]);
+    expect(k.read(".env")).toContain(`KVESTO_API_KEYS=${k.result.adminKey}`);
+    const e = make(["--template", "embed", "--auth", "accounts"]);
+    expect(e.read("server/.env")).toContain(`KVESTO_API_KEYS=${e.result.adminKey}`);
   });
   it("two projects get different secrets", () => {
     expect(make([]).result.adminKey).not.toBe(make([]).result.adminKey);

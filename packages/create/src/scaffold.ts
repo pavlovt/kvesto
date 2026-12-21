@@ -9,7 +9,8 @@ export interface ScaffoldResult {
   dir: string;
   name: string;
   /** The admin key put in the `.env`: shown once at the end, then only in that file. */
-  adminKey: string;
+  /** The root admin key; undefined for the app template with accounts, where people sign in with accounts. */
+  adminKey: string | undefined;
   /** Where the settings are (relative to the project). */
   envFile: string;
   /** Every file written, relative to the project, with `/` separators. */
@@ -154,7 +155,7 @@ export function scaffold(options: Options, templatesDir: string, version: string
   if (dockerFeature) put("docker-compose.yml", render(readFileSync(t("features", dockerFeature, "docker-compose.yml"), "utf8"), ctx));
 
   // --- the settings -----------------------------------------------------------------------------------------------------
-  const adminKey = `kv_${randomBytes(24).toString("base64url")}`;
+  const adminKey = template === "app" && accounts ? undefined : `kv_${randomBytes(24).toString("base64url")}`;
   const pgPassword = randomBytes(18).toString("base64url");
   const dataDir = template === "embed" ? "./server/data" : "./data";
   const env = [
@@ -164,7 +165,7 @@ export function scaffold(options: Options, templatesDir: string, version: string
     ...(postgres ? [`KVESTO_DATABASE_URL=postgres://kvesto:${pgPassword}@localhost:5432/kvesto`, `POSTGRES_PASSWORD=${pgPassword}`] : [`KVESTO_DB=${dataDir}/kvesto.db`]),
     ...(hasSurvey ? ["KVESTO_SURVEYS_DIR=./surveys"] : []),
     `KVESTO_SECRET=${randomBytes(32).toString("hex")}`,
-    `KVESTO_API_KEYS=${adminKey}`,
+    ...(adminKey ? [`KVESTO_API_KEYS=${adminKey}`] : []),
     ...(accounts ? ["KVESTO_LOCAL_ACCOUNTS=on"] : []),
     "",
   ].join("\n") + (has("oidc") ? readFileSync(t("features/oidc/env.txt"), "utf8") : "");
