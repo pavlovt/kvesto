@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { Hono } from "hono";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createApp, createSqliteDb, drizzleRepository, openAccess } from "../src/index.js";
 import { shutdown } from "../src/shutdown.js";
 
@@ -17,6 +18,7 @@ const survey = (settings: Record<string, unknown> = {}) => ({
 
 const cleanup: (() => void)[] = [];
 afterEach(() => cleanup.splice(0).forEach((f) => f()));
+afterAll(() => vi.restoreAllMocks());
 
 const until = async (done: () => boolean, ms: number) => {
   for (const end = Date.now() + ms; Date.now() < end; ) {
@@ -27,8 +29,12 @@ const until = async (done: () => boolean, ms: number) => {
 };
 
 /** The command itself, in this process: only the listening is left out, and `process.exit` is watched. */
-async function command(file: string, env: Record<string, string> = {}) {
-  const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+async function command(file: string, env: Record<string, string> = {}, exitStops = false) {
+  const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+    // A real exit ends the program there: with `exitStops` the start stops at the first exit, as it would.
+    if (exitStops) throw new Error(`exit ${code}`);
+  }) as never);
+  exit.mockClear();
   const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
   for (const [name, value] of Object.entries({ KVESTO_DB: file, KVESTO_API_KEYS: "test-key", KVESTO_APP: "off", KVESTO_DATABASE_URL: "", KVESTO_SURVEYS_DIR: "", KVESTO_PURGE_HOURS: "", KVESTO_SECRET: "", ...env })) {
     if (value) vi.stubEnv(name, value);
@@ -48,11 +54,15 @@ async function command(file: string, env: Record<string, string> = {}) {
     for (const l of process.listeners("SIGINT")) if (!before.has(l)) process.off("SIGINT", l);
     vi.doUnmock("@hono/node-server");
     vi.unstubAllEnvs();
-    exit.mockRestore();
+    // `exit` stays mocked until the file ends: an earlier start's 10-second shutdown timer may fire after this.
     log.mockRestore();
   };
   cleanup.push(restore);
-  await import("../src/serve.js");
+  try {
+    await import("../src/serve.js");
+  } catch (e) {
+    if (!exitStops || !String(e).includes("exit ")) throw e;
+  }
   return {
     exit,
     logged: () => log.mock.calls.map((c) => String(c[0])),
@@ -142,6 +152,75 @@ describe("kvesto-server", () => {
     // `process.exit` is mocked, so the server went on: close its database through its own shutdown.
     expect(server.exit).toHaveBeenCalledWith(1);
     expect(errors.mock.calls.map((c) => String(c[0])).join("\n")).toContain(`${name} must be a positive number`);
+    await server.stop();
+  }, 15_000);
+
+  it.each(["1.5", "-1", "abc"])("refuses KVESTO_TRUST_PROXY=%s: it must be a whole number, 0 or more (M93)", async (value) => {
+    const dir = mkdtempSync(join(tmpdir(), "kvesto-serve-"));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    cleanup.push(() => {
+      errors.mockRestore();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    });
+    const server = await command(join(dir, "kvesto.db"), { KVESTO_TRUST_PROXY: value });
+    expect(server.exit).toHaveBeenCalledWith(1);
+    expect(errors.mock.calls.map((c) => String(c[0])).join("\n")).toContain("KVESTO_TRUST_PROXY must be a whole number, 0 or more");
+    await server.stop();
+  }, 15_000);
+
+  it("says which setting `reencrypt` is missing, and runs before the seeding (M93)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kvesto-serve-"));
+    const surveys = join(dir, "surveys");
+    mkdirSync(surveys);
+    writeFileSync(join(surveys, "s.json"), JSON.stringify(survey()));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const argv = process.argv;
+    cleanup.push(() => {
+      process.argv = argv;
+      errors.mockRestore();
+      // The start stopped before it could shut down, so its database file may stay locked on Windows.
+      try {
+        rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      } catch {
+        // Left in the temporary folder.
+      }
+    });
+    process.argv = [argv[0]!, "serve.js", "reencrypt"];
+    const server = await command(join(dir, "kvesto.db"), { KVESTO_SURVEYS_DIR: surveys }, true);
+    expect(server.exit).toHaveBeenCalledWith(1);
+    expect(errors.mock.calls.map((c) => String(c[0])).join("\n")).toContain("KVESTO_ENCRYPTION_KEYS");
+    expect(server.logged().some((l) => l.startsWith("Added the survey"))).toBe(false);
+  }, 15_000);
+
+  it("gives no localhost origins by default when sign-in is on (M93)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kvesto-serve-"));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+    const server = await command(join(dir, "kvesto.db"), { KVESTO_API_KEYS: "", KVESTO_LOCAL_ACCOUNTS: "on", KVESTO_SECRET: "a-long-random-secret" });
+    const res = await server.request("/surveys", { method: "OPTIONS", headers: { origin: "http://localhost:5173", "access-control-request-method": "GET" } });
+    expect(res.headers.get("access-control-allow-origin")).toBeNull();
+    await server.stop();
+  }, 15_000);
+
+  it("passes KVESTO_SESSION_HOURS to the OIDC sign-in too (M93)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kvesto-serve-"));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+    let options: { sessionSeconds?: number } | undefined;
+    vi.doMock("../src/oidc.js", async (original) => ({
+      ...(await original<typeof import("../src/oidc.js")>()),
+      oidcLogin: (o: { sessionSeconds?: number }) => {
+        options = o;
+        return { routes: new Hono() };
+      },
+    }));
+    cleanup.push(() => vi.doUnmock("../src/oidc.js"));
+    const server = await command(join(dir, "kvesto.db"), {
+      KVESTO_SESSION_HOURS: "2",
+      KVESTO_SECRET: "a-long-random-secret",
+      KVESTO_OIDC_ISSUER: "https://idp.example.com",
+      KVESTO_OIDC_CLIENT_ID: "kvesto",
+      KVESTO_PUBLIC_URL: "https://forms.example.com",
+    });
+    expect(options?.sessionSeconds).toBe(7200);
     await server.stop();
   }, 15_000);
 

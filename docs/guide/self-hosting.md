@@ -104,14 +104,14 @@ Everything is configured with environment variables.
 | `KVESTO_OIDC_REQUIRE_VERIFIED_EMAIL` | off | An email the provider marks `email_verified: false` is never trusted (for admins, allowed domains or invitations); `on` also ignores one it doesn't mark as verified, for providers that always send the claim |
 | `KVESTO_LOCAL_ACCOUNTS` | off | `on` keeps accounts (email and password) in this server's database (needs `KVESTO_SECRET`) |
 | `KVESTO_SETUP_CODE` | made at each start while there are no accounts | The code for the first-run screen |
-| `KVESTO_MIN_PASSWORD_LENGTH`, `KVESTO_SESSION_HOURS` | `12`, `8` | Shortest password, and how long a sign-in lasts |
+| `KVESTO_MIN_PASSWORD_LENGTH`, `KVESTO_SESSION_HOURS` | `12`, `8` | Shortest password, and how long a sign-in lasts (accounts and OIDC alike) |
 | `KVESTO_SMTP_URL` | none | Lets the server send mail itself (response emails, invitations, reset links): `smtp://user:password@host:587?from=Kvesto%20%3Ckvesto@example.com%3E` upgrades with STARTTLS, `smtps://…:465?…` is TLS from the start. A password is not sent over an unencrypted connection (except to the same machine) unless `?insecure=1`. `&tls=required` sends nothing unless the connection is encrypted (`smtps://` or STARTTLS); without it, mail goes in clear when the server has no STARTTLS. A message is dropped after 60 s in all. One connection per message, plain text; for a high volume pass your own `sendMail` |
 | `KVESTO_TURNSTILE_SECRET`, `KVESTO_TURNSTILE_SITE_KEY` | none | Both: [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) for surveys with `settings.antiSpam.challenge`. The survey's page shows the widget when the answers are sent, and the server checks the token |
 | `KVESTO_ENCRYPTION_KEYS` | none | `id:base64key,…` encrypts `pii` answers, files, webhook secrets and contacts at rest |
 | `KVESTO_S3_BUCKET`, `KVESTO_S3_REGION`, `KVESTO_S3_ACCESS_KEY_ID`, `KVESTO_S3_SECRET_ACCESS_KEY`, `KVESTO_S3_ENDPOINT`, `KVESTO_S3_PREFIX` | none | Keep uploaded files in an S3-compatible bucket instead of the database |
-| `KVESTO_ADMIN_ORIGINS` | none with keys | Other origins allowed to call the admin routes from a browser (not needed for `/app`). Sign-in doesn't work from them: they need a token |
+| `KVESTO_ADMIN_ORIGINS` | none with keys or sign-in | Other origins allowed to call the admin routes from a browser (not needed for `/app`). Sign-in doesn't work from them: they need a token |
 | `KVESTO_RATE_LIMIT` | on | `off` turns the rate limits off |
-| `KVESTO_TRUST_PROXY` | `0` | How many proxies sit in front, for client addresses |
+| `KVESTO_TRUST_PROXY` | `0` | How many proxies sit in front, for client addresses (a whole number, 0 or more; anything else stops the start) |
 | `KVESTO_DOCS` | off | `on` serves `/openapi.json` and the API reference at `/docs` (its script comes from a CDN) |
 | `KVESTO_PURGE_HOURS` | `24` | How often responses older than their survey's `retentionDays` are deleted (also at start); `off` never deletes them |
 

@@ -184,6 +184,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   when the `survey` argument is a string: `validate_survey` used to answer `Invalid input: expected object, received string`
   at an empty path, and the other two said that `survey` must be a document with an `id` (M92).
 - `GET /audit.csv` is sent as a stream, a page of the log at a time, so a long audit log is no longer built in memory first (M93).
+- `kvesto-server`: `KVESTO_SESSION_HOURS` also sets the length of OIDC sessions; the localhost admin origins are no longer a default when sign-in is on; `reencrypt`, `reset-password` and `reset-two-factor` run before `KVESTO_SURVEYS_DIR` seeding, and `reencrypt` names `KVESTO_ENCRYPTION_KEYS` when it is missing; `KVESTO_TRUST_PROXY` must be a whole number, 0 or more, or the server refuses to start (M93).
 
 ### Docs
 

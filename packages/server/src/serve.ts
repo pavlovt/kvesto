@@ -37,14 +37,25 @@ function positive(name: string, fallback?: number): number | undefined {
 const port = positive("PORT", 3000)!;
 const sessionHours = positive("KVESTO_SESSION_HOURS");
 const minPasswordLength = positive("KVESTO_MIN_PASSWORD_LENGTH");
+// KVESTO_TRUST_PROXY: how many proxies sit in front. A fraction or a negative number would put every client in one
+// rate-limit bucket, so only a whole number, 0 or more, is accepted.
+const trustProxyRaw = (process.env.KVESTO_TRUST_PROXY ?? "").trim();
+const trustProxy = trustProxyRaw ? Number(trustProxyRaw) : 0;
+if (!Number.isInteger(trustProxy) || trustProxy < 0) {
+  console.error("KVESTO_TRUST_PROXY must be a whole number, 0 or more (the number of proxies in front of the server)");
+  process.exit(1);
+}
 const dbFile = process.env.KVESTO_DB ?? "kvesto.db";
 
 // Comma-separated admin keys. Without them the server is open (fine on localhost, not on the internet).
 const keys = (process.env.KVESTO_API_KEYS ?? "").split(",").map((k) => k.trim()).filter(Boolean);
 
+const localAccounts = ["on", "true", "1"].includes((process.env.KVESTO_LOCAL_ACCOUNTS ?? "").toLowerCase());
+const signIn = !!process.env.KVESTO_OIDC_ISSUER || localAccounts;
+
 // Comma-separated origins allowed to call the admin routes from a browser (your editor and dashboard). Without
-// API keys (local development) the default is the apps' dev servers.
-const adminOrigins = (process.env.KVESTO_ADMIN_ORIGINS ?? (keys.length ? "" : "http://localhost:5173,http://localhost:5174"))
+// API keys and sign-in (local development) the default is the apps' dev servers.
+const adminOrigins = (process.env.KVESTO_ADMIN_ORIGINS ?? (keys.length || signIn ? "" : "http://localhost:5173,http://localhost:5174"))
   .split(",")
   .map((o) => o.trim())
   .filter(Boolean);
@@ -97,24 +108,16 @@ if (databaseUrl) {
   closeDatabase = () => void db.$client.close();
 }
 
-// KVESTO_SURVEYS_DIR: the surveys in this folder (*.json) are added when they aren't in the database yet, and never
-// changed after that, so a new project starts with its example survey and keeps what you edit in the app.
-const surveysDir = process.env.KVESTO_SURVEYS_DIR;
-if (surveysDir) {
-  try {
-    const seeded = await seedSurveys(repository, surveysDir);
-    for (const id of seeded.created) console.log(`Added the survey "${id}" from ${surveysDir}`);
-    for (const bad of seeded.invalid) console.error(`Skipped ${bad.file} in ${surveysDir}: ${bad.problem}`);
-  } catch (e) {
-    console.error(`Could not read KVESTO_SURVEYS_DIR (${surveysDir}): ${e instanceof Error ? e.message : e}`);
-  }
-}
-
 // `kvesto-server reencrypt`: encrypt everything with the current key, then exit.
 if (process.argv[2] === "reencrypt") {
-  const done = await repository.reencrypt();
-  console.log(`Re-encrypted ${done.responses} responses, ${done.files} files, ${done.webhooks} webhook secrets and ${done.contacts} contacts with key "${encryption!.current}"`);
-  process.exit(0);
+  if (!encryption) {
+    console.error("reencrypt needs KVESTO_ENCRYPTION_KEYS (id:base64key, the first one current)");
+    process.exit(1);
+  } else {
+    const done = await repository.reencrypt();
+    console.log(`Re-encrypted ${done.responses} responses, ${done.files} files, ${done.webhooks} webhook secrets and ${done.contacts} contacts with key "${encryption.current}"`);
+    process.exit(0);
+  }
 }
 
 // `kvesto-server reset-password <email>`: print a one-time link that sets a new password for a local account, then
@@ -148,6 +151,19 @@ if (process.argv[2] === "reset-two-factor") {
   }
 }
 
+// KVESTO_SURVEYS_DIR: the surveys in this folder (*.json) are added when they aren't in the database yet, and never
+// changed after that, so a new project starts with its example survey and keeps what you edit in the app.
+const surveysDir = process.env.KVESTO_SURVEYS_DIR;
+if (surveysDir) {
+  try {
+    const seeded = await seedSurveys(repository, surveysDir);
+    for (const id of seeded.created) console.log(`Added the survey "${id}" from ${surveysDir}`);
+    for (const bad of seeded.invalid) console.error(`Skipped ${bad.file} in ${surveysDir}: ${bad.problem}`);
+  } catch (e) {
+    console.error(`Could not read KVESTO_SURVEYS_DIR (${surveysDir}): ${e instanceof Error ? e.message : e}`);
+  }
+}
+
 // Sign-in with OpenID Connect (needs KVESTO_SECRET to sign the session). The people in KVESTO_OIDC_ADMINS (emails) are
 // owners everywhere; everyone else gets KVESTO_OIDC_DEFAULT_ROLE (default "viewer", or "none" to refuse them) for surveys
 // with no workspace, and the role of their membership in a workspace's surveys. KVESTO_OIDC_ALLOWED_DOMAINS limits
@@ -160,7 +176,6 @@ const publicUrl = process.env.KVESTO_PUBLIC_URL;
 // Sign-in with an email and password kept by this server, for a team with no identity provider. The first owner is
 // created on the app's first-run screen with a setup code, which is KVESTO_SETUP_CODE or one made at each start
 // (and printed) while there are no accounts.
-const localAccounts = ["on", "true", "1"].includes((process.env.KVESTO_LOCAL_ACCOUNTS ?? "").toLowerCase());
 let login: ReturnType<typeof oidcLogin> | undefined;
 let oidcRole: OidcOptions["role"] | undefined;
 // The admin keys allow everything; the tokens they make with `POST /tokens` are accepted next to them.
@@ -197,6 +212,7 @@ if (oidcIssuer || localAccounts) {
       redirectUri: `${publicUrl!.replace(/\/$/, "")}/auth/callback`,
       sessionSecret: secret,
       afterLogin: "/app",
+      ...(sessionHours ? { sessionSeconds: sessionHours * 3600 } : {}),
       requireVerifiedEmail: ["on", "true", "1"].includes((process.env.KVESTO_OIDC_REQUIRE_VERIFIED_EMAIL ?? "").toLowerCase()),
       role: oidcRole,
       recheckRole: true,
@@ -281,7 +297,7 @@ const app = createApp({
   adminCors: adminOrigins.length ? adminOrigins : false,
   // Rate limits are on unless KVESTO_RATE_LIMIT=off. Behind a proxy, set KVESTO_TRUST_PROXY to the number of proxies.
   rateLimit: process.env.KVESTO_RATE_LIMIT !== "off",
-  clientAddress: { trustProxy: Number(process.env.KVESTO_TRUST_PROXY ?? 0) || 0 },
+  clientAddress: { trustProxy },
   // Uploads no response refers to are deleted after a day, checked every hour.
   uploads: { sweepEverySeconds: 3600 },
   ...(purgeHours ? { purgeEverySeconds: purgeHours * 3600 } : {}),
