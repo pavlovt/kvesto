@@ -551,7 +551,7 @@ describe("shared reports (M61)", () => {
     mountSharedReport(target, { baseUrl: "http://k.test", token: "kvr_x", fetch: fetchMock });
     await settle();
     expect(target.querySelector("h1")?.textContent).toBe("Poll");
-    expect([...target.querySelectorAll(".kv-dash-num")].map((e) => e.textContent)).toEqual(["7", "< 5"]);
+    expect([...target.querySelectorAll(".kv-dash-num")].map((e) => e.textContent)).toEqual(["7", "hidden"]);
     expect(target.textContent).toContain("is not shown: too few responses");
     const bad = document.createElement("div");
     mountSharedReport(bad, { baseUrl: "http://k.test", token: "kvr_x", fetch: (async () => new Response("{}", { status: 401 })) as unknown as typeof fetch });

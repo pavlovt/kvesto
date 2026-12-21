@@ -196,6 +196,7 @@ export const de: DashboardLabels = {
   "report.loading": "Wird geladen…",
   "report.linkNotValid": "Dieser Link ist nicht mehr gültig.",
   "report.couldNotLoad": "Der Bericht konnte nicht geladen werden ({status}).",
+  "report.hiddenFigure": "ausgeblendet",
   "report.baseNote": "{base} Antworten. Gruppen unter {minimum} werden nicht angezeigt.",
   "report.answered": "{n} beantwortet",
   "report.average": "Durchschnitt: {value}",

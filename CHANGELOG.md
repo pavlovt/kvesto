@@ -205,6 +205,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - A password change or reset also ends the API tokens the person made, and turning on the second step ends their other sessions (the one that did it stays signed in) (M93).
 - A retry of a response submission with an idempotency key answers with `{ id, status, createdAt }` only, no longer with the stored answers (M93).
 - A shared report no longer lets a hidden count be worked out by subtraction: when a question, a cross-tab row or column, or a line of totals would hide just one count, the next-smallest is hidden too, and a question with a hidden count shows no average or score; in a cross-tab a shown cell leaves out the percentages and expected count of a hidden total, and the chi-square test is left out (M93).
+- The shared report page shows every hidden figure as "hidden" (German: "ausgeblendet") instead of `< minimum`, because a count hidden as the complement of a small one can be above the minimum (M93).
 
 ### Docs
 

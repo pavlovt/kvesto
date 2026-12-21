@@ -198,6 +198,7 @@ export const en = {
   "report.loading": "Loading…",
   "report.linkNotValid": "This link is not valid any more.",
   "report.couldNotLoad": "The report could not be loaded ({status}).",
+  "report.hiddenFigure": "hidden",
   "report.baseNote": "{base} responses. Groups under {minimum} are not shown.",
   "report.answered": "{n} answered",
   "report.average": "Average: {value}",

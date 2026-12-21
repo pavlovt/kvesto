@@ -29,7 +29,7 @@
       })
       .catch((e: Error) => (error = e.message));
   });
-  const shown = (n: number | null) => (n === null ? `< ${report?.minimum}` : String(n));
+  const shown = (n: number | null) => (n === null ? t("report.hiddenFigure") : String(n));
   const share = (count: number | null, answered: number) => (count && answered ? Math.round((count / answered) * 100) : 0);
   const bar = "kv:[background:var(--kv-ui-accent-soft,#eef2ff)] kv:rounded-[999px] kv:h-[0.6rem] kv:overflow-hidden";
   const cardClass = "kv:bg-ui-surface kv:border kv:border-ui-border kv:rounded-lg kv:p-4 kv:mb-4 kv:max-w-[48rem]";
@@ -87,7 +87,7 @@
                   tr {
                     th class="{cell} kv:text-start kv:font-normal" '{row.label}'
                     each ct.cells[i] ?? [] as c, j (j) {
-                      td class="{cell} kv:text-end" '{c.hidden ? `< ${report.minimum}` : c.count}'
+                      td class="{cell} kv:text-end" '{c.hidden ? t("report.hiddenFigure") : c.count}'
                     }
                   }
                 }
