@@ -30,16 +30,25 @@
     assignee = r.assignee ?? "";
     error = null;
   }
-  async function run(method: string, path: string, body?: unknown) {
+  // Only the newest request may write its answer: a late one for another response is ignored.
+  let seq = 0;
+  async function run(method: string, path: string, body?: unknown): Promise<boolean> {
+    const mine = ++seq;
     try {
-      take((await apiRequest<Review>(api, method, path, body))!);
+      const r = (await apiRequest<Review>(api, method, path, body))!;
+      if (mine !== seq) return false;
+      take(r);
+      return true;
     } catch (e) {
-      error = apiError(e, t);
+      if (mine === seq) error = apiError(e, t);
+      return false;
     }
   }
   $effect(() => {
     void responseId;
     review = null;
+    note = "";
+    comment = "";
     void run("GET", `${base}/review`);
   });
   const change = (patch: object) => run("PATCH", `${base}/review`, patch);
@@ -47,12 +56,10 @@
   const saveAssignee = () => change({ assignee: assignee.trim() || null });
   async function addNote() {
     if (!note.trim()) return;
-    await change({ note: note.trim() });
-    note = "";
+    if (await change({ note: note.trim() })) note = "";
   }
   async function decide(decision: "approve" | "reject") {
-    await run("POST", `${base}/decisions`, { decision, ...(comment.trim() ? { comment: comment.trim() } : {}) });
-    comment = "";
+    if (await run("POST", `${base}/decisions`, { decision, ...(comment.trim() ? { comment: comment.trim() } : {}) })) comment = "";
   }
   const fieldClass = "kv:font-inherit kv:text-[0.85rem]";
   const buttonClass = `${fieldClass} kv:cursor-pointer`;

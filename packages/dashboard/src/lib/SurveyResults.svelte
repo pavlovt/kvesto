@@ -135,6 +135,7 @@
   async function loadTests() {
     const { api } = props;
     if (!api || !source) return;
+    const forId = source.id;
     const loadedTests: SurveyResponse[] = [];
     for (let offset = 0; ; offset += 500) {
       const page = await apiRequest<{ items: SurveyResponse[]; total: number }>(
@@ -145,7 +146,7 @@
       loadedTests.push(...(page?.items ?? []));
       if (!page || page.items.length < 500 || loadedTests.length >= page.total) break;
     }
-    testResponses = loadedTests;
+    if (source?.id === forId) testResponses = loadedTests;
   }
   async function testAction(action: () => Promise<string>) {
     testBusy = true;
@@ -284,6 +285,21 @@
   });
   // Responses with a quality flag (M79), which can be left out of the results.
   let leaveOutFlagged = $state(false);
+  // Another survey: the filters, the test responses and the deletions of the one before don't carry over.
+  let lastId: string | undefined = props.surveyId ?? props.survey?.id;
+  $effect(() => {
+    const id = props.surveyId ?? props.survey?.id;
+    if (id === lastId) return;
+    lastId = id;
+    from = to = answerQuestion = answerValue = crossRow = crossCol = "";
+    hiddenFilter = {};
+    reviewStatus = reviewAssignee = reviewTag = "";
+    includePartial = leaveOutFlagged = showTest = false;
+    testResponses = [];
+    deleted = [];
+    testNote = testError = "";
+    view = "summary";
+  });
   const flaggedCount = $derived(serverMode ? seenNow.flagged : all.filter((r) => r.status !== "partial" && storedFlags(r).length).length);
   /** What the server is asked: the filters above, as the summary and list routes take them. */
   const query = $derived<ResponseQuery & { locale?: string }>({

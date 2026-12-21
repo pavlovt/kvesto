@@ -18,19 +18,27 @@
   let remind = $state(true);
   let afterDays = $state("3");
   let max = $state("2");
-  const path = `/surveys/${encodeURIComponent(surveyId)}`;
+  const path = $derived(`/surveys/${encodeURIComponent(surveyId)}`);
 
+  let seq = 0;
   async function load() {
+    const mine = ++seq;
     try {
-      lists = (await apiRequest<{ items: List[] }>(api, "GET", `${path}/contact-lists`))?.items ?? [];
+      const items = (await apiRequest<{ items: List[] }>(api, "GET", `${path}/contact-lists`))?.items ?? [];
+      if (mine !== seq) return;
+      lists = items;
       error = null;
     } catch (e) {
-      error = apiError(e, t);
+      if (mine === seq) error = apiError(e, t);
     }
   }
   // Nothing is fetched until the card is opened.
   let open = $state(false);
   $effect(() => {
+    void surveyId;
+    lists = [];
+    notice = null;
+    error = null;
     if (open) void load();
   });
 

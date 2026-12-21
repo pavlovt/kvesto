@@ -13,20 +13,28 @@
   let days = $state("30");
   let error = $state<string | null>(null);
   let link = $state<string | null>(null);
-  const path = `/surveys/${encodeURIComponent(surveyId)}/reports`;
+  const path = $derived(`/surveys/${encodeURIComponent(surveyId)}/reports`);
   const origin = () => api.baseUrl.replace(/\/+$/, "");
 
+  let seq = 0;
   async function load() {
+    const mine = ++seq;
     try {
-      reports = (await apiRequest<{ items: Info[] }>(api, "GET", path))?.items ?? [];
+      const items = (await apiRequest<{ items: Info[] }>(api, "GET", path))?.items ?? [];
+      if (mine !== seq) return;
+      reports = items;
       error = null;
     } catch (e) {
-      error = apiError(e, t);
+      if (mine === seq) error = apiError(e, t);
     }
   }
   // Nothing is fetched until the card is opened.
   let open = $state(false);
   $effect(() => {
+    void surveyId;
+    reports = [];
+    link = null;
+    error = null;
     if (open) void load();
   });
 
