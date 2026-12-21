@@ -112,3 +112,26 @@ describe("validateAnswers", () => {
     expect(dev.issues.map((i) => i.questionId).sort()).toEqual(["extra", "stack", "why"]);
   });
 });
+
+describe("evaluateCondition with a number input (text answer)", () => {
+  const answers = { age: "18", big: "100", blank: " ", word: "abc" };
+  const cases: [Condition, boolean][] = [
+    [{ question: "age", op: "gte", value: 18 }, true],
+    [{ question: "age", op: "gt", value: 18 }, false],
+    [{ question: "big", op: "gt", value: 9 }, true],
+    [{ question: "big", op: "lt", value: 9 }, false],
+    [{ question: "age", op: "lte", value: 18 }, true],
+    [{ question: "age", op: "eq", value: 18 }, true],
+    [{ question: "age", op: "neq", value: 18 }, false],
+    [{ question: "age", op: "eq", value: 19 }, false],
+    [{ question: "age", op: "in", value: [17, 18] }, true],
+    [{ question: "age", op: "in", value: [1, 2] }, false],
+    [{ question: "age", op: "notIn", value: [1, 2] }, true],
+    [{ question: "blank", op: "eq", value: 0 }, false],
+    [{ question: "word", op: "gte", value: 1 }, false],
+    [{ question: "age", op: "eq", value: "18" }, true],
+  ];
+  it.each(cases)("%j → %s", (condition, expected) => {
+    expect(evaluateCondition(condition, answers)).toBe(expected);
+  });
+});

@@ -33,6 +33,15 @@ function sameSet(a: Scalar[], b: Scalar[]): boolean {
   return a.length === b.length && a.every((x) => b.includes(x));
 }
 
+/** A number input's answer is text: read it as a number when the expected value is one. */
+function asNumberLike(value: unknown, expected: unknown): unknown {
+  if (typeof expected === "number" && typeof value === "string" && value.trim() !== "") {
+    const n = Number(value);
+    if (Number.isFinite(n)) return n;
+  }
+  return value;
+}
+
 function compareOrdered(a: unknown, b: unknown): number | null {
   if (typeof a === "number" && typeof b === "number") return a - b;
   // ISO dates and other strings compare lexicographically.
@@ -57,7 +66,7 @@ function evaluateComparison(c: Comparison, answers: Answers): boolean {
     case "eq":
       if (empty) return false;
       if (Array.isArray(value)) return sameSet(scalars(value), list);
-      return !Array.isArray(expected) && value === expected;
+      return !Array.isArray(expected) && asNumberLike(value, expected) === expected;
     case "neq":
       return !evaluateComparison({ ...c, op: "eq" }, answers);
     case "gt":
@@ -65,7 +74,7 @@ function evaluateComparison(c: Comparison, answers: Answers): boolean {
     case "lt":
     case "lte": {
       if (empty || Array.isArray(expected)) return false;
-      const d = compareOrdered(value, expected);
+      const d = compareOrdered(asNumberLike(value, expected), expected);
       if (d === null) return false;
       return c.op === "gt" ? d > 0 : c.op === "gte" ? d >= 0 : c.op === "lt" ? d < 0 : d <= 0;
     }
@@ -76,7 +85,7 @@ function evaluateComparison(c: Comparison, answers: Answers): boolean {
     case "notContains":
       return !evaluateComparison({ ...c, op: "contains" }, answers);
     case "in":
-      return !empty && scalars(value).some((x) => list.includes(x));
+      return !empty && scalars(value).some((x) => list.includes(x) || (typeof x === "string" && list.some((e) => typeof e === "number" && asNumberLike(x, e) === e)));
     case "notIn":
       return !evaluateComparison({ ...c, op: "in" }, answers);
   }
