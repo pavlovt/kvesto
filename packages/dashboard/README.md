@@ -45,13 +45,24 @@ const dashboard = mountDashboard(document.getElementById("results")!, {
 
 | Component | Props |
 | --- | --- |
-| `Dashboard` | `storage` (needs `listSurveys`, `loadSurvey`, `listResponses`), optional `surveyId`, `api`, `section`, `workspaceId`, `onworkspace`, `labels` |
+| `Dashboard` | `storage` (needs `listSurveys`, `loadSurvey`, `listResponses`), optional `surveyId`, `locale`, `theme` (`"light"`, `"dark"` or `"auto"`), `api`, `analyzeText`, `mapAdapter`, `section`, `workspaceId`, `onworkspace`, `labels` |
 | `SurveyList` | `storage` (needs `listSurveys`), `href(id)` or `onselect(id)`, optional `emptyText`, `labels` |
-| `SurveyResults` | `storage` + `surveyId`, or `survey` + `responses`; optional `api`, `labels` |
+| `SurveyResults` | `storage` + `surveyId`, or `survey` + `responses`; optional `locale`, `api`, `analyzeText`, `mapAdapter`, `allowedFileOrigins`, `labels` |
+| `ResponseTable` | `survey`, `responses`, optional `pageSize`, `ondelete(id)`, `api` (adds a Review panel), `server` (a server that pages), `labels`: the sortable table of responses |
+| `ReviewPanel` | `api`, `survey`, `responseId`, optional `labels`: status, assignee, tags, notes and approvals of one response |
+| `SharedReports` | `api`, `surveyId`, `config`, optional `labels`: create, list and revoke the survey's shared report links |
+| `SharedReport` | `baseUrl`, `token`, optional `fetch`, `labels`: a shared report, read with the token from the link's `#token=` |
 | `ApiTokens` | `api`, optional `labels`: create, list and revoke API tokens (needs `token:manage`) |
 | `AuditLog` | `api`, optional `pageSize`, `labels`: the audit log with filters and a CSV download (needs `audit:read`) |
 | `Workspaces` | `api`, optional `current`, `onopen(id)`, `oncreate(id)`, `labels`: your workspaces, and creating one |
 | `Members` | `api`, `workspaceId`, optional `labels`: roles, removing members, invitations (needs `workspace:manage`, so an owner) |
+
+`allowedFileOrigins` (M93) lists origins besides the page's own and `api`'s whose files a respondent's answer may show,
+as exact origins such as `"https://files.example.com"`; a file anywhere else is listed by name only. It is new, and its
+name and shape may still change.
+
+`mountSharedReport(target, props)` mounts `SharedReport` the way `mountDashboard` mounts `Dashboard` (both return an
+object with `destroy()`). The package also exports the `dashboardLabels` and `DashboardLabels` names and the `Translate` type.
 
 `api` takes the same options as `httpStorage` (`baseUrl`, `headers`, `fetch`). With it, `Dashboard` adds "API tokens"
 and "Audit log" sections and a Delete button on each response. A dashboard on another origin needs the server's

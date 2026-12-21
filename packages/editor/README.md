@@ -46,7 +46,7 @@ const editor = mountEditor(document.getElementById("editor")!, {
 | `onchange` | `(survey) => void` | Called with every valid edit. |
 | `onsave` | `(survey) => void` | Called after a successful save. |
 | `preview` | `boolean` | Show the live preview. Default `true`. |
-| `view` | `"design" \| "json"` | Which tab opens first. Default `"design"`. |
+| `view` | `"design" \| "theme" \| "translations" \| "json" \| "issues" \| "templates" \| "library" \| "versions" \| "comments" \| "generate"` | Which of the ten views opens first. Default `"design"`. The Library, Versions, Comments and Generate views exist only with the prop that feeds them. |
 | `generate` | `GenerateFn` | AI-assisted authoring: adds the **Generate** tab. See [Generate with AI](#generate-with-ai). |
 | `versions` | `VersionStorage` | Adds the **Versions** tab: publish the saved draft with a note, list the versions, compare one with the survey as edited and go back to one (one undo brings your edits back). `httpStorage` has the four methods; the in-browser storages keep no versions. |
 | `comments` | `CommentStorage` | Adds the **Comments** tab: comments on the survey or on an element, listed by element (a click selects it), with replies, resolve and reopen, and delete. The properties of the selected element show how many open comments it has. `httpStorage` has the four methods. |
@@ -54,6 +54,10 @@ const editor = mountEditor(document.getElementById("editor")!, {
 | `actions` | `string[]` | The names of the host functions triggers can call (the keys of `createSurvey({ actions })`). A trigger's "Call a host function" then offers a list instead of a text box. |
 | `members` | `{ id, email?, name? }[]` | The people who can approve responses, usually a workspace's members. The survey properties' **Approval steps** then offer them as a list. |
 | `library` | `LibraryStorage` | Adds the **Library** tab: questions and panels saved to reuse. |
+| `translate` | `TranslateFn` | Machine translation for the **Translations** tab, e.g. a call to an AI model: gets texts by key, returns translations by key. Drafts are marked for review. Without it the "Translate with AI" button is hidden. |
+| `theme` | `"light" \| "dark" \| "auto"` | The editor's own look; `"auto"` follows the device. A toolbar menu changes it and the choice is remembered in this browser. Default `"light"`. |
+| `publicUrl` | `string` | Where the Kvesto server is reachable, e.g. `"https://example.com/api"`. Shows link and embed snippets on the **Theme** tab. |
+| `capabilities` | `{ challenge?: boolean; mail?: boolean }` | What the server behind the editor can honour (`GET /capabilities`); `false` disables the matching settings. |
 | `labels` | `Partial<EditorLabels>` | The editor's interface texts. English by default; see [Interface language](#interface-language). |
 
 The editor's styles are Tailwind CSS, compiled into the package: you don't need Tailwind yourself. The Svelte
@@ -64,7 +68,7 @@ set from outside with the `--kv-ui-*` custom properties on `.kv-editor` (for exa
 
 ## Interface language
 
-The editor's texts come from a typed object of flat keys (`"props.title"`, `"toolbar.save"`, ...). English is the
+The editor's texts come from a typed object of flat keys (`"props.title"`, `"editor.save"`, ...). English is the
 default (`editorLabels`, also exported as a type, `EditorLabels`), and a complete German object ships as a proof and a
 starting point. Pass it, or your own, as `labels`:
 
