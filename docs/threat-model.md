@@ -52,5 +52,6 @@ entries are detectable; cutting off the newest entries is only detectable agains
 - Encryption at rest (`KVESTO_ENCRYPTION_KEYS`) covers answers to `pii` questions, uploaded files, webhook secrets and
   contacts (email addresses, phone numbers and names), and only when the repository has `encryption` keys. It does not
   cover users' emails, other answers, survey definitions, comments, the audit log or the secret kept in the `settings`
-  table: those are plain in the database and its backups.
+  table: those are plain in the database and its backups. The two-factor (TOTP) shared secrets in `users.totp` are not
+  sealed with these keys either; they are plain JSON in the database.
   The server holds the keys, so a compromised server can read everything; end-to-end encryption is not built yet.

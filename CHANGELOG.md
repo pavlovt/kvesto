@@ -177,6 +177,10 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   when the `survey` argument is a string: `validate_survey` used to answer `Invalid input: expected object, received string`
   at an empty path, and the other two said that `survey` must be a document with an `id` (M92).
 
+### Docs
+
+- SECURITY.md and the threat model: the supported version is 0.6.x, the four missing packages are listed (`@kvesto/import`, `@kvesto/integrations`, `@kvesto/intercept`, `@kvesto/mcp`), and `users.totp` (the second step's secrets) is stated as not sealed with the encryption keys (M93).
+
 ## [0.6.0] - 2026-12-19
 
 ### Added

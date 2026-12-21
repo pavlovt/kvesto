@@ -17,12 +17,13 @@ data, and only test against your own installation.
 
 Kvesto is before 1.0. Security fixes go into the latest minor release of every package (`@kvesto/schema`,
 `@kvesto/core`, `@kvesto/server`, `@kvesto/editor`, `@kvesto/dashboard`, `@kvesto/react`, `@kvesto/vue`, `@kvesto/svelte`, `@kvesto/ui-kits`,
-`@kvesto/payments`, `@kvesto/scheduling`, `@kvesto/export`, `create-kvesto` and `kvesto`):
+`@kvesto/payments`, `@kvesto/scheduling`, `@kvesto/export`, `@kvesto/import`, `@kvesto/integrations`, `@kvesto/intercept`,
+`@kvesto/mcp`, `create-kvesto` and `kvesto`):
 
 | Version | Supported |
 | --- | --- |
-| 0.2.x | Yes |
-| < 0.2 | No |
+| 0.6.x | Yes |
+| < 0.6 | No |
 
 ## What is in scope
 
@@ -36,7 +37,8 @@ anything sent to the public routes are untrusted. Problems that need a malicious
 `KVESTO_ENCRYPTION_KEYS` encrypts answers to `pii` questions, uploaded files, webhook secrets and contacts (their
 email addresses, phone numbers and names). It does not encrypt users' emails, the other answers, survey definitions,
 comments, the audit log, or the secret the server keeps in its `settings` table. Protect those with disk encryption
-and access to the database and its backups. Details are in [docs/threat-model.md](docs/threat-model.md).
+and access to the database and its backups. The two-factor (TOTP) shared secrets in `users.totp` are not sealed with
+these keys either: they are stored as plain JSON in the database. Details are in [docs/threat-model.md](docs/threat-model.md).
 
 ## How the project is kept safe
 
