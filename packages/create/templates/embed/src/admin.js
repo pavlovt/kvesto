@@ -15,10 +15,10 @@ mountEditor(document.getElementById("editor"), { survey });
 
 {{#if server}}
 // Results come from the server, and reading them needs the admin key from server/.env. It is asked for once and kept in
-// this browser only, never in a file.
-const key = localStorage.getItem("kvesto-admin-key") ?? prompt("Admin key (from server/.env)");
-if (key) localStorage.setItem("kvesto-admin-key", key);
-const storage = httpStorage({ baseUrl: "/api", headers: { authorization: `Bearer ${key}` } });
+// this tab only (sessionStorage), never in a file.
+const key = sessionStorage.getItem("kvesto-admin-key") ?? prompt("Admin key (from server/.env)");
+if (key) sessionStorage.setItem("kvesto-admin-key", key);
+const storage = httpStorage({ baseUrl: "/api", headers: key ? { authorization: `Bearer ${key}` } : {} });
 {{/if}}
 {{#unless server}}
 // With no server there is nothing stored; the dashboard reads this browser's storage.

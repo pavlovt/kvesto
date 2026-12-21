@@ -100,6 +100,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - Inline files: a `data:` URL that is not base64 is sized by its length, and its type must be the file's type (M93).
 - OIDC sign-in: the callback requires the flow cookie's `state`, `nonce` and `verifier` to be text; discovery, the token request and the key request time out (`timeoutMs`, default 10 s); an ID token with `nbf` in the future is refused (M93).
 - Outbound guard: the webhook POST drops the connection once it has the status (`res.destroy()`), and refuses the IPv6 ranges `2001::/32`, `100::/64` and `fec0::/10` (M93).
+- create-kvesto: the library template's `serve.mjs` no longer serves files above `public/` on Windows, survives a malformed URL such as `/%`, answers `/` on Windows and listens on 127.0.0.1 only; the Postgres compose file publishes its port on 127.0.0.1 only; the embed admin page keeps the admin key in `sessionStorage` and no longer sends "Bearer null" (M93).
 
 ### Infrastructure
 
