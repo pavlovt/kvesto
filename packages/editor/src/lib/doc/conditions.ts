@@ -59,7 +59,7 @@ function walk(survey: SurveyInput): Walked[] {
   return out;
 }
 
-const labelOf = (el: Loose) => textOf(el.title) || el.id;
+const labelOf = (el: Loose, dl?: string) => textOf(el.title, dl, dl) || el.id;
 
 /**
  * The questions a condition on `owner` may use, in survey order: earlier
@@ -105,7 +105,7 @@ export function conditionSources(
     if (w.repeats.length && !same && !around) continue;
     out.push({
       id: el.id,
-      label: labelOf(el),
+      label: labelOf(el, (survey as Loose).defaultLocale),
       type: el.type,
       ...(w.repeats.length ? { scope: same ? ("item" as const) : ("parent" as const) } : {}),
       question: el,
@@ -187,10 +187,11 @@ export function valueKind(source: ConditionSource, op: ConditionOperator): Value
 }
 
 /** The values a choice-like question offers: choices, or a matrix's columns. */
-export function choicesOf(source: ConditionSource): { value: string; label: string }[] {
+export function choicesOf(source: ConditionSource, defaultLocale?: string): { value: string; label: string }[] {
   const q = source.question;
   const list = source.type === "matrix" ? q.columns : source.type === "hotspot" ? q.regions : q.choices;
-  return Array.isArray(list) ? list : [];
+  // Labels may be translated (an object per locale): show the default language's text.
+  return Array.isArray(list) ? list.map((o) => ({ ...o, label: textOf(o.label, defaultLocale, defaultLocale) })) : [];
 }
 
 function defaultValue(source: ConditionSource, kind: ValueKind): Comparison["value"] {
@@ -340,19 +341,20 @@ export function describeCondition(survey: SurveyInput, condition: Condition, t: 
       return nested && parts.length > 1 ? `(${text})` : text;
     }
     const q = byId.get(c.question);
-    let subject = q ? labelOf(q) : t("conditions.missing", { id: c.question });
+    const dl = (survey as Loose).defaultLocale as string | undefined;
+    let subject = q ? labelOf(q, dl) : t("conditions.missing", { id: c.question });
     if (c.row !== undefined) {
       const row = (q?.rows as { value: string; label: string }[] | undefined)?.find((r) => r.value === c.row);
-      subject += ` › ${row ? textOf(row.label) : c.row}`;
+      subject += ` › ${row ? textOf(row.label, dl, dl) : c.row}`;
     }
     if (c.scope) subject += ` ${c.scope === "parent" ? t("conditions.itemAround") : t("conditions.sameItem")}`;
     const listed = q?.type === "matrix" ? q.columns : q?.choices;
     const options: { value: string; label: string }[] = Array.isArray(listed) ? listed : [];
     const word = (v: ConditionValue) => {
-      if (typeof v === "boolean") return v ? textOf(q?.labelTrue) || t("conditions.yes") : textOf(q?.labelFalse) || t("conditions.no");
+      if (typeof v === "boolean") return v ? textOf(q?.labelTrue, dl, dl) || t("conditions.yes") : textOf(q?.labelFalse, dl, dl) || t("conditions.no");
       if (typeof v === "number") return String(v);
       const choice = options.find((o) => o.value === v);
-      return `"${choice ? textOf(choice.label) : v}"`;
+      return `"${choice ? textOf(choice.label, dl, dl) : v}"`;
     };
     if (c.op === "empty" || c.op === "notEmpty") return `${subject} ${operatorLabel(c.op, t)}`;
     const value = c.value === undefined ? "…" : Array.isArray(c.value) ? c.value.map(word).join(", ") || "…" : word(c.value);

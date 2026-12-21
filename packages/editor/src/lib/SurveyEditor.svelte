@@ -78,7 +78,7 @@
 </script>
 
 <script lang="ts">
-  import { SurveySchema, findUnknownKeys, surveyIssues } from "@kvesto/core";
+  import { SurveySchema, findUnknownKeys, surveyIssues, textOf } from "@kvesto/core";
   import SurveyPreview from "./SurveyPreview.svelte";
   import { starterSurvey } from "./starter.js";
   import { SurveyDocument } from "./doc/document.js";
@@ -235,7 +235,7 @@
   function useImported(imported: Survey) {
     doc.replace({ ...structuredClone(imported), id: doc.survey.id });
     doc.select(null);
-    status = t("editor.imported", { title: String(imported.title) });
+    status = t("editor.imported", { title: textOf(imported.title as string, imported.defaultLocale, imported.defaultLocale) });
     tab = "design";
   }
 
@@ -325,7 +325,7 @@
     if (!parsed.survey || !storage) return;
     try {
       const saved = await storage.saveSurvey(parsed.survey);
-      status = t("editor.saved", { title: String(saved.title), time: new Date().toLocaleTimeString() });
+      status = t("editor.saved", { title: textOf(saved.title as string, saved.defaultLocale, saved.defaultLocale), time: new Date().toLocaleTimeString() });
       onsave?.(saved);
     } catch (e) {
       status = t("editor.saveFailed", { message: (e as Error).message });

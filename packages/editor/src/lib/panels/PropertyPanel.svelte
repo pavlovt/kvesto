@@ -135,8 +135,9 @@
     const source = pipeSources.find((s) => s.id === select.value);
     select.value = "";
     if (!el || !source) return;
-    const title = `${el.title ?? ""}${el.title ? " " : ""}{${source.scope ? `$${source.scope}.` : ""}${source.id}}`;
-    doc.updateElement(el.id, { title });
+    const current = tx(el.title);
+    const title = `${current}${current ? " " : ""}{${source.scope ? `$${source.scope}.` : ""}${source.id}}`;
+    doc.updateElement(el.id, { title: textValue(el.title, title) });
   }
   const quiz = $derived(((view.survey as Loose).settings?.quiz ?? null) as Loose | null);
   function setQuiz(next: Loose | undefined) {
@@ -656,7 +657,7 @@
         h4 class={h4Class} '{t("props.groups")}'
         ChoiceList defaultLocale={dl} items={el.groups as Choice[]} min={2} noun="group" onchange={(items) => set("groups", items)}
       }
-      HotspotFields el={el} set={set} tx={tx}
+      HotspotFields el={el} set={set} tx={tx} textValue={textValue}
       if el.type === "slider" {
         label class={labelClass} {
           span '{t("props.min")}'
@@ -709,7 +710,7 @@
         RepeatFields el={el} set={set} tx={tx} textValue={textValue} repeatDepth={repeatDepth}
       }
       if quiz && el.type !== "panel" && el.type !== "computed" {
-        QuizFields el={el} set={set}
+        QuizFields el={el} set={set} tx={tx} textValue={textValue}
       }
       if el.type !== "panel" {
         h4 class={h4Class} '{t("props.rules")}'

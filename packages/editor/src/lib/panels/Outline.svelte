@@ -121,7 +121,7 @@
     each view.survey.pages as page, pi (page.id) {
       section.kv-outline-page class="kv:pb-[0.4rem]" data-page={page.id} {
         .kv-outline-page-head class="kv:flex kv:items-center kv:gap-1" {
-          strong class="kv:flex-1" '{page.title || page.id}'
+          strong class="kv:flex-1" '{(page.title ? textOf(page.title as string, defaultLocale, defaultLocale) : "") || page.id}'
           button type=button class={smallButton} title={t('outline.pageUp')} aria-label={t('outline.pageUpLabel', { id: page.id })} disabled={pi === 0} onclick={() => doc.movePage(page.id, pi - 1)} '↑'
           button(
             type=button

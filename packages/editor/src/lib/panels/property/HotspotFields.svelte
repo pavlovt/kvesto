@@ -6,10 +6,12 @@
     el,
     set,
     tx,
+    textValue,
   }: {
     el: Loose;
     set: (key: string, value: unknown) => void;
     tx: (v: unknown) => string;
+    textValue: (old: unknown, value: unknown) => unknown;
   } = $props();
   const t = useLabels();
   const editRegion = (i: number, patch: Loose) => {
@@ -49,7 +51,7 @@
       .kv-props-region class="kv:border kv:border-ui-border kv:rounded-md kv:p-[0.4rem] kv:grid kv:gap-[0.3rem]" {
         label class={labelClass} {
           span '{t("props.label")}'
-          input class={fieldClass} value={tx(region.label)} oninput={(e) => editRegion(ri, { label: e.currentTarget.value })}
+          input class={fieldClass} value={tx(region.label)} oninput={(e) => editRegion(ri, { label: textValue(region.label, e.currentTarget.value) })}
         }
         label class={labelClass} {
           span '{t("props.value")}'

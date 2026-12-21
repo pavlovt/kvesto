@@ -9,6 +9,7 @@ import { newElement, type PaletteKind } from "../doc/factory.js";
 import {
   canDropInto,
   describeTarget,
+  elementName,
   dropTargets,
   isNoop,
   parseContainer,
@@ -23,7 +24,6 @@ export type DragSource =
 /** How far (px) the pointer moves before a press becomes a drag, so clicks still work. */
 const THRESHOLD = 4;
 
-const label = (el: ElementInput) => ("title" in el && typeof el.title === "string" && el.title ? el.title : el.id);
 
 export class OutlineDrag {
   source = $state<DragSource | null>(null);
@@ -60,7 +60,7 @@ export class OutlineDrag {
 
   moveSource(id: string): DragSource | null {
     const found = findElementIn(this.doc.survey, id);
-    return found ? { type: "move", id, label: label(found.element), element: found.element } : null;
+    return found ? { type: "move", id, label: elementName(found.element, (this.doc.survey as { defaultLocale?: string }).defaultLocale), element: found.element } : null;
   }
 
   addSource(kind: PaletteKind, text: string): DragSource {

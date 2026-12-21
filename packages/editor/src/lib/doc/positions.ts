@@ -2,7 +2,7 @@
  * Where an element may be dropped. Pure functions over survey JSON, shared by
  * pointer and keyboard drag and drop so both follow the same rules.
  */
-import type { ElementInput, PanelInput, SurveyInput } from "@kvesto/core";
+import { textOf, type ElementInput, type PanelInput, type SurveyInput } from "@kvesto/core";
 import { containsRepeat, findElementIn, type Container, type ElementPosition } from "./document.js";
 import { translate, type Translate } from "../labels.js";
 
@@ -90,17 +90,21 @@ export function dropTargets(survey: SurveyInput, element: ElementInput, movingId
   return out;
 }
 
-const name = (el: { id: string; title?: unknown }) => (typeof el.title === "string" && el.title ? el.title : el.id);
+/** An element's title in the survey's default language (titles may be translated), or its id. */
+export const elementName = (el: { id: string; title?: unknown }, defaultLocale?: string): string =>
+  (el.title ? textOf(el.title as string, defaultLocale, defaultLocale) : "") || el.id;
 
 /** A target in words, for screen reader announcements: `before "Role" in page "About you"`. */
 export function describeTarget(survey: SurveyInput, target: DropTarget, t: Translate = translate): string {
   let list: ElementInput[] = [];
   let where: string;
+  const dl = (survey as { defaultLocale?: string }).defaultLocale;
+  const name = (el: { id: string; title?: unknown }) => elementName(el, dl);
   if ("page" in target.container) {
     const id = target.container.page;
     const page = survey.pages.find((p) => p.id === id);
     list = (page?.elements ?? []) as ElementInput[];
-    where = t("drag.inPage", { title: String(page?.title || id) });
+    where = t("drag.inPage", { title: (page?.title ? textOf(page.title as string, dl, dl) : "") || id });
   } else {
     const panel = findElementIn(survey, target.container.panel)?.element as PanelInput | undefined;
     list = panel?.elements ?? [];

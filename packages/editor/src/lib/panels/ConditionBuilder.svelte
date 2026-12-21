@@ -107,13 +107,13 @@
     @const kind = valueKind(s, c.op)
     if kind === "choice" {
       select.kv-cond-value class={fieldClass} aria-label={t('conditions.value')} value={String(c.value ?? "")} onchange={(e) => setValue(path, c, e.currentTarget.value)} {
-        each choicesOf(s) as o (o.value) {
+        each choicesOf(s, survey.defaultLocale) as o (o.value) {
           option value={o.value} '{o.label}'
         }
       }
     } else if kind === "choices" {
       .kv-cond-choices class="kv:flex kv:flex-wrap kv:gap-y-[0.15rem] kv:gap-x-[0.6rem]" role=group aria-label={t('conditions.values')} {
-        each choicesOf(s) as o (o.value) {
+        each choicesOf(s, survey.defaultLocale) as o (o.value) {
           label class="kv:flex kv:gap-1 kv:items-center" {
             input(
               type=checkbox

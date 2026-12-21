@@ -5,9 +5,13 @@
   let {
     el,
     set,
+    tx,
+    textValue,
   }: {
     el: Loose;
     set: (key: string, value: unknown) => void;
+    tx: (v: unknown) => string;
+    textValue: (old: unknown, value: unknown) => unknown;
   } = $props();
   const t = useLabels();
   /** The correct answer as typed: one value, or several separated by commas for lists. */
@@ -22,7 +26,7 @@
   }
   const setFeedback = (key: "correct" | "wrong", value: string) => {
     if (!el) return;
-    const next: Loose = { ...(el.feedback ?? {}), [key]: value === "" ? undefined : value };
+    const next: Loose = { ...(el.feedback ?? {}), [key]: value === "" ? undefined : textValue(el.feedback?.[key], value) };
     if (next[key] === undefined) delete next[key];
     set("feedback", Object.keys(next).length ? next : undefined);
   };
@@ -46,10 +50,10 @@
   }
   label class={labelClass} {
     span '{t("props.ifRight")}'
-    input class={fieldClass} value={el.feedback?.correct ?? ""} oninput={(e) => setFeedback("correct", e.currentTarget.value)}
+    input class={fieldClass} value={tx(el.feedback?.correct)} oninput={(e) => setFeedback("correct", e.currentTarget.value)}
   }
   label class={labelClass} {
     span '{t("props.ifWrong")}'
-    input class={fieldClass} value={el.feedback?.wrong ?? ""} oninput={(e) => setFeedback("wrong", e.currentTarget.value)}
+    input class={fieldClass} value={tx(el.feedback?.wrong)} oninput={(e) => setFeedback("wrong", e.currentTarget.value)}
   }
 </template>
