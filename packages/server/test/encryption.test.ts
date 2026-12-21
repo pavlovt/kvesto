@@ -112,9 +112,9 @@ describe("encryption at rest", () => {
     await both.json("POST", "/surveys/secret/responses", { answers: { email: "new@example.com" } });
     const keysUsed = () => (both.db.$client.prepare("select answers from responses").all() as { answers: string }[]).map((r) => /kv:enc:1:(\w+):/.exec(r.answers)?.[1]);
     expect(keysUsed().sort()).toEqual(["k1", "k2"]);
-    expect(await both.repository.reencrypt()).toEqual({ responses: 1, files: 1, webhooks: 0, contacts: 0 });
+    expect(await both.repository.reencrypt()).toEqual({ responses: 1, files: 1, webhooks: 0, contacts: 0, users: 0 });
     expect(keysUsed()).toEqual(["k2", "k2"]);
-    expect(await both.repository.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 0, contacts: 0 });
+    expect(await both.repository.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 0, contacts: 0, users: 0 });
     both.close();
 
     const onlyNew = open(file, { keys: { k2 }, current: "k2" });

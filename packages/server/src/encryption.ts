@@ -1,6 +1,6 @@
 /**
  * Encryption at rest: answers to `pii` questions, uploaded files, webhook
- * secrets and contacts are stored encrypted with AES-256-GCM. Each value carries the id of the key it
+ * secrets, contacts and local accounts' second factors are stored encrypted with AES-256-GCM. Each value carries the id of the key it
  * was encrypted with, so keys can be rotated: add a new key, make it current,
  * run `reencrypt`, then drop the old one.
  */

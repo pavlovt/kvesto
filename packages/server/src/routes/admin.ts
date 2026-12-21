@@ -64,9 +64,11 @@ export function registerAdmin(app: OpenAPIHono, ctx: AppContext): void {
     // Nor more than the token that makes it: no more actions or surveys, and no longer life (audit S6a).
     const beyond = caller ? beyondCallingToken(caller, { actions: wanted, surveyIds, expiresAt }) : null;
     if (beyond) return c.json({ error: beyond }, 403);
+    // A site-level token (outside any workspace) keeps its maker too, so it ends with their role (audit S6b); only a
+    // token made with an admin key has none.
     const owner = userOf(c);
     const inWorkspace = workspaceOf(c);
-    const { token, record } = newToken({ name, role, actions, surveyIds, expiresAt, ...(owner && inWorkspace ? { userId: owner.id, workspaceId: inWorkspace } : {}) });
+    const { token, record } = newToken({ name, role, actions, surveyIds, expiresAt, ...(owner ? { userId: owner.id, workspaceId: inWorkspace ?? null } : {}) });
     await tokenStore.createToken(record);
     const { hash: _h, ...shown } = record;
     return c.json({ ...shown, token }, 201);

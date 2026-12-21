@@ -1,6 +1,6 @@
 /** The MySQL schema: the same tables and columns as `../db/schema.ts` (SQLite), with JSON as `json` and files as `longblob`. */
 import { sql } from "drizzle-orm";
-import { bigint, boolean, customType, index, int, json, longtext, mysqlTable, primaryKey, text, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
+import { bigint, boolean, customType, index, int, json, longtext, mysqlTable, text, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
 import type { Answers, Survey } from "@kvesto/schema";
 
 /** `longblob`, read as a `Uint8Array` (mysql2 gives a Buffer). */
@@ -421,24 +421,29 @@ export const settings = mysqlTable("settings", {
  * Checkouts of `@kvesto/payments` (M90): what the provider said about each, and whether a response has used it. No
  * personal data, and kept when the survey is deleted, so a payment that was made is never forgotten.
  */
-export const payments = mysqlTable("payments", {
-  id: key("id").primaryKey(),
-  surveyId: key("survey_id").notNull(),
-  questionId: key("question_id").notNull(),
-  amount: bigint("amount", { mode: "number" }).notNull(),
-  currency: varchar("currency", { length: 16 }).notNull(),
-  status: varchar("status", { length: 16 }).notNull(),
-  claimed: boolean("claimed").notNull().default(false),
-  createdAt: stamp("created_at").notNull(),
-});
-
-/** Bookings of `@kvesto/scheduling` that a response has used (M90): one response each. */
-export const bookings = mysqlTable(
-  "bookings",
+export const payments = mysqlTable(
+  "payments",
   {
+    id: key("id").primaryKey(),
     surveyId: key("survey_id").notNull(),
-    bookingId: key("booking_id").notNull(),
-    claimedAt: stamp("claimed_at").notNull(),
+    questionId: key("question_id").notNull(),
+    amount: bigint("amount", { mode: "number" }).notNull(),
+    currency: varchar("currency", { length: 16 }).notNull(),
+    status: varchar("status", { length: 16 }).notNull(),
+    claimed: boolean("claimed").notNull().default(false),
+    createdAt: stamp("created_at").notNull(),
+    /** The provider's payment behind the checkout (Stripe's payment intent), once paid: refunds name it (M93). */
+    paymentIntent: key("payment_intent"),
   },
-  (t) => [primaryKey({ columns: [t.surveyId, t.bookingId] })],
+  (t) => [index("payments_payment_intent_idx").on(t.paymentIntent)],
 );
+
+/**
+ * Bookings of `@kvesto/scheduling` that a response has used (M90): one response each, of any survey (M93: the key is
+ * the booking alone; `survey_id` says which survey used it).
+ */
+export const bookings = mysqlTable("bookings", {
+  bookingId: key("booking_id").primaryKey(),
+  surveyId: key("survey_id").notNull(),
+  claimedAt: stamp("claimed_at").notNull(),
+});

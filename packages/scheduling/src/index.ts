@@ -23,8 +23,8 @@ export interface BookingProvider {
   /** The booking's id when a widget message says a booking was made, or null for any other message. */
   read(message: unknown): string | null;
   /**
-   * Server side: does this booking exist and still stand? Without it a booking id can only be checked for being used
-   * once, and a made-up one passes.
+   * Server side: does this booking exist, still stand, and fit `question`? Without it a booking id can only be checked
+   * for being used once, and a made-up one passes.
    */
   verify?(id: string, question: CustomQuestion): Promise<boolean>;
 }
@@ -40,12 +40,19 @@ export interface CalendlyOptions {
    * stopped. For development, or when bookings don't matter. Default false.
    */
   trustUnverifiedBookings?: boolean;
-  /** Only bookings of these event types count (their `https://api.calendly.com/event_types/…` URIs). Default: any. */
+  /**
+   * Only bookings of these event types count (their `https://api.calendly.com/event_types/…` URIs). Default: any. A
+   * question can name its own with `eventType`, which must then match as well.
+   */
   eventTypes?: string[];
   fetch?: typeof fetch;
+  /** The time now, in milliseconds: a booking whose meeting has ended is refused. Default `Date.now`. */
+  now?: () => number;
 }
 
 const UUID = /^[A-Za-z0-9_-]{8,100}$/;
+/** A Calendly event type's API URI, as a question's `eventType` names it. */
+const EVENT_TYPE = /^https:\/\/api\.calendly\.com\/event_types\/[A-Za-z0-9_-]{1,100}$/;
 
 /** Calendly's inline widget. In the browser `calendly()` is enough; on the server give it a `token` so bookings are checked. */
 export function calendly(options: CalendlyOptions = {}): BookingProvider {
@@ -64,13 +71,21 @@ export function calendly(options: CalendlyOptions = {}): BookingProvider {
       const id = m.payload.event.uri.split("/").pop() ?? "";
       return UUID.test(id) ? id : null;
     },
-    async verify(id) {
+    async verify(id, question) {
       // Fail closed: without a token nothing proves the booking exists.
       if (!options.token) return options.trustUnverifiedBookings === true;
       const res = await (options.fetch ?? fetch)(`https://api.calendly.com/scheduled_events/${encodeURIComponent(id)}`, { headers: { authorization: `Bearer ${options.token}` } });
       if (!res.ok) return false;
-      const event = ((await res.json()) as { resource?: { status?: string; event_type?: string } }).resource;
-      return event?.status === "active" && (!options.eventTypes || options.eventTypes.includes(event.event_type ?? ""));
+      const event = ((await res.json()) as { resource?: { status?: string; event_type?: string; end_time?: string } }).resource;
+      if (event?.status !== "active") return false;
+      // Calendly keeps a meeting that took place `active`: only its end says it is over, and one that has ended books
+      // nothing (an end that can't be read counts as ended).
+      // Calendly gives microseconds, which `Date.parse` need not read: milliseconds are enough.
+      const end = Date.parse((event.end_time ?? "").replace(/(\.\d{3})\d+/, "$1"));
+      if (!(end > (options.now ?? Date.now)())) return false;
+      const type = event.event_type ?? "";
+      const wanted = typeof question?.eventType === "string" ? question.eventType : undefined;
+      return (!options.eventTypes || options.eventTypes.includes(type)) && (wanted === undefined || wanted === type);
     },
   };
 }
@@ -99,7 +114,9 @@ const LABELS: BookingLabels = { booked: "Booked. See you then.", notBooked: "Pic
 
 /**
  * The `x-booking` question: `{ "type": "x-booking", "url": "https://calendly.com/you/30min", "height": 700 }`. Register it
- * in the browser and on the server (`createApp({ questionTypes })`) with the same provider.
+ * in the browser and on the server (`createApp({ questionTypes })`) with the same provider. With `"eventType":
+ * "https://api.calendly.com/event_types/…"` (the URI of the event type behind `url`) the server takes only a booking
+ * of that event type; without it, a booking of any event type the account (and `eventTypes`) allows.
  */
 export function bookingQuestionType(options: BookingTypeOptions): QuestionTypeDefinition {
   const { provider } = options;
@@ -110,6 +127,7 @@ export function bookingQuestionType(options: BookingTypeOptions): QuestionTypeDe
     schema: z.looseObject({
       url: z.string().refine((u) => hostOk(u, provider.hosts), `A https address on ${provider.hosts.join(" or ")}`),
       height: z.number().int().min(200).max(2000).optional(),
+      eventType: z.string().regex(EVENT_TYPE, "A Calendly event type URI, https://api.calendly.com/event_types/…").optional(),
     }),
     validate: (_q, value) => (typeof value === "string" && UUID.test(value) ? null : text.required),
     // A time-out does not waive a required booking.
@@ -156,26 +174,29 @@ export function bookingQuestionType(options: BookingTypeOptions): QuestionTypeDe
 
 /** Where bookings already used are kept. Use a durable one in production. */
 export interface BookingStore {
-  /** True for the first caller only, and atomic. */
+  /**
+   * True for the first caller only, and atomic. A booking is used once across all surveys (M93): `surveyId` says which
+   * survey used it, and a second claim from any survey is false.
+   */
   claim(surveyId: string, bookingId: string): boolean | Promise<boolean>;
   /**
-   * Gives a claimed booking back, when the response that claimed it could not be stored. Optional, but without it
-   * such a booking stays used.
+   * Gives a claimed booking back, when the response that claimed it could not be stored: only when `surveyId` is the
+   * survey that claimed it. Optional, but without it such a booking stays used.
    */
   release?(surveyId: string, bookingId: string): void | Promise<void>;
 }
 
 /** A store in memory: for tests and development, since it forgets everything on restart. */
 export function memoryBookingStore(): BookingStore {
-  const used = new Set<string>();
+  /** Booking id → the survey that used it. */
+  const used = new Map<string, string>();
   return {
     claim(surveyId, bookingId) {
-      const key = `${surveyId}\n${bookingId}`;
-      if (used.has(key)) return false;
-      used.add(key);
+      if (used.has(bookingId)) return false;
+      used.set(bookingId, surveyId);
       return true;
     },
-    release: (surveyId, bookingId) => void used.delete(`${surveyId}\n${bookingId}`),
+    release: (surveyId, bookingId) => void (used.get(bookingId) === surveyId && used.delete(bookingId)),
   };
 }
 
@@ -187,7 +208,7 @@ const inProduction = () => (globalThis as { process?: { env?: Record<string, str
 
 /**
  * For `createApp({ verifyAnswers })`: asks the provider whether each booking exists, and lets a booking belong to one
- * response only (it is used up when the whole response is accepted and about to be stored, and given back when it
+ * response only, of any survey (it is used up when the whole response is accepted and about to be stored, and given back when it
  * can't be stored). When a completed response is edited, `stored` holds its answers now: a question that holds the
  * same booking as there keeps it, not checked or used up again, and never given back. Any other booking, also one moved
  * to another question or item, is checked as usual. Bookings inside the items of repeating panels are checked too: a

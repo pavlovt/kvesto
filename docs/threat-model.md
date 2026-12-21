@@ -49,9 +49,11 @@ entries are detectable; cutting off the newest entries is only detectable agains
 - `oneResponsePer: "browser"` is best effort: it relies on an id in the browser's storage.
 - Rate limits are off in `createApp` unless set (the `kvesto-server` command turns them on), and the default store is
   per process.
-- Encryption at rest (`KVESTO_ENCRYPTION_KEYS`) covers answers to `pii` questions, uploaded files, webhook secrets and
-  contacts (email addresses, phone numbers and names), and only when the repository has `encryption` keys. It does not
-  cover users' emails, other answers, survey definitions, comments, the audit log or the secret kept in the `settings`
-  table: those are plain in the database and its backups. The two-factor (TOTP) shared secrets in `users.totp` are not
-  sealed with these keys either; they are plain JSON in the database.
+- Encryption at rest (`KVESTO_ENCRYPTION_KEYS`) covers answers to `pii` questions, uploaded files, webhook secrets,
+  contacts (email addresses, phone numbers and names) and local accounts' two-factor (TOTP) secrets in `users.totp`,
+  and only when the repository has `encryption` keys. It does not cover users' emails, other answers, survey
+  definitions, comments, the audit log or the secret kept in the `settings` table: those are plain in the database and
+  its backups. Without keys the TOTP secrets are plain JSON in the database, and those stored before the keys were set
+  stay plain until `reencrypt` runs. A sealed TOTP secret that the server has no key for stops the sign-in with an
+  error: it is never read as "no second factor".
   The server holds the keys, so a compromised server can read everything; end-to-end encryption is not built yet.

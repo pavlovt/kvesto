@@ -29,15 +29,18 @@ createApp({ repository, questionTypes: [bookingQuestionType({ provider })], veri
   that frame's origin (`team.calendly.com` for a widget there). That is a convenience, not proof: anyone can send an
   answer by hand.
 - **The server's check is the proof.** With a Calendly `token` the server reads the scheduled event and refuses one that
-  is missing or cancelled (and, with `eventTypes`, one of another event type). Without a token the server refuses
-  every booking.
+  is missing, cancelled or already over (Calendly keeps a past meeting `active`, so its `end_time` decides), and, with
+  `eventTypes`, one of another event type. A question that names its event type, `"eventType":
+  "https://api.calendly.com/event_types/…"` (the one behind its `url`), takes only a booking of that type, so a cheaper
+  or older booking of the same account can't answer it. Without a token the server refuses every booking.
 - **Unsafe:** `calendly({ trustUnverifiedBookings: true })` without a token accepts any well-formed booking id
   unchecked, so a made-up one passes and only reuse is stopped. Use it only in development or where a fake booking
   does no harm.
 - A booking is used up when the whole response is accepted and about to be stored, and given back if it can't be
-  stored after all. `memoryBookingStore()` forgets on restart (and warns once when `NODE_ENV=production`): in
+  stored after all. It answers one response of one survey: once used, no other survey takes it either. `memoryBookingStore()` forgets on restart (and warns once when `NODE_ENV=production`): in
   production use a durable `BookingStore`, such as `repository.bookings` of `@kvesto/server`, or your own (an atomic
-  `claim(surveyId, bookingId)`, and `release(surveyId, bookingId)` to give one back).
+  `claim(surveyId, bookingId)` that is true once per booking, whatever the survey, and `release(surveyId, bookingId)`
+  to give one back to the survey that took it).
 - With `settings.allowEdit`, an edit of a completed response keeps the booking each question already has: when a
   question sends the same booking as before, it isn't checked or used up again, and isn't given back if the edit can't be
   stored. Any other booking in the edit is checked as usual, also one moved from, or copied from, another question.

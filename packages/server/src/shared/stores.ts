@@ -1,6 +1,6 @@
 /** The kept setting and the durable payment and booking stores (M90), on Postgres and MySQL. See `../stores.ts`. */
 import { and, eq } from "drizzle-orm";
-import type { DurableStores, StoredPayment } from "../stores.js";
+import { storedPayment, type DurableStores } from "../stores.js";
 import type { PgDb } from "../pg/db.js";
 import type { Dialect, PgTables } from "./dialect.js";
 
@@ -16,10 +16,13 @@ export function sharedDurableStores(db: PgDb, t: PgTables, d: Dialect): DurableS
         await db.insert(payments).values(payment);
       },
       async get(id) {
-        return (await db.select().from(payments).where(eq(payments.id, id)))[0] as StoredPayment | undefined;
+        return storedPayment((await db.select().from(payments).where(eq(payments.id, id)))[0]);
       },
-      async setStatus(id, status) {
-        await db.update(payments).set({ status }).where(eq(payments.id, id));
+      async setStatus(id, status, paymentIntent) {
+        await db.update(payments).set(paymentIntent ? { status, paymentIntent } : { status }).where(eq(payments.id, id));
+      },
+      async getByPaymentIntent(paymentIntent) {
+        return storedPayment((await db.select().from(payments).where(eq(payments.paymentIntent, paymentIntent)).limit(1))[0]);
       },
       async claim(id) {
         const where = and(eq(payments.id, id), eq(payments.status, "paid"), eq(payments.claimed, false));
@@ -35,6 +38,7 @@ export function sharedDurableStores(db: PgDb, t: PgTables, d: Dialect): DurableS
         return (await d.insertIgnore(db, bookings, row, bookings.bookingId)) > 0;
       },
       async release(surveyId, bookingId) {
+        // The booking is the key; the survey too, so a survey never gives back another one's booking.
         await db.delete(bookings).where(and(eq(bookings.surveyId, surveyId), eq(bookings.bookingId, bookingId)));
       },
     },

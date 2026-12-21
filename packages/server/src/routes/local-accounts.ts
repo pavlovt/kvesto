@@ -6,6 +6,7 @@ import { setActor } from "../audit.js";
 import { hashPassword, NO_ACCOUNT_HASH, sameSecret, verifyPassword } from "../local-accounts.js";
 import { clearSession, issueSession, LOCAL_SUBJECT, sameOriginWrite } from "../oidc.js";
 import { checkTotp, looksLikeRecoveryCode, newRecoveryCodes, newTotpSecret, otpauthUri, recoveryHash } from "../totp.js";
+import { tokenOf } from "../tokens.js";
 import { userOf, type LocalAccountStore, type TwoFactor, type WorkspaceStore } from "../workspaces.js";
 import * as routes from "../routes.js";
 import type { AppContext } from "../context.js";
@@ -30,6 +31,9 @@ export function registerLocalAccounts(app: OpenAPIHono, ctx: AppContext): void {
       if (userId) setActor(c, `user:${userId}`);
     };
     const CROSS_SITE = { error: "Cross-site request refused" };
+    // The account routes are the person's own, signed in: an API token (even with the password) would get a session
+    // past the second step, or turn it on or off (audit S6c).
+    const BY_TOKEN = { error: "An API token can't change an account: sign in" };
     const weak = (password: string, email: string) =>
       password.length < minLength
         ? { error: `The password needs at least ${minLength} characters` }
@@ -135,6 +139,7 @@ export function registerLocalAccounts(app: OpenAPIHono, ctx: AppContext): void {
     });
 
     app.openapi(routes.changePassword, async (c) => {
+      if (tokenOf(c)) return c.json(BY_TOKEN, 403);
       const user = userOf(c);
       const NOT_LOCAL = { error: "Not signed in with a local account" };
       if (!user?.local || !user.email) return c.json(NOT_LOCAL, 404);
@@ -154,6 +159,7 @@ export function registerLocalAccounts(app: OpenAPIHono, ctx: AppContext): void {
 
     /** The signed-in local account and its credentials, after the password was checked. */
     const reauthenticated = async (c: Context, password: string) => {
+      if (tokenOf(c)) return { response: c.json(BY_TOKEN, 403) };
       const user = userOf(c);
       if (!user?.local || !user.email) return { response: c.json({ error: "Not signed in with a local account" }, 404) };
       const wait = await attempt(c, user.email);
@@ -173,6 +179,7 @@ export function registerLocalAccounts(app: OpenAPIHono, ctx: AppContext): void {
     });
 
     app.openapi(routes.confirmTwoFactor, async (c) => {
+      if (tokenOf(c)) return c.json(BY_TOKEN, 403);
       const user = userOf(c);
       if (!user?.local || !user.email) return c.json({ error: "Not signed in with a local account" }, 404);
       const wait = await attempt(c, `two-factor:${user.id}`);

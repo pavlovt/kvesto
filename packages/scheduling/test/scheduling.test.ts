@@ -11,6 +11,8 @@ const survey = {
 } as unknown as Survey;
 
 const BOOKING = "AAAAAAAA-1111-2222-3333-444444444444";
+/** A meeting's end long after any run of these tests. */
+const FUTURE = "2999-01-01T10:30:00.000000Z";
 const scheduled = (id = BOOKING) => ({ event: "calendly.event_scheduled", payload: { event: { uri: `https://api.calendly.com/scheduled_events/${id}` }, invitee: { uri: "x" } } });
 
 afterEach(() => unregisterQuestionType("x-booking"));
@@ -27,7 +29,7 @@ describe("the Calendly provider", () => {
   });
 
   it("checks a booking with the API when it has a token", async () => {
-    const reply = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ resource: { status: "active", event_type: "https://api.calendly.com/event_types/T1" } }));
+    const reply = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ resource: { status: "active", event_type: "https://api.calendly.com/event_types/T1", end_time: FUTURE } }));
     const fetch = reply as unknown as typeof globalThis.fetch;
     const p = calendly({ token: "tok", fetch, eventTypes: ["https://api.calendly.com/event_types/T1"] });
     expect(await p.verify!(BOOKING, {} as never)).toBe(true);
@@ -38,6 +40,37 @@ describe("the Calendly provider", () => {
     expect(await p.verify!(BOOKING, {} as never)).toBe(false);
     reply.mockResolvedValueOnce(new Response("no", { status: 404 }));
     expect(await p.verify!(BOOKING, {} as never)).toBe(false);
+  });
+
+  it("refuses a booking that has already ended, or says nothing of its end (M93)", async () => {
+    const now = Date.parse("2026-12-21T12:00:00.000Z");
+    const reply = vi.fn(async () => Response.json({ resource: { status: "active", end_time: "2026-12-21T11:59:00.000000Z" } }));
+    const p = calendly({ token: "tok", fetch: reply as unknown as typeof globalThis.fetch, now: () => now });
+    // Calendly keeps a past meeting `active`: only its end time says it is over.
+    expect(await p.verify!(BOOKING, {} as never)).toBe(false);
+    reply.mockResolvedValueOnce(Response.json({ resource: { status: "active", end_time: "2026-12-21T12:30:00.000000Z" } }));
+    expect(await p.verify!(BOOKING, {} as never)).toBe(true);
+    reply.mockResolvedValueOnce(Response.json({ resource: { status: "active" } }));
+    expect(await p.verify!(BOOKING, {} as never)).toBe(false);
+    reply.mockResolvedValueOnce(Response.json({ resource: { status: "active", end_time: "soon" } }));
+    expect(await p.verify!(BOOKING, {} as never)).toBe(false);
+  });
+
+  it("takes only a booking of the event type the question names (M93)", async () => {
+    const T1 = "https://api.calendly.com/event_types/T1";
+    const reply = vi.fn(async () => Response.json({ resource: { status: "active", event_type: T1, end_time: FUTURE } }));
+    const p = calendly({ token: "tok", fetch: reply as unknown as typeof globalThis.fetch });
+    const question = (eventType?: string) => ({ id: "slot", type: "x-booking", url: "https://calendly.com/me/30min", ...(eventType ? { eventType } : {}) }) as never;
+    expect(await p.verify!(BOOKING, question(T1))).toBe(true);
+    // A cheaper or older event of the same account does not book this question.
+    expect(await p.verify!(BOOKING, question("https://api.calendly.com/event_types/T2"))).toBe(false);
+    expect(await p.verify!(BOOKING, question())).toBe(true); // the question names none: any event type of the account
+    reply.mockResolvedValueOnce(Response.json({ resource: { status: "active", end_time: FUTURE } }));
+    expect(await p.verify!(BOOKING, question(T1))).toBe(false); // no event type said
+    // The question's own field is checked for its shape.
+    const type = bookingQuestionType({ provider: calendly() });
+    expect(type.schema!.safeParse({ id: "s", type: "x-booking", title: "S", url: "https://calendly.com/me/x", eventType: T1 }).success).toBe(true);
+    expect(type.schema!.safeParse({ id: "s", type: "x-booking", title: "S", url: "https://calendly.com/me/x", eventType: "T1" }).success).toBe(false);
   });
 
   it("refuses every booking without a token, unless told to trust unchecked ones (M89)", async () => {
@@ -120,13 +153,26 @@ describe("the booking question", () => {
 
 describe("the booking verifier", () => {
   it("refuses a booking the provider does not know, and a booking used twice", async () => {
-    const fetch = (async (url: string) => (String(url).endsWith(BOOKING) ? Response.json({ resource: { status: "active" } }) : new Response("", { status: 404 }))) as unknown as typeof globalThis.fetch;
+    const fetch = (async (url: string) => (String(url).endsWith(BOOKING) ? Response.json({ resource: { status: "active", end_time: FUTURE } }) : new Response("", { status: 404 }))) as unknown as typeof globalThis.fetch;
     const v = bookingVerifier({ provider: calendly({ token: "t", fetch }), store: memoryBookingStore() });
     expect(await v.verify(survey, { slot: "ZZZZZZZZ-forged" })).toEqual([{ questionId: "slot", message: "This booking could not be found." }]);
     expect(await v.verify(survey, { slot: BOOKING })).toEqual([]);
     expect(await v.commit(survey, { slot: BOOKING })).toEqual([]);
     expect(await v.commit(survey, { slot: BOOKING })).toEqual([{ questionId: "slot", message: "This booking was already used." }]);
     expect(await v.verify(survey, {})).toEqual([]); // nothing answered: nothing to check
+  });
+
+  it("lets one booking belong to one response of any survey, not one per survey (M93)", async () => {
+    const store = memoryBookingStore();
+    const v = bookingVerifier({ provider: { ...calendly(), verify: async () => true }, store });
+    const other = { ...survey, id: "other" } as Survey;
+    expect(await v.commit(survey, { slot: BOOKING })).toEqual([]);
+    expect(await v.commit(other, { slot: BOOKING })).toEqual([{ questionId: "slot", message: "This booking was already used." }]);
+    // Another survey's release does not give back a booking that is not its own.
+    await v.release(other, { slot: BOOKING });
+    expect(await store.claim("other", BOOKING)).toBe(false);
+    await v.release(survey, { slot: BOOKING });
+    expect(await v.commit(other, { slot: BOOKING })).toEqual([]);
   });
 
   it("gives a booking back on release, and when another booking of the response is refused", async () => {

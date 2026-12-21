@@ -26,13 +26,24 @@ export interface Payment {
   /** A completed response has used this payment. */
   claimed: boolean;
   createdAt: string;
+  /**
+   * The provider's own payment behind the checkout (Stripe's payment intent), kept when the payment is confirmed: a
+   * refund or a dispute names only that (M93).
+   */
+  paymentIntent?: string;
 }
 
 /** Where payments are kept. Use a durable one in production: a restart must not forget a payment that was made. */
 export interface PaymentStore {
   create(payment: Payment): void | Promise<void>;
   get(id: string): Payment | undefined | Promise<Payment | undefined>;
-  setStatus(id: string, status: PaymentStatus): void | Promise<void>;
+  /** Sets the status, and the payment intent when one is given (without one, the kept one stays). */
+  setStatus(id: string, status: PaymentStatus, paymentIntent?: string): void | Promise<void>;
+  /**
+   * The payment whose `paymentIntent` this is. Optional, but without it a refund or a dispute, which names only the
+   * payment intent, is not seen, and a refunded payment stays paid.
+   */
+  getByPaymentIntent?(paymentIntent: string): Payment | undefined | Promise<Payment | undefined>;
   /**
    * Marks a paid payment as used by a response. True for the first caller only, and only while the payment is `paid`
    * (not pending, failed or refunded); atomic, so two at once never both win, and a refund can't slip in between.
@@ -51,7 +62,16 @@ export function memoryPaymentStore(): PaymentStore {
   return {
     create: (p) => void payments.set(p.id, { ...p }),
     get: (id) => (payments.has(id) ? { ...payments.get(id)! } : undefined),
-    setStatus: (id, status) => void (payments.has(id) && (payments.get(id)!.status = status)),
+    setStatus(id, status, paymentIntent) {
+      const p = payments.get(id);
+      if (!p) return;
+      p.status = status;
+      if (paymentIntent) p.paymentIntent = paymentIntent;
+    },
+    getByPaymentIntent(paymentIntent) {
+      for (const p of payments.values()) if (p.paymentIntent === paymentIntent) return { ...p };
+      return undefined;
+    },
     claim(id) {
       const p = payments.get(id);
       if (!p || p.claimed || p.status !== "paid") return false;
@@ -72,7 +92,10 @@ export interface CheckoutRequest {
 
 /** What a provider's webhook says about one checkout. */
 export interface PaymentEvent {
-  id: string;
+  /** The checkout's id. A refund or a dispute may give only `paymentIntent` instead. */
+  id?: string;
+  /** The provider's own payment behind the checkout (Stripe's payment intent): kept with a paid one (M93). */
+  paymentIntent?: string;
   status: PaymentStatus;
   /** What the provider says was charged; when given, it must match what the server asked for. */
   amount?: number;
@@ -119,8 +142,10 @@ export interface StripeOptions {
 
 /**
  * Stripe Checkout. Point a webhook endpoint at the payments handler and send it `checkout.session.completed`,
- * `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed` and `checkout.session.expired`.
- * Refunds are not read yet: a refunded payment stays paid here.
+ * `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`,
+ * and, so a refunded or disputed payment is no longer `paid`, `charge.refunded` and `charge.dispute.created` (M93).
+ * Those name the payment intent, which is kept with the payment when it is confirmed. A refund, also a partial one, and
+ * a dispute make the payment `refunded`.
  */
 export function stripe(options: StripeOptions): PaymentProvider {
   const send = options.fetch ?? fetch;
@@ -154,16 +179,25 @@ export function stripe(options: StripeOptions): PaymentProvider {
       if (!Number.isFinite(t) || Math.abs(now / 1000 - t) > (options.toleranceSeconds ?? 300) || !given.length) throw new Error("Invalid signature");
       const expected = await hmac(options.webhookSecret, `${t}.${body}`);
       if (!given.some((g) => same(expected, g))) throw new Error("Invalid signature");
-      const event = JSON.parse(body) as { type?: string; data?: { object?: { id?: string; payment_status?: string; amount_total?: number; currency?: string } } };
+      const event = JSON.parse(body) as {
+        type?: string;
+        data?: { object?: { id?: string; payment_status?: string; amount_total?: number; currency?: string; payment_intent?: unknown; amount_refunded?: number } };
+      };
       const session = event.data?.object;
       if (!session?.id) return null;
+      const paymentIntent = typeof session.payment_intent === "string" && session.payment_intent ? session.payment_intent : undefined;
+      // A charge or a dispute: it names the payment intent, not the checkout.
+      if (event.type === "charge.refunded" || event.type === "charge.dispute.created") {
+        if (!paymentIntent || (event.type === "charge.refunded" && !((session.amount_refunded ?? 0) > 0))) return null;
+        return { paymentIntent, status: "refunded" };
+      }
       const status: PaymentStatus | null =
         event.type === "checkout.session.completed" ? (session.payment_status === "paid" ? "paid" : null)
         : event.type === "checkout.session.async_payment_succeeded" ? "paid"
         : event.type === "checkout.session.async_payment_failed" ? "failed"
         : event.type === "checkout.session.expired" ? "expired"
         : null;
-      return status ? { id: session.id, status, amount: session.amount_total, currency: session.currency } : null;
+      return status ? { id: session.id, status, amount: session.amount_total, currency: session.currency, ...(paymentIntent ? { paymentIntent } : {}) } : null;
     },
   };
 }
@@ -411,12 +445,17 @@ export function createPayments(options: PaymentsOptions): Payments {
     } catch {
       return json({ error: "Invalid signature" }, 400);
     }
-    const payment = event && (await store.get(event.id));
+    const payment =
+      !event ? undefined
+      : event.id ? await store.get(event.id)
+      : event.paymentIntent ? await store.getByPaymentIntent?.(event.paymentIntent)
+      : undefined;
     if (!event || !payment) return json({ received: true }); // not ours: acknowledged, so the provider stops retrying
     // What was charged must be what the server asked for.
     const matches = (event.amount === undefined || event.amount === payment.amount) && (event.currency === undefined || event.currency.toLowerCase() === payment.currency);
     const allowed = event.status === "refunded" ? payment.status === "paid" : payment.status === "pending" && (event.status !== "paid" || matches);
-    if (allowed) await store.setStatus(payment.id, event.status);
+    // A refunded payment that a response used stays with that response: only its status says it was refunded.
+    if (allowed) await store.setStatus(payment.id, event.status, event.paymentIntent);
     return json({ received: true });
   }
 

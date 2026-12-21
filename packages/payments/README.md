@@ -33,7 +33,8 @@ root.all("/api/payments/*", (c) => payments.handle(c.req.raw)); // checkout, sta
 ```
 
 Point a Stripe webhook endpoint at `/api/payments/webhook` and send it `checkout.session.completed`,
-`checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed` and `checkout.session.expired`.
+`checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`,
+`charge.refunded` and `charge.dispute.created`.
 
 In the browser:
 
@@ -61,17 +62,24 @@ is set only when it is, so a required payment blocks the next page until then.
   question sends the same payment as before, it isn't checked or used up again, and isn't given back if the edit can't be
   stored. Any other payment in the edit is checked as usual, also one moved from, or copied from, another question.
 - Partial responses are not checked (they hold whatever the browser sent); a completed one always is.
+- A refund (also a partial one) or a dispute makes the payment `refunded`: Stripe names only the payment intent there,
+  so the payment intent is kept with the payment when it is confirmed. A refunded payment can't pay for a response any
+  more. **A response already stored with it is not changed**: nothing is taken out of the results, and nothing tells
+  you. To find such responses, look their answer (the checkout id) up in the store: `status` is `refunded`, and
+  `paymentIntent` is what Stripe's dashboard shows. A refund of a payment confirmed by an older version, which
+  did not keep the payment intent, is not seen.
 
 ## Stores and providers
 
 `PaymentStore` keeps the payments. `memoryPaymentStore()` is the default and forgets everything on restart (it warns
 once when `NODE_ENV=production`), so use a durable store before taking real payments. The repository of
 `@kvesto/server` has one, `repository.payments`, on all three databases. Your own needs `create`, `get`,
-`setStatus`, an atomic `claim` that takes only a `paid`, unclaimed payment, and `release`, which gives a claimed one
-back. Without `release` a payment
-claimed by a response that then fails to be stored stays used.
+`setStatus` (which keeps the payment intent it is given), an atomic `claim` that takes only a `paid`, unclaimed
+payment, and `release`, which gives a claimed one back. Without `release` a payment claimed by a response that then
+fails to be stored stays used; without `getByPaymentIntent` a refund or a dispute is not seen.
 
-A `PaymentProvider` has `createCheckout` and `readWebhook` (verify the signature, then say which checkout is
-`paid`, `failed`, `expired` or `refunded`), so another provider is about forty lines. Stripe refunds are not read yet.
+A `PaymentProvider` has `createCheckout` and `readWebhook` (verify the signature, then say which checkout, by its
+`id` or by the `paymentIntent` kept with it, is `paid`, `failed`, `expired` or `refunded`), so another provider is
+about forty lines.
 
 Rate limit `POST …/checkout`: anyone can ask for one.

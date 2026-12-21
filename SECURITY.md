@@ -34,11 +34,12 @@ anything sent to the public routes are untrusted. Problems that need a malicious
 
 ## What encryption at rest covers
 
-`KVESTO_ENCRYPTION_KEYS` encrypts answers to `pii` questions, uploaded files, webhook secrets and contacts (their
-email addresses, phone numbers and names). It does not encrypt users' emails, the other answers, survey definitions,
-comments, the audit log, or the secret the server keeps in its `settings` table. Protect those with disk encryption
-and access to the database and its backups. The two-factor (TOTP) shared secrets in `users.totp` are not sealed with
-these keys either: they are stored as plain JSON in the database. Details are in [docs/threat-model.md](docs/threat-model.md).
+`KVESTO_ENCRYPTION_KEYS` encrypts answers to `pii` questions, uploaded files, webhook secrets, contacts (their
+email addresses, phone numbers and names) and local accounts' two-factor (TOTP) secrets in `users.totp`. It does not
+encrypt users' emails, the other answers, survey definitions, comments, the audit log, or the secret the server keeps
+in its `settings` table. Protect those with disk encryption and access to the database and its backups. Without the
+keys the TOTP secrets are stored as plain JSON, and those stored before the keys were set stay plain until
+`kvesto-server reencrypt` runs. Details are in [docs/threat-model.md](docs/threat-model.md).
 
 ## How the project is kept safe
 

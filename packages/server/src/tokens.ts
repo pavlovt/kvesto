@@ -7,7 +7,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Context } from "hono";
 import { KVESTO_ACTIONS, RESPONDENT_ACTIONS, type Authorize, type KvestoAction } from "./auth.js";
 import { setActor } from "./audit.js";
-import { setRequestScope, type WorkspaceStore } from "./workspaces.js";
+import { setRequestScope, type User, type WorkspaceStore } from "./workspaces.js";
 
 export type Role = "owner" | "editor" | "analyst" | "viewer";
 export const ROLES: readonly Role[] = ["owner", "editor", "analyst", "viewer"];
@@ -123,9 +123,25 @@ export interface TokenAuthOptions {
   /**
    * With users and workspaces (M85): a token made by a user works only while that user is enabled and a member of
    * the token's workspace, never does more than the user's role there allows, and only reaches that workspace's surveys.
+   * A site-level token (made by a user outside any workspace) works only while its maker is enabled and never does
+   * more than their site role now allows (M93).
    */
   workspaces?: WorkspaceStore;
+  /**
+   * The site role of a person who signed in with a provider, from the claims kept for them (`sub`, `email`, `name`):
+   * pass the same hook as `userAuth`'s `role`. Then a site-level token is refused at once when its maker is no longer
+   * an administrator (null: no site role, every action refused). A local account's site role is read from the
+   * database. Without it, a provider's person keeps the site role their token was made with (M93).
+   */
+  role?: (claims: Record<string, unknown>) => Role | null | Promise<Role | null>;
 }
+
+/** The claims `userAuth`'s `role` hook reads, as kept for the user. */
+const claimsOf = (user: User): Record<string, unknown> => ({
+  ...(user.subject ? { sub: user.subject } : {}),
+  ...(user.email ? { email: user.email } : {}),
+  ...(user.name ? { name: user.name } : {}),
+});
 
 /** An `authorize` that accepts scoped tokens (and optional admin keys) as `Authorization: Bearer …`. */
 export function tokenAuth(options: TokenAuthOptions): Authorize {
@@ -152,21 +168,30 @@ export function tokenAuth(options: TokenAuthOptions): Authorize {
     if (!found.actions.includes(action)) return deny(c, `This token may not ${action}`, 403);
     // Managing users and reading the server's audit log are for site administrators. Being an owner of a workspace,
     // which anyone can create, is not that.
-    if (found.userId && SITE_ACTIONS.has(action)) return deny(c, `A token made in a workspace may not ${action}`, 403);
+    if (found.userId && found.workspaceId && SITE_ACTIONS.has(action)) return deny(c, `A token made in a workspace may not ${action}`, 403);
     if (found.userId && options.workspaces) {
-      // A route of another workspace (its members, its invitations) is out of reach.
-      const target = c.req.param("workspaceId");
-      if (target !== undefined && target !== found.workspaceId) return deny(c, "This token is not for this workspace", 403);
       const store = options.workspaces;
       const user = await store.getUser(found.userId);
       if (!user || user.disabled) return deny(c, "The user who made this token is disabled", 403);
-      const role = found.workspaceId ? await store.roleIn(user.id, found.workspaceId) : null;
-      if (!role) return deny(c, "The user who made this token is no longer in its workspace", 403);
-      if (!ROLE_ACTIONS[role].includes(action)) return deny(c, `The role of the user who made this token may not ${action}`, 403);
-      if (surveyId) {
-        const owner = await store.surveyOwner(surveyId);
-        if (owner && owner.workspaceId !== found.workspaceId) return deny(c, "This token is not for this survey", 403);
+      let role: Role | null;
+      if (found.workspaceId) {
+        // A route of another workspace (its members, its invitations) is out of reach.
+        const target = c.req.param("workspaceId");
+        if (target !== undefined && target !== found.workspaceId) return deny(c, "This token is not for this workspace", 403);
+        role = await store.roleIn(user.id, found.workspaceId);
+        if (!role) return deny(c, "The user who made this token is no longer in its workspace", 403);
+        if (surveyId) {
+          const owner = await store.surveyOwner(surveyId);
+          if (owner && owner.workspaceId !== found.workspaceId) return deny(c, "This token is not for this survey", 403);
+        }
+      } else {
+        // A site-level token is its maker's: it does no more than their site role allows now, so it ends with their
+        // role as an administrator (audit S6b). With no `role` hook a provider's site role is known only at sign-in,
+        // so their token keeps the one it was made with: owner, the only role that may make tokens.
+        role = user.local ? user.siteRole : options.role ? await options.role(claimsOf(user)) : "owner";
+        if (!role) return deny(c, "The user who made this token is no longer a site administrator", 403);
       }
+      if (!ROLE_ACTIONS[role].includes(action)) return deny(c, `The role of the user who made this token may not ${action}`, 403);
       setRequestScope(c, { user, workspaceId: found.workspaceId ?? null, role });
     }
     // A token for some surveys works only on those (so it can't list all surveys either).

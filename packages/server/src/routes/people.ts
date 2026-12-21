@@ -1,5 +1,6 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import { userBody, nowIso } from "../app-helpers.js";
+import { tokenOf } from "../tokens.js";
 import { roleCovers, roleOf, slugOf, userOf } from "../workspaces.js";
 import * as routes from "../routes.js";
 import type { AppContext } from "../context.js";
@@ -28,6 +29,8 @@ export function registerPeople(app: OpenAPIHono, ctx: AppContext): void {
   });
   app.openapi(routes.createWorkspace, async (c) => {
     if (!people) return c.json(NO_USERS, 501);
+    // A token is for its own workspace (or the site): a new workspace, owned by its maker, is made by them signed in (audit S6c).
+    if (tokenOf(c)) return c.json({ error: "An API token can't make a workspace: sign in" }, 403);
     const user = userOf(c);
     if (!user) return c.json({ error: "Not signed in as a user" }, 404);
     const { name, slug } = c.req.valid("json");

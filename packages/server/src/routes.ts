@@ -459,7 +459,9 @@ export const createToken = createRoute({
   path: "/tokens",
   tags: ["Tokens"],
   summary: "Create a scoped API token",
-  description: "The token is in this reply only; the server keeps a hash of it.",
+  description:
+    "The token is in this reply only; the server keeps a hash of it. A token made by a signed-in person belongs to them: it works only while they are enabled, " +
+    "and never does more than their role (in the token's workspace, or their site role for a token outside any workspace) allows now.",
   ...admin,
   request: { body: { ...json(NewApiToken, "The token's name, role or actions, surveys and expiry"), required: true } },
   responses: { 201: json(ApiToken.extend({ token: z.string() }), "The token, shown once"), 501: notStored, ...refused },
@@ -796,7 +798,7 @@ export const createWorkspace = createRoute({
   path: "/workspaces",
   tags: ["Workspaces"],
   summary: "Create a workspace",
-  description: "The creator becomes its owner.",
+  description: "The creator becomes its owner. Signed in only: an API token is refused (403).",
   ...admin,
   request: {
     body: {
@@ -1028,7 +1030,7 @@ export const changePassword = createRoute({
   path: "/auth/local/password",
   tags: ["Accounts"],
   summary: "Change your password",
-  description: "Ends your other sessions.",
+  description: "Ends your other sessions. Signed in only: an API token is refused (403).",
   ...admin,
   request: body(z.object({ current: z.string().max(256), password: NewPassword }), "The current and the new password"),
   responses: {
@@ -1047,7 +1049,7 @@ export const startTwoFactor = createRoute({
   summary: "Start setting up a second factor",
   description:
     "Makes a secret for an authenticator app (TOTP, 6 digits, 30 seconds). Nothing changes until `/auth/local/two-factor/confirm` gets a code from it. " +
-    "Needs your password.",
+    "Needs your password. Signed in only: an API token is refused (403).",
   ...admin,
   request: body(z.object({ password: NewPassword }), "Your password"),
   responses: {
@@ -1065,7 +1067,7 @@ export const confirmTwoFactor = createRoute({
   path: "/auth/local/two-factor/confirm",
   tags: ["Accounts"],
   summary: "Turn the second factor on",
-  description: "With a current code from the app. The reply has ten recovery codes, shown this once: each signs in once when the phone is lost.",
+  description: "With a current code from the app. The reply has ten recovery codes, shown this once: each signs in once when the phone is lost. Signed in only: an API token is refused (403).",
   ...admin,
   request: body(z.object({ enrollment: z.string().max(1000), code: z.string().max(40) }), "The enrollment and a code"),
   responses: {
@@ -1084,7 +1086,7 @@ export const stopTwoFactor = createRoute({
   path: "/auth/local/two-factor/disable",
   tags: ["Accounts"],
   summary: "Turn your second factor off",
-  description: "Needs your password and a code (or a recovery code).",
+  description: "Needs your password and a code (or a recovery code). Signed in only: an API token is refused (403).",
   ...admin,
   request: body(z.object({ password: NewPassword, code: z.string().max(40) }), "Your password and a code"),
   responses: {

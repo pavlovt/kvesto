@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { aliasedTable, and, count, desc, eq, exists, gt, gte, inArray, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
+import { aliasedTable, and, count, desc, eq, exists, gt, gte, inArray, isNotNull, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
 import type { LibraryItem, SurveySummary } from "@kvesto/core";
 import { isFileLike, otherKey, textOf, walkElements, type Answers, type ResponseInput, type Survey, type SurveyResponse } from "@kvesto/schema";
 import { createEncryption, mapAnswerValues, openAnswers, openText, REENCRYPT_PAGE, rekeyAnswers, resealText, sealText } from "../encryption.js";
@@ -49,7 +49,7 @@ function toResponse(row: PgTables["responses"]["$inferSelect"]): SurveyResponse 
  * database and the tables of `../pg/schema.js` (MySQL's are cast to them), and `d` is what differs in their SQL.
  */
 export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: DrizzleRepositoryOptions): DrizzleRepository {
-  const { apiTokens, auditLog, comments, contactLists, contacts, files, libraryItems, quotaHits, reports, responseReviews, responseRevisions, responses, surveyInvites, surveyShares, surveys, surveyVersions, webhookDeliveries, webhooks } = t;
+  const { apiTokens, auditLog, comments, contactLists, contacts, files, libraryItems, quotaHits, reports, responseReviews, responseRevisions, responses, surveyInvites, surveyShares, surveys, surveyVersions, users, webhookDeliveries, webhooks } = t;
 
   const byFilter = (surveyId: string, { status = "complete", hidden = {}, answers = {}, from, to, test = "exclude", surveyVersion, reviewStatus, assignee, tag, flag, unflagged }: ResponseFilter = {}) =>
     and(
@@ -178,7 +178,7 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
   };
 
   const repo: DrizzleRepository = {
-    ...sharedWorkspaceStore(db, t, d),
+    ...sharedWorkspaceStore(db, t, d, enc),
     ...sharedInvitationStore(db, t, enc),
     ...sharedDurableStores(db, t, d),
     async listLibraryItems(workspaceId) {
@@ -429,7 +429,16 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
           changedContacts++;
         }
       }
-      return { responses: changedResponses, files: changedFiles, webhooks: changedWebhooks, contacts: changedContacts, ...(skippedFiles ? { skippedFiles } : {}) };
+      // Local accounts' second factors (the TOTP secrets).
+      let changedUsers = 0;
+      for (const row of await db.select({ id: users.id, totp: users.totp }).from(users).where(isNotNull(users.totp))) {
+        const totp = resealText(enc, row.totp);
+        if (totp === undefined) continue;
+        // Only if it is still the text read: a sign-in may have used a code meanwhile, and wrote it sealed.
+        await db.update(users).set({ totp }).where(and(eq(users.id, row.id), eq(users.totp, row.totp!)));
+        changedUsers++;
+      }
+      return { responses: changedResponses, files: changedFiles, webhooks: changedWebhooks, contacts: changedContacts, users: changedUsers, ...(skippedFiles ? { skippedFiles } : {}) };
     },
     async surveyExists(id) {
       return ((await db.select({ id: surveys.id }).from(surveys).where(eq(surveys.id, id)))[0]) !== undefined;

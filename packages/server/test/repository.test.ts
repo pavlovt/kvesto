@@ -597,7 +597,7 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
     const saved = await repo.saveResponse("s", { answers: { name: "Ann", city: "Sofia" } });
     const [read] = await repo.listResponses("s");
     expect(read).toMatchObject({ id: saved.id, answers: { name: "Ann", city: "Sofia" } });
-    expect(await repo.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 0, contacts: 0 });
+    expect(await repo.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 0, contacts: 0, users: 0 });
   });
 
   it("encrypts webhook secrets and contacts at rest, and reads them back", async () => {
@@ -635,7 +635,7 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
     expect((await repo.invitable("s", "l2", "email")).map((p) => p.email)).toEqual(["c@x.test"]);
     await repo.createList("s", { id: "l3", name: "Later", createdAt: at }, [{ email: "B@x.test" }]);
     expect(await repo.invitable("s", "l3", "email")).toEqual([]);
-    expect(await repo.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 0, contacts: 0 });
+    expect(await repo.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 0, contacts: 0, users: 0 });
   });
 
   it("keeps a setting: the first value given stays", async () => {
@@ -662,13 +662,32 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
     expect(await repo.payments.claim("nope")).toBe(false);
   });
 
-  it("keeps bookings: each belongs to the first response that claims it", async () => {
+  it("keeps a payment's payment intent, and finds the payment by it (M93)", async () => {
+    const repo = await make();
+    const payment = { id: "cs_2", surveyId: "s", questionId: "pay", amount: 1500, currency: "eur", status: "pending" as const, claimed: false, createdAt: "2026-12-18T10:00:00.000Z" };
+    await repo.payments.create(payment);
+    expect(await repo.payments.getByPaymentIntent("pi_2")).toBeUndefined();
+    await repo.payments.setStatus("cs_2", "paid", "pi_2");
+    expect(await repo.payments.get("cs_2")).toEqual({ ...payment, status: "paid", paymentIntent: "pi_2" });
+    expect(await repo.payments.getByPaymentIntent("pi_2")).toEqual({ ...payment, status: "paid", paymentIntent: "pi_2" });
+    // A later status without one keeps it, so a refund can still be traced.
+    await repo.payments.setStatus("cs_2", "refunded");
+    expect(await repo.payments.getByPaymentIntent("pi_2")).toMatchObject({ id: "cs_2", status: "refunded", paymentIntent: "pi_2" });
+    expect(await repo.payments.getByPaymentIntent("pi_none")).toBeUndefined();
+  });
+
+  it("keeps bookings: each belongs to the first response that claims it, in any survey (M93)", async () => {
     const repo = await make();
     expect((await Promise.all([1, 2, 3, 4].map(() => repo.bookings.claim("s", "b1")))).filter(Boolean)).toHaveLength(1);
     expect(await repo.bookings.claim("s", "b2")).toBe(true);
-    expect(await repo.bookings.claim("other", "b1")).toBe(true);
+    // Used in one survey, a booking is used for every other one too.
+    expect(await repo.bookings.claim("other", "b1")).toBe(false);
+    expect((await Promise.all(["x", "y", "z"].map((s) => repo.bookings.claim(s, "b3")))).filter(Boolean)).toHaveLength(1);
+    // Only the survey that took it gives it back.
+    await repo.bookings.release("other", "b1");
+    expect(await repo.bookings.claim("other", "b1")).toBe(false);
     await repo.bookings.release("s", "b1");
-    expect(await repo.bookings.claim("s", "b1")).toBe(true);
+    expect(await repo.bookings.claim("other", "b1")).toBe(true);
     expect(await repo.bookings.claim("s", "b1")).toBe(false);
   });
 
@@ -691,7 +710,7 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
       expect(revision).toMatchObject({ before: { name: "Ann" }, after: { name: "Anna" }, reason: "typo" });
       expect((await onlyNew.originalAnswers("s")).get(r.id)).toEqual({ name: "Ann" });
       expect((await onlyNew.loadResponse("s", r.id))!.response.answers).toEqual({ name: "Anna" });
-      expect(await both.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 0, contacts: 0 });
+      expect(await both.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 0, contacts: 0, users: 0 });
     });
 
     it("seals webhook secrets and contacts stored before encryption, and re-keys them", async () => {
@@ -709,13 +728,42 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
       await expect(onlyNew.listWebhooks("s")).rejects.toThrow('No encryption key "k1"');
       await expect(onlyNew.invitable("s", "l2", "sms")).rejects.toThrow('No encryption key "k1"');
 
-      expect(await both.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 2, contacts: 2 });
+      expect(await both.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 2, contacts: 2, users: 0 });
       expect((await onlyNew.listWebhooks("s")).map((w) => w.secret).sort()).toEqual(["sec1", "sec2"]);
       expect((await onlyNew.invitable("s", "l1", "email"))[0]).toMatchObject({ email: "a@x.test", name: "Ann" });
       expect((await onlyNew.invitable("s", "l2", "sms"))[0]).toMatchObject({ phone: "+359881234567" });
       for (const w of await plain.listWebhooks("s")) expect(w.secret).toMatch(/^kv:enc:1:k2:/);
       expect((await plain.invitable("s", "l1", "email"))[0]!.email).toMatch(/^kv:enc:1:k2:/);
-      expect(await both.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 0, contacts: 0 });
+      expect(await both.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 0, contacts: 0, users: 0 });
+    });
+
+    it("seals a second factor stored before encryption, re-keys it, and swaps a sealed one once (M93)", async () => {
+      // Without a key (as before encryption was on), the old key, both, the new one.
+      const [plain, old, both, onlyNew] = (await share([{}, { encryption: { keys: { k1 }, current: "k1" } }, { encryption: { keys: { k1, k2 }, current: "k2" } }, { encryption: { keys: { k2 }, current: "k2" } }])) as [DrizzleRepository, DrizzleRepository, DrizzleRepository, DrizzleRepository];
+      const owner = (await plain.createFirstOwner({ email: "boss@x.test", name: "Boss", passwordHash: "h1" }, "2026-01-01T00:00:00.000Z"))!;
+      const factor = { secret: "ABCDEFGHIJKLMNOP", step: 5, recovery: ["h-a"] };
+      await plain.setTwoFactor(owner.id, factor);
+      // A value stored before encryption was on is read and swapped as it is.
+      expect((await old.localCredentials("boss@x.test"))!.twoFactor).toEqual(factor);
+      expect(await both.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 0, contacts: 0, users: 1 });
+      // Now sealed: a server without the key refuses to read it rather than skip the second step.
+      await expect(plain.localCredentials("boss@x.test")).rejects.toThrow("encryption key");
+      expect((await onlyNew.localCredentials("boss@x.test"))!.twoFactor).toEqual(factor);
+      expect((await plain.getUser(owner.id))!.twoFactor).toBe(true);
+      // One stored with the old key moves to the new one.
+      await old.setTwoFactor(owner.id, { ...factor, step: 6 });
+      await expect(onlyNew.localCredentials("boss@x.test")).rejects.toThrow('No encryption key "k1"');
+      expect(await both.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 0, contacts: 0, users: 1 });
+      expect(await both.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 0, contacts: 0, users: 0 });
+      const stored = (await onlyNew.localCredentials("boss@x.test"))!.twoFactor!;
+      expect(stored).toEqual({ ...factor, step: 6 });
+      // A sealed value is swapped from what is stored, once, by two requests at once.
+      const results = await Promise.all([onlyNew.swapTwoFactor(owner.id, stored, { ...stored, step: 7 }), onlyNew.swapTwoFactor(owner.id, stored, { ...stored, step: 7 })]);
+      expect(results.sort()).toEqual([false, true]);
+      expect(await onlyNew.swapTwoFactor(owner.id, stored, { ...stored, recovery: [] })).toBe(false);
+      expect((await onlyNew.localCredentials("boss@x.test"))!.twoFactor).toEqual({ ...factor, step: 7 });
+      await onlyNew.setTwoFactor(owner.id, null);
+      expect((await plain.localCredentials("boss@x.test"))!.twoFactor).toBeNull();
     });
 
     it("re-keys every row when there are more than one page of them", async () => {

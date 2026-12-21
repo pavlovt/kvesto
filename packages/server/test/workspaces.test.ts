@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { anyAuthorize, createApp, createSqliteDb, drizzleRepository, openAccess, ROLE_ACTIONS, ROLES, tokenAuth, userAuth, type Mail, type Role } from "../src/index.js";
+import { anyAuthorize, createApp, createSqliteDb, drizzleRepository, newToken, openAccess, ROLE_ACTIONS, ROLES, tokenAuth, userAuth, type Mail, type Role } from "../src/index.js";
 
 const SECRET = "session-secret-for-tests";
 const ORIGIN = "http://kvesto.test";
@@ -14,13 +14,19 @@ function cookieFor(sub: string, email: string, role: Role = "editor", iat?: numb
   return `kvesto_session=${body}.${createHmac("sha256", SECRET).update(body).digest("base64url")}`;
 }
 
-function setup(options: { sendMail?: (m: Mail) => void } = {}) {
+function setup(options: { sendMail?: (m: Mail) => void; admins?: Set<string> } = {}) {
   const repository = drizzleRepository(createSqliteDb(":memory:"));
+  // With `admins`, the site role is worked out again on each request, as `serve` does with KVESTO_OIDC_ADMINS.
+  const admins = options.admins;
+  const role = admins ? (claims: Record<string, unknown>): Role => (admins.has(String(claims.email)) ? "owner" : "viewer") : undefined;
   const app = createApp({
     repository,
     publicUrl: ORIGIN,
     ...(options.sendMail ? { sendMail: options.sendMail } : {}),
-    authorize: anyAuthorize(userAuth({ store: repository, sessionSecret: SECRET }), tokenAuth({ store: repository, workspaces: repository })),
+    authorize: anyAuthorize(
+      userAuth({ store: repository, sessionSecret: SECRET, ...(role ? { role } : {}) }),
+      tokenAuth({ store: repository, workspaces: repository, adminKeys: ["admin-key"], ...(role ? { role } : {}) }),
+    ),
   });
   const send = (method: string, path: string, who: { cookie?: string; token?: string }, body?: unknown, workspace?: string) =>
     app.request(`${ORIGIN}${path}`, {
@@ -331,6 +337,59 @@ describe("site administration", () => {
       // A site administrator still reads it.
       expect((await send("GET", path, as("root", "owner"))).status).toBe(200);
     }
+  });
+
+  it("keeps who made a site-level token, and holds the token to what that person may still do (audit S6b)", async () => {
+    const admins = new Set(["root@example.com", "sue@example.com"]);
+    const { send, as } = setup({ admins });
+    const root = as("root");
+    const rootId = ((await (await send("GET", "/me", root)).json()) as { user: { id: string } }).user.id;
+    const made = await send("POST", "/tokens", root, { name: "site", role: "owner" });
+    expect(made.status).toBe(201);
+    const site = (await made.json()) as { token: string; userId: string | null; workspaceId: string | null };
+    expect(site).toMatchObject({ userId: rootId, workspaceId: null });
+    const t = { token: site.token };
+    expect((await send("GET", "/users", t)).status).toBe(200);
+    expect((await send("POST", "/surveys", t, survey("site-survey"))).status).toBe(201);
+    // A token it makes belongs to the same person.
+    const child = (await (await send("POST", "/tokens", t, { name: "child", role: "viewer" })).json()) as { token: string; userId: string | null };
+    expect(child.userId).toBe(rootId);
+    // A token made with an admin key has no maker and is not held to anyone.
+    const keyMade = (await (await send("POST", "/tokens", { token: "admin-key" }, { name: "ci", role: "owner" })).json()) as { token: string; userId: string | null };
+    expect(keyMade.userId).toBeNull();
+
+    // Taken off the administrators: the token does no more than the person now may (a viewer here).
+    admins.delete("root@example.com");
+    expect((await send("GET", "/users", t)).status).toBe(403);
+    expect((await send("GET", "/audit", t)).status).toBe(403);
+    expect([401, 403]).toContain((await send("PUT", "/surveys/site-survey", t, survey("site-survey"))).status);
+    expect([401, 403]).toContain((await send("POST", "/tokens", t, { name: "more", role: "viewer" })).status);
+    expect((await send("GET", "/surveys/site-survey/responses", t)).status).toBe(200);
+    admins.add("root@example.com");
+    expect((await send("GET", "/users", t)).status).toBe(200);
+
+    // Disabled: every token the person made is refused.
+    const sue = as("sue");
+    expect((await send("PUT", `/users/${rootId}/disabled`, sue, { disabled: true })).status).toBe(204);
+    for (const token of [site.token, child.token]) expect([401, 403]).toContain((await send("GET", "/surveys/site-survey/responses", { token })).status);
+    // The admin key's token still works.
+    expect((await send("GET", "/users", { token: keyMade.token })).status).toBe(200);
+  });
+
+  it("refuses a site-level token when its maker is disabled, even if it was never revoked (audit S6b)", async () => {
+    const { send, as, repository } = setup({ admins: new Set(["root@example.com"]) });
+    const rootId = ((await (await send("GET", "/me", as("root"))).json()) as { user: { id: string } }).user.id;
+    // Tokens that no revocation reached (made before one, or written straight into the database).
+    const mint = async () => {
+      const { token, record } = newToken({ name: "site", role: "owner", userId: rootId, workspaceId: null });
+      await repository.createToken(record);
+      return { token };
+    };
+    const t = await mint();
+    expect((await send("GET", "/users", t)).status).toBe(200);
+    await repository.setDisabled(rootId, true, new Date().toISOString());
+    const late = await mint();
+    expect((await send("GET", "/surveys", late)).status).toBe(403);
   });
 });
 

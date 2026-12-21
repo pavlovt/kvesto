@@ -104,6 +104,12 @@ const authorize = anyAuthorize(
   created. A workspace always keeps one owner.
 - Tokens made inside a workspace belong to their creator and that workspace: they are refused once the creator
   leaves or is disabled, never do more than the creator's current role, and reach only that workspace's surveys.
+  A token a site administrator makes outside any workspace belongs to them too: it is refused once they are disabled,
+  and never does more than their site role now allows (a local account's is in the database; for a provider's
+  sign-in pass `userAuth`'s `role` hook to `tokenAuth({ role })` as well, or the role the token was made with holds). Only a token made
+  with an admin key has no maker.
+- A token is never a sign-in: the account routes (`/auth/local/password`, `/auth/local/two-factor…`) and
+  `POST /workspaces` refuse it (403), so a token and the password can't get a session past the second step.
 - The audit log records `user:<id>`. `joinWorkspace` makes new users members of a workspace with their sign-in role, on the sign-in that creates them only (a member removed later stays removed).
 
 ## Audit log

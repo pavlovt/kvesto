@@ -244,6 +244,6 @@ describe("files in a file store", () => {
     await a.upload();
     const gone: FileStore = { ...store, get: async () => Promise.reject(Object.assign(new Error("no such key"), { code: "NoSuchKey" })) };
     const b = drizzleRepository(a.db, { fileStore: gone, encryption: { keys: both, current: "k2" } });
-    expect(await b.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 0, contacts: 0, skippedFiles: 1 });
+    expect(await b.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 0, contacts: 0, users: 0, skippedFiles: 1 });
   });
 });

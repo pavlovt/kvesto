@@ -120,7 +120,8 @@ select `id`, `survey_id`, `before`, `after` from `response_revisions` where `res
 select `id`, `survey_id` from `files` -- []
 select `id`, `secret` from `webhooks` -- []
 select `id`, `email`, `phone`, `name` from `contacts` where `contacts`.`id` > ? order by `contacts`.`id` limit ? -- ["",500]
-=> {"responses":0,"files":0,"webhooks":0,"contacts":0}
+select `id`, `totp` from `users` where `users`.`totp` is not null -- []
+=> {"responses":0,"files":0,"webhooks":0,"contacts":0,"users":0}
 ## surveyExists (empty)
 select `id` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => false
@@ -365,7 +366,7 @@ select count(*) from `users` -- []
 select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where (`users`.`email` = ? and `users`.`password_hash` is not null) -- ["ann@example.com"]
 => null
 ## setTwoFactor (empty)
-update `users` set `totp` = ? where `users`.`id` = ? -- ["{\"secret\":\"S\",\"step\":1,\"recovery\":[]}","u1"]
+update `users` set `totp` = ? where `users`.`id` = ? -- ["kv:enc:1:k1:BwcHBwcHBwcHBwcH33OmrHqD02I10d9UqFFmPa+ItoZ8y9LTfO5YEpycRZn7i62FRhh7PHt+EYfXOA6PPkyh7be4y5T4fwSH6kxa","u1"]
 update `users` set `totp` = ? where `users`.`id` = ? -- [null,"u1"]
 => undefined
 ## swapTwoFactor (empty)
@@ -460,13 +461,17 @@ insert ignore into `settings` (`key`, `value`) values (?, ?) -- ["secret","initi
 select `key`, `value` from `settings` where `settings`.`key` = ? -- ["secret"]
 !! Cannot read properties of undefined (reading 'value')
 ## payments.create (empty)
-insert into `payments` (`id`, `survey_id`, `question_id`, `amount`, `currency`, `status`, `claimed`, `created_at`) values (?, ?, ?, ?, ?, ?, ?, ?) -- ["pay1","s1","q",100,"EUR","pending",false,"2026-01-01T00:00:00.000Z"]
+insert into `payments` (`id`, `survey_id`, `question_id`, `amount`, `currency`, `status`, `claimed`, `created_at`, `payment_intent`) values (?, ?, ?, ?, ?, ?, ?, ?, default) -- ["pay1","s1","q",100,"EUR","pending",false,"2026-01-01T00:00:00.000Z"]
 => undefined
 ## payments.get (empty)
-select `id`, `survey_id`, `question_id`, `amount`, `currency`, `status`, `claimed`, `created_at` from `payments` where `payments`.`id` = ? -- ["pay1"]
+select `id`, `survey_id`, `question_id`, `amount`, `currency`, `status`, `claimed`, `created_at`, `payment_intent` from `payments` where `payments`.`id` = ? -- ["pay1"]
 => undefined
 ## payments.setStatus (empty)
 update `payments` set `status` = ? where `payments`.`id` = ? -- ["paid","pay1"]
+update `payments` set `status` = ?, `payment_intent` = ? where `payments`.`id` = ? -- ["paid","pi1","pay1"]
+=> undefined
+## payments.getByPaymentIntent (empty)
+select `id`, `survey_id`, `question_id`, `amount`, `currency`, `status`, `claimed`, `created_at`, `payment_intent` from `payments` where `payments`.`payment_intent` = ? limit ? -- ["pi1",1]
 => undefined
 ## payments.claim (empty)
 update `payments` set `claimed` = ? where (`payments`.`id` = ? and `payments`.`status` = ? and `payments`.`claimed` = ?) -- [true,"pay1","paid",false]
@@ -475,7 +480,7 @@ update `payments` set `claimed` = ? where (`payments`.`id` = ? and `payments`.`s
 update `payments` set `claimed` = ? where `payments`.`id` = ? -- [false,"pay1"]
 => undefined
 ## bookings.claim (empty)
-insert ignore into `bookings` (`survey_id`, `booking_id`, `claimed_at`) values (?, ?, ?) -- ["s1","b1","2026-01-01T00:00:00.000Z"]
+insert ignore into `bookings` (`booking_id`, `survey_id`, `claimed_at`) values (?, ?, ?) -- ["b1","s1","2026-01-01T00:00:00.000Z"]
 => true
 ## bookings.release (empty)
 delete from `bookings` where (`bookings`.`survey_id` = ? and `bookings`.`booking_id` = ?) -- ["s1","b1"]
@@ -1171,7 +1176,7 @@ select count(*) from `users` -- []
 select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where (`users`.`email` = ? and `users`.`password_hash` is not null) -- ["ann@example.com"]
 => {"user":{"id":null,"subject":null,"email":null,"name":null,"createdAt":null,"lastSeenAt":null,"disabled":null,"sessionsValidAfter":null,"local":false,"twoFactor":false,"siteRole":null},"passwordHash":null,"twoFactor":null}
 ## setTwoFactor (one)
-update `users` set `totp` = ? where `users`.`id` = ? -- ["{\"secret\":\"S\",\"step\":1,\"recovery\":[]}","u1"]
+update `users` set `totp` = ? where `users`.`id` = ? -- ["kv:enc:1:k1:BwcHBwcHBwcHBwcH33OmrHqD02I10d9UqFFmPa+ItoZ8y9LTfO5YEpycRZn7i62FRhh7PHt+EYfXOA6PPkyh7be4y5T4fwSH6kxa","u1"]
 update `users` set `totp` = ? where `users`.`id` = ? -- [null,"u1"]
 => undefined
 ## swapTwoFactor (one)
@@ -1276,14 +1281,18 @@ insert ignore into `settings` (`key`, `value`) values (?, ?) -- ["secret","initi
 select `key`, `value` from `settings` where `settings`.`key` = ? -- ["secret"]
 => null
 ## payments.create (one)
-insert into `payments` (`id`, `survey_id`, `question_id`, `amount`, `currency`, `status`, `claimed`, `created_at`) values (?, ?, ?, ?, ?, ?, ?, ?) -- ["pay1","s1","q",100,"EUR","pending",false,"2026-01-01T00:00:00.000Z"]
+insert into `payments` (`id`, `survey_id`, `question_id`, `amount`, `currency`, `status`, `claimed`, `created_at`, `payment_intent`) values (?, ?, ?, ?, ?, ?, ?, ?, default) -- ["pay1","s1","q",100,"EUR","pending",false,"2026-01-01T00:00:00.000Z"]
 => undefined
 ## payments.get (one)
-select `id`, `survey_id`, `question_id`, `amount`, `currency`, `status`, `claimed`, `created_at` from `payments` where `payments`.`id` = ? -- ["pay1"]
+select `id`, `survey_id`, `question_id`, `amount`, `currency`, `status`, `claimed`, `created_at`, `payment_intent` from `payments` where `payments`.`id` = ? -- ["pay1"]
 => {"id":null,"surveyId":null,"questionId":null,"amount":null,"currency":null,"status":null,"claimed":null,"createdAt":null}
 ## payments.setStatus (one)
 update `payments` set `status` = ? where `payments`.`id` = ? -- ["paid","pay1"]
+update `payments` set `status` = ?, `payment_intent` = ? where `payments`.`id` = ? -- ["paid","pi1","pay1"]
 => undefined
+## payments.getByPaymentIntent (one)
+select `id`, `survey_id`, `question_id`, `amount`, `currency`, `status`, `claimed`, `created_at`, `payment_intent` from `payments` where `payments`.`payment_intent` = ? limit ? -- ["pi1",1]
+=> {"id":null,"surveyId":null,"questionId":null,"amount":null,"currency":null,"status":null,"claimed":null,"createdAt":null}
 ## payments.claim (one)
 update `payments` set `claimed` = ? where (`payments`.`id` = ? and `payments`.`status` = ? and `payments`.`claimed` = ?) -- [true,"pay1","paid",false]
 => true
@@ -1291,7 +1300,7 @@ update `payments` set `claimed` = ? where (`payments`.`id` = ? and `payments`.`s
 update `payments` set `claimed` = ? where `payments`.`id` = ? -- [false,"pay1"]
 => undefined
 ## bookings.claim (one)
-insert ignore into `bookings` (`survey_id`, `booking_id`, `claimed_at`) values (?, ?, ?) -- ["s1","b1","2026-01-01T00:00:00.000Z"]
+insert ignore into `bookings` (`booking_id`, `survey_id`, `claimed_at`) values (?, ?, ?) -- ["b1","s1","2026-01-01T00:00:00.000Z"]
 => true
 ## bookings.release (one)
 delete from `bookings` where (`bookings`.`survey_id` = ? and `bookings`.`booking_id` = ?) -- ["s1","b1"]

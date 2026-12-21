@@ -115,7 +115,7 @@ if (process.argv[2] === "reencrypt") {
     process.exit(1);
   } else {
     const done = await repository.reencrypt();
-    console.log(`Re-encrypted ${done.responses} responses, ${done.files} files, ${done.webhooks} webhook secrets and ${done.contacts} contacts with key "${encryption.current}"${done.skippedFiles ? `; ${done.skippedFiles} files were gone and skipped` : ""}`);
+    console.log(`Re-encrypted ${done.responses} responses, ${done.files} files, ${done.webhooks} webhook secrets, ${done.contacts} contacts and ${done.users} second factors with key "${encryption.current}"${done.skippedFiles ? `; ${done.skippedFiles} files were gone and skipped` : ""}`);
     process.exit(0);
   }
 }
@@ -226,7 +226,8 @@ if (oidcIssuer || localAccounts) {
       ...(publicUrl ? { trustedOrigins: [new URL(publicUrl).origin] } : {}),
       ...(oidcRole ? { role: oidcRole } : {}),
     }),
-    tokenAuth({ store: repository, workspaces: repository, adminKeys: keys }),
+    // The same hook: a site-level token of someone taken off KVESTO_OIDC_ADMINS loses the role at once too (audit S6b).
+    tokenAuth({ store: repository, workspaces: repository, adminKeys: keys, ...(oidcRole ? { role: oidcRole } : {}) }),
   );
 }
 let setupCode: string | undefined;

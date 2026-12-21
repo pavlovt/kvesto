@@ -139,6 +139,9 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - `userAuth({ joinWorkspace })` adds only the people their sign-in creates, so a member an owner removed is no longer added back after a restart or on another server (M93).
 - A random page or question order (`randomizePages`, `randomize`) no longer puts a question before a question it depends on (a condition, piping, an expression or choices taken from it), which then never showed; a shuffle that already keeps them in order is unchanged (M93).
 - A respondent who lets the time limit run out can no longer submit without a required payment or booking: question types registered with the new `requiredOnTimeout` flag (`x-payment`, `x-booking`) stay required on a timed-out submission, like consent; other required questions are still waived (M93).
+- A site-level API token keeps the person who made it and is refused once they are disabled, and does no more than their site role now allows (taken off KVESTO_OIDC_ADMINS: at once); a token is refused on the account routes (password, second step) and on `POST /workspaces`, so a token and the password no longer give a session without the second step (M93).
+- `@kvesto/scheduling`: the server refuses a Calendly booking that has already ended, and a question can name its `eventType` so only a booking of that event type answers it (M93).
+- `@kvesto/payments`: Stripe refunds and disputes (`charge.refunded`, `charge.dispute.created`) make the payment `refunded`; the payment intent is kept with the payment (new column `payments.payment_intent`, new store method `getByPaymentIntent`); a response already stored with a refunded payment is not changed (M93).
 
 ### Infrastructure
 
@@ -206,6 +209,8 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - A retry of a response submission with an idempotency key answers with `{ id, status, createdAt }` only, no longer with the stored answers (M93).
 - A shared report no longer lets a hidden count be worked out by subtraction: when a question, a cross-tab row or column, or a line of totals would hide just one count, the next-smallest is hidden too, and a question with a hidden count shows no average or score; in a cross-tab a shown cell leaves out the percentages and expected count of a hidden total, and the chi-square test is left out (M93).
 - The shared report page shows every hidden figure as "hidden" (German: "ausgeblendet") instead of `< minimum`, because a count hidden as the complement of a small one can be above the minimum (M93).
+- With `KVESTO_ENCRYPTION_KEYS` set, the two-step sign-in (TOTP) secrets of local accounts are stored encrypted, values stored before are still read, and `kvesto-server reencrypt` seals and re-keys them and reports how many (M93).
+- `@kvesto/scheduling` and `@kvesto/server`: a booking answers one response across all surveys, not one per survey; `repository.bookings` is keyed by the booking alone (migration in SQLite, Postgres and MySQL: a booking used by several surveys stays with the first) (M93).
 
 ### Docs
 

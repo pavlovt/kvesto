@@ -80,7 +80,9 @@ a site administrator takes the second factor away with `DELETE /users/{userId}/t
 kvesto-server reset-two-factor ana@example.com
 ```
 
-The secret is kept in the database as it is, so protect the database as you do the password hashes. Accounts from an
+With `KVESTO_ENCRYPTION_KEYS` set, the app's secret is kept encrypted with those keys (run `kvesto-server reencrypt`
+once to encrypt the secrets stored before); without them it is kept as it is, so protect the database as you do the
+password hashes. Accounts from an
 identity provider use that provider's own second factor.
 
 ## Settings
@@ -107,7 +109,7 @@ Everything is configured with environment variables.
 | `KVESTO_MIN_PASSWORD_LENGTH`, `KVESTO_SESSION_HOURS` | `12`, `8` | Shortest password, and how long a sign-in lasts (accounts and OIDC alike) |
 | `KVESTO_SMTP_URL` | none | Lets the server send mail itself (response emails, invitations, reset links): `smtp://user:password@host:587?from=Kvesto%20%3Ckvesto@example.com%3E` upgrades with STARTTLS, `smtps://…:465?…` is TLS from the start. A password is not sent over an unencrypted connection (except to the same machine) unless `?insecure=1`. `&tls=required` sends nothing unless the connection is encrypted (`smtps://` or STARTTLS); without it, mail goes in clear when the server has no STARTTLS. A message is dropped after 60 s in all. One connection per message, plain text; for a high volume pass your own `sendMail` |
 | `KVESTO_TURNSTILE_SECRET`, `KVESTO_TURNSTILE_SITE_KEY` | none | Both: [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) for surveys with `settings.antiSpam.challenge`. The survey's page shows the widget when the answers are sent, and the server checks the token |
-| `KVESTO_ENCRYPTION_KEYS` | none | `id:base64key,…` encrypts `pii` answers, files, webhook secrets and contacts at rest |
+| `KVESTO_ENCRYPTION_KEYS` | none | `id:base64key,…` encrypts `pii` answers, files, webhook secrets, contacts and two-step sign-in secrets at rest |
 | `KVESTO_S3_BUCKET`, `KVESTO_S3_REGION`, `KVESTO_S3_ACCESS_KEY_ID`, `KVESTO_S3_SECRET_ACCESS_KEY`, `KVESTO_S3_ENDPOINT`, `KVESTO_S3_PREFIX` | none | Keep uploaded files in an S3-compatible bucket instead of the database |
 | `KVESTO_ADMIN_ORIGINS` | none with keys or sign-in | Other origins allowed to call the admin routes from a browser (not needed for `/app`). Sign-in doesn't work from them: they need a token |
 | `KVESTO_RATE_LIMIT` | on | `off` turns the rate limits off |
@@ -134,7 +136,8 @@ sqlite3 /data/kvesto.db ".backup '/backups/kvesto-$(date +%F).db'"
 Keep the `KVESTO_ENCRYPTION_KEYS` and `KVESTO_SECRET` somewhere safe too: a backup of encrypted answers is useless
 without the keys.
 
-The keys cover `pii` answers, uploaded files, webhook secrets and contacts (addresses and names) only. Users' emails,
+The keys cover `pii` answers, uploaded files, webhook secrets, contacts (addresses and names) and the secrets of
+two-step sign-in only. Users' emails,
 other answers, survey definitions, comments, the audit log and the secret kept in the `settings` table are stored in
 the clear, so encrypt the disk and protect the database and its backups. After turning encryption on, run
 `kvesto-server reencrypt` once to encrypt what was stored before. On SQLite the old plain text stays in free pages of the database file until the file is vacuumed

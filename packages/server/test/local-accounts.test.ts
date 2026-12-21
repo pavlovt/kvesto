@@ -1,7 +1,8 @@
 import { createHmac, randomBytes, scryptSync } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { totpCode, totpStep } from "../src/totp.js";
-import { anyAuthorize, createApp, createSqliteDb, drizzleRepository, newSetupCode, oidcLogin, tokenAuth, userAuth, type CreateAppOptions, type Mail } from "../src/index.js";
+import { anyAuthorize, createApp, createSqliteDb, drizzleRepository, newSetupCode, oidcLogin, tokenAuth, userAuth, type CreateAppOptions, type DrizzleRepositoryOptions, type Mail } from "../src/index.js";
+import { users } from "../src/db/schema.js";
 
 const SECRET = "session-secret-for-tests";
 const ORIGIN = "http://kvesto.test";
@@ -14,8 +15,9 @@ afterEach(() => vi.useRealTimers());
 type Who = { cookie?: string; token?: string; origin?: string | null; ip?: string };
 type Body = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-function setup(local: Partial<NonNullable<CreateAppOptions["localAccounts"]>> = {}, extra: Partial<CreateAppOptions> = {}) {
-  const repository = drizzleRepository(createSqliteDb(":memory:"));
+function setup(local: Partial<NonNullable<CreateAppOptions["localAccounts"]>> = {}, extra: Partial<CreateAppOptions> = {}, options: DrizzleRepositoryOptions = {}) {
+  const db = createSqliteDb(":memory:");
+  const repository = drizzleRepository(db, options);
   const mails: Mail[] = [];
   const app = createApp({
     repository,
@@ -60,7 +62,7 @@ function setup(local: Partial<NonNullable<CreateAppOptions["localAccounts"]>> = 
     expect(made.status).toBe(201);
     return { who: { cookie: made.cookie }, id: made.body.user.id as string };
   };
-  return { app, repository, mails, send, login, owner, invite, member };
+  return { app, db, repository, mails, send, login, owner, invite, member };
 }
 
 // Each password check takes a fraction of a second on purpose.
@@ -309,6 +311,55 @@ describe("local accounts (M85)", { timeout: 60_000 }, () => {
     expect(await live(bosses)).toBe(true);
   });
 
+  it("refuses an API token on the account routes and for making a workspace: a token and the password are not a sign-in (audit S6c)", async () => {
+    const { send, owner, login } = setup();
+    const boss = await owner();
+    // A token of the workspace, and a site-level one (the first owner is a site administrator).
+    const inWorkspace = await send("POST", "/tokens", boss.who, { name: "ci", role: "owner" }, boss.ws);
+    const siteLevel = await send("POST", "/tokens", boss.who, { name: "site", role: "owner" });
+    expect([inWorkspace.status, siteLevel.status]).toEqual([201, 201]);
+    const started = await send("POST", "/auth/local/two-factor", boss.who, { password: PASSWORD });
+    expect(started.status).toBe(200);
+    for (const made of [inWorkspace, siteLevel]) {
+      const t = { token: made.body.token as string };
+      expect((await send("GET", "/surveys", t, undefined, boss.ws)).status).toBe(200);
+      const tries = [
+        await send("PUT", "/auth/local/password", t, { current: PASSWORD, password: "another long password" }),
+        await send("POST", "/auth/local/two-factor", t, { password: PASSWORD }),
+        await send("POST", "/auth/local/two-factor/confirm", t, { enrollment: started.body.enrollment, code: totpCode(started.body.secret, totpStep(Date.now())) }),
+        await send("POST", "/auth/local/two-factor/disable", t, { password: PASSWORD, code: "000000" }),
+        await send("POST", "/workspaces", t, { name: "Another" }),
+      ];
+      expect(tries.map((r) => r.status)).toEqual([403, 403, 403, 403, 403]);
+      // No session came out of it.
+      expect(tries.map((r) => r.cookie)).toEqual(["", "", "", "", ""]);
+    }
+    // Nothing changed: the old password signs in, with no second step, and there is one workspace.
+    const again = await login("ana@example.com");
+    expect(again.status).toBe(200);
+    expect((await send("GET", "/workspaces", { cookie: again.cookie })).body.items).toHaveLength(1);
+    // The person's own session still does all of it.
+    expect((await send("POST", "/workspaces", boss.who, { name: "Another" })).status).toBe(201);
+  });
+
+  it("holds a site-level token to its maker's site role (audit S6b)", async () => {
+    const { send, owner, db } = setup();
+    const boss = await owner();
+    const made = await send("POST", "/tokens", boss.who, { name: "site", role: "owner" });
+    expect(made.status).toBe(201);
+    expect(made.body).toMatchObject({ userId: boss.id, workspaceId: null });
+    const t = { token: made.body.token as string };
+    expect((await send("GET", "/users", t)).status).toBe(200);
+    // No longer a site administrator (changed in the database: there is no route for it).
+    await db.update(users).set({ siteRole: null }).run();
+    expect((await send("GET", "/users", t)).status).toBe(403);
+    expect((await send("GET", "/surveys", t)).status).toBe(403);
+    // A root token, made with the admin key, has no maker and keeps working.
+    const root = await send("POST", "/tokens", { token: "admin-key" }, { name: "root", role: "owner" });
+    expect(root.body.userId).toBeNull();
+    expect((await send("GET", "/users", { token: root.body.token })).status).toBe(200);
+  });
+
   it("never sends a password hash anywhere, and writes what happened to the audit log", async () => {
     const { app, send, login, owner, member, repository } = setup();
     const boss = await owner();
@@ -353,8 +404,7 @@ describe("a second factor for local accounts", { timeout: 120_000 }, () => {
   const now = () => totpStep(Date.now());
 
   /** The owner, with the second factor turned on; the step the setup used is `now()`, so only a later code signs in. */
-  async function secured() {
-    const t = setup();
+  async function secured(t = setup()) {
     const o = await t.owner();
     const started = await t.send("POST", "/auth/local/two-factor", o.who, { password: PASSWORD });
     expect(started.status).toBe(200);
@@ -416,6 +466,21 @@ describe("a second factor for local accounts", { timeout: 120_000 }, () => {
     expect((await t.send("POST", "/auth/local/two-factor/confirm", boss.who, { enrollment: forged, code: totpCode("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", now()) })).status).toBe(400);
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 11 * 60_000 });
     expect((await t.send("POST", "/auth/local/two-factor/confirm", boss.who, { enrollment: started.body.enrollment, code: totpCode(started.body.secret, totpStep(Date.now())) })).status).toBe(400);
+  });
+
+  it("keeps the secret sealed with the encryption keys, and still signs in with it and its recovery codes (M93)", async () => {
+    const t = await secured(setup({}, {}, { encryption: { keys: { k1: randomBytes(32).toString("base64") }, current: "k1" } }));
+    const [row] = await t.db.select({ totp: users.totp }).from(users).all();
+    expect(row!.totp).toMatch(/^kv:enc:1:k1:/);
+    expect(row!.totp).not.toContain(t.secret);
+    const next = totpCode(t.secret, t.step + 1);
+    expect((await withCode(t, next)).status).toBe(200);
+    expect((await withCode(t, next)).status).toBe(401);
+    expect((await withCode(t, t.recovery[0])).status).toBe(200);
+    expect((await withCode(t, t.recovery[0])).status).toBe(401);
+    expect((await t.db.select({ totp: users.totp }).from(users).all())[0]!.totp).toMatch(/^kv:enc:1:k1:/);
+    expect((await t.send("POST", "/auth/local/two-factor/disable", t.o.who, { password: PASSWORD, code: t.recovery[1] })).status).toBe(204);
+    expect((await t.db.select({ totp: users.totp }).from(users).all())[0]!.totp).toBeNull();
   });
 
   it("asks for the code at sign-in, takes each code once, and shows that the password alone is not enough", async () => {

@@ -7,7 +7,8 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { and, asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { LOCAL_SUBJECT } from "../oidc.js";
 import { ROLES, type Role } from "../tokens.js";
-import { decodeTwoFactor, encodeTwoFactor } from "../workspaces.js";
+import { readTwoFactor, sameTwoFactor, storedTwoFactor } from "../workspaces.js";
+import type { Encryption } from "../encryption.js";
 import type {
   Invitation,
   LocalAccountStore,
@@ -43,8 +44,8 @@ const rowInvitation = (r: PgTables["invitations"]["$inferSelect"]): Invitation =
   return { ...rest, role: r.role as Role };
 };
 
-/** The store for the Drizzle database. */
-export function sharedWorkspaceStore(db: PgDb, t: PgTables, d: Dialect): WorkspaceStore & LocalAccountStore {
+/** The store for the Drizzle database. With `enc`, the second factors are sealed. */
+export function sharedWorkspaceStore(db: PgDb, t: PgTables, d: Dialect, enc: Encryption | null = null): WorkspaceStore & LocalAccountStore {
   const { apiTokens, invitations, memberships, surveyShares, surveys, users, workspaces } = t;
   const insertLocal = async (tx: Pick<PgDb, "insert">, input: { email: string; name: string | null; passwordHash: string; siteRole: Role | null }, at: string): Promise<User> => {
     const id = `usr_${randomUUID()}`;
@@ -249,17 +250,18 @@ export function sharedWorkspaceStore(db: PgDb, t: PgTables, d: Dialect): Workspa
         .from(users)
         .where(and(eq(users.email, email.trim().toLowerCase()), isNotNull(users.passwordHash)))
         )[0];
-      return row ? { user: rowUser(row), passwordHash: row.passwordHash!, twoFactor: decodeTwoFactor(row.totp) } : null;
+      return row ? { user: rowUser(row), passwordHash: row.passwordHash!, twoFactor: readTwoFactor(enc, row.totp) } : null;
     },
     async setTwoFactor(userId, value, endSessionsAt) {
       const ended = endSessionsAt === undefined ? {} : { sessionsValidAfter: Date.parse(endSessionsAt) };
-      await db.update(users).set({ totp: value ? encodeTwoFactor(value) : null, ...ended }).where(eq(users.id, userId));
+      await db.update(users).set({ totp: value ? storedTwoFactor(enc, value) : null, ...ended }).where(eq(users.id, userId));
     },
     async swapTwoFactor(userId, expected, next) {
       const found = await d.transaction(db, async (tx) => {
         const row = (await tx.select({ totp: users.totp }).from(users).where(eq(users.id, userId)).for("update"))[0];
-        if (!row || row.totp !== encodeTwoFactor(expected)) return false;
-        await tx.update(users).set({ totp: encodeTwoFactor(next) }).where(eq(users.id, userId));
+        // A sealed value differs each time it is written: compare it opened.
+        if (!row?.totp || !sameTwoFactor(readTwoFactor(enc, row.totp), expected)) return false;
+        await tx.update(users).set({ totp: storedTwoFactor(enc, next) }).where(eq(users.id, userId));
         return true;
       });
       return found;

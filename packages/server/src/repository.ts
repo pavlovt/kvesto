@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { aliasedTable, and, count, desc, eq, gt, gte, inArray, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
+import { aliasedTable, and, count, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
 import type { CommentStorage, LibraryItem, LibraryStorage, SurveyComment, SurveyStorage, SurveySummary, VersionStorage } from "@kvesto/core";
 import { isFileLike, otherKey, textOf, walkElements, type Answers, type ResponseInput, type Survey, type SurveyResponse } from "@kvesto/schema";
 import { createEncryption, mapAnswerValues, openAnswers, openText, REENCRYPT_PAGE, rekeyAnswers, resealText, sealText, type EncryptionOptions } from "./encryption.js";
@@ -12,7 +12,7 @@ export const summaryOf = <T extends { publishedVersion: number | null; published
 
 /** The survey's title in its default locale, for listings. */
 const titleOf = (survey: Survey) => textOf(survey.title, survey.defaultLocale, survey.defaultLocale);
-import { apiTokens, auditLog, comments, contactLists, contacts, files, libraryItems, quotaHits, reports, responseReviews, responseRevisions, responses, surveyInvites, surveyShares, surveys, surveyVersions, webhookDeliveries, webhooks } from "./db/schema.js";
+import { apiTokens, auditLog, comments, contactLists, contacts, files, libraryItems, quotaHits, reports, responseReviews, responseRevisions, responses, surveyInvites, surveyShares, surveys, surveyVersions, users, webhookDeliveries, webhooks } from "./db/schema.js";
 import type { StoredToken, TokenStore } from "./tokens.js";
 import type { AuditStore } from "./audit.js";
 import { isNotFound, type FileStore } from "./file-store.js";
@@ -375,7 +375,7 @@ export type DrizzleRepository = SurveyRepository & Required<Pick<SurveyRepositor
    * Encrypt everything again with the current key (and encrypt what was stored before encryption was on, or
    * before a question was marked `pii`). Run it after adding a new current key, before dropping the old one.
    */
-  reencrypt(): Promise<{ responses: number; files: number; webhooks: number; contacts: number; skippedFiles?: number }>;
+  reencrypt(): Promise<{ responses: number; files: number; webhooks: number; contacts: number; users: number; skippedFiles?: number }>;
 };
 
 export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOptions = {}): DrizzleRepository {
@@ -475,7 +475,7 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
   };
 
   const repo: DrizzleRepository = {
-    ...workspaceStore(db),
+    ...workspaceStore(db, enc),
     ...invitationStore(db, enc),
     ...durableStores(db),
     async listLibraryItems(workspaceId) {
@@ -732,7 +732,15 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
           changedContacts++;
         }
       }
-      return { responses: changedResponses, files: changedFiles, webhooks: changedWebhooks, contacts: changedContacts, ...(skippedFiles ? { skippedFiles } : {}) };
+      // Local accounts' second factors (the TOTP secrets).
+      let changedUsers = 0;
+      for (const row of await db.select({ id: users.id, totp: users.totp }).from(users).where(isNotNull(users.totp)).all()) {
+        const totp = resealText(enc, row.totp);
+        if (totp === undefined) continue;
+        // Only if it is still the text read: a sign-in may have used a code meanwhile, and wrote it sealed.
+        if ((await db.update(users).set({ totp }).where(and(eq(users.id, row.id), eq(users.totp, row.totp!))).run()).changes > 0) changedUsers++;
+      }
+      return { responses: changedResponses, files: changedFiles, webhooks: changedWebhooks, contacts: changedContacts, users: changedUsers, ...(skippedFiles ? { skippedFiles } : {}) };
     },
     async surveyExists(id) {
       return (await db.select({ id: surveys.id }).from(surveys).where(eq(surveys.id, id)).get()) !== undefined;

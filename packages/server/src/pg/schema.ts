@@ -1,6 +1,6 @@
 /** The Postgres schema: the same tables and columns as `../db/schema.ts` (SQLite), with JSON as `jsonb` and files as `bytea`. */
 import { sql } from "drizzle-orm";
-import { bigint, boolean, customType, index, integer, jsonb, pgTable, primaryKey, text, uniqueIndex } from "drizzle-orm/pg-core";
+import { bigint, boolean, customType, index, integer, jsonb, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core";
 import type { Answers, Survey } from "@kvesto/schema";
 
 /** `bytea`, read as a `Uint8Array` (node-postgres gives a Buffer, PGlite a Uint8Array). */
@@ -404,24 +404,29 @@ export const settings = pgTable("settings", {
  * Checkouts of `@kvesto/payments` (M90): what the provider said about each, and whether a response has used it. No
  * personal data, and kept when the survey is deleted, so a payment that was made is never forgotten.
  */
-export const payments = pgTable("payments", {
-  id: text("id").primaryKey(),
-  surveyId: text("survey_id").notNull(),
-  questionId: text("question_id").notNull(),
-  amount: bigint("amount", { mode: "number" }).notNull(),
-  currency: text("currency").notNull(),
-  status: text("status").notNull(),
-  claimed: boolean("claimed").notNull().default(false),
-  createdAt: text("created_at").notNull(),
-});
-
-/** Bookings of `@kvesto/scheduling` that a response has used (M90): one response each. */
-export const bookings = pgTable(
-  "bookings",
+export const payments = pgTable(
+  "payments",
   {
+    id: text("id").primaryKey(),
     surveyId: text("survey_id").notNull(),
-    bookingId: text("booking_id").notNull(),
-    claimedAt: text("claimed_at").notNull(),
+    questionId: text("question_id").notNull(),
+    amount: bigint("amount", { mode: "number" }).notNull(),
+    currency: text("currency").notNull(),
+    status: text("status").notNull(),
+    claimed: boolean("claimed").notNull().default(false),
+    createdAt: text("created_at").notNull(),
+    /** The provider's payment behind the checkout (Stripe's payment intent), once paid: refunds name it (M93). */
+    paymentIntent: text("payment_intent"),
   },
-  (t) => [primaryKey({ columns: [t.surveyId, t.bookingId] })],
+  (t) => [index("payments_payment_intent_idx").on(t.paymentIntent)],
 );
+
+/**
+ * Bookings of `@kvesto/scheduling` that a response has used (M90): one response each, of any survey (M93: the key is
+ * the booking alone; `survey_id` says which survey used it).
+ */
+export const bookings = pgTable("bookings", {
+  bookingId: text("booking_id").primaryKey(),
+  surveyId: text("survey_id").notNull(),
+  claimedAt: text("claimed_at").notNull(),
+});

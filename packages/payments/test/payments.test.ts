@@ -149,6 +149,51 @@ describe("payments", () => {
     expect((await payments.handle(new Request("https://x/payments/other"))).status).toBe(404);
   });
 
+  it("keeps the payment intent of a paid checkout, and marks the payment refunded on a refund or a dispute (M93)", async () => {
+    const { payments, start, pay, submit } = await setup();
+    const status = async (id: string) => ((await (await payments.handle(new Request(`https://x/payments/status/${id}`))).json()) as { status: string }).status;
+    // Refunded before it was used: no response can take it any more.
+    const a = await start();
+    await pay(a.id, { payment_intent: "pi_a" });
+    expect(await payments.store.get(a.id)).toMatchObject({ status: "paid", paymentIntent: "pi_a" });
+    // A refund names the charge and its payment intent, never the checkout.
+    expect((await hook(payments, event("charge.refunded", { id: "ch_a", object: "charge", payment_intent: "pi_a", refunded: true, amount_refunded: 1500 }))).status).toBe(200);
+    expect(await status(a.id)).toBe("refunded");
+    expect((await submit({ name: "A", fee: a.id })).status).toBe(400);
+    // Disputed after it was used: the payment says so (the stored response is not changed).
+    const b = await start();
+    await pay(b.id, { payment_intent: "pi_b" });
+    expect((await submit({ name: "B", fee: b.id })).status).toBe(201);
+    await hook(payments, event("charge.dispute.created", { id: "dp_b", object: "dispute", payment_intent: "pi_b", charge: "ch_b" }));
+    expect(await payments.store.get(b.id)).toMatchObject({ status: "refunded", claimed: true, paymentIntent: "pi_b" });
+    // A partial refund counts too: the price was not paid in full.
+    const c = await start();
+    await pay(c.id, { payment_intent: "pi_c" });
+    await hook(payments, event("charge.refunded", { id: "ch_c", object: "charge", payment_intent: "pi_c", refunded: false, amount_refunded: 100 }));
+    expect(await status(c.id)).toBe("refunded");
+    // Another product's refund in the same account, and a refund event with nothing refunded, change nothing.
+    const d = await start();
+    await pay(d.id, { payment_intent: "pi_d" });
+    expect((await hook(payments, event("charge.refunded", { id: "ch_x", object: "charge", payment_intent: "pi_other", refunded: true, amount_refunded: 1500 }))).status).toBe(200);
+    await hook(payments, event("charge.refunded", { id: "ch_d", object: "charge", payment_intent: "pi_d", refunded: false, amount_refunded: 0 }));
+    expect(await status(d.id)).toBe("paid");
+    // A refund can't turn a pending checkout into anything.
+    const e = await start();
+    await payments.store.setStatus(e.id, "pending", "pi_e");
+    await hook(payments, event("charge.refunded", { id: "ch_e", object: "charge", payment_intent: "pi_e", refunded: true, amount_refunded: 1500 }));
+    expect(await status(e.id)).toBe("pending");
+  });
+
+  it("reads Stripe's refunds and disputes by payment intent (M93)", async () => {
+    const { provider } = mockStripe();
+    const read = async (body: string) => provider.readWebhook(body, new Headers({ "stripe-signature": await sign("whsec_test", body) }));
+    expect(await read(event("checkout.session.completed", { id: "cs_1", payment_status: "paid", amount_total: 1500, currency: "eur", payment_intent: "pi_1" }))).toEqual({ id: "cs_1", status: "paid", amount: 1500, currency: "eur", paymentIntent: "pi_1" });
+    expect(await read(event("charge.refunded", { id: "ch_1", payment_intent: "pi_1", refunded: true, amount_refunded: 1500 }))).toEqual({ paymentIntent: "pi_1", status: "refunded" });
+    expect(await read(event("charge.dispute.created", { id: "dp_1", payment_intent: "pi_1", charge: "ch_1" }))).toEqual({ paymentIntent: "pi_1", status: "refunded" });
+    expect(await read(event("charge.refunded", { id: "ch_1", refunded: true, amount_refunded: 1500 }))).toBeNull(); // no payment intent
+    expect(await read(event("charge.succeeded", { id: "ch_1", payment_intent: "pi_1" }))).toBeNull();
+  });
+
   it("lets only one of two simultaneous submissions use a payment", async () => {
     const { submit, start, pay } = await setup();
     const { id } = await start();
@@ -309,6 +354,18 @@ describe("payments", () => {
     expect(await after.verifier.verify(survey, { name: "Ann", fee: id })).toEqual([]);
     expect(await after.verifier.commit(survey, { name: "Ann", fee: id })).toEqual([]);
     expect(await after.verifier.commit(survey, { name: "Bob", fee: id })).toHaveLength(1); // one response only
+  });
+
+  it("finds a payment by its payment intent in either store (M93)", async () => {
+    for (const store of [memoryPaymentStore(), drizzleRepository(createSqliteDb(":memory:")).payments]) {
+      const payments = createPayments({ provider: mockStripe().provider, store, loadSurvey: () => survey });
+      const { id } = (await (await checkout(payments, { surveyId: "shop", questionId: "fee" })).json()) as { id: string };
+      expect(await store.getByPaymentIntent!("pi_9")).toBeUndefined();
+      await hook(payments, event("checkout.session.completed", { id, payment_status: "paid", amount_total: 1500, currency: "eur", payment_intent: "pi_9" }));
+      expect(await store.getByPaymentIntent!("pi_9")).toMatchObject({ id, status: "paid", paymentIntent: "pi_9" });
+      await hook(payments, event("charge.refunded", { id: "ch_9", payment_intent: "pi_9", refunded: true, amount_refunded: 1500 }));
+      expect(await store.get(id)).toMatchObject({ status: "refunded", paymentIntent: "pi_9" });
+    }
   });
 
   it("warns once when payments are kept in memory in production (M90)", () => {
