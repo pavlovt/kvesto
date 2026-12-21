@@ -45,7 +45,7 @@ select `id`, `response_id`, `survey_id`, `at`, `by`, `reason`, `before`, `after`
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => []
 ## originalAnswers (empty)
-select `id`, `response_id`, `survey_id`, `at`, `by`, `reason`, `before`, `after` from `response_revisions` where `response_revisions`.`survey_id` = ? order by `response_revisions`.`at` -- ["s1"]
+select `response_id`, `before` from `response_revisions` where (`response_revisions`.`survey_id` = ? and not exists (select `id` from `response_revisions` `earlier_revision` where (`earlier_revision`.`response_id` = `response_revisions`.`response_id` and `earlier_revision`.`at` < `response_revisions`.`at`))) order by `response_revisions`.`at` -- ["s1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => {}
 ## createReport (empty)
@@ -527,7 +527,7 @@ select `id`, `response_id`, `survey_id`, `at`, `by`, `reason`, `before`, `after`
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => [{"id":null,"responseId":null,"at":null,"by":null,"reason":null,"before":null,"after":null}]
 ## originalAnswers (one)
-select `id`, `response_id`, `survey_id`, `at`, `by`, `reason`, `before`, `after` from `response_revisions` where `response_revisions`.`survey_id` = ? order by `response_revisions`.`at` -- ["s1"]
+select `response_id`, `before` from `response_revisions` where (`response_revisions`.`survey_id` = ? and not exists (select `id` from `response_revisions` `earlier_revision` where (`earlier_revision`.`response_id` = `response_revisions`.`response_id` and `earlier_revision`.`at` < `response_revisions`.`at`))) order by `response_revisions`.`at` -- ["s1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => {}
 ## createReport (one)

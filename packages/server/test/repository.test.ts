@@ -235,6 +235,14 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
     expect((await repo.loadResponse("s", r.id))!.response.answers).toEqual({ q: "after" });
     expect((await repo.listRevisions("s", r.id)).map((x) => x.reason)).toEqual(["typo"]);
     expect((await repo.originalAnswers("s")).get(r.id)).toEqual({ q: "before" });
+    // A second and third edit, and a response edited once: each response shows the answers of its first revision only.
+    await repo.editAnswers("s", r.id, { q: "third" }, "ann", "again");
+    const other = await repo.saveResponse("s", { answers: { q: "other" } });
+    await repo.editAnswers("s", other.id, { q: "other2" }, "ann", null);
+    const originals = await repo.originalAnswers("s");
+    expect(originals.size).toBe(2);
+    expect(originals.get(r.id)).toEqual({ q: "before" });
+    expect(originals.get(other.id)).toEqual({ q: "other" });
     expect(await repo.editAnswers("s", "missing", {}, "ann", null)).toBeNull();
     await repo.deleteResponse("s", r.id);
     expect(await repo.getReview("s", r.id)).toBeNull(); // goes with the response

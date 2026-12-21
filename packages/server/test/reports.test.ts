@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { buildReport } from "@kvesto/core";
+import { reportReader } from "../src/routes/reports.js";
 import { createApp, createSqliteDb, drizzleRepository, tokenAuth } from "../src/index.js";
 
 const ADMIN = "admin-key-for-report-tests";
@@ -122,5 +124,31 @@ describe("shared reports (M61)", () => {
     expect((await send("POST", "/surveys/poll/reports", { name: "x" }, "")).status).toBe(401);
     expect((await send("POST", "/surveys/poll/reports", { name: "x", config: { crossTabs: [{ row: "nope", column: "mood" }] } })).status).toBe(400);
     expect((await send("POST", "/surveys/none/reports", { name: "x" })).status).toBe(404);
+  });
+});
+
+describe("a shared report keeps only the answers it shows (audit G3, M93)", () => {
+  const responses = Array.from({ length: 6 }, (_, i) => ({
+    id: `r${i}`,
+    surveyId: "poll",
+    createdAt: `2026-01-0${i + 1}T00:00:00.000Z`,
+    status: i === 5 ? ("partial" as const) : ("complete" as const),
+    answers: i === 5 ? { team: "a", why: "only text" } : { team: i % 2 ? "a" : "b", mood: "up", email: "ann@example.com", why: "private words" },
+  }));
+  const config = { status: "all" as const, funnel: true, crossTabs: [{ row: "team", column: "mood" }] };
+
+  it("drops the answers nobody sees from each response, and builds the same report from what is left", () => {
+    const read = reportReader(survey as never, config);
+    const kept = responses.map(read);
+    expect(Object.keys(kept[0]!.answers).sort()).toEqual(["email", "mood", "team", "why"]);
+    expect(kept[0]!.answers.why).toBe(true); // the funnel only needs to know it was answered
+    expect(kept.some((r) => JSON.stringify(r).includes("ann@example.com") || JSON.stringify(r).includes("private words"))).toBe(false);
+    expect(buildReport(survey as never, kept as never, config, 3)).toEqual(buildReport(survey as never, responses as never, config, 3));
+  });
+
+  it("keeps no marker without a funnel, and everything when a filter may read any answer", () => {
+    expect(Object.keys(reportReader(survey as never, {})(responses[0]! as never).answers).sort()).toEqual(["mood", "team"]);
+    const where = { question: "email", operator: "equals", value: "ann@example.com" };
+    expect(reportReader(survey as never, { where } as never)(responses[0]! as never).answers).toEqual(responses[0]!.answers);
   });
 });

@@ -1,10 +1,30 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import { allQuestions, buildReport, DEFAULT_REPORT_MINIMUM, type ReportConfig, type SurveyResponse } from "@kvesto/core";
+import { allQuestions, buildReport, DEFAULT_REPORT_MINIMUM, reportQuestions, type ReportConfig, type Survey, type SurveyResponse } from "@kvesto/core";
 import { newReportToken, parseReportToken } from "../reports.js";
 import type { ReportStore } from "../repository.js";
 import { userOf } from "../workspaces.js";
 import * as routes from "../routes.js";
 import type { AppContext } from "../context.js";
+
+/**
+ * What a report reads of a response, as the responses are paged in: only the answers of the questions it shows (and
+ * those of its cross-tabs), so the answers nobody sees are not kept. The funnel only asks whether a question was
+ * answered, so the other questions keep a `true` in place of their answer. A `where` filter may read any answer: then
+ * the response is kept whole.
+ */
+export function reportReader(survey: Survey, config: ReportConfig): (r: SurveyResponse) => SurveyResponse {
+  if (config.where) return (r) => r;
+  const keep = new Set([...reportQuestions(survey), ...(config.crossTabs ?? []).flatMap((t) => [t.row, t.column])]);
+  const marked = config.funnel ? new Set(allQuestions(survey).map((q) => q.id)) : new Set<string>();
+  return (r) => {
+    const answers: SurveyResponse["answers"] = {};
+    for (const [id, value] of Object.entries(r.answers)) {
+      if (keep.has(id)) answers[id] = value;
+      else if (marked.has(id) && value !== undefined && value !== null && value !== "" && !(Array.isArray(value) && value.length === 0)) answers[id] = true;
+    }
+    return { ...r, answers };
+  };
+}
 
 /** Shared reports: numbers only, behind a token that opens one report. */
 export function registerReports(app: OpenAPIHono, ctx: AppContext): void {
@@ -48,9 +68,10 @@ export function registerReports(app: OpenAPIHono, ctx: AppContext): void {
     // The token was checked above, on every request; only the numbers are shared between people, for 15 seconds.
     const report = await memo(`report:${found.id}`, 15_000, async () => {
       const all: SurveyResponse[] = [];
+      const read = reportReader(survey, found.config as ReportConfig);
       for (let after: { createdAt: string; id: string } | undefined; ; ) {
         const page = await repo.listResponsesPage(found.surveyId, { limit: 500, offset: 0, status: "all", ...(after ? { after } : {}) });
-        all.push(...page);
+        for (const r of page) all.push(read(r));
         if (page.length < 500) break;
         after = page.at(-1)!;
         // Other requests get their turn between pages.
