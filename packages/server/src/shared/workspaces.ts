@@ -54,8 +54,8 @@ export function sharedWorkspaceStore(db: PgDb, t: PgTables, d: Dialect): Workspa
   };
   /** Holds a lock named `key` until the transaction ends, so the checks that follow can't race another transaction's. */
   const lock = (tx: Tx, key: string) => d.lock(tx, key);
-  const revokeTokensOf = (userId: string, workspaceId: string | null, at: string) =>
-    db
+  const revokeTokensOf = (userId: string, workspaceId: string | null, at: string, from: Pick<PgDb, "update"> = db) =>
+    from
       .update(apiTokens)
       .set({ revokedAt: at })
       .where(and(eq(apiTokens.userId, userId), isNull(apiTokens.revokedAt), workspaceId ? eq(apiTokens.workspaceId, workspaceId) : undefined))
@@ -251,8 +251,9 @@ export function sharedWorkspaceStore(db: PgDb, t: PgTables, d: Dialect): Workspa
         )[0];
       return row ? { user: rowUser(row), passwordHash: row.passwordHash!, twoFactor: decodeTwoFactor(row.totp) } : null;
     },
-    async setTwoFactor(userId, value) {
-      await db.update(users).set({ totp: value ? encodeTwoFactor(value) : null }).where(eq(users.id, userId));
+    async setTwoFactor(userId, value, endSessionsAt) {
+      const ended = endSessionsAt === undefined ? {} : { sessionsValidAfter: Date.parse(endSessionsAt) };
+      await db.update(users).set({ totp: value ? encodeTwoFactor(value) : null, ...ended }).where(eq(users.id, userId));
     },
     async swapTwoFactor(userId, expected, next) {
       const found = await d.transaction(db, async (tx) => {
@@ -265,7 +266,15 @@ export function sharedWorkspaceStore(db: PgDb, t: PgTables, d: Dialect): Workspa
     },
     async setPassword(userId, passwordHash, endSessionsAt) {
       const ended = endSessionsAt === null ? {} : { sessionsValidAfter: Date.parse(endSessionsAt), resetExpiresAt: null };
-      await db.update(users).set({ passwordHash, ...ended }).where(eq(users.id, userId));
+      if (endSessionsAt === null) {
+        await db.update(users).set({ passwordHash }).where(eq(users.id, userId));
+        return;
+      }
+      await d.transaction(db, async (tx) => {
+        await tx.update(users).set({ passwordHash, ...ended }).where(eq(users.id, userId));
+        // A new password also ends the API tokens this person made (audit S20c).
+        await revokeTokensOf(userId, null, endSessionsAt, tx);
+      });
     },
     async createFirstOwner({ email, name, passwordHash }, at) {
       return d.transaction(db, async (tx) => {
@@ -313,6 +322,7 @@ export function sharedWorkspaceStore(db: PgDb, t: PgTables, d: Dialect): Workspa
         if (problem) return { ok: false, reason: "refused", problem };
         const patch = { passwordHash, sessionsValidAfter: Date.parse(at), resetExpiresAt: null };
         await tx.update(users).set(patch).where(eq(users.id, userId));
+        await revokeTokensOf(userId, null, at, tx);
         return { ok: true, user: rowUser({ ...row, ...patch }) };
       });
     },

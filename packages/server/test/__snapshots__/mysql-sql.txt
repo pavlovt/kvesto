@@ -375,7 +375,11 @@ select `totp` from `users` where `users`.`id` = ? for update -- ["u1"]
 commit -- []
 => false
 ## setPassword (empty)
+set transaction isolation level read committed -- []
+begin -- []
 update `users` set `password_hash` = ?, `sessions_valid_after` = ?, `reset_expires_at` = ? where `users`.`id` = ? -- ["hash",1767225600000,null,"u1"]
+update `api_tokens` set `revoked_at` = ? where (`api_tokens`.`user_id` = ? and `api_tokens`.`revoked_at` is null) -- ["2026-01-01T00:00:00.000Z","u1"]
+commit -- []
 update `users` set `password_hash` = ? where `users`.`id` = ? -- ["hash","u1"]
 => undefined
 ## createFirstOwner (empty)
@@ -1177,7 +1181,11 @@ select `totp` from `users` where `users`.`id` = ? for update -- ["u1"]
 commit -- []
 => false
 ## setPassword (one)
+set transaction isolation level read committed -- []
+begin -- []
 update `users` set `password_hash` = ?, `sessions_valid_after` = ?, `reset_expires_at` = ? where `users`.`id` = ? -- ["hash",1767225600000,null,"u1"]
+update `api_tokens` set `revoked_at` = ? where (`api_tokens`.`user_id` = ? and `api_tokens`.`revoked_at` is null) -- ["2026-01-01T00:00:00.000Z","u1"]
+commit -- []
 update `users` set `password_hash` = ? where `users`.`id` = ? -- ["hash","u1"]
 => undefined
 ## createFirstOwner (one)

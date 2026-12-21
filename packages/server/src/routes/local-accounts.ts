@@ -187,7 +187,10 @@ export function registerLocalAccounts(app: OpenAPIHono, ctx: AppContext): void {
       if (step === null) return c.json({ error: "Wrong code" }, 401);
       const recoveryCodes = newRecoveryCodes();
       record(c, "account:two-factor-on", user.id);
-      await accounts.setTwoFactor(user.id, { secret, step, recovery: recoveryCodes.map(recoveryHash) });
+      // Turning the second step on ends the person's other sessions; this one is signed in again (audit S20c).
+      const at = nowIso();
+      await accounts.setTwoFactor(user.id, { secret, step, recovery: recoveryCodes.map(recoveryHash) }, at);
+      signInAs(c, user.id, at);
       return c.json({ recoveryCodes }, 200);
     });
 

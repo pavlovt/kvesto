@@ -99,7 +99,8 @@ export interface LocalAccountStore {
   countUsers(): Promise<number>;
   localCredentials(email: string): Promise<{ user: User; passwordHash: string; twoFactor: TwoFactor | null } | null>;
   /** Turns the second factor on (replacing any earlier one) or, with null, off. */
-  setTwoFactor(userId: string, value: TwoFactor | null): Promise<void>;
+  /** `endSessionsAt`: when turning the second step on, the time from which earlier sessions no longer count. */
+  setTwoFactor(userId: string, value: TwoFactor | null, endSessionsAt?: string): Promise<void>;
   /** Replaces the second factor if it is still `expected` (a code or recovery code is used once, even by two requests at once). */
   swapTwoFactor(userId: string, expected: TwoFactor, next: TwoFactor): Promise<boolean>;
   /** With `endSessionsAt`, a new password: older sessions and reset links stop working. Without it, only the hash changes. */
@@ -198,8 +199,8 @@ export function workspaceStore(db: KvestoDb): WorkspaceStore & LocalAccountStore
     tx.insert(users).values(row).run();
     return rowUser(row);
   };
-  const revokeTokensOf = (userId: string, workspaceId: string | null, at: string) =>
-    db
+  const revokeTokensOf = (userId: string, workspaceId: string | null, at: string, from: Pick<KvestoDb, "update"> = db) =>
+    from
       .update(apiTokens)
       .set({ revokedAt: at })
       .where(and(eq(apiTokens.userId, userId), isNull(apiTokens.revokedAt), workspaceId ? eq(apiTokens.workspaceId, workspaceId) : undefined))
@@ -405,8 +406,9 @@ export function workspaceStore(db: KvestoDb): WorkspaceStore & LocalAccountStore
         .get();
       return row ? { user: rowUser(row), passwordHash: row.passwordHash!, twoFactor: decodeTwoFactor(row.totp) } : null;
     },
-    async setTwoFactor(userId, value) {
-      await db.update(users).set({ totp: value ? encodeTwoFactor(value) : null }).where(eq(users.id, userId)).run();
+    async setTwoFactor(userId, value, endSessionsAt) {
+      const ended = endSessionsAt === undefined ? {} : { sessionsValidAfter: Date.parse(endSessionsAt) };
+      await db.update(users).set({ totp: value ? encodeTwoFactor(value) : null, ...ended }).where(eq(users.id, userId)).run();
     },
     async swapTwoFactor(userId, expected, next) {
       const done = await db.update(users).set({ totp: encodeTwoFactor(next) }).where(and(eq(users.id, userId), eq(users.totp, encodeTwoFactor(expected)))).run();
@@ -414,7 +416,11 @@ export function workspaceStore(db: KvestoDb): WorkspaceStore & LocalAccountStore
     },
     async setPassword(userId, passwordHash, endSessionsAt) {
       const ended = endSessionsAt === null ? {} : { sessionsValidAfter: Date.parse(endSessionsAt), resetExpiresAt: null };
-      await db.update(users).set({ passwordHash, ...ended }).where(eq(users.id, userId)).run();
+      await db.transaction((tx) => {
+        tx.update(users).set({ passwordHash, ...ended }).where(eq(users.id, userId)).run();
+        // A new password also ends the API tokens this person made (audit S20c).
+        if (endSessionsAt !== null) revokeTokensOf(userId, null, endSessionsAt, tx);
+      });
     },
     async createFirstOwner({ email, name, passwordHash }, at) {
       return db.transaction(
@@ -466,6 +472,7 @@ export function workspaceStore(db: KvestoDb): WorkspaceStore & LocalAccountStore
           if (problem) return { ok: false, reason: "refused", problem };
           const patch = { passwordHash, sessionsValidAfter: Date.parse(at), resetExpiresAt: null };
           tx.update(users).set(patch).where(eq(users.id, userId)).run();
+          revokeTokensOf(userId, null, at, tx);
           return { ok: true, user: rowUser({ ...row, ...patch }) };
         },
         { behavior: "immediate" },

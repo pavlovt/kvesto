@@ -281,6 +281,34 @@ describe("local accounts (M85)", { timeout: 60_000 }, () => {
     expect((await reset({ token: second, password: "yet another password" })).status).toBe(410);
   });
 
+  it("ends the API tokens a person made when their password changes or is reset (audit S20c)", async () => {
+    const { send, owner, member } = setup();
+    const boss = await owner();
+    const bo = await member(boss, "bo@example.com", "owner");
+    const mint = async (who: Who) => {
+      const made = await send("POST", "/tokens", who, { name: "ci", role: "viewer" }, boss.ws);
+      expect(made.status, made.text).toBe(201);
+      return { token: made.body.token as string };
+    };
+    const live = async (t: Who) => (await send("GET", "/surveys", t, undefined, boss.ws)).status === 200;
+    const mine = await mint(bo.who);
+    const bosses = await mint(boss.who);
+    expect(await live(mine)).toBe(true);
+    // A change by the person: only their tokens end.
+    const changed = await send("PUT", "/auth/local/password", bo.who, { current: PASSWORD, password: "another long password" });
+    expect(changed.status).toBe(204);
+    expect(await live(mine)).toBe(false);
+    expect(await live(bosses)).toBe(true);
+    // A reset by link.
+    const again = await mint({ cookie: changed.cookie });
+    expect(await live(again)).toBe(true);
+    const link = (await send("POST", `/users/${bo.id}/password-reset`, boss.who)).body.link as string;
+    const reset = await send("POST", "/auth/local/reset", {}, { token: decodeURIComponent(link.split("#reset=")[1]!), password: "a brand new password" });
+    expect(reset.status).toBe(204);
+    expect(await live(again)).toBe(false);
+    expect(await live(bosses)).toBe(true);
+  });
+
   it("never sends a password hash anywhere, and writes what happened to the audit log", async () => {
     const { app, send, login, owner, member, repository } = setup();
     const boss = await owner();
@@ -334,9 +362,23 @@ describe("a second factor for local accounts", { timeout: 120_000 }, () => {
     const step = now();
     const done = await t.send("POST", "/auth/local/two-factor/confirm", o.who, { enrollment, code: totpCode(secret, step) });
     expect(done.status, done.text).toBe(200);
-    return { ...t, o, secret, step, recovery: done.body.recoveryCodes as string[] };
+    // Turning it on ended the older sessions: the one that did it carries on.
+    return { ...t, o: { ...o, who: { cookie: done.cookie } }, secret, step, recovery: done.body.recoveryCodes as string[] };
   }
   const withCode = (t: { send: ReturnType<typeof setup>["send"] }, code?: string) => t.send("POST", "/auth/local/login", {}, { email: "ana@example.com", password: PASSWORD, ...(code ? { code } : {}) });
+
+  it("ends the other sessions when the second step is turned on, but keeps this one", async () => {
+    const t = setup();
+    const o = await t.owner();
+    const other = (await t.login("ana@example.com")).cookie;
+    expect((await t.send("GET", "/me", { cookie: other })).status).toBe(200);
+    const started = await t.send("POST", "/auth/local/two-factor", o.who, { password: PASSWORD });
+    const done = await t.send("POST", "/auth/local/two-factor/confirm", o.who, { enrollment: started.body.enrollment, code: totpCode(started.body.secret, now()) });
+    expect(done.status, done.text).toBe(200);
+    expect((await t.send("GET", "/me", { cookie: other })).status).toBe(401);
+    expect(done.cookie).toMatch(/^kvesto_session=/);
+    expect((await t.send("GET", "/me", { cookie: done.cookie })).status).toBe(200);
+  });
 
   it("is set up with a code from the app, and shows the recovery codes once", async () => {
     const t = setup();
@@ -355,7 +397,7 @@ describe("a second factor for local accounts", { timeout: 120_000 }, () => {
     const done = await t.send("POST", "/auth/local/two-factor/confirm", o.who, { enrollment, code: totpCode(started.body.secret, now()) });
     expect(done.status).toBe(200);
     expect(done.body.recoveryCodes).toHaveLength(10);
-    expect((await t.send("POST", "/auth/local/two-factor", o.who, { password: PASSWORD })).status).toBe(409);
+    expect((await t.send("POST", "/auth/local/two-factor", { cookie: done.cookie }, { password: PASSWORD })).status).toBe(409);
     expect((await t.repository.getUser(o.id))?.twoFactor).toBe(true);
     // The codes are kept as hashes, the secret as the store's own text.
     expect(JSON.stringify(await t.repository.localCredentials("ana@example.com"))).not.toContain(done.body.recoveryCodes[0]);

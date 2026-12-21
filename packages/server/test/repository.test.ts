@@ -475,6 +475,43 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
     expect((await repo.localCredentials("boss@x.test"))!.passwordHash).toBe("h3");
   });
 
+  it("ends the API tokens of a person when their password changes or is reset, and their other sessions when the second step turns on", async () => {
+    const repo = await make();
+    const at = "2026-01-01T00:00:00.000Z";
+    const owner = (await repo.createFirstOwner({ email: "boss@x.test", name: "Boss", passwordHash: "h1" }, at))!;
+    const other = (await repo.createFirstOwner({ email: "x@x.test", name: null, passwordHash: "h" }, at)) ?? (await repo.signIn({ subject: "idp|2", email: "o@x.test" }, at));
+    const token = (id: string, userId: string | null) => repo.createToken({ id, name: id, hash: id, actions: ["survey:read"], surveyIds: [], expiresAt: null, createdAt: at, lastUsedAt: null, revokedAt: null, userId } as never);
+    const revoked = async (id: string) => (await repo.findToken(id))!.revokedAt;
+    await token("mine1", owner.id);
+    await token("mine2", owner.id);
+    await token("theirs", other.id);
+    await token("site", null);
+    // A password set without ending sessions (a re-hash) touches no token.
+    await repo.setPassword(owner.id, "h2", null);
+    expect(await revoked("mine1")).toBeNull();
+    await repo.setPassword(owner.id, "h3", "2026-02-01T00:00:00.000Z");
+    expect(await revoked("mine1")).toBe("2026-02-01T00:00:00.000Z");
+    expect(await revoked("mine2")).toBe("2026-02-01T00:00:00.000Z");
+    expect(await revoked("theirs")).toBeNull();
+    expect(await revoked("site")).toBeNull();
+    // A reset does the same.
+    await token("mine3", owner.id);
+    const reset = (await repo.createPasswordReset(owner.id, at))!;
+    expect(await repo.usePasswordReset(reset.token, "h4", at)).toMatchObject({ ok: true });
+    expect(await revoked("mine3")).toBe(at);
+    expect(await revoked("theirs")).toBeNull();
+    // A refused reset ends nothing.
+    await token("mine4", owner.id);
+    const again = (await repo.createPasswordReset(owner.id, at))!;
+    expect(await repo.usePasswordReset(again.token, "h5", at, () => ({ error: "weak" }))).toMatchObject({ ok: false, reason: "refused" });
+    expect(await revoked("mine4")).toBeNull();
+    // Turning the second step on ends earlier sessions, not tokens.
+    const factor = { secret: "ABCDEFGHIJKLMNOP", step: 5, recovery: [] };
+    await repo.setTwoFactor(owner.id, factor, "2026-03-01T00:00:00.000Z");
+    expect((await repo.getUser(owner.id))!.sessionsValidAfter).toBe(Date.parse("2026-03-01T00:00:00.000Z"));
+    expect(await revoked("mine4")).toBeNull();
+  });
+
   it("keeps a second factor, and lets a code or recovery code be used once", async () => {
     const repo = await make();
     const at = "2026-01-01T00:00:00.000Z";
