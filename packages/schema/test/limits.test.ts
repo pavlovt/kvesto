@@ -36,6 +36,19 @@ describe("survey limits", () => {
     ]);
   });
 
+  it("limits the number of variables, 1000 by default (M93)", () => {
+    const variables = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `v${i}`, expr: "1" }));
+    const doc = (n: number) => ({ ...survey([{ id: "p", elements: [q("a")] }]), variables: variables(n) });
+    expect(surveyLimitIssues(doc(3), { variables: 2 })).toEqual([{ path: ["variables"], message: "More than 2 variables" }]);
+    expect(surveyLimitIssues(doc(1000))).toEqual([]);
+    expect(messages(surveyLimitIssues(doc(1001)))).toEqual(["More than 1000 variables"]);
+    expect(SurveySchema.safeParse(doc(1000)).success).toBe(true);
+    const result = SurveySchema.safeParse(doc(1001));
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((i) => i.message)).toContain("More than 1000 variables");
+    expect(surveyLimitIssues({ ...survey([]), variables: "no" })).toEqual([]);
+  });
+
   it("stops at the depth cap on hostile nesting instead of overflowing the stack", () => {
     let deep: unknown = "x";
     for (let i = 0; i < 100_000; i++) deep = [deep];

@@ -77,6 +77,20 @@ describe("XLSForm (household.xlsx)", () => {
     ]);
   });
 
+  it("keeps at most the schema's limit of calculations and says how many it left out (M93)", () => {
+    const rows = Array.from({ length: 1005 }, (_, i) => ["calculate", `c${i}`, "", "1 + 1"]);
+    const { survey, issues } = fromXlsForm(new Map([["survey", [["type", "name", "label", "calculation"], ["text", "a", "A", ""], ...rows]]]));
+    expect(survey.variables).toHaveLength(1000);
+    expect(survey.variables![999]!.name).toBe("c999");
+    expect(issues).toEqual([
+      { sheet: "survey", row: 1003, message: "Kvesto allows at most 1000 variables in a survey: the calculations from \"c1000\" on (5 of them) were left out." },
+    ]);
+    // Exactly the limit is fine.
+    const exact = fromXlsForm(new Map([["survey", [["type", "name", "label", "calculation"], ["text", "a", "A", ""], ...rows.slice(0, 1000)]]]));
+    expect(exact.survey.variables).toHaveLength(1000);
+    expect(exact.issues).toEqual([]);
+  });
+
   it("drops a condition the schema refuses, such as one on a later question, and says so", () => {
     const sheets = new Map([
       ["survey", [["type", "name", "label", "relevant"], ["text", "first", "First", "${second} = 'x'"], ["text", "second", "Second", ""], ["begin group", "g", "G"]]],

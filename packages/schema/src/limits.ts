@@ -17,6 +17,12 @@ export interface SurveyLimits {
   panelDepth: number;
   /** Choices, rows, columns or items of one question. */
   choices: number;
+  /**
+   * Variables in a survey. Each one is an expression over the others, so a few variables built with `+` or
+   * `concat()` can multiply the size of a text; the count is bounded as well as the length of a result. An XLSForm
+   * import makes one variable per `calculate` row, hence the generous default.
+   */
+  variables: number;
   /** Characters in any one string. */
   stringLength: number;
   /** How deep `all` / `any` / `not` conditions may be nested. */
@@ -42,6 +48,7 @@ export const SURVEY_LIMITS: SurveyLimits = {
   elements: 5_000,
   panelDepth: 10,
   choices: 2_000,
+  variables: 1_000,
   // Image sources may be data: URLs of up to 2 MB.
   stringLength: 2_000_000,
   conditionDepth: 20,
@@ -144,6 +151,7 @@ export function surveyLimitIssues(doc: unknown, limits: Partial<SurveyLimits> = 
       if (Array.isArray(items) && items.length > l.choices) add({ path: ["choiceLists", name], message: `More than ${l.choices} choices` });
     }
   }
+  if (Array.isArray(doc.variables) && doc.variables.length > l.variables) add({ path: ["variables"], message: `More than ${l.variables} variables` });
   if (elements > l.elements) add({ path: ["pages"], message: `More than ${l.elements} elements` });
   return issues;
 }

@@ -2216,8 +2216,12 @@ const SurveyObjectSchema = z
 
 export const SurveySchema = depthChecked(SurveyObjectSchema, SURVEY_LIMITS.jsonDepth);
 
-/** One uploaded file, as stored in an answer. */
-export const FileAnswerSchema = z.object({
+/**
+ * One uploaded file, as stored in an answer. Strict: an object with other keys is not a file answer. The answer unions try
+ * the list of files before a repeating panel's items, and an item whose questions happen to be called `name`, `type`,
+ * `size` and `url` would otherwise lose its other keys to the stripping (M93); now it falls through to the item alternative.
+ */
+export const FileAnswerSchema = z.strictObject({
   name: z.string().min(1),
   /** MIME type, "" when unknown. */
   type: z.string(),
@@ -2381,6 +2385,13 @@ export const SurveyResponseSchema = ResponseInputSchema.extend({
   respondentId: z.string().max(200).optional(),
   /** The published version of the survey the response answered (set by the server; absent before the first publish). */
   surveyVersion: z.number().int().positive().optional(),
+  /**
+   * Where the answers that were personal (`pii`) when the response was stored or last written are, as paths: the answer
+   * key, with the ids of the repeating panels around it in front (`email`, `color.other`, `kids/kidName`). Set by the
+   * server only, left out when none was; a client's value is ignored. Answers listed here stay masked for a caller who
+   * may not read personal data, also after the question's mark, the question or its panel is removed from the survey.
+   */
+  piiKeys: z.array(z.string()).optional(),
 });
 
 export type Choice = z.infer<typeof ChoiceSchema>;

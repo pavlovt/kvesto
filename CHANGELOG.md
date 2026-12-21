@@ -146,6 +146,8 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - A text, multi-text or custom-type answer shaped like `{ "url": "/surveys/S/files/F" }` can no longer make the server delete file `F` when that response is forgotten, deleted or purged; a file is deleted only with the last response of the survey that mentions it (M93).
 - A list of more than 500 objects is refused even when the objects have a `url` key, and a `data:` URL outside a file answer no longer counts toward `responseQuota` (M93).
 - Ids that are names on `Object.prototype` (`constructor`, `__proto__`, `toString`, `hasOwnProperty`, …) work as question, choice, page and quota ids: an unanswered optional `constructor` no longer fails or shows "function Object()" in pages, exports and emails, an answer keyed `__proto__` is kept by the API, and every lookup by id reads own properties only, through the new `own` and `setOwn` of `@kvesto/schema` (M93).
+- A survey can have at most 1,000 variables (`SURVEY_LIMITS.variables`, lowerable with `createApp({ limits: { survey: { variables } } })`), because a few variables built with `+` or `concat()` could grow a text to a billion characters; the XLSForm import keeps the first 1,000 `calculate` rows and says how many it left out (M93).
+- The answers schema no longer drops keys from a repeating-panel item that looks like a file (questions named `name`, `type`, `size` and `url` plus others): a file answer is now matched only when it has exactly the file keys, so any other item is kept whole (M93).
 
 ### Infrastructure
 

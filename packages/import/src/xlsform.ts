@@ -2,7 +2,7 @@
  * XLSForm (the spreadsheet format of ODK, KoBoToolbox, Ona and SurveyCTO) to a Kvesto survey: the `survey`,
  * `choices` and `settings` sheets. https://xlsform.org/
  */
-import { BUILTIN_FUNCTIONS, LOCALE_PATTERN, parseExpression, type ElementInput, type SurveyInput } from "@kvesto/core";
+import { BUILTIN_FUNCTIONS, LOCALE_PATTERN, parseExpression, SURVEY_LIMITS, type ElementInput, type SurveyInput } from "@kvesto/core";
 import { finish, Ids, slug, truthy, type ImportIssue, type ImportResult, type Origins } from "./build.js";
 import type { Rows } from "./read.js";
 
@@ -185,6 +185,7 @@ export function fromXlsForm(sheets: Map<string, Rows>, options: { id?: string; t
   const root: Container = { elements: [], kind: "page", id: "" };
   const stack: Container[] = [root];
   const variables: { name: string; expr: string }[] = [];
+  let overLimit: { sheet: string; row: number; name: string; count: number } | undefined;
   const hiddenFields: string[] = [];
   const metadata: string[] = [];
 
@@ -217,6 +218,14 @@ export function fromXlsForm(sheets: Map<string, Rows>, options: { id?: string; t
     if (kind === "calculate") {
       const expr = translate(at, "calculation", col(row, "calculation"));
       if (name && expr) {
+        // The schema refuses a survey with more variables than this, so stop here and say so once.
+        if (variables.length >= SURVEY_LIMITS.variables) {
+          if (!overLimit) {
+            overLimit = { ...at, name: ids.get(name)!, count: 0 };
+          }
+          overLimit.count++;
+          return;
+        }
         variables.push({ name: ids.get(name)!, expr });
         origins.set(`$${ids.get(name)}`, at);
       }
@@ -393,6 +402,10 @@ export function fromXlsForm(sheets: Map<string, Rows>, options: { id?: string; t
     stack.at(-1)!.elements.push(element as unknown as ElementInput);
   });
 
+  if (overLimit) {
+    const { count, name, ...where } = overLimit;
+    issues.push({ ...where, message: `Kvesto allows at most ${SURVEY_LIMITS.variables} variables in a survey: the calculations from "${name}" on (${count} of them) were left out.` });
+  }
   if (stack.length > 1) issues.push({ sheet: "survey", message: `"begin ${stack.at(-1)!.kind}" for "${stack.at(-1)!.id}" has no matching end; the rest of the form went inside it.` });
   if (metadata.length) issues.push({ sheet: "survey", message: `Metadata fields were left out (${metadata.join(", ")}): Kvesto records the start and end time of every response itself.` });
   if (hiddenFields.length) issues.push({ sheet: "survey", message: `Hidden fields (${hiddenFields.join(", ")}) are filled from the page that shows the survey, not from a default.` });
