@@ -11,20 +11,30 @@ export interface RateLimitStore {
   hit(key: string, windowMs: number): Promise<{ count: number; resetAt: number }> | { count: number; resetAt: number };
 }
 
-/** The default store: in this process's memory. Fine for one server. */
-export function memoryRateLimitStore(): RateLimitStore & { size(): number } {
+/** A survey id as the survey format allows it, so a rate-limit key or an audit row never holds other text. */
+const SURVEY_ID = /^[A-Za-z0-9_-]{1,128}$/;
+export const isSurveyId = (id: string | undefined): id is string => id !== undefined && SURVEY_ID.test(id);
+
+/**
+ * The default store: in this process's memory. Fine for one server. It keeps at most `maxKeys` windows (default
+ * 100 000); past that the oldest are dropped, so many addresses can't make it grow without bound.
+ */
+export function memoryRateLimitStore({ maxKeys = 100_000 }: { maxKeys?: number } = {}): RateLimitStore & { size(): number } {
+  // In the order the windows began (a new window is moved to the end), so the first one is the oldest.
   const windows = new Map<string, { count: number; resetAt: number }>();
   let sweptAt = 0;
   return {
     hit(key, windowMs) {
       const now = Date.now();
-      // Drop expired windows now and then, so the map can't grow without bound.
+      // Drop expired windows now and then (not on every hit when full: that would cost a pass over the map each time).
       if (now - sweptAt > 60_000) {
         sweptAt = now;
         for (const [k, w] of windows) if (w.resetAt <= now) windows.delete(k);
       }
       const w = windows.get(key);
       if (!w || w.resetAt <= now) {
+        windows.delete(key);
+        while (windows.size >= maxKeys) windows.delete(windows.keys().next().value!);
         const fresh = { count: 1, resetAt: now + windowMs };
         windows.set(key, fresh);
         return fresh;

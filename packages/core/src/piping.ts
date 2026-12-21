@@ -35,7 +35,7 @@ export function formatAnswer(question: Question | undefined, value: unknown, pat
     b ? (q?.labelTrue ? textOf(q.labelTrue) : (options.yes ?? "Yes")) : q?.labelFalse ? textOf(q.labelFalse) : (options.no ?? "No");
   if (path.length) {
     let v: unknown = value;
-    for (const p of path) v = isRecord(v) ? v[p] : undefined;
+    for (const p of path) v = isRecord(v) && Object.hasOwn(v, p) ? v[p] : undefined;
     if (v === undefined || v === null) return "";
     if (question?.type === "matrix") {
       const label = (c: unknown) => textOf(question.columns.find((x) => x.value === c)?.label) || String(c);

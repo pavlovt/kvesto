@@ -21,6 +21,8 @@ describe("redirect addresses", () => {
   it("fills in placeholders, URL-encoded, and keeps to the allowed host", () => {
     expect(redirectUrl("https://example.com/thanks?name={name}&tags={tags}", { name: "A&B C", tags: ["x", "y"] }, hosts)).toBe("https://example.com/thanks?name=A%26B%20C&tags=x%2Cy");
     expect(redirectUrl("https://shop.partner.org/x", {}, hosts)).toBe("https://shop.partner.org/x");
+    // A field named like something on Object.prototype is empty, not that function.
+    expect(redirectUrl("https://example.com/t?a={constructor}&b={toString}", {}, hosts)).toBe("https://example.com/t?a=&b=");
     expect(redirectUrl("https://example.com/p?q={missing}", {}, hosts)).toBe("https://example.com/p?q=");
   });
   it("refuses other hosts, other schemes and tricks", () => {

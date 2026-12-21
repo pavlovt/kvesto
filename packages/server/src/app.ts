@@ -26,6 +26,7 @@ import { type SendMail } from "./mail.js";
 import { type Authorize } from "./auth.js";
 import {
   clientAddress,
+  isSurveyId,
   type BudgetName,
   type ClientAddressOptions,
   type RateLimitOptions,
@@ -302,6 +303,9 @@ export function isRespondentRoute(method: string, path: string): boolean {
   const m = method === "HEAD" ? "GET" : method;
   return PUBLIC_ROUTES.some(([pm, re]) => pm === m && re.test(path));
 }
+/** `GET /surveys/:id?draft=true`: on a respondent route, but for editors, so audited and limited like admin requests. */
+const isDraftRead = (c: Context): boolean =>
+  (c.req.method === "GET" || c.req.method === "HEAD") && /\/surveys\/[^/]+$/.test(c.req.path) && c.req.query("draft") !== undefined;
 const originIn = (list: string | string[] | false, origin: string): string | null => {
   if (list === false) return null;
   const all = Array.isArray(list) ? list : [list];
@@ -456,11 +460,13 @@ export function createApp(options: CreateAppOptions) {
     app.use("*", async (c, next) => {
       await next();
       const action = (c as unknown as { get(k: string): unknown }).get("kvestoAction") as string | undefined;
-      if (!action || isRespondentRoute(c.req.method, c.req.path)) return;
+      if (!action || (isRespondentRoute(c.req.method, c.req.path) && !isDraftRead(c))) return;
       // A monitor asks every few seconds: the refused scrapes are worth a row, the ones that worked are not.
       if (c.req.path === "/metrics" && c.res.ok) return;
       const actor = actorOf(c) ?? "unknown";
-      const surveyId = c.req.path.match(/\/surveys\/([^/]+)/)?.[1]?.replace(/\.csv$/, "") ?? null;
+      // Only a valid id: any other text is not a survey (and would not fit MySQL's column).
+      const pathId = c.req.path.match(/\/surveys\/([^/]+)/)?.[1]?.replace(/\.csv$/, "");
+      const surveyId = isSurveyId(pathId) ? pathId : null;
       if (c.req.method === "POST" && /^\/surveys\/[^/]+\/live$/.test(c.req.path) && c.res.ok && liveSessionSeen(actor, surveyId)) return;
       try {
         await auditLog.write({
@@ -483,10 +489,14 @@ export function createApp(options: CreateAppOptions) {
   // Rate limits, per address (and survey for the respondent budgets).
   if (limiter) {
     app.use("*", async (c, next) => {
-      const name = budgetFor(c.req.method, c.req.path);
+      // Reading the draft is for editors: it counts as an admin request.
+      const name = isDraftRead(c) ? "admin" : budgetFor(c.req.method, c.req.path);
       if (!name) return next();
       const budget = limiter.budgets[name];
-      const surveyId = name === "admin" ? "" : (c.req.path.match(/\/surveys\/([^/]+)/)?.[1] ?? "");
+      // A survey's own budget only for a valid id; any other text (made up, or padded, which MySQL would match with
+      // a real id) shares one, so new texts don't make new budgets.
+      const pathId = c.req.path.match(/\/surveys\/([^/]+)/)?.[1];
+      const surveyId = name === "admin" ? "" : isSurveyId(pathId) ? pathId : pathId === undefined ? "" : "*";
       const { count, resetAt } = await limiter.store.hit(`${name}:${ipOf(c)}:${surveyId}`, budget.windowSeconds * 1000);
       if (count > budget.limit) {
         const retry = Math.max(1, Math.ceil((resetAt - Date.now()) / 1000));
@@ -546,33 +556,22 @@ export function createApp(options: CreateAppOptions) {
     }
     await next();
   };
-  app.on("POST", "/surveys", tooLarge(surveyBytes), checkSurveyLimits);
-  app.on("PUT", "/surveys/:id", tooLarge(surveyBytes), checkSurveyLimits);
-  app.on("POST", "/surveys/:id/responses", tooLarge(jsonBytes), checkAnswerLimits);
-  app.on("PATCH", "/surveys/:id/responses/:responseId", tooLarge(jsonBytes), checkAnswerLimits);
-  // A live change can add a whole page.
-  app.on("POST", "/surveys/:id/live", tooLarge(surveyBytes));
-  app.on("PATCH", "/surveys/:id/comments/:commentId", tooLarge(jsonBytes));
-  app.on(
-    "POST",
-    [
-      "/surveys/:id/responses/:responseId/resume",
-      "/surveys/:id/responses/:responseId/release",
-      "/surveys/:id/responses/:responseId/mine",
-      "/surveys/:id/responses/:responseId/forget",
-      "/surveys/:id/webhooks",
-      "/surveys/:id/unsubscribe",
-      "/surveys/:id/comments",
-      "/targeting",
-      "/surveys/:id/contact-lists/:listId/send",
-      "/tokens",
-      "/surveys/:id/quota-check",
-      "/surveys/:id/choice-sources/:name",
-    ],
-    tooLarge(jsonBytes),
-  );
-  // A list of up to 10,000 people is larger than an ordinary body.
-  app.on("POST", "/surveys/:id/contact-lists", tooLarge(Math.max(jsonBytes, 4 * 1024 * 1024)));
+  // One size limit for every write route: a route is not left without one when it is added. The few that take more
+  // say so here; uploads have their own limit (routes/files.ts).
+  const oneBody = tooLarge(jsonBytes);
+  const surveyBody = tooLarge(surveyBytes);
+  const listBody = tooLarge(Math.max(jsonBytes, 4 * 1024 * 1024));
+  app.use("*", async (c, next) => {
+    const method = c.req.method;
+    if (method !== "POST" && method !== "PUT" && method !== "PATCH" && method !== "DELETE") return next();
+    const path = c.req.path;
+    if (/^\/surveys\/[^/]+\/files$/.test(path)) return next();
+    // A live change can add a whole page.
+    if ((method === "POST" && path === "/surveys") || (method === "PUT" && /^\/surveys\/[^/]+$/.test(path)) || (method === "POST" && /^\/surveys\/[^/]+\/live$/.test(path))) return surveyBody(c, next);
+    // A list of up to 10,000 people is larger than an ordinary body.
+    if (method === "POST" && /^\/surveys\/[^/]+\/contact-lists$/.test(path)) return listBody(c, next);
+    return oneBody(c, next);
+  });
 
   if (!options.authorize) {
     log.warn(
@@ -653,6 +652,12 @@ export function createApp(options: CreateAppOptions) {
   guard("POST", "/targeting", "survey:read");
   guard("GET", "/surveys/:id/quotas", "response:read");
   guard("GET", "/surveys/:id/files/:fileId", "file:read");
+  // The document limits parse the body, so they come after the guards: a request that is refused is not read.
+  app.on("POST", "/surveys", checkSurveyLimits);
+  app.on("PUT", "/surveys/:id", checkSurveyLimits);
+  app.on("POST", "/surveys/:id/responses", checkAnswerLimits);
+  app.on("PATCH", "/surveys/:id/responses/:responseId", checkAnswerLimits);
+  app.on("PUT", "/surveys/:id/responses/:responseId/answers", checkAnswerLimits);
 
   app.openapi(routes.health, (c) => c.json({ status: "ok" as const }, 200));
   // One cheap query. A failure is the answer, not a log line: this is asked every few seconds.

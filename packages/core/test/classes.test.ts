@@ -27,6 +27,13 @@ describe("class maps", () => {
     expect(after.className).toBe("kv-title");
   });
 
+  it("ignores a class named like something on Object.prototype", () => {
+    const root = document.createElement("div");
+    root.className = "kv-survey constructor toString";
+    expect(() => applyClassMap(root, { "kv-survey": "grid" })).not.toThrow();
+    expect(root.className).toBe("kv-survey constructor toString grid");
+  });
+
   it("takes a class away when its kv- class goes, and leaves classes it did not add alone", async () => {
     const root = document.createElement("div");
     const el = document.createElement("div");

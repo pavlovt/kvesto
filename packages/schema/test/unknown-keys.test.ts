@@ -50,6 +50,13 @@ describe("findUnknownKeys", () => {
     expect(found(survey({ id: "q", type: "radio", title: "Q", isRequired: true }))).toEqual([]);
   });
 
+  it("does not throw on a key named like something on Object.prototype", () => {
+    for (const key of ["constructor", "toString", "hasOwnProperty", "valueOf"]) {
+      expect(() => findUnknownKeys(survey(text({ [key]: 1 })))).not.toThrow();
+      expect(found(survey(text({ [key]: 1 })))).toHaveLength(1);
+    }
+  });
+
   it("still walks a survey that is not valid", () => {
     expect(found({ id: "a", pages: [{ id: "p", elements: [text({ isRequired: true, title: 5 })] }] })).toEqual(["pages.0.elements.0.isRequired: required"]);
   });

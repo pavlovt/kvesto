@@ -61,6 +61,28 @@ describe("audit log", () => {
     expect(onAudit.mock.calls[1]![0]).toMatchObject({ action: "response:read", hash: refused!.hash });
   });
 
+  it("writes the survey id only when it is a valid one (audit S16)", async () => {
+    const { app, send, repository } = setup();
+    await send("GET", `/surveys/${"a".repeat(300)}/responses`);
+    await send("GET", "/surveys/aud%20/responses");
+    await send("GET", "/surveys/aud/responses");
+    await app.audit.flush();
+    const entries = await repository.listAudit({ limit: 10 });
+    expect(entries.map((e) => e.surveyId)).toEqual([null, null, "aud"]);
+  });
+
+  it("writes a row for a draft read, which is for editors (audit S16)", async () => {
+    const { app, send, repository } = setup();
+    await send("POST", "/surveys", survey);
+    await app.audit.flush();
+    const before = (await repository.listAudit({ limit: 100 })).length;
+    expect((await send("GET", "/surveys/aud?draft=true")).status).toBe(200);
+    await send("GET", "/surveys/aud");
+    await app.audit.flush();
+    const after = (await repository.listAudit({ limit: 100 })).slice(before);
+    expect(after).toEqual([expect.objectContaining({ action: "survey:write", method: "GET", path: "/surveys/aud", surveyId: "aud", status: 200 })]);
+  });
+
   it("filters, pages and exports", async () => {
     const { app, send } = setup();
     await send("POST", "/surveys", survey);

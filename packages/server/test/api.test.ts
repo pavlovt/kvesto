@@ -2173,6 +2173,11 @@ describe("live co-editing", () => {
     const email = (await (await send("GET", "/surveys/feedback?draft=true")).json()).pages[0].elements[0];
     expect(Object.getPrototypeOf(email)).toBe(Object.prototype);
     expect(email.polluted).toBeUndefined();
+    // Every name that an object already has through its prototype is refused as a key.
+    for (const [i, key] of ["toString", "hasOwnProperty", "constructor", "prototype"].entries()) {
+      const r = await send("POST", "/surveys/feedback/live", { clientId: "a", changeId: `p${i}`, ops: [{ op: "survey", key, value: 1 }] });
+      expect(r.status, key).toBe(400);
+    }
     expect((await send("POST", "/surveys/missing/live", { clientId: "a", changeId: "6", ops: [] })).status).toBe(404);
     expect((await send("GET", "/surveys/missing/live")).status).toBe(404);
   });

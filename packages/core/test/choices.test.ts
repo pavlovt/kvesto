@@ -245,6 +245,8 @@ describe("shared choice lists", () => {
     expect(validateAnswer(home, "fr", { choiceLists: s.choiceLists })).toEqual(expect.any(String));
     expect(validateAnswer(work, ["bg", "de"], { choiceLists: s.choiceLists })).toBeNull();
     expect(formatAnswer(work, ["bg", "de"])).toBe("bg, de");
+    // A path part named like something on Object.prototype finds nothing.
+    expect(formatAnswer(undefined, { a: 1 }, ["constructor"])).toBe("");
     expect(answerLines(home, "de", {}, { yes: "Yes", no: "No", gridRow: "Row {n}" })).toEqual(["de"]);
     expect(pipeText("{home} / {work}", s, { home: "bg", work: ["bg", "de"] })).toBe("Bulgaria / Bulgaria, Germany");
     const answers = { home: "de" };

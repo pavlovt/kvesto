@@ -80,6 +80,8 @@ describe("survey_format", () => {
     expect(result.isError).toBe(true);
     expect(result.content[0]!.text).toMatch(/Unknown type "radio".*single-choice.*rating.*panel.*condition.*settings/s);
     expect(await call(server, "survey_format", { type: 5 })).toMatchObject({ isError: true });
+    // A name every object has is not a type either.
+    expect(await call(server, "survey_format", { type: "constructor" })).toMatchObject({ isError: true });
   });
 
   const types = async () => {

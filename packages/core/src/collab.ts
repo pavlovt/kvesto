@@ -132,13 +132,16 @@ function insertAfter(list: Loose[], item: Loose, after: string | null): void {
   else list.splice(i + 1, 0, item);
 }
 
+/** Keys that would reach a prototype: an operation never sets or removes them (the server refuses them too). */
+const isProtoKey = (k: string): boolean => k === "__proto__" || k === "constructor" || k === "prototype";
+
 function patch(target: Loose, props: Record<string, unknown>, unset: string[] = [], keep: string[]): void {
   for (const [k, v] of Object.entries(props)) {
-    if (keep.includes(k)) continue;
+    if (keep.includes(k) || isProtoKey(k)) continue;
     if (v === undefined) delete target[k];
     else target[k] = clone(v);
   }
-  for (const k of unset) if (!keep.includes(k)) delete target[k];
+  for (const k of unset) if (!keep.includes(k) && !isProtoKey(k)) delete target[k];
 }
 
 /** Every element id in a subtree, the root included. */
@@ -158,6 +161,7 @@ function applyOne(s: Loose, op: SurveyOp): void {
   const pages = pagesOf(s);
   switch (op.op) {
     case "survey":
+      if (isProtoKey(op.key)) return;
       if (op.key === "pages") {
         if (Array.isArray(op.value)) s.pages = clone(op.value).filter(isObject);
       } else if (op.value === undefined) delete s[op.key];

@@ -10,7 +10,7 @@
 /** Extra classes, as a space-separated string, by `kv-` class name or by CSS selector. */
 export type ClassMap = Record<string, string>;
 
-const tokens = (value: string | undefined) => (value ? value.split(/\s+/).filter(Boolean) : []);
+const tokens = (value: unknown) => (typeof value === "string" ? value.split(/\s+/).filter(Boolean) : []);
 
 /** Adds the map's classes to `root` and everything in it now and later. Returns a function that stops it. */
 export function applyClassMap(root: HTMLElement, map: ClassMap): () => void {
@@ -18,7 +18,7 @@ export function applyClassMap(root: HTMLElement, map: ClassMap): () => void {
   const selectors = Object.keys(map).filter((k) => !/^[\w-]+$/.test(k));
   const decorate = (el: Element) => {
     const wanted = new Set<string>();
-    for (const c of Array.from(el.classList)) for (const t of tokens(map[c])) wanted.add(t);
+    for (const c of Array.from(el.classList)) for (const t of tokens(Object.hasOwn(map, c) ? map[c] : undefined)) wanted.add(t);
     // Selectors are matched against the element's own classes, so the ones this map added don't count.
     for (const sel of selectors) if (el.matches(sel)) for (const t of tokens(map[sel])) wanted.add(t);
     const before = added.get(el);

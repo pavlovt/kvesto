@@ -176,6 +176,21 @@ describe("diffSurvey and applyOps", () => {
     expect(applyOps(base, [{ op: "place", id: "x", container: { panel: "y" }, after: null }])).toEqual(base);
   });
 
+  it("does not set or remove a key that would reach a prototype", () => {
+    const base = { id: "s", pages: [{ id: "p1", elements: [{ type: "text", id: "a" }] }] } as unknown as SurveyInput;
+    const out = applyOps(base, [
+      { op: "survey", key: "__proto__", value: { polluted: 1 } },
+      { op: "survey", key: "constructor", value: 1 },
+      { op: "element", id: "a", props: JSON.parse('{"__proto__":{"polluted":1},"constructor":2,"prototype":3,"title":"T"}'), unset: ["constructor"] },
+      { op: "page", id: "p1", props: JSON.parse('{"__proto__":{"polluted":1},"title":"P"}') },
+    ] as unknown as SurveyOp[]) as Loose;
+    expect(({} as Loose).polluted).toBeUndefined();
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
+    expect(Object.hasOwn(out, "constructor")).toBe(false);
+    expect(out.pages[0].title).toBe("P");
+    expect(out.pages[0].elements[0]).toEqual({ type: "text", id: "a", title: "T" });
+  });
+
   it("never throws on children or pages that are not objects", () => {
     const base = { id: "s", pages: [{ id: "p1", elements: [{ type: "text", id: "a" }] }] } as unknown as SurveyInput;
     const kid = { type: "text", id: "k" };

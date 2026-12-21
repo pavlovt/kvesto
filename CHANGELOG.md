@@ -40,6 +40,17 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Fixed
 
+- Every JSON write route of the server now has a body size limit (M93): `jsonBytes` for all of them (fourteen had none, such
+  as `PUT …/shares/:userId`, `POST …/webhooks`, `POST /library` and `POST …/reports`), `surveyBytes` for the survey and its
+  live changes, and the upload's own for files. `PUT …/responses/:responseId/answers` now gets the same answer limits
+  (length, size, the sealed prefix) as a new response. The survey and answer limits read the body only after the
+  permission check, so a refused request is not parsed.
+- A key named like something every object has (`constructor`, `toString`, `hasOwnProperty`) no longer breaks lookups (M93):
+  `findUnknownKeys` (so `kvesto validate`, `validate_survey` and the editor) threw `TypeError` on such a property;
+  `survey_format` took `constructor` for a question type; a class, a piped answer path, a redirect field, an XLSForm
+  type and a choice-list name were read through the prototype. `applyOps` in `@kvesto/core` now skips `__proto__`,
+  `constructor` and `prototype` itself, and the live-editing route refuses every name `Object.prototype` has as an
+  operation key.
 - The "reached" count per question (`completion.reached` of the results, `summarize_responses`, the dashboard) no longer
   counts a response that never saw the question: an `email` shown only when `rating < 3` was reached by 3 of 3 responses
   when only 1 of 3 could see it. It is by design a drop-off count (answered it or anything after it), now limited to the
@@ -70,6 +81,11 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   back like one at the top (M93, audit fourth S1). The verifiers looked only at `answers[id]`, so a made-up id in an item
   passed without a check and without being used up. The same payment or booking twice in one response is refused as used.
   A refusal inside an item names it by the validator's key (`guests.0.ticket`).
+- The rate limits keep a survey's own budget only for a valid survey id (M93, audit fourth S16): any other text in the
+  path, such as a made-up or padded id (which MySQL matches with the real one), shares one budget per address, so new
+  texts no longer get fresh budgets. `memoryRateLimitStore` keeps at most `maxKeys` windows (default 100,000), dropping
+  the oldest. An audit row names the survey only for a valid id, and `GET /surveys/{id}?draft=true` is written to the
+  audit log and counted in the `admin` budget, like the other requests for editors.
 
 ### Infrastructure
 

@@ -140,6 +140,27 @@ describe("document limits", () => {
     expect((await send("POST", "/tokens", { name: padding, role: "viewer" })).status).toBe(413);
     expect((await send("POST", "/surveys/hard/quota-check", { answers: { name: padding } })).status).toBe(413);
     expect((await send("POST", "/surveys/hard/choice-sources/names", { answers: { name: padding } })).status).toBe(413);
+    // Every other write route has the default limit, and so does a DELETE with a body.
+    expect((await send("PUT", "/surveys/hard/shares/u1", { role: padding })).status).toBe(413);
+    expect((await send("POST", "/surveys/hard/webhooks", { url: padding })).status).toBe(413);
+    expect((await send("POST", "/library", { name: padding })).status).toBe(413);
+    expect((await send("POST", "/surveys/hard/reports", { title: padding })).status).toBe(413);
+    expect((await send("PUT", "/surveys/hard/responses/r1/answers", { answers: { name: padding } })).status).toBe(413);
+    expect((await send("DELETE", "/surveys/hard/responses/r1", { padding })).status).toBe(413);
+    // The routes that take more keep their own limit (the survey's is 2000 here, the default 1000).
+    expect((await send("POST", "/surveys/hard/live", { clientId: "a", changeId: "1", ops: [], padding: "x".repeat(1500) })).status).not.toBe(413);
+  });
+
+  it("checks the answers of an edited response, and reads no body that the guard refuses", async () => {
+    const { send } = setup({ limits: { answers: { stringLength: 10 } } });
+    const long = await send("PUT", "/surveys/hard/responses/r1/answers", { answers: { name: "x".repeat(11) } });
+    expect(long.status).toBe(400);
+    expect((await long.json()).issues).toEqual([{ path: ["answers", "name"], message: "Longer than 10 characters" }]);
+    const closed = setup({ authorize: () => false, limits: { answers: { stringLength: 10 } } });
+    const deep = "[".repeat(50_000) + "]".repeat(50_000);
+    expect((await closed.send("POST", "/surveys", `{"schemaVersion":1,"id":"x","title":"x","pages":${deep}}`)).status).toBe(403);
+    expect((await closed.send("POST", "/surveys/hard/responses", { answers: { name: "x".repeat(11) } })).status).toBe(403);
+    expect((await closed.send("PUT", "/surveys/hard/responses/r1/answers", { answers: { name: "x".repeat(11) } })).status).toBe(403);
   });
 });
 

@@ -59,7 +59,7 @@ const KEY_ALIASES: Record<string, string[]> = {
 };
 
 function suggest(key: string, allowed: string[]): string | undefined {
-  const alias = KEY_ALIASES[key]?.find((a) => allowed.includes(a));
+  const alias = Object.hasOwn(KEY_ALIASES, key) ? KEY_ALIASES[key]!.find((a) => allowed.includes(a)) : undefined;
   if (alias) return alias;
   const same = allowed.find((a) => a.toLowerCase() === key.toLowerCase());
   if (same) return same;

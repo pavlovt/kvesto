@@ -88,6 +88,35 @@ describe("rate limits", () => {
     expect(quiet).not.toHaveBeenCalled();
   });
 
+  it("keys on a valid survey id only: any other text shares one bucket (audit S16)", async () => {
+    const { answer, ready, send } = setup({ rateLimit: { budgets: { "response:create": { limit: 2, windowSeconds: 60 } } } });
+    await ready;
+    const post = (id: string) => send("POST", `/surveys/${id}/responses`, { answers: { name: "Ana" } });
+    // A padded id (which MySQL would match with "spam"), and texts that can't be an id, count together.
+    expect((await post("spam%20")).status).not.toBe(429);
+    expect((await post("x.y")).status).not.toBe(429);
+    expect((await post("a".repeat(200))).status).toBe(429);
+    // A real survey keeps its own budget.
+    expect((await answer()).status).toBe(201);
+  });
+
+  it("counts a draft read as an admin request (audit S16)", async () => {
+    const { send, ready } = setup({ rateLimit: { budgets: { admin: { limit: 2, windowSeconds: 60 } } } });
+    await ready; // the first admin request
+    expect((await send("GET", "/surveys/spam?draft=true")).status).toBe(200);
+    expect((await send("GET", "/surveys/spam?draft=true")).status).toBe(429);
+    expect((await send("GET", "/surveys/spam")).status).toBe(200);
+  });
+
+  it("caps the memory store, dropping the oldest windows first (audit S16)", () => {
+    const store = memoryRateLimitStore({ maxKeys: 3 });
+    for (const key of ["a", "b", "c", "d", "e"]) store.hit(key, 60_000);
+    expect(store.size()).toBe(3);
+    expect(store.hit("e", 60_000).count).toBe(2);
+    expect(store.hit("a", 60_000).count).toBe(1);
+    expect(store.size()).toBe(3);
+  });
+
   it("uses the store it is given", async () => {
     const store = memoryRateLimitStore();
     const hit = vi.spyOn(store, "hit");

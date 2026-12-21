@@ -102,6 +102,8 @@ export function registerSurveys(app: OpenAPIHono, ctx: AppContext): void {
 
   app.openapi(routes.getSurvey, async (c) => {
     if (c.req.valid("query").draft) {
+      // Named for the audit log, which writes a row for a draft read (it has no `guard`).
+      (c as unknown as { set(k: string, v: unknown): void }).set("kvestoAction", "survey:write");
       if ((await authorize(c, { action: "survey:write", surveyId: c.req.valid("param").id })) !== true) return c.json({ error: "Drafts are for editors" }, 403);
       // Read between live changes, so the seq it comes with is the last change it has: listen with `?since=` that.
       const { value: draft, seq, epoch } = await live.read(c.req.valid("param").id, () => (repo.loadDraft ?? repo.loadSurvey)(c.req.valid("param").id));

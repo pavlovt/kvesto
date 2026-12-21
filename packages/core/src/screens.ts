@@ -56,7 +56,7 @@ export function redirectUrl(template: string, values: Answers | Record<string, u
   const host = redirectHostOf(template);
   if (!host || !redirectHostAllowed(host, redirectHosts)) return null;
   const text = (v: unknown): string => (Array.isArray(v) ? v.filter((x) => typeof x !== "object").join(",") : v === null || v === undefined || typeof v === "object" ? "" : String(v));
-  const url = template.replace(/\{([A-Za-z0-9_-]+)\}/g, (_w, name: string) => encodeURIComponent(text((values as Record<string, unknown>)[name])));
+  const url = template.replace(/\{([A-Za-z0-9_-]+)\}/g, (_w, name: string) => encodeURIComponent(text(Object.hasOwn(values, name) ? (values as Record<string, unknown>)[name] : undefined)));
   try {
     const parsed = new URL(url);
     if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.host.toLowerCase() !== host) return null;

@@ -1635,7 +1635,7 @@ export const deleteComment = createRoute({
 });
 
 /** An object key a survey operation may set: never one that would reach a prototype. */
-const OpKey = z.string().min(1).max(200).refine((k) => k !== "__proto__" && k !== "constructor" && k !== "prototype", "Not allowed as a key");
+const OpKey = z.string().min(1).max(200).refine((k) => k !== "prototype" && !(k in Object.prototype), "Not allowed as a key");
 const OpId = z.string().min(1).max(200);
 const OpProps = z.record(OpKey, z.unknown());
 const OpUnset = z.array(OpKey).max(200).optional();

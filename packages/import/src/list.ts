@@ -85,7 +85,7 @@ export function fromQuestionList(rows: Rows, options: { id?: string; title?: str
     }
     const choiceTexts = splitChoices(cell(row, "choices"));
     const typeText = cell(row, "type");
-    let kind: Kind | undefined = typeText ? TYPES[normalise(typeText)] : choiceTexts.length ? TYPES["single-choice"] : TYPES.text;
+    let kind: Kind | undefined = typeText ? (Object.hasOwn(TYPES, normalise(typeText)) ? TYPES[normalise(typeText)] : undefined) : choiceTexts.length ? TYPES["single-choice"] : TYPES.text;
     if (!kind) {
       issues.push({ ...at, message: `The type "${typeText}" isn't known; "${title}" became a text question.` });
       kind = TYPES.text!;

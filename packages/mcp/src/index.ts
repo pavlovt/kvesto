@@ -229,7 +229,7 @@ function surveyFormat(type: unknown): ToolResult {
     condition: { $ref: `${DEFS}Condition` },
     settings: (schema.properties as Record<string, Record<string, unknown>>).settings!,
   };
-  if (typeof type !== "string" || !(type in parts)) {
+  if (typeof type !== "string" || !Object.hasOwn(parts, type)) {
     throw new ToolError(`Unknown type ${JSON.stringify(type)}. Use one of: ${Object.keys(parts).join(", ")}`);
   }
   return text(JSON.stringify(withDefinitions(schema, parts[type]!)));

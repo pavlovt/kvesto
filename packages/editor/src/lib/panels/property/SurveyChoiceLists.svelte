@@ -24,7 +24,7 @@
   function addList() {
     const name = listName.trim();
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(name)) listError = t("props.listInvalid");
-    else if (name in choiceLists) listError = t("props.listExists", { name });
+    else if (Object.hasOwn(choiceLists, name)) listError = t("props.listExists", { name });
     else {
       listError = "";
       listName = "";
