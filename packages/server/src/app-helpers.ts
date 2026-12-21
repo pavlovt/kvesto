@@ -12,9 +12,10 @@ import {
   type Answers,
   type ClosedReason,
   type Survey,
+  type SurveyResponse,
 } from "@kvesto/core";
 import type { Contact, Invite } from "./invitations.js";
-import type { QuotaLimit } from "./repository.js";
+import type { QuotaLimit, ResponseFilter, SurveyRepository } from "./repository.js";
 import type { User } from "./workspaces.js";
 
 // Pure helpers of `createApp`: nothing here reads the options, the repository or the Hono app.
@@ -222,3 +223,24 @@ export const filterOf = (c: { req: { queries: (k: string) => string[] | undefine
 };
 
 export const PII_FILTER = { error: "Filtering on a personal (pii) question needs response:read-pii" };
+
+/**
+ * The responses of a survey a page at a time, newest first (the keyset order `listResponsesPage` pages by), letting
+ * other requests run between pages. Empty pages are not yielded: a survey with no response yields nothing. Used by the
+ * routes that count responses (summary, report, quality recount), so none of them holds every response (step 4.6).
+ * `filter.status` defaults to `all` here.
+ */
+export async function* responsePages(
+  repo: Pick<SurveyRepository, "listResponsesPage">,
+  surveyId: string,
+  filter: ResponseFilter = {},
+  pageSize = 500,
+): AsyncGenerator<SurveyResponse[]> {
+  for (let after: { createdAt: string; id: string } | undefined; ; ) {
+    const page = await repo.listResponsesPage(surveyId, { limit: pageSize, offset: 0, status: "all", ...filter, ...(after ? { after } : {}) });
+    if (page.length) yield page;
+    if (page.length < pageSize) return;
+    after = page.at(-1)!;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}

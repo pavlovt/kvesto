@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { buildReport } from "@kvesto/core";
-import { reportReader } from "../src/routes/reports.js";
+import { withoutHistoricPii } from "../src/routes/reports.js";
 import { createApp, createSqliteDb, drizzleRepository, tokenAuth } from "../src/index.js";
 
 const ADMIN = "admin-key-for-report-tests";
@@ -128,29 +128,34 @@ describe("shared reports (M61)", () => {
   });
 });
 
-describe("a shared report keeps only the answers it shows (audit G3, M93)", () => {
-  const responses = Array.from({ length: 6 }, (_, i) => ({
-    id: `r${i}`,
-    surveyId: "poll",
-    createdAt: `2026-01-0${i + 1}T00:00:00.000Z`,
-    status: i === 5 ? ("partial" as const) : ("complete" as const),
-    answers: i === 5 ? { team: "a", why: "only text" } : { team: i % 2 ? "a" : "b", mood: "up", email: "ann@example.com", why: "private words" },
-  }));
-  const config = { status: "all" as const, funnel: true, crossTabs: [{ row: "team", column: "mood" }] };
-
-  it("drops the answers nobody sees from each response, and builds the same report from what is left", () => {
-    const read = reportReader(survey as never, config);
-    const kept = responses.map(read);
-    expect(Object.keys(kept[0]!.answers).sort()).toEqual(["email", "mood", "team", "why"]);
-    expect(kept[0]!.answers.why).toBe(true); // the funnel only needs to know it was answered
-    expect(kept.some((r) => JSON.stringify(r).includes("ann@example.com") || JSON.stringify(r).includes("private words"))).toBe(false);
-    expect(buildReport(survey as never, kept as never, config, 3)).toEqual(buildReport(survey as never, responses as never, config, 3));
+describe("a shared report counts the pages as they are read (step 4.6, M93)", () => {
+  it("equals buildReport over the same responses, with counts near the minimum, a funnel and a cross-tab", async () => {
+    const { send, make } = await setup();
+    // 5 + 2 complete responses so far; add partial ones and a few more of other answers.
+    for (let i = 0; i < 2; i++) await send("POST", "/surveys/poll/responses", { answers: { team: "a" }, status: "partial" }, "");
+    for (let i = 0; i < 3; i++) await send("POST", "/surveys/poll/responses", { answers: { team: "b", mood: "up", why: "words" } }, "");
+    const all = ((await (await send("GET", "/surveys/poll/responses?status=all&limit=100")).json()) as { items: never[] }).items;
+    expect(all.length).toBeGreaterThanOrEqual(12);
+    for (const config of [{ status: "all", funnel: true, crossTabs: [{ row: "team", column: "mood" }] }, { crossTabs: [{ row: "team", column: "mood" }] }, { timing: true }, {}] as never[]) {
+      const report = await make({ config });
+      const body = await (await send("GET", "/reports/shared", undefined, report.token)).json();
+      // The API lists newest first, `buildReport` is given them oldest first.
+      expect(body, JSON.stringify(config)).toEqual(JSON.parse(JSON.stringify(buildReport(survey as never, [...all].reverse() as never, config, 3))));
+    }
   });
 
-  it("keeps no marker without a funnel, and everything when a filter may read any answer", () => {
-    expect(Object.keys(reportReader(survey as never, {})(responses[0]! as never).answers).sort()).toEqual(["mood", "team"]);
-    const where = { question: "email", operator: "equals", value: "ann@example.com" };
-    expect(reportReader(survey as never, { where } as never)(responses[0]! as never).answers).toEqual(responses[0]!.answers);
+  it("reads the responses a page at a time and keeps none", async () => {
+    const repository = drizzleRepository(createSqliteDb(":memory:"));
+    const app = createApp({ repository, authorize: tokenAuth({ store: repository, adminKeys: [ADMIN] }) });
+    const send = (method: string, path: string, body?: unknown, token = ADMIN) =>
+      app.request(`http://x.test${path}`, { method, ...(body !== undefined ? { body: JSON.stringify(body) } : {}), headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) } });
+    await send("POST", "/surveys", survey);
+    for (let i = 0; i < 1201; i++) await repository.saveResponse("poll", { answers: { team: i % 2 ? "a" : "b", mood: "up" }, status: "complete" } as never, {});
+    const report = await (await send("POST", "/surveys/poll/reports", { name: "Big", config: {} })).json();
+    const read = vi.spyOn(repository, "listResponsesPage");
+    const body = (await (await send("GET", "/reports/shared", undefined, report.token)).json()) as { base: number };
+    expect(body.base).toBe(1201);
+    expect(read.mock.calls.map(([, o]) => o.limit)).toEqual([500, 500, 500]);
   });
 });
 
@@ -158,20 +163,16 @@ describe("a shared report leaves out answers that were personal when stored (S7d
   const stored = { id: "r0", surveyId: "poll", createdAt: "2026-01-01T00:00:00.000Z", status: "complete" as const, answers: { team: "a", mood: "up", email: "ann@example.com", kids: [{ kidName: "Mia", age: 7 }] } };
   const unmarked = { ...survey, settings: { reportMinimum: 1 }, pages: [{ id: "p", elements: survey.pages[0]!.elements.map(({ pii: _pii, ...rest }) => rest) }] };
 
-  it("reportReader drops the answers at paths the response recorded and the survey no longer marks, also with a filter", () => {
+  it("withoutHistoricPii drops the answers at paths the response recorded and the survey no longer marks", () => {
     const response = { ...stored, piiKeys: ["email", "kids/kidName"] } as never;
-    for (const config of [{}, { funnel: true }, { where: { question: "email", operator: "equals", value: "ann@example.com" } }] as never[]) {
-      const kept = reportReader(unmarked as never, config)(response);
-      expect(kept.answers.email, JSON.stringify(config)).toBeUndefined();
-      expect(kept.answers.team === undefined || kept.answers.team === "a" || kept.answers.team === true).toBe(true);
-      expect(JSON.stringify(kept)).not.toMatch(/ann@example.com|Mia/);
-    }
-    const where = { where: { question: "team", operator: "equals", value: "a" } } as never;
-    expect(reportReader(unmarked as never, where)(response).answers).toEqual({ team: "a", mood: "up", kids: [{ age: 7 }] });
+    const kept = withoutHistoricPii(unmarked as never)(response);
+    expect(kept.answers.email).toBeUndefined();
+    expect(JSON.stringify(kept)).not.toMatch(/ann@example.com|Mia/);
+    expect(withoutHistoricPii(unmarked as never)(response).answers).toEqual({ team: "a", mood: "up", kids: [{ age: 7 }] });
     // Where the survey still marks the answer, it is left to the report as before.
-    expect(reportReader(survey as never, where)(response).answers.email).toBe("ann@example.com");
+    expect(withoutHistoricPii(survey as never)(response).answers.email).toBe("ann@example.com");
     // A response with no record is not touched.
-    expect(reportReader(unmarked as never, where)(stored as never).answers).toEqual(stored.answers);
+    expect(withoutHistoricPii(unmarked as never)(stored as never).answers).toEqual(stored.answers);
   });
 
   it("counts and filters only the responses stored since, for a question that stopped being personal", async () => {

@@ -1,7 +1,7 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import { maskResponse, own, piiQuestions, textOf, validateAnswers, hasRandomGroups, qualityReport, randomizeSurvey, type Answers, type SurveyResponse, type Survey } from "@kvesto/core";
+import { maskResponse, own, piiQuestions, textOf, validateAnswers, hasRandomGroups, qualityRecount, qualityReport, randomizeSurvey, type Answers, type QualityResult, type SurveyResponse, type Survey } from "@kvesto/core";
 import type { Context } from "hono";
-import { withQuiz, preferredLocale } from "../app-helpers.js";
+import { withQuiz, preferredLocale, responsePages } from "../app-helpers.js";
 import { actorOf } from "../audit.js";
 import type { ResponseReview, ReviewStore } from "../repository.js";
 import { applicableSteps, emptyReview, pendingStep, reviewStatuses, type WorkflowStep } from "../reviews.js";
@@ -194,20 +194,42 @@ export function registerReview(app: OpenAPIHono, ctx: AppContext): void {
     const survey = await repo.loadSurvey(id);
     if (!survey) return c.json({ error: "Survey not found" }, 404);
     if (!survey.settings?.quality) return c.json({ error: "This survey has no settings.quality" }, 400);
-    const all: SurveyResponse[] = [];
-    for (let after: { createdAt: string; id: string } | undefined; ; ) {
-      const page = await repo.listResponsesPage(id, { limit: 500, offset: 0, status: "complete", ...(after ? { after } : {}) });
-      all.push(...page);
-      if (page.length < 500) break;
-      after = page.at(-1)!;
+    // Two passes over the completed responses, a page at a time, newest first (step 4.6). Pass 1 builds the median time
+    // and the duplicates; pass 2 reads them again and writes `meta.quality`. Nothing but the counts and the fingerprints
+    // of one duplicate window is kept.
+    const recount = qualityRecount(survey);
+    /** The newest response pass 1 read: one that came in since was checked when it was submitted, and is not in the window. */
+    let newest: { createdAt: string; id: string } | undefined;
+    let readAny = false;
+    for await (const page of responsePages(repo, id, { status: "complete" })) {
+      if (!readAny) newest = page[0];
+      readAny = true;
+      for (const r of page) recount.add(r);
     }
-    const report = qualityReport(survey, all);
+    /** Newer than the first one pass 1 read, in the order the pages go by. */
+    const addedSince = (r: SurveyResponse) => r.createdAt > newest!.createdAt || (r.createdAt === newest!.createdAt && r.id > newest!.id);
+    let checked = 0;
     let flagged = 0;
-    for (const r of all) {
-      const result = report.get(r.id)!;
+    const write = async (r: SurveyResponse, result: QualityResult) => {
+      checked++;
       if (result.flags.length) flagged++;
       await repo.setResponseMeta(id, r.id, { ...r.meta, quality: result });
+    };
+    if (!readAny) return c.json({ checked: 0, flagged: 0 }, 200);
+    if (recount.ordered) {
+      const pass = recount.finish();
+      for await (const page of responsePages(repo, id, { status: "complete" })) {
+        for (const r of page) if (!addedSince(r)) await write(r, pass.check(r));
+      }
+    } else {
+      // The stored times were not in order, so the duplicates can't be trusted: the whole table is checked in memory, as
+      // before the recount existed.
+      log.warn("quality recompute: responses out of order, checking them in memory", { surveyId: id });
+      const all: SurveyResponse[] = [];
+      for await (const page of responsePages(repo, id, { status: "complete" })) all.push(...page);
+      const report = qualityReport(survey, all);
+      for (const r of all) await write(r, report.get(r.id)!);
     }
-    return c.json({ checked: all.length, flagged }, 200);
+    return c.json({ checked, flagged }, 200);
   });
 }

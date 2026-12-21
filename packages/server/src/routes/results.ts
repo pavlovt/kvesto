@@ -1,6 +1,6 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import { answerFacts, columnShape, columnShapeKeys, completionStats, csvWriter, maskResponse, piiQuestions, quizScores, storedFlags, summarizeResponses, generateResponses, newSeed, type SurveyResponse } from "@kvesto/core";
-import { encodeCursor, decodeCursor, preferredLocale, filterOf, PII_FILTER } from "../app-helpers.js";
+import { answerFacts, columnShape, columnShapeKeys, csvWriter, maskResponse, piiQuestions, resultsAccumulator, generateResponses, newSeed, type SurveyResponse } from "@kvesto/core";
+import { encodeCursor, decodeCursor, preferredLocale, filterOf, responsePages, PII_FILTER } from "../app-helpers.js";
 import type { ReviewStore } from "../repository.js";
 import * as routes from "../routes.js";
 import type { AppContext } from "../context.js";
@@ -84,36 +84,23 @@ export function registerResults(app: OpenAPIHono, ctx: AppContext): void {
     const [every, complete] = await Promise.all([repo.countResponses(id, { ...filter, status: "all" }), repo.countResponses(id, { ...filter, status: "complete" })]);
     const key = `summary:${id}:${masked ? "masked" : "all"}:${originOfRequest(c)}:${new URL(c.req.url).search}:${every}:${complete}:${newest?.id ?? ""}`;
     const body = await memo(key, 10_000, async () => {
-    // A page at a time, keeping only what the summary needs. Every status is read: the completion figures count the partial ones too.
-    const read: SurveyResponse[] = [];
-    const hidden = new Map<string, Set<string>>();
-    let flagged = 0;
-    for (let after: { createdAt: string; id: string } | undefined; ; ) {
-      const page = await repo.listResponsesPage(id, { limit: 500, offset: 0, ...filter, status: "all", ...(after ? { after } : {}) });
+    // A page at a time, newest first, each response counted as it is read and then dropped: nothing is kept but the
+    // counts (step 4.6). Every status is read: the completion figures count the partial ones too, and the accumulator
+    // routes each response by `filter.status`. It is fed what the reader may see (masked, files re-signed), plus what
+    // `flagged` reads of the stored response.
+    const summary = resultsAccumulator(survey, { status: filter.status, sampleSize: 5, locale: query.locale, order: "newest-first", quiz: Boolean(survey.settings?.quiz) });
+    const origin = originOfRequest(c);
+    for await (const page of responsePages(repo, id, { ...filter, status: "all" })) {
       for (const r of page) {
-        const shown = resignFiles(masked ? maskResponse(survey, r, pii, facts) : r, originOfRequest(c), facts);
-        for (const [name, value] of Object.entries((shown.meta?.hidden ?? {}) as Record<string, unknown>)) {
-          if (typeof value === "string") (hidden.get(name) ?? hidden.set(name, new Set()).get(name)!).add(value);
-        }
-        if (r.status !== "partial" && storedFlags(r).length) flagged++;
+        const shown = resignFiles(masked ? maskResponse(survey, r, pii, facts) : r, origin, facts);
         const quiz = r.meta?.quiz;
-        read.push({ id: r.id, surveyId: r.surveyId, createdAt: r.createdAt, ...(r.status ? { status: r.status } : {}), answers: shown.answers, ...(quiz ? { meta: { quiz } } : {}) });
+        const quality = r.meta?.quality;
+        const hidden = shown.meta?.hidden;
+        const meta = { ...(quiz ? { quiz } : {}), ...(quality ? { quality } : {}), ...(hidden ? { hidden } : {}) };
+        summary.add({ id: r.id, surveyId: r.surveyId, createdAt: r.createdAt, ...(r.status ? { status: r.status } : {}), answers: shown.answers, ...(Object.keys(meta).length ? { meta } : {}) });
       }
-      if (page.length < 500) break;
-      after = page.at(-1)!;
-      await new Promise((resolve) => setImmediate(resolve));
     }
-    // The server lists the newest first; summarizing oldest first makes `samples` the latest answers.
-    read.reverse();
-    const matching = filter.status === "all" ? read : read.filter((r) => (r.status ?? "complete") === filter.status);
-    return {
-        total: matching.length,
-        questions: summarizeResponses(survey, matching, 5, query.locale),
-        completion: completionStats(survey, read, query.locale),
-        scores: survey.settings?.quiz ? quizScores(matching) : null,
-        flagged,
-        hidden: Object.fromEntries([...hidden].map(([name, values]) => [name, [...values].sort()])),
-      };
+    return summary.result();
     });
     return c.json(body as never, 200);
   });

@@ -224,6 +224,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - With `KVESTO_ENCRYPTION_KEYS` set, the two-step sign-in (TOTP) secrets of local accounts are stored encrypted, values stored before are still read, and `kvesto-server reencrypt` seals and re-keys them and reports how many (M93).
 - `@kvesto/scheduling` and `@kvesto/server`: a booking answers one response across all surveys, not one per survey; `repository.bookings` is keyed by the booking alone (migration in SQLite, Postgres and MySQL: a booking used by several surveys stays with the first) (M93).
 - Forget and the admin's delete remove a response's file whatever host its URL names, as the purge does, so a file stored under an earlier host is no longer left behind (M93).
+- The summary (`GET /surveys/{id}/summary`), the shared report (`GET /reports/shared`) and the quality recount (`POST /surveys/{id}/quality/recompute`) count the responses as each page is read (500 at a time, newest first, new `responsePages` helper) and keep none, so their memory no longer grows with the number of responses; the recount reads the table twice, no longer compares every response with every other one, and falls back to the in-memory check, with a warning, if the stored times are ever out of order (M93).
 
 ### Docs
 
