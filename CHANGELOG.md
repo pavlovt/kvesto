@@ -105,6 +105,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - Translations: the CSV export neutralises cells that start with `=`, `+`, `-`, `@` (the same `safeCell` as the responses export) and the import undoes it, so a round trip returns the original text; XLIFF import reads units by scanning instead of a lazy pattern, so a large malformed file is no longer slow (M93).
 - SMTP client (`KVESTO_SMTP_URL`): the new `?tls=required` refuses to send unless the connection is encrypted; a server's reply is capped (8 KB a line, 200 lines); a whole message has a 60 s deadline, not only an idle time-out; `AUTH=PLAIN LOGIN` lines in the EHLO reply are read as well as `AUTH PLAIN LOGIN` (M93).
 - `@kvesto/import`: reading an .xlsx file is no longer quadratic on unclosed XML tags (a 391 KB file took 9.6 s), the cell limit covers the whole workbook instead of each sheet, the byte length is checked before a CSV is decoded, and `&constructor;` is no longer taken for an entity (M93).
+- A password reset link is checked before the password rules: a wrong, used or expired link answers 404, 410 or 403 instead of 400, and a weak password on a good link no longer uses the link up (M93).
 
 ### Infrastructure
 

@@ -252,11 +252,11 @@ export function registerLocalAccounts(app: OpenAPIHono, ctx: AppContext): void {
       const userId = token.split(".")[0]!;
       const wait = await attempt(c, `reset:${userId}`);
       if (wait) return c.json(TOO_MANY, 429, wait);
-      const problem = weak(password, (await accounts.getUser(userId))?.email ?? "");
-      if (problem) return c.json(problem, 400);
       const at = nowIso();
-      const result = await accounts.usePasswordReset(token, await hashPassword(password), at);
+      // The token is checked first (404, 410, 403), the password rules after: a bad link never answers 400.
+      const result = await accounts.usePasswordReset(token, await hashPassword(password), at, (email) => weak(password, email));
       if (!result.ok) {
+        if (result.reason === "refused") return c.json(result.problem as { error: string }, 400);
         if (result.reason === "invalid") return c.json({ error: "No such reset link" }, 404);
         if (result.reason === "disabled") return c.json({ error: "This account is disabled" }, 403);
         return c.json({ error: "This reset link was already used or has expired" }, 410);

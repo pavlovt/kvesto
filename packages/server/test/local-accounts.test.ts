@@ -264,6 +264,7 @@ describe("local accounts (M85)", { timeout: 60_000 }, () => {
     const token = decodeURIComponent(made.body.link.split("#reset=")[1]);
     const reset = (body: Body, who: Who = {}) => send("POST", "/auth/local/reset", who, body);
     expect((await reset({ token: `${bo.id}.wrong`, password: "a brand new password" })).status).toBe(404);
+    expect((await reset({ token: `${bo.id}.wrong`, password: "short" })).status).toBe(404); // the link first, then the password rules
     expect((await reset({ token, password: "short" })).status).toBe(400);
     expect((await reset({ token, password: "a brand new password" }, { origin: "http://evil.test" })).status).toBe(403);
     const done = await reset({ token, password: "a brand new password" });
@@ -271,6 +272,7 @@ describe("local accounts (M85)", { timeout: 60_000 }, () => {
     expect((await send("GET", "/me", { cookie: done.cookie })).status).toBe(200);
     expect((await send("GET", "/me", bo.who)).status).toBe(401);
     expect((await reset({ token, password: "yet another password" })).status).toBe(410);
+    expect((await reset({ token, password: "short" })).status).toBe(410); // a used link is 410 even with a weak password
     expect((await login("bo@example.com", "a brand new password")).status).toBe(200);
 
     const second = decodeURIComponent((await send("POST", `/users/${bo.id}/password-reset`, boss.who)).body.link.split("#reset=")[1]);

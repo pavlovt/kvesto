@@ -92,7 +92,7 @@ export type RegisterResult =
   | { ok: true; user: User; workspace: Workspace; role: Role }
   | { ok: false; reason: "invalid" | "expired" | "used" | "revoked" | "exists" | "weak" };
 
-export type ResetResult = { ok: true; user: User } | { ok: false; reason: "invalid" | "gone" | "disabled" };
+export type ResetResult = { ok: true; user: User } | { ok: false; reason: "invalid" | "gone" | "disabled" } | { ok: false; reason: "refused"; problem: unknown };
 
 /** Accounts with a password kept by this server (M85). Emails are compared in lower case. */
 export interface LocalAccountStore {
@@ -113,7 +113,11 @@ export interface LocalAccountStore {
   registerFromInvitation(token: string, input: { name: string | null; passwordHash: string; refusedEmail?: string }, at: string): Promise<RegisterResult>;
   /** A single-use token (`<userId>.<secret>`) good for 24 hours, replacing any earlier one. Null when not a local account. */
   createPasswordReset(userId: string, at: string): Promise<{ token: string; email: string; expiresAt: string } | null>;
-  usePasswordReset(token: string, passwordHash: string, at: string): Promise<ResetResult>;
+  /**
+   * Sets the password. `refuse` runs once the token is known to be good (with the account's email) and may return a
+   * problem: the password is then left alone and the token stays usable ("refused"). Token problems come first.
+   */
+  usePasswordReset(token: string, passwordHash: string, at: string, refuse?: (email: string) => unknown): Promise<ResetResult>;
 }
 
 export interface WorkspaceStore {
@@ -450,7 +454,7 @@ export function workspaceStore(db: KvestoDb): WorkspaceStore & LocalAccountStore
       await db.update(users).set({ resetHash: sha(secret), resetExpiresAt: expiresAt }).where(eq(users.id, userId)).run();
       return { token: `${userId}.${secret}`, email: row.email!, expiresAt };
     },
-    async usePasswordReset(token, passwordHash, at) {
+    async usePasswordReset(token, passwordHash, at, refuse) {
       const [userId = "", secret = ""] = token.split(".");
       return db.transaction(
         (tx): ResetResult => {
@@ -458,6 +462,8 @@ export function workspaceStore(db: KvestoDb): WorkspaceStore & LocalAccountStore
           if (!row?.resetHash || !sameHash(secret, row.resetHash)) return { ok: false, reason: "invalid" };
           if (!row.resetExpiresAt || Date.parse(row.resetExpiresAt) <= Date.parse(at)) return { ok: false, reason: "gone" };
           if (row.disabled) return { ok: false, reason: "disabled" };
+          const problem = refuse?.(row.email ?? "");
+          if (problem) return { ok: false, reason: "refused", problem };
           const patch = { passwordHash, sessionsValidAfter: Date.parse(at), resetExpiresAt: null };
           tx.update(users).set(patch).where(eq(users.id, userId)).run();
           return { ok: true, user: rowUser({ ...row, ...patch }) };

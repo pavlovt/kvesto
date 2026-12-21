@@ -302,13 +302,15 @@ export function sharedWorkspaceStore(db: PgDb, t: PgTables, d: Dialect): Workspa
       await db.update(users).set({ resetHash: sha(secret), resetExpiresAt: expiresAt }).where(eq(users.id, userId));
       return { token: `${userId}.${secret}`, email: row.email!, expiresAt };
     },
-    async usePasswordReset(token, passwordHash, at) {
+    async usePasswordReset(token, passwordHash, at, refuse) {
       const [userId = "", secret = ""] = token.split(".");
       return d.transaction(db, async (tx): Promise<ResetResult> => {
         const row = (await tx.select().from(users).where(eq(users.id, userId)).for("update"))[0];
         if (!row?.resetHash || !sameHash(secret, row.resetHash)) return { ok: false, reason: "invalid" };
         if (!row.resetExpiresAt || Date.parse(row.resetExpiresAt) <= Date.parse(at)) return { ok: false, reason: "gone" };
         if (row.disabled) return { ok: false, reason: "disabled" };
+        const problem = refuse?.(row.email ?? "");
+        if (problem) return { ok: false, reason: "refused", problem };
         const patch = { passwordHash, sessionsValidAfter: Date.parse(at), resetExpiresAt: null };
         await tx.update(users).set(patch).where(eq(users.id, userId));
         return { ok: true, user: rowUser({ ...row, ...patch }) };
