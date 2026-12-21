@@ -103,6 +103,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - create-kvesto: the library template's `serve.mjs` no longer serves files above `public/` on Windows, survives a malformed URL such as `/%`, answers `/` on Windows and listens on 127.0.0.1 only; the Postgres compose file publishes its port on 127.0.0.1 only; the embed admin page keeps the admin key in `sessionStorage` and no longer sends "Bearer null" (M93).
 - `@kvesto/integrations`: the relay remembers a delivery by the hash of its signed body instead of the unsigned `Kvesto-Delivery` header; a `null` `response` gets 400 instead of a crash; outgoing requests use `redirect: "error"`. New options: `maxBodyBytes` (default 1 MiB, 413 above it) and a `name` per target; two targets with the same name are refused (M93).
 - Translations: the CSV export neutralises cells that start with `=`, `+`, `-`, `@` (the same `safeCell` as the responses export) and the import undoes it, so a round trip returns the original text; XLIFF import reads units by scanning instead of a lazy pattern, so a large malformed file is no longer slow (M93).
+- SMTP client (`KVESTO_SMTP_URL`): the new `?tls=required` refuses to send unless the connection is encrypted; a server's reply is capped (8 KB a line, 200 lines); a whole message has a 60 s deadline, not only an idle time-out; `AUTH=PLAIN LOGIN` lines in the EHLO reply are read as well as `AUTH PLAIN LOGIN` (M93).
 
 ### Infrastructure
 

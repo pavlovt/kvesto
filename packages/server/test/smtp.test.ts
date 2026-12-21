@@ -15,7 +15,7 @@ interface Fake {
 }
 
 /** An SMTP server that answers like a real one, and keeps what it was told. `tls` makes it offer STARTTLS. */
-async function fakeSmtp(options: { tls?: { key: string; cert: string }; auth?: "PLAIN" | "LOGIN"; refuse?: string } = {}): Promise<Fake> {
+async function fakeSmtp(options: { tls?: { key: string; cert: string }; auth?: "PLAIN" | "LOGIN"; authEquals?: boolean; noPlain?: boolean; flood?: boolean; drip?: boolean; refuse?: string } = {}): Promise<Fake> {
   const fake: Fake = { port: 0, commands: [], message: "", close: () => server.close() };
   const server = createServer((raw) => {
     let socket: Socket = raw;
@@ -42,14 +42,14 @@ async function fakeSmtp(options: { tls?: { key: string; cert: string }; auth?: "
         else if (/^EHLO/i.test(line)) {
           reply("250-mail.test");
           if (options.tls && !(socket instanceof TLSSocket)) reply("250-STARTTLS");
-          if (options.auth) reply(`250-AUTH ${options.auth}`);
+          if (options.auth) reply(`250-AUTH${options.authEquals ? "=" : " "}${options.auth}`);
           reply("250 8BITMIME");
         } else if (/^STARTTLS/i.test(line)) {
           reply("220 go ahead");
           raw.removeAllListeners("data");
           socket = new TLSSocket(raw, { isServer: true, key: options.tls!.key, cert: options.tls!.cert });
           socket.on("data", onData);
-        } else if (/^AUTH PLAIN/i.test(line)) reply("235 ok");
+        } else if (/^AUTH PLAIN/i.test(line)) reply(options.noPlain ? "504 no PLAIN" : "235 ok");
         else if (/^AUTH LOGIN/i.test(line)) { loginStep = 1; reply("334 VXNlcm5hbWU6"); }
         else if (/^MAIL FROM/i.test(line)) reply("250 ok");
         else if (/^RCPT TO/i.test(line)) reply(options.refuse ?? "250 ok");
@@ -60,7 +60,11 @@ async function fakeSmtp(options: { tls?: { key: string; cert: string }; auth?: "
     };
     raw.on("data", onData);
     raw.on("error", () => undefined);
-    raw.write("220 mail.test ready\r\n");
+    if (options.flood) raw.write("x".repeat(100_000));
+    else if (options.drip) {
+      const timer = setInterval(() => raw.write("2"), 40);
+      raw.on("close", () => clearInterval(timer));
+    } else raw.write("220 mail.test ready\r\n");
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   fake.port = (server.address() as AddressInfo).port;
@@ -111,6 +115,9 @@ describe("smtpOptionsFromUrl", () => {
     expect(smtpOptionsFromUrl("smtp://mail.example.com?from=k@example.com&insecure=1")).toMatchObject({ port: 587, allowInsecureAuth: true });
     expect(() => smtpOptionsFromUrl("smtp://mail.example.com")).toThrow("?from=");
     expect(() => smtpOptionsFromUrl("http://mail.example.com?from=a@b.test")).toThrow("smtp://");
+    expect(smtpOptionsFromUrl("smtp://mail.example.com?from=k@example.com&tls=required")).toMatchObject({ requireTls: true });
+    expect(smtpOptionsFromUrl("smtp://mail.example.com?from=k@example.com")).not.toHaveProperty("requireTls");
+    expect(() => smtpOptionsFromUrl("smtp://mail.example.com?from=k@example.com&tls=maybe")).toThrow("tls=required");
     expect(() => smtpOptionsFromUrl("not a url")).toThrow("KVESTO_SMTP_URL");
   });
 });
@@ -140,6 +147,32 @@ describe("smtpMailer", () => {
     const port = closed.port;
     closed.close();
     await expect(smtpMailer({ host: "127.0.0.1", port, from: "k@kvesto.test", timeoutMs: 2000 })({ to: "r@b.test", subject: "s", text: "t" })).rejects.toThrow();
+  });
+
+  const mail = { to: "r@b.test", subject: "s", text: "t" };
+
+  it("reads `AUTH=` lines as well as `AUTH ` lines", async () => {
+    const fake = await serve({ auth: "LOGIN", authEquals: true, noPlain: true });
+    await smtpMailer({ host: "127.0.0.1", port: fake.port, user: "ana", password: "secret", from: "k@kvesto.test" })(mail);
+    expect(fake.commands[1]).toBe("AUTH LOGIN");
+  });
+
+  it("sends nothing with tls=required when the server cannot encrypt", async () => {
+    const fake = await serve({ auth: "PLAIN" });
+    await expect(smtpMailer({ host: "127.0.0.1", port: fake.port, user: "ana", password: "secret", from: "k@kvesto.test", requireTls: true })(mail)).rejects.toThrow("tls=required");
+    expect(fake.commands.map((c) => c.split(" ")[0])).toEqual(["EHLO"]);
+  });
+
+  it("stops reading a server that never ends a line", async () => {
+    const fake = await serve({ flood: true });
+    await expect(smtpMailer({ host: "127.0.0.1", port: fake.port, from: "k@kvesto.test", timeoutMs: 5000 })(mail)).rejects.toThrow("too long");
+  });
+
+  it("gives up on the whole message after the deadline, even when the server keeps answering a byte at a time", async () => {
+    const fake = await serve({ drip: true });
+    const started = Date.now();
+    await expect(smtpMailer({ host: "127.0.0.1", port: fake.port, from: "k@kvesto.test", timeoutMs: 5000, deadlineMs: 300 })(mail)).rejects.toThrow("in time");
+    expect(Date.now() - started).toBeLessThan(3000);
   });
 
   const hasOpenssl = (() => {

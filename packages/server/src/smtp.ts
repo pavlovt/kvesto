@@ -20,15 +20,19 @@ export interface SmtpOptions {
   from: string;
   /** Allow signing in over a connection that is not encrypted (a server on the same machine is always allowed). */
   allowInsecureAuth?: boolean;
-  /** Give up on a message after this many milliseconds. Default 20000. */
+  /** Refuse to send anything unless the connection is encrypted (`smtps` or STARTTLS). Default false: STARTTLS is used when offered. */
+  requireTls?: boolean;
+  /** Give up when the server is silent for this many milliseconds. Default 20000. */
   timeoutMs?: number;
+  /** Give up on the whole message (connect, sign-in, send) after this many milliseconds, however slowly the server drips. Default 60000. */
+  deadlineMs?: number;
   /** Extra options for the TLS connection (a private CA, for example). */
   tls?: ConnectionOptions;
 }
 
 /**
  * The options in `smtp://user:password@host:587?from=Kvesto%20%3Ckvesto@example.com%3E` (STARTTLS) or
- * `smtps://user:password@host:465?from=…` (TLS from the start). `insecure=1` allows signing in without encryption.
+ * `smtps://user:password@host:465?from=…` (TLS from the start). `insecure=1` allows signing in without encryption; `tls=required` refuses to send unless the connection is encrypted.
  */
 export function smtpOptionsFromUrl(value: string): SmtpOptions {
   let url: URL;
@@ -41,6 +45,8 @@ export function smtpOptionsFromUrl(value: string): SmtpOptions {
   const from = url.searchParams.get("from");
   if (!from) throw new Error("KVESTO_SMTP_URL needs ?from=<the sender's address>");
   const secure = url.protocol === "smtps:";
+  const tls = url.searchParams.get("tls");
+  if (tls !== null && tls !== "required") throw new Error("KVESTO_SMTP_URL: tls can only be tls=required");
   return {
     host: url.hostname.replace(/^\[|\]$/g, ""),
     port: url.port ? Number(url.port) : secure ? 465 : 587,
@@ -48,6 +54,7 @@ export function smtpOptionsFromUrl(value: string): SmtpOptions {
     ...(url.username ? { user: decodeURIComponent(url.username), password: decodeURIComponent(url.password) } : {}),
     from,
     ...(url.searchParams.get("insecure") === "1" ? { allowInsecureAuth: true } : {}),
+    ...(tls === "required" ? { requireTls: true } : {}),
   };
 }
 
@@ -91,6 +98,10 @@ interface Reply {
   lines: string[];
 }
 
+/** The most a server may send without ending a line, and the most lines or replies it may queue up. */
+const MAX_LINE = 8192;
+const MAX_LINES = 200;
+
 /** The server's side of one conversation, read reply by reply. */
 class Session {
   private buffer = "";
@@ -126,6 +137,9 @@ class Session {
           } else this.replies.push(reply);
         }
       }
+      if (this.buffer.length > MAX_LINE || this.partial.length > MAX_LINES || this.replies.length > MAX_LINES) {
+        socket.destroy(new Error("The mail server sent too long an answer"));
+      }
     });
     const fail = (e: Error) => {
       this.failure ??= e;
@@ -160,12 +174,15 @@ export function smtpMailer(options: SmtpOptions): SendMail {
   const secure = options.secure ?? false;
   const port = options.port ?? (secure ? 465 : 587);
   const timeoutMs = options.timeoutMs ?? 20_000;
+  const deadlineMs = options.deadlineMs ?? 60_000;
   const sender = parseSender(options.from);
   return async (mail) => {
     const data = smtpMessage(mail, options.from);
     const tlsOptions = (socket?: Socket): ConnectionOptions => ({ host: options.host, port, servername: LOOPBACK.test(options.host) || /^[\d.:]+$/.test(options.host) ? undefined : options.host, ...(socket ? { socket } : {}), ...options.tls });
     const first = secure ? tlsConnect(tlsOptions()) : netConnect({ host: options.host, port });
     const session = new Session(first, timeoutMs);
+    // One clock for the whole message: the idle timeout alone never fires on a server that answers a byte at a time.
+    const deadline = setTimeout(() => session.socket.destroy(new Error("The mail could not be sent in time")), deadlineMs);
     try {
       await session.command(null, [220]);
       const ehlo = async () => session.command(`EHLO ${LOOPBACK.test(options.host) ? "localhost" : "kvesto"}`, [250]);
@@ -182,9 +199,11 @@ export function smtpMailer(options: SmtpOptions): SendMail {
         encrypted = true;
         features = (await ehlo()).lines.map((l) => l.toUpperCase());
       }
+      if (options.requireTls && !encrypted) throw new Error("The mail server does not offer STARTTLS and tls=required is set, so nothing is sent");
       if (options.user) {
         if (!encrypted && !options.allowInsecureAuth && !LOOPBACK.test(options.host)) throw new Error("The mail server does not offer STARTTLS, so the password is not sent (add ?insecure=1 to send it anyway)");
-        const mechanisms = features.find((f) => f.startsWith("AUTH "))?.slice(5).split(" ") ?? [];
+        // Some servers write `AUTH=PLAIN LOGIN` (old clients), often next to `AUTH PLAIN LOGIN`: read both.
+        const mechanisms = features.filter((f) => /^AUTH[ =]/.test(f)).flatMap((f) => f.slice(5).split(/[ =]/)).filter(Boolean);
         if (mechanisms.includes("PLAIN") || mechanisms.length === 0) {
           await session.command(`AUTH PLAIN ${Buffer.from(`\0${options.user}\0${options.password ?? ""}`, "utf8").toString("base64")}`, [235]);
         } else if (mechanisms.includes("LOGIN")) {
@@ -200,6 +219,7 @@ export function smtpMailer(options: SmtpOptions): SendMail {
       await session.command(`${data.replace(/^\./gm, "..")}.`, [250]);
       await session.command("QUIT", [221]).catch(() => undefined);
     } finally {
+      clearTimeout(deadline);
       session.socket.destroy();
     }
   };
