@@ -163,7 +163,7 @@ function choiceStatesOf(q: Question, holds: (c: Condition) => boolean): Question
     const columns = stateOf(q.columns, holds);
     if (rows) out.rows = rows;
     if (columns) out.columns = columns;
-  } else if (q.type === "single-choice" || q.type === "multiple-choice" || q.type === "dropdown") {
+  } else if (q.type === "single-choice" || q.type === "multiple-choice" || q.type === "dropdown" || q.type === "image-choice" || q.type === "tags") {
     const choices = stateOf(q.choices, holds);
     if (choices) out.choices = choices;
   }

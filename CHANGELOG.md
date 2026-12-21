@@ -128,6 +128,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - Dashboard: a failed review request keeps the typed note and comment and shows the error, a late answer for another response is ignored, `Invitations` and `SharedReports` reload when `surveyId` changes, and `SurveyResults` resets its filters and test responses when the survey changes (M93).
 - The S3 file store puts a time limit on every request (`timeoutMs`, default 30 s) and deletes with `DeleteObjects` in batches of 1,000 instead of one request per key (M93).
 - Editor, JSON tab: text without pages and elements (such as `{}`) or with an id used twice (a pasted question) is no longer committed, which broke the Design and other tabs; it stays as a draft in the JSON tab with the reason shown (M93).
+- Renderer: a grid shows the values a reset clears; the signature pad, ranking and card sort follow `readOnly` and `enableIf`; a searchable dropdown and tags offer only choices that can be picked; `image-choice` and `tags` support choice `visibleIf` and `enableIf` (M93).
 
 ### Infrastructure
 

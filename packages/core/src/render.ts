@@ -22,7 +22,7 @@ import {
   normalizePhone,
 } from "@kvesto/schema";
 import { createSurvey, type CreateSurveyOptions, type SurveyModel, type SurveyState } from "./model.js";
-import { repeatItems, type ItemLogic, type QuestionChoiceStates } from "./logic.js";
+import { repeatItems, type ChoiceState, type ItemLogic, type QuestionChoiceStates } from "./logic.js";
 import { reviewPages, type ReviewEntry } from "./review.js";
 import { applyPattern, currencySymbol, formatNumber, maskPattern, typedNumber } from "./mask.js";
 import { formatBytes, itemKey, type ItemPath } from "./validate.js";
@@ -1096,7 +1096,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
         break;
       case "image-choice": {
         const multi = Boolean(q.multiple);
-        const inputs: [HTMLInputElement, string][] = [];
+        const inputs: [HTMLInputElement, string, El][] = [];
         const grid = h(doc, "div", { class: "kv-image-choices" });
         for (const c of q.choices) {
           const input = h(doc, "input", { type: multi ? "checkbox" : "radio", name: qid, value: c.value });
@@ -1109,15 +1109,20 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
             const next = q.choices.map((x) => x.value).filter((x) => picked.has(x));
             set(next.length ? next : undefined);
           });
-          inputs.push([input, c.value]);
           const img = h(doc, "img", { src: c.imageUrl, alt: "", loading: "lazy" });
-          grid.append(h(doc, "label", { class: "kv-image-choice" }, input, img, h(doc, "span", {}, txt(c.label, b.item))));
+          const label = h(doc, "label", { class: "kv-image-choice" }, input, img, h(doc, "span", {}, txt(c.label, b.item)));
+          inputs.push([input, c.value, label]);
+          grid.append(label);
         }
         wrap.append(grid);
         refresh = (s) => {
           const v = b.get(s);
-          for (const [input, choice] of inputs) {
+          const st = b.states(s)?.choices;
+          for (const [input, choice, label] of inputs) {
             input.checked = multi ? Array.isArray(v) && (v as string[]).includes(choice) : v === choice;
+            // A choice a condition hides is not shown, one it disables can't be picked.
+            label.hidden = st?.hidden.has(choice) ?? false;
+            input.disabled = st?.disabled.has(choice) ?? false;
           }
         };
         break;
@@ -1208,6 +1213,8 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     }
     let drawing = false;
     let strokes = 0;
+    // False while the question is read-only or its `enableIf` does not hold: nothing can be drawn, typed or cleared.
+    let enabled = true;
     const point = (e: PointerEvent) => {
       const r = canvas.getBoundingClientRect();
       const sx = r.width ? canvas.width / r.width : 1;
@@ -1215,7 +1222,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
       return [(e.clientX - r.left) * sx, (e.clientY - r.top) * sy] as const;
     };
     canvas.addEventListener("pointerdown", (e) => {
-      if (!ctx) return;
+      if (!ctx || !enabled) return;
       drawing = true;
       canvas.setPointerCapture?.(e.pointerId);
       const [x, y] = point(e);
@@ -1241,6 +1248,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     canvas.addEventListener("pointerup", finish);
     canvas.addEventListener("pointercancel", finish);
     clear.addEventListener("click", () => {
+      if (!enabled) return;
       ctx?.clearRect(0, 0, canvas.width, canvas.height);
       strokes = 0;
       b.set(undefined);
@@ -1249,7 +1257,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     const typed = h(doc, "input", { type: "text", autocomplete: "name", "aria-label": labels.typeToSign, placeholder: labels.typeToSign });
     typed.addEventListener("change", () => {
       const name = typed.value.trim();
-      if (!ctx || !name) return;
+      if (!ctx || !name || !enabled) return;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.fillStyle = q.penColor ?? "#000";
       ctx.font = `italic ${Math.round(canvas.height / 3)}px "Segoe Script", "Brush Script MT", cursive`;
@@ -1263,6 +1271,15 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     return (s: SurveyState) => {
       const v = b.get(s);
       const signed = Array.isArray(v) && v.length > 0;
+      enabled = b.enabled(s);
+      if (enabled) {
+        canvas.removeAttribute("aria-disabled");
+      } else {
+        canvas.setAttribute("aria-disabled", "true");
+        // A stroke in progress ends when the pad is turned off.
+        drawing = false;
+      }
+      typed.disabled = clear.disabled = !enabled;
       clear.hidden = !signed && strokes === 0;
       status.textContent = s.uploading.includes(b.key) ? labels.uploading : signed ? labels.signed : "";
       // Cleared from outside (a reset): wipe the pad too.
@@ -1276,19 +1293,40 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
   /** A dropdown you can type into: an input with a list of the choice labels. */
   function renderSearchable(q: Extract<Question, { type: "dropdown" }>, qid: string, wrap: El, b: Binding) {
     const list = h(doc, "datalist", { id: `${qid}-list` });
-    for (const c of q.choices) list.append(h(doc, "option", { value: c.label }));
     const input = h(doc, "input", { id: qid, type: "text", list: list.id, autocomplete: "off", "aria-labelledby": `${qid}-title` });
     const labelOf = (v: unknown) => textOf(q.choices.find((c) => c.value === v)?.label);
     input.value = labelOf(b.get(model.snapshot));
-    // Only a label that matches a choice sets the answer; anything else clears it.
+    // Only a label that matches a choice that can be picked sets the answer; anything else clears it.
     input.addEventListener("input", () => {
-      const match = q.choices.find((c) => textOf(c.label).toLowerCase() === input.value.trim().toLowerCase());
+      const match = offeredChoices(q.choices, b.states(model.snapshot)?.choices).find((c) => textOf(c.label).toLowerCase() === input.value.trim().toLowerCase());
       b.set(match ? match.value : undefined);
     });
     wrap.append(input, list);
-    return (s: SurveyState) => {
+    return syncSuggestions(list, q.choices, b, (s) => {
       const want = labelOf(b.get(s));
       if (doc.activeElement !== input && input.value !== want) input.value = want;
+    });
+  }
+
+  /** The choices a condition leaves open: not hidden and not disabled. */
+  function offeredChoices<C extends { value: string }>(choices: C[], state: ChoiceState | undefined): C[] {
+    return state ? choices.filter((c) => !state.hidden.has(c.value) && !state.disabled.has(c.value)) : choices;
+  }
+
+  /**
+   * Keep a datalist offering the choices that can be picked right now (not those a condition hides or disables),
+   * then run `after`. The list is rebuilt only when it changes.
+   */
+  function syncSuggestions(list: El, choices: { value: string; label: string | LocalizedText }[], b: Binding, after: (s: SurveyState) => void) {
+    let rendered: string | undefined;
+    return (s: SurveyState) => {
+      const offered = offeredChoices(choices, b.states(s)?.choices);
+      const key = offered.map((c) => c.value).join("\u0000");
+      if (key !== rendered) {
+        rendered = key;
+        list.replaceChildren(...offered.map((c) => h(doc, "option", { value: textOf(c.label) })));
+      }
+      after(s);
     };
   }
 
@@ -1296,7 +1334,6 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
   function renderTags(q: Extract<Question, { type: "tags" }>, qid: string, wrap: El, b: Binding) {
     const chips = h(doc, "ul", { class: "kv-tags", "aria-label": labels.selected });
     const list = h(doc, "datalist", { id: `${qid}-list` });
-    for (const c of q.choices) list.append(h(doc, "option", { value: c.label }));
     const input = h(doc, "input", { id: qid, type: "text", list: list.id, autocomplete: "off", "aria-labelledby": `${qid}-title` });
     const picked = (): string[] => {
       const v = b.get(model.snapshot);
@@ -1305,7 +1342,10 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     const add = () => {
       const text = input.value.trim();
       if (!text) return;
-      const match = q.choices.find((c) => textOf(c.label).toLowerCase() === text.toLowerCase() || c.value === text);
+      const matches = (c: { value: string; label: string | LocalizedText }) => textOf(c.label).toLowerCase() === text.toLowerCase() || c.value === text;
+      const match = offeredChoices(q.choices, b.states(model.snapshot)?.choices).find(matches);
+      // A choice that a condition hides or disables can't be added, not even as typed text.
+      if (!match && q.choices.some(matches)) return;
       const value = match ? match.value : q.allowCustom ? text : undefined;
       if (value === undefined) return;
       input.value = "";
@@ -1321,7 +1361,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     input.addEventListener("change", add);
     wrap.append(chips, input, list);
     let rendered = "";
-    return (s: SurveyState) => {
+    return syncSuggestions(list, q.choices, b, (s) => {
       const v = b.get(s);
       const items = Array.isArray(v) ? (v as string[]) : [];
       const key = items.join("\u0000");
@@ -1338,7 +1378,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
           return h(doc, "li", { class: "kv-tag" }, label, remove);
         }),
       );
-    };
+    });
   }
 
   /**
@@ -1604,6 +1644,8 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     table.append(h(doc, "thead", {}, headRow));
     const body = h(doc, "tbody");
     const addedKeys = (v: AnswerValue | undefined) => (q.addRows && v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v).filter((k) => !q.rows.some((r) => r.value === k)) : []);
+    /** Every cell input with the answer it shows, so a reset or a change from outside reaches the table. */
+    let cellInputs: { row: string; col: string; input: HTMLInputElement | HTMLSelectElement }[] = [];
     const renderRow = (row: { value: string; label: string | LocalizedText }, added: boolean, answers: GridAnswer) => {
       const tr = h(doc, "tr", {}, h(doc, "th", { scope: "row" }, row.label));
       for (const col of q.columns) {
@@ -1637,6 +1679,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
           input = field;
         }
         input.dataset.cell = `${row.value}.${col.value}`;
+        cellInputs.push({ row: row.value, col: col.value, input });
         tr.append(h(doc, "td", {}, input));
       }
       if (added) {
@@ -1657,13 +1700,23 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
       rendered = keys.join("\n");
       const answers = v && typeof v === "object" && !Array.isArray(v) ? (v as GridAnswer) : {};
       body.replaceChildren();
+      cellInputs = [];
       for (const row of q.rows) renderRow(row, false, answers);
       keys.forEach((key, i) => renderRow({ value: key, label: labels.gridRow.replace("{n}", String(i + 1)) }, true, answers));
     };
     build(value);
     table.append(body);
     const wrap = h(doc, "div", { class: "kv-matrix-scroll" }, table);
-    if (!q.addRows) return { el: wrap, refresh: () => {} };
+    /** Show the model's value in the cells (after a reset, a default or a change from outside), except the one being typed in. */
+    const syncCells = (v: AnswerValue | undefined) => {
+      const answers = v && typeof v === "object" && !Array.isArray(v) ? (v as GridAnswer) : {};
+      for (const c of cellInputs) {
+        const cell = answers[c.row]?.[c.col];
+        const want = cell === undefined ? "" : String(cell);
+        if (c.input.value !== want && doc.activeElement !== c.input) c.input.value = want;
+      }
+    };
+    if (!q.addRows) return { el: wrap, refresh: (s: SurveyState) => syncCells(b.get(s)) };
     const add = h(doc, "button", { type: "button", class: "kv-grid-add" }, q.addRowLabel === undefined ? labels.addRow : textOf(q.addRowLabel));
     add.addEventListener("click", () => {
       const next: GridAnswer = { ...current() };
@@ -1679,6 +1732,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
       refresh: (s: SurveyState) => {
         const v = b.get(s);
         if (addedKeys(v).join("\n") !== rendered) build(v);
+        else syncCells(v);
         add.hidden = q.maxRows !== undefined && addedKeys(v).length >= q.maxRows;
       },
     };
@@ -1694,9 +1748,11 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
       const valid = Array.isArray(v) && v.length === q.choices.length && v.every((x) => typeof x === "string" && labelOf.has(x));
       return valid ? [...(v as string[])] : q.choices.map((c) => c.value);
     };
+    // False while the question is read-only or its `enableIf` does not hold: no moving by button or by drag.
+    let enabled = true;
     const move = (from: number, to: number) => {
       const next = order();
-      if (to < 0 || to >= next.length || from === to) return;
+      if (!enabled || to < 0 || to >= next.length || from === to) return;
       const [item] = next.splice(from, 1);
       next.splice(to, 0, item!);
       set(next);
@@ -1708,7 +1764,9 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     const said = h(doc, "p", { class: "kv-sr-only", "aria-live": "polite" });
     wrap.append(said);
     const keep = h(doc, "button", { type: "button", class: "kv-ranking-keep" }, labels.keepOrder);
-    keep.addEventListener("click", () => set(order()));
+    keep.addEventListener("click", () => {
+      if (enabled) set(order());
+    });
     wrap.append(list, keep);
 
     let dragFrom = -1;
@@ -1718,9 +1776,11 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
 
     return (state: SurveyState) => {
       const answered = Array.isArray(b.get(state));
+      enabled = b.enabled(state);
       keep.hidden = answered;
+      keep.disabled = !enabled;
       const items = order();
-      const key = `${answered}:${items.join("\u0000")}`;
+      const key = `${answered}:${enabled}:${items.join("\u0000")}`;
       if (key === rendered) return;
       rendered = key;
       list.replaceChildren(
@@ -1728,8 +1788,8 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
           const label = pipeText(labelOf.get(value)!, state.survey, state.logic.answers, { ...pipeOptions, item: b.item?.(state) });
           const up = h(doc, "button", { type: "button", class: "kv-ranking-up", "aria-label": `${labels.moveUp}: ${label}` }, "↑");
           const down = h(doc, "button", { type: "button", class: "kv-ranking-down", "aria-label": `${labels.moveDown}: ${label}` }, "↓");
-          up.disabled = i === 0;
-          down.disabled = i === items.length - 1;
+          up.disabled = !enabled || i === 0;
+          down.disabled = !enabled || i === items.length - 1;
           up.addEventListener("click", () => {
             focusAfter = { value, dir: "up" };
             move(i, i - 1);
@@ -1741,7 +1801,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
           const li = h(
             doc,
             "li",
-            { class: "kv-ranking-item", draggable: "true", "data-value": value },
+            { class: "kv-ranking-item", draggable: String(enabled), "data-value": value },
             h(doc, "span", { class: "kv-ranking-pos" }, `${i + 1}`),
             h(doc, "span", { class: "kv-ranking-label" }, label),
             up,

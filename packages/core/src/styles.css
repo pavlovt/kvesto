@@ -160,6 +160,7 @@
 .kv-ranking { @apply list-none m-0 p-0 grid gap-[0.35rem]; }
 .kv-ranking-item { @apply flex items-center gap-2 py-[0.4rem] px-[0.6rem] border border-outline rounded-kv cursor-grab; background: var(--kv-color-surface); }
 .kv-ranking-item.kv-dragging { @apply opacity-50; }
+.kv-ranking-item[draggable="false"], .kv-card[draggable="false"] { @apply cursor-default; }
 .kv-ranking-pos { @apply font-semibold min-w-[1.5em]; }
 .kv-ranking-label { @apply flex-1; }
 .kv-ranking-item button, .kv-ranking-keep, .kv-file-remove { font: inherit; @apply cursor-pointer; }
@@ -188,6 +189,7 @@
 .kv-image-choice:has(input:checked) { @apply border-primary; box-shadow: 0 0 0 2px var(--kv-color-primary); }
 /* The pad is paper, in every theme. */
 .kv-signature-pad { @apply border border-border-strong rounded-kv max-w-full h-auto cursor-crosshair; background: #fff; }
+.kv-signature-pad[aria-disabled="true"] { @apply opacity-60 cursor-not-allowed; }
 .kv-signature-actions { @apply flex gap-3 items-center; }
 .kv-signature-clear { font: inherit; @apply cursor-pointer; }
 .kv-signature-clear[hidden] { @apply hidden; }

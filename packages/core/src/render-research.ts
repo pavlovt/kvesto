@@ -20,6 +20,8 @@ interface Bound {
   key: string;
   get(state: SurveyState): AnswerValue | undefined;
   set(value: AnswerValue | undefined): void;
+  /** False while the question is read-only or its `enableIf` does not hold. Missing means enabled. */
+  enabled?(state: SurveyState): boolean;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -132,6 +134,8 @@ export function renderCardSort(ctx: ResearchContext, q: CardSortQuestion, qid: s
   const pool = el(doc, "section", { class: "kv-card-pool", "data-group": "" }, el(doc, "p", { class: "kv-card-group-title" }, labels.cardsToSort), poolList);
   const groups = el(doc, "div", { class: "kv-card-groups" });
   const lists = new Map<string, HTMLElement>([["", poolList]]);
+  // False while the question is read-only or its `enableIf` does not hold: no moving by select or by drag.
+  let enabled = true;
   const drop = (target: HTMLElement, group: string) => {
     target.addEventListener("dragover", (e) => e.preventDefault());
     target.addEventListener("drop", (e) => {
@@ -154,6 +158,7 @@ export function renderCardSort(ctx: ResearchContext, q: CardSortQuestion, qid: s
     return isRecord(v) ? (v as Record<string, string>) : {};
   };
   const move = (card: string, group: string) => {
+    if (!enabled) return;
     const next = { ...sorted(lastState) };
     if (group === "") delete next[card];
     else next[card] = group;
@@ -174,9 +179,12 @@ export function renderCardSort(ctx: ResearchContext, q: CardSortQuestion, qid: s
   void qid;
   return (s) => {
     lastState = s;
+    enabled = b.enabled?.(s) ?? true;
     const where = sorted(s);
     for (const c of q.cards) {
       const { li, select } = items.get(c.value)!;
+      li.setAttribute("draggable", String(enabled));
+      select.disabled = !enabled;
       const target = lists.get(where[c.value] ?? "") ?? poolList;
       if (li.parentElement !== target) {
         const hadFocus = doc.activeElement === select;
