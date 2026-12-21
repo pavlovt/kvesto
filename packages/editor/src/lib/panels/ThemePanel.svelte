@@ -1,3 +1,7 @@
+<script module lang="ts">
+  let themePanels = 0;
+</script>
+
 <script lang="ts">
   import { THEME_PRESETS, THEME_VARIABLES, themeToCss, type Theme } from "@kvesto/core";
   import type { DocumentState, SurveyDocument } from "../doc/document.js";
@@ -33,6 +37,7 @@
   const json = $derived(JSON.stringify(settings.theme ?? "light", null, 2));
 
   // Tailwind classes used more than once (prefixed `kv:`; see editor.css).
+  const uid = `kv-theme-${++themePanels}`;
   const labelClass = "kv:grid kv:grid-cols-[9rem_1fr] kv:gap-[0.4rem] kv:items-center";
   const controlClass = "kv:font-inherit kv:text-[0.85rem] kv:min-w-0";
 </script>
@@ -50,15 +55,16 @@
     }
     .kv-theme-vars class="kv:grid kv:gap-[0.3rem]" {
       each THEME_VARIABLES as v (v.name) {
-        label class={labelClass} {
-          span '{v.name}'
+        // One label per input: the text field is labelled by the name, the colour picker by its own aria-label.
+        .kv-theme-var class={labelClass} {
+          label for="{uid}-{v.name}" '{v.name}'
           if v.kind === "color" {
             .kv-theme-color class="kv:flex kv:gap-[0.3rem]" {
               input class="{controlClass} kv:w-[2.2rem] kv:p-0 kv:[border:0] kv:bg-transparent" type=color aria-label={t('theme.colour', { name: v.name })} value={asHex(theme[v.name], v.default)} oninput={(e) => setVar(v.name, e.currentTarget.value)}
-              input class={controlClass} aria-label={v.name} placeholder={v.default} value={theme[v.name] ?? ""} oninput={(e) => setVar(v.name, e.currentTarget.value)}
+              input id="{uid}-{v.name}" class={controlClass} placeholder={v.default} value={theme[v.name] ?? ""} oninput={(e) => setVar(v.name, e.currentTarget.value)}
             }
           } else {
-            input class={controlClass} aria-label={v.name} placeholder={v.default} value={theme[v.name] ?? ""} oninput={(e) => setVar(v.name, e.currentTarget.value)}
+            input id="{uid}-{v.name}" class={controlClass} placeholder={v.default} value={theme[v.name] ?? ""} oninput={(e) => setVar(v.name, e.currentTarget.value)}
           }
         }
       }

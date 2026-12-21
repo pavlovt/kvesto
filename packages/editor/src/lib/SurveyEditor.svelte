@@ -1,4 +1,5 @@
 <script lang="ts" module>
+  let editors = 0;
   import type { CommentStorage, LibraryStorage, Survey, SurveyInput, SurveyStorage, SyncAdapter, TranslateFn, VersionStorage } from "@kvesto/core";
   import type { GenerateFn } from "./doc/generate.js";
   import type { ApproverCandidate } from "./doc/people.js";
@@ -78,6 +79,7 @@
 </script>
 
 <script lang="ts">
+  import { tick } from "svelte";
   import { SurveySchema, findUnknownKeys, surveyIssues, textOf } from "@kvesto/core";
   import SurveyPreview from "./SurveyPreview.svelte";
   import { starterSurvey } from "./starter.js";
@@ -335,6 +337,40 @@
     }
   }
 
+  const uid = `kv-editor-${++editors}`;
+  type TabId = typeof tab;
+  const tabList = $derived.by(() => {
+    const list: { id: TabId; label: string }[] = [
+      { id: "design", label: t("editor.tabDesign") },
+      { id: "json", label: t("editor.tabJson") },
+      { id: "translations", label: t("editor.tabTranslations") },
+      { id: "theme", label: t("editor.tabTheme") },
+      { id: "issues", label: `${t("editor.tabIssues")}${issueCount ? ` (${issueCount})` : ""}` },
+      { id: "templates", label: t("editor.tabTemplates") },
+    ];
+    if (library) list.push({ id: "library", label: t("editor.tabLibrary") });
+    if (versions) list.push({ id: "versions", label: t("editor.tabVersions") });
+    if (comments) list.push({ id: "comments", label: t("editor.tabComments") });
+    if (generate) list.push({ id: "generate", label: t("editor.tabGenerate") });
+    return list;
+  });
+  function selectTab(id: TabId) {
+    tab = id;
+    if (id === "comments") void loadComments();
+  }
+  /** Arrow keys move between the tabs (wrapping), Home and End jump; the new tab is selected and focused. */
+  async function onTabKeydown(event: KeyboardEvent) {
+    const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
+    if (!keys.includes(event.key) || event.ctrlKey || event.metaKey || event.altKey) return;
+    const ids = tabList.map((item) => item.id);
+    const at = ids.indexOf(tab);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? ids.length - 1 : (at + (event.key === "ArrowRight" ? 1 : -1) + ids.length) % ids.length;
+    event.preventDefault();
+    selectTab(ids[next]!);
+    await tick();
+    document.getElementById(`${uid}-tab-${ids[next]}`)?.focus();
+  }
+
   // Tailwind classes used more than once (prefixed `kv:`; see editor.css).
   const pane = "kv:bg-ui-surface kv:border kv:border-ui-border kv:rounded-lg kv:p-4 kv:min-w-0";
   const sidePane = `${pane} kv:sticky kv:top-2 kv:max-h-[calc(100vh-1rem)] kv:overflow-auto`;
@@ -356,94 +392,19 @@
 <template lang="braceml">
   snippet toolbar() {
     .kv-editor-toolbar class={bar} {
-      .kv-editor-tabs class="kv:flex kv:me-2" role=tablist {
-        button(
-          type=button
-          role=tab
-          aria-selected={tab === "design"}
-          class={tabClass(tab === 'design')}
-          class:kv-editor-tab-on={tab === "design"}
-          onclick={() => (tab = "design")}
-        ) '{t("editor.tabDesign")}'
-        button(
-          type=button
-          role=tab
-          aria-selected={tab === "json"}
-          class={tabClass(tab === 'json')}
-          class:kv-editor-tab-on={tab === "json"}
-          onclick={() => (tab = "json")}
-        ) '{t("editor.tabJson")}'
-        button(
-          type=button
-          role=tab
-          aria-selected={tab === "translations"}
-          class={tabClass(tab === 'translations')}
-          class:kv-editor-tab-on={tab === "translations"}
-          onclick={() => (tab = "translations")}
-        ) '{t("editor.tabTranslations")}'
-        button(
-          type=button
-          role=tab
-          aria-selected={tab === "theme"}
-          class={tabClass(tab === 'theme')}
-          class:kv-editor-tab-on={tab === "theme"}
-          onclick={() => (tab = "theme")}
-        ) '{t("editor.tabTheme")}'
-        button(
-          type=button
-          role=tab
-          aria-selected={tab === "issues"}
-          class={tabClass(tab === 'issues')}
-          class:kv-editor-tab-on={tab === "issues"}
-          onclick={() => (tab = "issues")}
-        ) '{t("editor.tabIssues")}{issueCount ? ` (${issueCount})` : ""}'
-        button(
-          type=button
-          role=tab
-          aria-selected={tab === "templates"}
-          class={tabClass(tab === 'templates')}
-          class:kv-editor-tab-on={tab === "templates"}
-          onclick={() => (tab = "templates")}
-        ) '{t("editor.tabTemplates")}'
-        if library {
+      .kv-editor-tabs class="kv:flex kv:me-2" role=tablist onkeydown={onTabKeydown} {
+        each tabList as item (item.id) {
           button(
             type=button
             role=tab
-            aria-selected={tab === "library"}
-            class={tabClass(tab === 'library')}
-            class:kv-editor-tab-on={tab === "library"}
-            onclick={() => (tab = "library")}
-          ) '{t("editor.tabLibrary")}'
-        }
-        if versions {
-          button(
-            type=button
-            role=tab
-            aria-selected={tab === "versions"}
-            class={tabClass(tab === 'versions')}
-            class:kv-editor-tab-on={tab === "versions"}
-            onclick={() => (tab = "versions")}
-          ) '{t("editor.tabVersions")}'
-        }
-        if comments {
-          button(
-            type=button
-            role=tab
-            aria-selected={tab === "comments"}
-            class={tabClass(tab === 'comments')}
-            class:kv-editor-tab-on={tab === "comments"}
-            onclick={() => ((tab = "comments"), void loadComments())}
-          ) '{t("editor.tabComments")}'
-        }
-        if generate {
-          button(
-            type=button
-            role=tab
-            aria-selected={tab === "generate"}
-            class={tabClass(tab === 'generate')}
-            class:kv-editor-tab-on={tab === "generate"}
-            onclick={() => (tab = "generate")}
-          ) '{t("editor.tabGenerate")}'
+            id="{uid}-tab-{item.id}"
+            aria-selected={tab === item.id}
+            aria-controls="{uid}-panel"
+            tabindex={tab === item.id ? 0 : -1}
+            class={tabClass(tab === item.id)}
+            class:kv-editor-tab-on={tab === item.id}
+            onclick={() => selectTab(item.id)}
+          ) '{item.label}'
         }
       }
       select.kv-editor-ui-theme aria-label={t('editor.uiTheme')} value={uiTheme} onchange={(e) => setTheme(e.currentTarget.value as typeof uiTheme)} {
@@ -531,6 +492,7 @@
   ) {
     @render toolbar()
     @render problems()
+    .kv-editor-panel class="kv:min-w-0" role=tabpanel id="{uid}-panel" aria-labelledby="{uid}-tab-{tab}" {
     if tab === "design" {
       .kv-editor-design class={designCols(preview)} class:kv-editor-design--no-preview={!preview} {
         section.kv-editor-pane.kv-editor-outline-pane class={sidePane} {
@@ -640,6 +602,7 @@
           }
         }
       }
+    }
     }
     if drag.ghost && drag.source {
       .kv-editor-ghost(

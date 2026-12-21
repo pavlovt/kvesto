@@ -552,7 +552,7 @@ describe("themes in the editor", () => {
     preset.dispatchEvent(new Event("change", { bubbles: true }));
     flushSync();
     expect(ui.last().settings).toEqual({ theme: "dark" });
-    ui.type(ui.$<HTMLInputElement>('.kv-theme input[aria-label="radius"]'), "0");
+    ui.type(ui.$<HTMLInputElement>('.kv-theme input[id$="-radius"]'), "0");
     expect(ui.last().settings).toEqual({ theme: { preset: "dark", radius: "0" } });
     expect(ui.$<HTMLTextAreaElement>(".kv-theme-export").value).toContain("--kv-radius: 0;");
     ui.$$<HTMLButtonElement>(".kv-theme button").find((b) => b.textContent === "Reset to the default look")!.click();
