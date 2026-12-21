@@ -46,11 +46,13 @@ describe("buildReport", () => {
   });
 
   it("hides small cells and totals in a cross-tab", () => {
-    const table = buildReport(survey, responses, { crossTabs: [{ row: "team", column: "mood" }] }).crossTabs[0] as { cells: { count: number; hidden?: true }[][]; rowTotals: number[] };
-    expect(table.cells[0]![0]).toMatchObject({ count: 6 });
+    const table = buildReport(survey, responses, { crossTabs: [{ row: "team", column: "mood" }] }).crossTabs[0] as { cells: { count: number; hidden?: true }[][]; rowTotals: number[]; columnTotals: number[] };
     expect(table.cells[1]![1]).toMatchObject({ count: 0, hidden: true });
     expect(table.cells[2]![0]).toMatchObject({ count: 0, hidden: true });
-    expect(table.rowTotals).toEqual([6, 0, 0]);
+    // The "up" column (7) minus A's 6 would give back C's 1, so the 6 and then the totals that follow are hidden too (S25).
+    expect(table.cells[0]![0]).toMatchObject({ count: 0, hidden: true });
+    expect(table.rowTotals).toEqual([0, 0, 0]);
+    expect(table.columnTotals).toEqual([0, 0]);
   });
 
   it("returns nothing but the base when a filter leaves fewer responses than the minimum", () => {

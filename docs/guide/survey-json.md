@@ -719,8 +719,18 @@ report and nothing else, can expire, and is revoked from the same card (or `DELE
 A shared report never contains an answer, a typed text, a file or a question marked `pii`. It also hides every group
 smaller than the survey's `settings.reportMinimum` (default 5; a report can ask for a higher one): a count under it shows
 as `< 5`, cross-tab cells under it are hidden, and a filter or cross-tab with too few responses shows nothing, so a small
-segment cannot single out a person. The threshold lowers the risk, it does not remove it: someone given the same report
-with slightly different filters can still subtract one total from another, so keep the minimum high for small surveys.
+segment cannot single out a person.
+
+A hidden count must not come back by subtraction either. When a question would hide exactly one of its counts (so the
+number who answered, minus the others, would give it back), its next-smallest count is hidden too; the same goes for each
+row and column of a cross-tab with its total, and for the row and column totals with the base, until none hides exactly
+one. A question with a hidden count shows no average and no score (NPS, CSAT, CES, Likert), since those would solve for
+it; in a cross-tab, a shown cell leaves out its percentage of a hidden total and its expected count, and the chi-square
+test is left out. A report with no count under the minimum is unchanged.
+
+The threshold lowers the risk, it does not remove it: someone given the same report with slightly different filters,
+or two reports that share a question, can still subtract one total from another, so keep the minimum high for small
+surveys.
 
 ## Reviewing and approving responses
 

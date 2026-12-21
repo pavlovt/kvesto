@@ -74,8 +74,9 @@ describe("shared reports (M61)", () => {
     const body = JSON.parse(text) as { base: number; minimum: number; questions: { id: string; counts?: { value: string; count: number | null }[] }[]; hiddenQuestions: number };
     expect(body).toMatchObject({ base: 7, minimum: 3, hiddenQuestions: 2 });
     expect(body.questions.map((q) => q.id)).toEqual(["team", "mood"]);
-    // 2 people are in team B: under the minimum, so the count is hidden; the 5 is shown.
-    expect(body.questions[0]!.counts!.map((c) => c.count)).toEqual([5, null]);
+    // 2 people are in team B: under the minimum, so the count is hidden; the 5 is hidden too, since 7 answered minus
+    // 5 would give the 2 back (audit S25).
+    expect(body.questions[0]!.counts!.map((c) => c.count)).toEqual([null, null]);
   });
 
   it("returns nothing but the base when the report's filter leaves fewer than the minimum", async () => {

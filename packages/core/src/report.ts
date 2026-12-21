@@ -1,10 +1,13 @@
 /**
  * Shared reports (M61): a saved view of the results as numbers only, safe to hand to people who may not see the
  * responses. It never contains an answer, a text, a file or a `pii` question, and it hides every breakdown, filter
- * and cross-tab that rests on fewer responses than `minimum`, so a small segment cannot single out a person.
+ * and cross-tab that rests on fewer responses than `minimum`, so a small segment cannot single out a person. A hidden
+ * count must not come back by subtraction either (audit S25): a question or a cross-tab line that would hide exactly
+ * one figure hides the next-smallest too, and a figure computed from hidden counts (an average, a score, a percentage,
+ * an expected count, a test) is left out.
  */
 import { allQuestions, localizeSurvey, textOf, type Condition, type Survey, type SurveyResponse } from "@kvesto/schema";
-import { crossTab, funnel, timingSummary, type CrossTab, type TimingSummary } from "./crosstab.js";
+import { crossTab, funnel, timingSummary, type CrossTab, type CrossTabCell, type TimingSummary } from "./crosstab.js";
 import { summarizeResponses, type MetricSummary } from "./summary.js";
 import { filterResponses } from "./table.js";
 import { piiQuestions } from "./privacy.js";
@@ -35,11 +38,26 @@ export interface ReportQuestion {
   title: string;
   type: string;
   answered: number;
-  /** Per option; a count under the minimum is `null`. */
+  /**
+   * Per option; a count under the minimum is `null`. When that leaves only one count hidden, the smallest other
+   * count is `null` too, so `answered` minus the rest does not give it back (S25).
+   */
   counts?: { value: string; label: string; count: number | null }[];
+  /** Left out when a count is hidden: with the other counts it would give the hidden ones back. */
   average?: number;
+  /** Left out when a count is hidden, like the average. */
   metric?: MetricSummary;
 }
+
+/**
+ * A cross-tab cell in a shared report. A hidden cell has `hidden: true` and zero figures; a shown cell leaves out the
+ * percentage whose total is hidden (`rowPercent`, `columnPercent`), and the expected count and the test when either
+ * total is, since each would give that total back.
+ */
+export type ReportCrossTabCell = Omit<CrossTabCell, "rowPercent" | "columnPercent" | "expected"> & { rowPercent?: number; columnPercent?: number; expected?: number };
+
+/** A cross-tab in a shared report: hidden totals are 0, and the chi-square test is left out when anything is hidden. */
+export type ReportCrossTab = Omit<CrossTab, "cells"> & { cells: ReportCrossTabCell[][] };
 
 export interface Report {
   survey: { id: string; title: string };
@@ -51,7 +69,7 @@ export interface Report {
   questions: ReportQuestion[];
   /** Questions left out because too few answered them, or because they hold personal data or free text. */
   hiddenQuestions: number;
-  crossTabs: (CrossTab | { row: string; column: string; hidden: true })[];
+  crossTabs: (ReportCrossTab | { row: string; column: string; hidden: true })[];
   /** Pages and how many reached each (null when under the minimum); partial responses count here. */
   funnel?: { id: string; title: string; reached: number | null; dropPercent: number | null }[];
   timing?: TimingSummary[];
@@ -63,7 +81,9 @@ const NOT_SHOWN = new Set(["text", "comment", "file", "signature", "recording", 
 /**
  * The report for a survey's responses. `minimum` defaults to the survey's `settings.reportMinimum`, then 5.
  * Cells and totals of a cross-tab under the minimum are hidden (`count` and the figures that follow from it become 0
- * and the cell is marked); a cross-tab with too few responses in all is replaced by `{ hidden: true }`.
+ * and the cell is marked); a cross-tab with too few responses in all is replaced by `{ hidden: true }`. Then, so that
+ * no hidden count can be worked out from the totals (S25), more are hidden: see `hideComplements`. A report with no
+ * count under the minimum is shown exactly as computed.
  */
 export function buildReport(survey: Survey, responses: SurveyResponse[], config: ReportConfig = {}, minimumOverride?: number): Report {
   const minimum = Math.max(1, minimumOverride ?? survey.settings?.reportMinimum ?? DEFAULT_REPORT_MINIMUM);
@@ -74,6 +94,8 @@ export function buildReport(survey: Survey, responses: SurveyResponse[], config:
   const head = { survey: { id: survey.id, title: textOf(localized.title) }, minimum, base };
   if (base < minimum) return { ...head, suppressed: true, questions: [], hiddenQuestions: 0, crossTabs: [] };
 
+  /** A count a report hides: some people, but fewer than the minimum. */
+  const small = (n: number) => n > 0 && n < minimum;
   let hiddenQuestions = 0;
   const questions: ReportQuestion[] = [];
   for (const item of summarizeResponses(survey, shown, 0, config.locale)) {
@@ -82,29 +104,27 @@ export function buildReport(survey: Survey, responses: SurveyResponse[], config:
       hiddenQuestions++;
       continue;
     }
+    const counts = item.counts?.map((c) => c.count) ?? [];
+    const hidden = counts.map(small);
+    // The counts and `answered` are one group: with one count hidden, `answered` minus the others gives it back.
+    hideComplements(counts, hidden, [counts.map((_, k) => k)]);
+    const anyHidden = hidden.includes(true);
     questions.push({
       id: q.id,
       title: textOf(q.title),
       type: q.type,
       answered: item.answered,
-      ...(item.counts ? { counts: item.counts.map((c) => ({ ...c, count: c.count > 0 && c.count < minimum ? null : c.count })) } : {}),
-      ...(item.average !== undefined ? { average: item.average } : {}),
-      ...(item.metric ? { metric: item.metric } : {}),
+      ...(item.counts ? { counts: item.counts.map((c, k) => ({ ...c, count: hidden[k] ? null : c.count })) } : {}),
+      // An average or a score is a sum over the counts: next to the shown ones it solves for the hidden ones.
+      ...(item.average !== undefined && !anyHidden ? { average: item.average } : {}),
+      ...(item.metric && !anyHidden ? { metric: item.metric } : {}),
     });
   }
 
   const crossTabs: Report["crossTabs"] = (config.crossTabs ?? []).map(({ row, column }) => {
     const table = pii.has(row) || pii.has(column) ? null : crossTab(survey, shown, row, column, { locale: config.locale, status: "all" });
     if (!table || table.base < minimum) return { row, column, hidden: true as const };
-    const keep = (n: number) => n === 0 || n >= minimum;
-    return {
-      ...table,
-      cells: table.cells.map((line) =>
-        line.map((c) => (keep(c.count) ? c : { count: 0, rowPercent: 0, columnPercent: 0, expected: 0, hidden: true as const })),
-      ),
-      rowTotals: table.rowTotals.map((n) => (keep(n) ? n : 0)),
-      columnTotals: table.columnTotals.map((n) => (keep(n) ? n : 0)),
-    };
+    return suppressCrossTab(table, small);
   });
 
   const timing = config.timing ? timingSummary(survey, shown, config.locale).filter((t) => t.n >= minimum) : undefined;
@@ -122,6 +142,72 @@ export function buildReport(survey: Survey, responses: SurveyResponse[], config:
     crossTabs,
     ...(steps ? { funnel: steps } : {}),
     ...(timing ? { timing } : {}),
+  };
+}
+
+/**
+ * Complementary suppression (S25). `values` are a table's figures and `hidden` marks those under the minimum; each
+ * group is a set of figures tied by a total the reader sees or can work out (a question's counts and its `answered`,
+ * a cross-tab row's cells and its total, the row totals and the base). A group with exactly one hidden figure gives
+ * it back by subtraction, so the smallest figure above 0 still shown in it is hidden too, until no group has exactly
+ * one. (A 0 is not used: a hidden figure is never 0, so hiding a 0 would hide nothing.)
+ */
+function hideComplements(values: number[], hidden: boolean[], groups: number[][]): void {
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const group of groups) {
+      if (group.filter((k) => hidden[k]).length !== 1) continue;
+      let pick = -1;
+      for (const k of group) if (!hidden[k] && values[k]! > 0 && (pick < 0 || values[k]! < values[pick]!)) pick = k;
+      if (pick >= 0) {
+        hidden[pick] = true;
+        changed = true;
+      }
+    }
+  }
+}
+
+/**
+ * A cross-tab as a shared report shows it: cells and totals under the minimum hidden, then enough others that no row,
+ * column or line of totals gives one back. A shown cell keeps a percentage only when its total is shown, and the
+ * expected count and the test only when both are; the chi-square test goes when anything is hidden.
+ */
+function suppressCrossTab(table: CrossTab, small: (n: number) => boolean): ReportCrossTab {
+  const R = table.rows.length;
+  const C = table.columns.length;
+  // One list: the cells row by row, then the row totals, then the column totals.
+  const cellAt = (i: number, j: number) => i * C + j;
+  const rowAt = (i: number) => R * C + i;
+  const colAt = (j: number) => R * C + R + j;
+  const values = [...table.cells.flat().map((c) => c.count), ...table.rowTotals, ...table.columnTotals];
+  const hidden = values.map(small);
+  if (!hidden.includes(true)) return table;
+  const rows = Array.from({ length: R }, (_, i) => i);
+  const cols = Array.from({ length: C }, (_, j) => j);
+  hideComplements(values, hidden, [
+    ...rows.map((i) => [...cols.map((j) => cellAt(i, j)), rowAt(i)]),
+    ...cols.map((j) => [...rows.map((i) => cellAt(i, j)), colAt(j)]),
+    rows.map(rowAt),
+    cols.map(colAt),
+  ]);
+  const { chiSquare: _chiSquare, ...rest } = table;
+  return {
+    ...rest,
+    cells: table.cells.map((line, i) =>
+      line.map((c, j): ReportCrossTabCell => {
+        if (hidden[cellAt(i, j)]) return { count: 0, rowPercent: 0, columnPercent: 0, expected: 0, hidden: true };
+        const rowShown = !hidden[rowAt(i)];
+        const colShown = !hidden[colAt(j)];
+        return {
+          count: c.count,
+          ...(rowShown ? { rowPercent: c.rowPercent } : {}),
+          ...(colShown ? { columnPercent: c.columnPercent } : {}),
+          ...(rowShown && colShown ? { expected: c.expected, ...(c.differs ? { differs: c.differs } : {}), ...(c.p !== undefined ? { p: c.p } : {}) } : {}),
+        };
+      }),
+    ),
+    rowTotals: table.rowTotals.map((n, i) => (hidden[rowAt(i)] ? 0 : n)),
+    columnTotals: table.columnTotals.map((n, j) => (hidden[colAt(j)] ? 0 : n)),
   };
 }
 

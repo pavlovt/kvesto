@@ -154,7 +154,10 @@ export interface CrossTabCell {
   differs?: "higher" | "lower";
   /** The p-value of that comparison (a two-proportion z test). */
   p?: number;
-  /** Set in a shared report (M61) when the count is under its minimum: the figures are then zero and not to be shown. */
+  /**
+   * Set in a shared report (M61) when the count is under its minimum, or would give such a count back (S25): the
+   * figures are then zero and not to be shown.
+   */
   hidden?: true;
 }
 
