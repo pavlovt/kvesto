@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createSurvey,
   migrateSurvey,
@@ -75,6 +75,92 @@ describe("custom question types", () => {
     renderSurvey(target, createSurvey({ survey }));
     expect(target.querySelector('[data-question="fav"] input[type="text"]')).not.toBeNull();
     expect(validateAnswers(migrateSurvey(survey), { fav: "anything" }).issues).toEqual([]);
+  });
+
+  describe("destroy on the view (G4)", () => {
+    /** A type whose views count how often they are released, by question key. */
+    const counted = () => {
+      const made: string[] = [];
+      const destroyed: string[] = [];
+      registerQuestionType({
+        type: "x-colour",
+        render: ({ id, document }) => {
+          made.push(id);
+          return { element: document.createElement("span"), destroy: () => void destroyed.push(id) };
+        },
+      });
+      return { made, destroyed };
+    };
+    const twoPages = {
+      schemaVersion: 1,
+      id: "c",
+      title: "C",
+      pages: [
+        { id: "p1", elements: [{ id: "fav", type: "x-colour", title: "Favourite colour" }] },
+        { id: "p2", elements: [{ id: "note", type: "text", title: "Note" }] },
+      ],
+    };
+
+    it("is called when the page changes away from the question, and again for the view drawn on coming back", async () => {
+      const { made, destroyed } = counted();
+      const model = createSurvey({ survey: twoPages });
+      renderSurvey(document.createElement("div"), model);
+      expect(destroyed).toEqual([]);
+      await model.next();
+      expect(destroyed).toEqual(["kv-c-fav"]);
+      model.prev();
+      expect(made).toHaveLength(2);
+      expect(destroyed).toHaveLength(1);
+      await model.next();
+      expect(destroyed).toHaveLength(2);
+    });
+
+    it("is called when the rendered survey is destroyed, and when the form gives way to the end screen", async () => {
+      const { destroyed } = counted();
+      const view = renderSurvey(document.createElement("div"), createSurvey({ survey }));
+      view.destroy();
+      expect(destroyed).toEqual(["kv-c-fav"]);
+
+      const single = { ...survey, pages: [{ id: "p1", elements: [{ id: "fav", type: "x-colour", title: "Favourite colour" }] }] };
+      const model = createSurvey({ survey: single });
+      const shown = renderSurvey(document.createElement("div"), model);
+      await model.complete();
+      expect(model.snapshot.status).toBe("completed");
+      expect(destroyed).toHaveLength(2);
+      shown.destroy();
+      expect(destroyed).toHaveLength(2); // once each
+    });
+
+    it("is called for the views of a repeating panel's items when the items are rebuilt", () => {
+      const { made, destroyed } = counted();
+      const repeated = {
+        ...survey,
+        pages: [{ id: "p1", elements: [{ id: "people", type: "panel", repeat: { min: 0 }, elements: [{ id: "fav", type: "x-colour", title: "Colour" }] }] }],
+      };
+      const model = createSurvey({ survey: repeated });
+      const view = renderSurvey(document.createElement("div"), model);
+      model.addItem("people");
+      model.addItem("people");
+      expect(made).toEqual(["kv-c-people.0.fav", "kv-c-people.0.fav", "kv-c-people.1.fav"]);
+      expect(destroyed).toEqual(["kv-c-people.0.fav"]);
+      model.removeItem("people", 0);
+      expect(destroyed).toEqual(["kv-c-people.0.fav", "kv-c-people.0.fav", "kv-c-people.1.fav"]);
+      view.destroy();
+      expect(destroyed).toHaveLength(4);
+      expect(made).toHaveLength(4);
+    });
+
+    it("is optional, and one that throws doesn't stop the others", async () => {
+      registerQuestionType({ type: "x-colour", render: ({ document }) => ({ element: document.createElement("span"), destroy: () => { throw new Error("broken"); } }) });
+      const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+      const model = createSurvey({ survey: twoPages });
+      const target = document.createElement("div");
+      renderSurvey(target, model);
+      await model.next();
+      expect(target.querySelector('[data-question="note"]')).not.toBeNull();
+      expect(errors).toHaveBeenCalled();
+      errors.mockRestore();
+    });
   });
 
   it("refuse answers to a type that is no longer registered", () => {

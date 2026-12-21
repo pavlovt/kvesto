@@ -123,6 +123,21 @@ describe("the location question", () => {
     view.destroy();
     expect(destroy).toHaveBeenCalledOnce();
   });
+
+  it("releases the maps of a repeating panel's items when the items are rebuilt (G4)", () => {
+    const destroy = vi.fn();
+    const mapAdapter: MapAdapter = { mount: () => ({ destroy }) };
+    const repeated = { id: "trips", type: "panel", repeat: { min: 0 }, elements: [path] };
+    const { view } = mount(survey(repeated), { mapAdapter });
+    view.model.addItem("trips");
+    view.model.addItem("trips");
+    // Two maps now; the first one (drawn for one item) was released when the list was drawn again.
+    expect(destroy).toHaveBeenCalledTimes(1);
+    view.model.removeItem("trips", 0);
+    expect(destroy).toHaveBeenCalledTimes(3);
+    view.destroy();
+    expect(destroy).toHaveBeenCalledTimes(4);
+  });
 });
 
 describe("the barcode question", () => {

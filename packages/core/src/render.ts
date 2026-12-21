@@ -367,15 +367,28 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
 
   // The review page (`settings.reviewPage`) and the read-only display mode.
   const display = options.mode === "display";
+  /**
+   * What to release when the page is left: maps, custom questions' views. While a repeating panel builds its items,
+   * `cleanups` is that panel's own list, released when the items are built again (and with the page).
+   */
   const pageCleanups: (() => void)[] = [];
-  const stopPage = () => {
-    for (const fn of pageCleanups.splice(0)) fn();
+  let cleanups = pageCleanups;
+  const release = (list: (() => void)[]) => {
+    for (const fn of list.splice(0)) {
+      // One broken cleanup must not stop the others, nor the page being drawn.
+      try {
+        fn();
+      } catch (e) {
+        console.error("[kvesto] a question's cleanup failed", e);
+      }
+    }
   };
+  const stopPage = () => release(pageCleanups);
   const captureHooks = {
     mapAdapter: options.mapAdapter,
     scanBarcode: options.scanBarcode,
     geolocation: options.geolocation,
-    onDestroy: (fn: () => void) => void pageCleanups.push(fn),
+    onDestroy: (fn: () => void) => void cleanups.push(fn),
   };
   const reviewPage = Boolean(model.survey.settings?.reviewPage) && !display;
   let reviewing = false;
@@ -436,6 +449,13 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     return box;
   }
 
+  /** The form gives way to another screen: release what its questions hold, and draw the page anew when it comes back. */
+  const leavePage = () => {
+    stopPage();
+    views = [];
+    texts = [];
+    renderedPage = -1;
+  };
   const onState = (state: SurveyState) => {
     if (display) {
       if (!reviewShown) {
@@ -447,6 +467,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     }
     if (state.status === "closed") {
       if (renderedStatus !== "closed") {
+        leavePage();
         const key = ({ "not-open": "closedNotOpen", closed: "closedClosed", full: "closedFull", answered: "closedAnswered", "sign-in": "closedSignIn" } as const)[state.closedReason ?? "closed"];
         const quotaMessage = state.closedQuota ? state.survey.quotas?.find((q) => q.id === state.closedQuota)?.message : undefined;
         const text = quotaMessage !== undefined ? textOf(quotaMessage, state.survey.defaultLocale, state.survey.defaultLocale) : typeof settings.closedMessage === "string" ? settings.closedMessage : labels[key];
@@ -457,6 +478,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     }
     if (state.status === "completed") {
       if (renderedStatus !== "completed") {
+        leavePage();
         root.replaceChildren(...renderEnd(state));
       }
       renderedStatus = state.status;
@@ -464,6 +486,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     }
     if (reviewing) {
       if (!reviewShown) {
+        leavePage();
         root.replaceChildren(renderReview(state, true));
         reviewShown = true;
       }
@@ -715,13 +738,19 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
 
     let itemViews: QuestionView[] = [];
     let itemTexts: ((state: SurveyState) => void)[] = [];
+    // The items' maps and custom views: released when the items are built again, and with the page (or the item) around.
+    const itemCleanups: (() => void)[] = [];
+    cleanups.push(() => release(itemCleanups));
     let renderedCount = -1;
     const build = (s: SurveyState) => {
       const items = scope.items(s);
+      release(itemCleanups);
       itemViews = [];
       // Texts inside items are refreshed by this panel, and dropped with the items when they are rebuilt.
       const pageTexts = texts;
       texts = itemTexts = [];
+      const outerCleanups = cleanups;
+      cleanups = itemCleanups;
       // A table has a heading for each question; every item below it is one row.
       const columns = panelQuestions<Element>(panel);
       if (table) list.style.setProperty("--kv-repeat-cols", String(columns.length));
@@ -795,6 +824,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
         }),
       );
       texts = pageTexts;
+      cleanups = outerCleanups;
     };
 
     return {
@@ -1149,6 +1179,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
           const view = def.render({ question: q, value, setValue: set, document: doc, id: qid, labelId: `${qid}-title` });
           wrap.append(view.element);
           if (view.update) refresh = (s) => view.update!(b.get(s));
+          if (view.destroy) cleanups.push(() => view.destroy!());
         } else {
           const input = h(doc, "input", { id: qid, type: "text", "aria-labelledby": `${qid}-title` });
           input.value = typeof value === "string" ? value : "";

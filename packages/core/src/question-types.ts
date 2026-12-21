@@ -28,10 +28,17 @@ export interface QuestionRenderContext {
   labelId: string;
 }
 
-/** A rendered custom question: its element, and an optional hook to show a changed answer. */
+/** A rendered custom question: its element, an optional hook to show a changed answer, and one to clean up. */
 export interface QuestionTypeView {
   element: HTMLElement;
   update?(value: AnswerValue | undefined): void;
+  /**
+   * Called once when this view is taken away: the page changes away from the question (or gives way to the review,
+   * end or closed screen), the rendered survey is destroyed, or the items of the repeating panel it is in are drawn
+   * again (an item added or removed). Stop timers and requests and remove listeners on `window` or `document` here.
+   * The element is no longer used afterwards; a new view is rendered when the question is shown again.
+   */
+  destroy?(): void;
 }
 
 /** What a custom type adds to the dashboard summary. */

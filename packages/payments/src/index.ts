@@ -274,17 +274,29 @@ export function paymentQuestionType(options: PaymentTypeOptions = {}): QuestionT
       show(typeof value === "string" && value !== "");
 
       const client = options.client;
+      // Set when the view is taken away (the page moved on, the survey was destroyed): no more asking for the status.
+      let stopped = false;
+      let wake: (() => void) | undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const wait = (ms: number) =>
+        new Promise<void>((r) => {
+          wake = r;
+          timer = setTimeout(r, ms);
+        });
       button.addEventListener("click", async () => {
         if (!client) return;
         button.disabled = true;
         status.textContent = text.waiting;
         try {
           const checkout = await client.createCheckout(question);
+          if (stopped) return;
           (options.open ?? ((url) => void window.open(url, "_blank", "noopener")))(checkout.url);
           const until = Date.now() + (options.timeoutMs ?? 15 * 60_000);
           for (;;) {
-            await new Promise((r) => setTimeout(r, options.pollMs ?? 2000));
+            await wait(options.pollMs ?? 2000);
+            if (stopped) return;
             const now = await client.status(checkout.id);
+            if (stopped) return;
             if (now === "paid") {
               setValue(checkout.id);
               return show(true);
@@ -296,7 +308,15 @@ export function paymentQuestionType(options: PaymentTypeOptions = {}): QuestionT
           show(false, text.error);
         }
       });
-      return { element: box, update: (v) => show(typeof v === "string" && v !== "") };
+      return {
+        element: box,
+        update: (v) => show(typeof v === "string" && v !== ""),
+        destroy() {
+          stopped = true;
+          clearTimeout(timer);
+          wake?.();
+        },
+      };
     },
     summarize: (_q, values) => ({ counts: [{ value: "paid", label: "Paid", count: values.length }] }),
     editorDefaults: { amount: 1000, currency: "eur", description: "" },

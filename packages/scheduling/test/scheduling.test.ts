@@ -89,6 +89,17 @@ describe("the booking question", () => {
     expect(model.getValue("slot")).toBe(BOOKING);
   });
 
+  it("stops listening for the widget's messages when its view is destroyed (G4)", () => {
+    const setValue = vi.fn();
+    const view = bookingQuestionType({ provider: calendly() }).render!({ question: survey.pages[0]!.elements[0] as never, value: undefined, setValue, document, id: "q", labelId: "t" });
+    document.body.append(view.element);
+    const frame = view.element.querySelector("iframe")!;
+    view.destroy!();
+    post(scheduled(), "https://calendly.com", frame.contentWindow);
+    expect(setValue).not.toHaveBeenCalled();
+    view.element.remove();
+  });
+
   it("refuses a survey whose widget is on another site, and checks the answer's shape", () => {
     const type = bookingQuestionType({ provider: calendly() });
     const q = (url: string) => ({ id: "s", type: "x-booking", title: "S", url });

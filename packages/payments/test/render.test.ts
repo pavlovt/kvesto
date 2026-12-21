@@ -58,6 +58,52 @@ describe("the payment question in the browser", () => {
     expect(target.querySelector(".kv-payment-status")!.textContent).toMatch(/could not be started/);
   });
 
+  it("stops asking for the status when its view is destroyed (G4)", async () => {
+    let asked = 0;
+    const client: PaymentClient = { createCheckout: async () => ({ id: "cs_test_abcdefgh", url: "u" }), status: async () => (asked++, "pending") };
+    const setValue = vi.fn();
+    const view = paymentQuestionType({ client, pollMs: 1, open: () => {} }).render!({ question: survey.pages[0]!.elements[0] as never, value: undefined, setValue, document, id: "q", labelId: "t" });
+    view.element.querySelector<HTMLButtonElement>(".kv-payment-pay")!.click();
+    await tick(15);
+    expect(asked).toBeGreaterThan(0);
+    view.destroy!();
+    const before = asked;
+    await tick(20);
+    expect(asked).toBeLessThanOrEqual(before + 1); // a request already on its way may finish, nothing more
+    expect(setValue).not.toHaveBeenCalled();
+  });
+
+  it("does not open the checkout when destroyed while it is being created", async () => {
+    let resolve!: (c: { id: string; url: string }) => void;
+    const open = vi.fn();
+    const status = vi.fn(async () => "paid" as const);
+    const client: PaymentClient = { createCheckout: () => new Promise((r) => (resolve = r)), status };
+    const view = paymentQuestionType({ client, pollMs: 1, open }).render!({ question: survey.pages[0]!.elements[0] as never, value: undefined, setValue: () => {}, document, id: "q", labelId: "t" });
+    view.element.querySelector<HTMLButtonElement>(".kv-payment-pay")!.click();
+    view.destroy!();
+    resolve({ id: "cs_test_abcdefgh", url: "u" });
+    await tick(10);
+    expect(open).not.toHaveBeenCalled();
+    expect(status).not.toHaveBeenCalled();
+  });
+
+  it("stops when the page moves on", async () => {
+    let asked = 0;
+    const client: PaymentClient = { createCheckout: async () => ({ id: "cs_test_abcdefgh", url: "u" }), status: async () => (asked++, "pending") };
+    registerQuestionType(paymentQuestionType({ client, pollMs: 1, open: () => {} }));
+    const target = document.createElement("div");
+    const twoPages = { ...survey, pages: [{ id: "p", elements: [{ id: "fee", type: "x-payment", title: "Fee", amount: 1500, currency: "eur" }] }, { id: "p2", elements: [{ id: "n", type: "text", title: "N" }] }] } as unknown as Survey;
+    const model = createSurvey({ survey: twoPages });
+    const shown = renderSurvey(target, model);
+    target.querySelector<HTMLButtonElement>(".kv-payment-pay")!.click();
+    await tick(10);
+    await model.next();
+    const before = asked;
+    await tick(20);
+    expect(asked).toBeLessThanOrEqual(before + 1);
+    shown.destroy();
+  });
+
   it("says so when no client is set up", () => {
     const { target, button } = mount(undefined);
     expect(button.disabled).toBe(true);

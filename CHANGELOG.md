@@ -38,6 +38,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   Parsing, the server and the JSON Schema are unchanged. A misspelled key directly inside `settings` or on a custom
   question type is not reported: those accept any key by design.
 - Offline queue: `clear()` and a `maxAgeMs` option (queued responses and cached surveys older than that are dropped; the default is no maximum); `@kvesto/intercept`: `forget()` erases the stored history of the user (M93).
+- Custom question types: the view `render` returns may have a `destroy()`, called when the page changes away from the question, when the rendered survey is destroyed and when the items of a repeating panel are drawn again; `@kvesto/payments` stops asking for the payment status in it, `@kvesto/scheduling` removes its `message` listener, and the maps of a repeating panel's items are released when the items are rebuilt (M93).
 
 ### Fixed
 

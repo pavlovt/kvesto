@@ -932,6 +932,21 @@ too. A survey that uses an unregistered type, or breaks a type's `schema`, is re
 Without `render` the runner shows a text input; without `validate` any answer is accepted; without `summarize` the
 dashboard lists the latest answers.
 
+The view `render` returns may also have a `destroy()`, called once when the view is taken away: the page changes away
+from the question (or gives way to the review, end or closed screen), the rendered survey is destroyed, or the items
+of the repeating panel it is in are drawn again (one added or removed). Stop timers and requests there, and remove
+listeners added to `window` or `document`; the question gets a new view when it is shown again. It is optional:
+`@kvesto/payments` stops asking for the payment's status in it, and `@kvesto/scheduling` stops listening for the
+widget's messages.
+
+```ts
+render: ({ setValue, document }) => {
+  const onMessage = (e: MessageEvent) => setValue(String(e.data));
+  window.addEventListener("message", onMessage);
+  return { element: document.createElement("div"), destroy: () => window.removeEventListener("message", onMessage) };
+},
+```
+
 `validate` sees only the answer. For a check that needs a provider or a database (a payment is paid, a booking exists),
 pass `createApp({ verifyAnswers })`: it is called for each completed response, after the other checks, and refuses it
 with problems at the right questions. It can be a list, and a verifier given as `{ verify, commit, release }` has

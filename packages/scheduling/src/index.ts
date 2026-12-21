@@ -145,7 +145,7 @@ export function bookingQuestionType(options: BookingTypeOptions): QuestionTypeDe
         show(booking);
       };
       view?.addEventListener("message", listen);
-      return { element: box, update: show };
+      return { element: box, update: show, destroy: () => view?.removeEventListener("message", listen) };
     },
     summarize: (_q, values) => ({ counts: [{ value: "booked", label: "Booked", count: values.length }] }),
     editorDefaults: { url: `https://${provider.hosts[0]}/`, height: 700 },
