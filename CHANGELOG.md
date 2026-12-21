@@ -159,6 +159,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - The Docker health check asks `/health/ready` instead of `/health`; `.braceml-check/` is git-ignored; the editor and dashboard standalone bundles are listed in `sideEffects` so bundlers keep them (M93).
 - CI builds both apps with a marker as `VITE_KVESTO_API_KEY` and fails when the build output holds it, so an API key cannot be bundled into an app (M93).
 - Indexes on `survey_invites(survey_id, response_id)`, `invitations(workspace_id)` and `api_tokens(user_id)`, in one migration per database, so lookups by survey and response, by workspace and by user no longer scan the whole table (M93).
+- The browser tests in Firefox retry a `page.goto` that timed out once (an intermittent hang where `load` never came); a second timeout or any other error still fails, and Chromium and WebKit stay strict (M93).
 
 ### Tests
 

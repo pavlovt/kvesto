@@ -24,6 +24,23 @@ async function stopTrace(context) {
   }
 }
 
+// Firefox only: now and then `page.goto` never gets `load` (a different test each run, never reproduced on purpose). A
+// navigation that timed out is tried once more; one that times out twice still fails, as does any other error, so
+// a real failure is not hidden. Chromium and WebKit stay strict. Not run locally (Playwright's Firefox is not installed
+// on every machine); CI is where it counts.
+const FIRST_GOTO_MS = 15_000;
+function retryGoto(page) {
+  const goto = page.goto.bind(page);
+  page.goto = async (url, options) => {
+    try {
+      return await goto(url, { ...options, timeout: Math.min(options?.timeout ?? 30_000, FIRST_GOTO_MS) });
+    } catch (e) {
+      if (e?.name !== "TimeoutError" || page.isClosed()) throw e;
+      return goto(url, options);
+    }
+  };
+}
+
 // Resolves once tracing runs: a page must not navigate while it is still starting (in Firefox that left `goto` waiting
 // for a `load` that never came).
 async function watch(context) {
@@ -42,6 +59,10 @@ async function watch(context) {
     // The browser's own note about a request that failed or was answered with an error status: tests cause those on purpose.
     if (m.type() === "error" && !/^Failed to load resource/.test(m.text())) problems.push(`console error: ${m.text()}`);
   });
+  if (context.browser()?.browserType().name() === "firefox") {
+    for (const page of context.pages()) retryGoto(page);
+    context.on("page", retryGoto);
+  }
   await started;
 }
 
