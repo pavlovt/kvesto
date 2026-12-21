@@ -133,6 +133,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   failed on, and it also runs for a pull request that changes `packages/core`, `schema`, `kvesto`, `export`, `import`, the
   root manifests or `pnpm-lock.yaml` (M93).
 - The Docker health check asks `/health/ready` instead of `/health`; `.braceml-check/` is git-ignored; the editor and dashboard standalone bundles are listed in `sideEffects` so bundlers keep them (M93).
+- CI builds both apps with a marker as `VITE_KVESTO_API_KEY` and fails when the build output holds it, so an API key cannot be bundled into an app (M93).
 
 ### Tests
 

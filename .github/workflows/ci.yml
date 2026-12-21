@@ -30,6 +30,20 @@ jobs:
       - run: pnpm lint
         if: matrix.node == 22
       - run: pnpm build
+      # The two apps must never bake an API key into what they ship: build them again with a marker as
+      # VITE_KVESTO_API_KEY and fail when it shows up in their output.
+      - name: No API key in the app bundles
+        if: matrix.node == 22
+        env:
+          VITE_KVESTO_API_KEY: kvesto-ci-marker-do-not-ship
+        run: |
+          pnpm --filter @kvesto/editor-app build
+          pnpm --filter @kvesto/dashboard-app build
+          if grep -rIl "$VITE_KVESTO_API_KEY" apps/editor/build apps/dashboard/build; then
+            echo "::error::VITE_KVESTO_API_KEY ended up in the build output of an app (files listed above). A key must not be bundled."
+            exit 1
+          fi
+          echo "No API key marker in the app bundles."
       - run: pnpm typecheck
       - run: pnpm test
       # Coverage runs once, only to print the numbers: no threshold.
