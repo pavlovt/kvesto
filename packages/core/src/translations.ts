@@ -5,6 +5,7 @@
  * Answer placeholders such as `{name}` must come back unchanged; a
  * translation that drops or changes one is refused and reported.
  */
+import { safeCell } from "./export.js";
 import { mapTexts, surveyTexts, textIn, textOf, textPlaceholders, withText, type LocalizedText } from "@kvesto/schema";
 
 type SurveyLike = {
@@ -124,7 +125,16 @@ export function addLocale<S extends SurveyLike>(survey: S, locale: string): S {
 
 export type TranslationFormat = "csv" | "xliff" | "json";
 
-const csvCell = (v: string) => (/[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+/**
+ * A CSV cell, neutralised against spreadsheet formulas as the responses
+ * export does (`safeCell`). A text that already starts with apostrophes before
+ * a formula character gets one more, so `unsafeCell` can undo it exactly.
+ */
+const csvCell = (v: string) => {
+  const s = /^'+[=+\-@\t\r]/.test(v) ? `'${v}` : safeCell(v);
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+const unsafeCell = (v: string) => (/^'+[=+\-@\t\r]/.test(v) ? v.slice(1) : v);
 const xml = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const unxml = (v: string) =>
   v
@@ -177,6 +187,54 @@ ${units}
   )}\n`;
 }
 
+/**
+ * XLIFF is read by scanning with `indexOf`, not with lazy regexes, so a large
+ * or malformed file takes linear time.
+ */
+function elementText(xmlText: string, name: string): string | undefined {
+  let from = 0;
+  for (;;) {
+    const open = xmlText.indexOf(`<${name}`, from);
+    if (open < 0) return undefined;
+    const next = xmlText[open + name.length + 1];
+    from = open + 1;
+    if (next !== ">" && next !== " " && next !== "\t" && next !== "\n" && next !== "\r" && next !== "/") continue;
+    const gt = xmlText.indexOf(">", open);
+    if (gt < 0) return undefined;
+    if (xmlText[gt - 1] === "/") return "";
+    const close = xmlText.indexOf(`</${name}>`, gt + 1);
+    return close < 0 ? undefined : xmlText.slice(gt + 1, close);
+  }
+}
+
+function scanXliff(content: string, onUnit: (id: string, body: string) => void): void {
+  let from = 0;
+  for (;;) {
+    const open = content.indexOf("<unit", from);
+    if (open < 0) return;
+    from = open + 5;
+    const next = content[from];
+    if (next !== " " && next !== "\t" && next !== "\n" && next !== "\r") continue;
+    const gt = content.indexOf(">", from);
+    if (gt < 0) return;
+    const close = content.indexOf("</unit>", gt + 1);
+    if (close < 0) return;
+    const head = content.slice(from, gt);
+    let at = -1;
+    for (let i = head.indexOf('id="'); i >= 0; i = head.indexOf('id="', i + 1)) {
+      if (i === 0 || /\s/.test(head[i - 1]!)) {
+        at = i + 4;
+        break;
+      }
+    }
+    from = close + 7;
+    if (at < 0) continue;
+    const end = head.indexOf('"', at);
+    if (end < 0) continue;
+    onUnit(head.slice(at, end), content.slice(gt + 1, close));
+  }
+}
+
 /** Parse CSV text (RFC 4180: quoted cells, doubled quotes, newlines inside quotes). */
 function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
@@ -218,15 +276,14 @@ export function parseTranslations(content: string, format: TranslationFormat): R
     const keyAt = head?.indexOf("key") ?? -1;
     const valueAt = head?.indexOf("translation") ?? -1;
     if (keyAt < 0 || valueAt < 0) throw new Error('A translation CSV needs "key" and "translation" columns');
-    for (const r of rows) if (r[keyAt] && r[valueAt]) out[r[keyAt]!] = r[valueAt]!;
+    for (const r of rows) if (r[keyAt] && r[valueAt]) out[unsafeCell(r[keyAt]!)] = unsafeCell(r[valueAt]!);
     return out;
   }
   if (format === "xliff") {
-    const unit = /<unit\b[^>]*\bid="([^"]*)"[^>]*>([\s\S]*?)<\/unit>/g;
-    for (const m of content.matchAll(unit)) {
-      const target = /<target\b[^>]*>([\s\S]*?)<\/target>/.exec(m[2]!);
-      if (target && target[1] !== "") out[unxml(m[1]!)] = unxml(target[1]!);
-    }
+    scanXliff(content, (id, body) => {
+      const target = elementText(body, "target");
+      if (target !== undefined && target !== "") out[unxml(id)] = unxml(target);
+    });
     return out;
   }
   const data = JSON.parse(content) as { strings?: Record<string, string | { translation?: string }> };
