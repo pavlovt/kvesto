@@ -127,4 +127,36 @@ describe("@kvesto/react", () => {
     expect(target.querySelector(".kv-title")!.classList.contains("custom-title")).toBe(true);
     await act(async () => root.unmount());
   });
+
+  it("calls the latest callbacks, not the ones of the first render", async () => {
+    const target = document.createElement("div");
+    const root = createRoot(target);
+    const first = vi.fn();
+    const second = vi.fn();
+    await act(async () => root.render(createElement(Survey, { survey, onComplete: first })));
+    await act(async () => root.render(createElement(Survey, { survey, onComplete: second })));
+    await act(async () => {
+      target.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    });
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledOnce();
+    await act(async () => root.unmount());
+
+    const hookFirst = vi.fn();
+    const hookSecond = vi.fn();
+    let live: ReturnType<typeof useSurvey>["model"] | undefined;
+    function Custom({ cb }: { cb: () => void }) {
+      live = useSurvey({ survey, onComplete: cb }).model;
+      return null;
+    }
+    const root2 = createRoot(document.createElement("div"));
+    await act(async () => root2.render(createElement(Custom, { cb: hookFirst })));
+    await act(async () => root2.render(createElement(Custom, { cb: hookSecond })));
+    await act(async () => {
+      live!.complete();
+    });
+    expect(hookFirst).not.toHaveBeenCalled();
+    expect(hookSecond).toHaveBeenCalledOnce();
+    await act(async () => root2.unmount());
+  });
 });

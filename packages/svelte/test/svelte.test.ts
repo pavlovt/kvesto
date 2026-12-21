@@ -70,4 +70,27 @@ describe("@kvesto/svelte", () => {
     expect(get(store).pageIndex).toBe(0);
     store.destroy();
   });
+
+  it("compares theme and classes by value, and reads options and callbacks when called", async () => {
+    const node = document.createElement("div");
+    const first = vi.fn();
+    const second = vi.fn();
+    const onComplete1 = vi.fn();
+    const onComplete2 = vi.fn();
+    const action = survey(node, { survey: definition, render: { theme: { accent: "#123456" }, classes: { "kv-title": "big" } }, options: { onComplete: onComplete1 }, oncomplete: first });
+    const form = node.querySelector("form");
+    const input = node.querySelector("input")!;
+    input.value = "Ana";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    action.update({ survey: definition, render: { theme: { accent: "#123456" }, classes: { "kv-title": "big" } }, options: { onComplete: onComplete2 }, oncomplete: second });
+    expect(node.querySelector("form")).toBe(form);
+    expect(node.querySelector("input")!.value).toBe("Ana");
+    node.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await tick();
+    expect(first).not.toHaveBeenCalled();
+    expect(onComplete1).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledOnce();
+    expect(onComplete2).toHaveBeenCalledOnce();
+    action.destroy();
+  });
 });

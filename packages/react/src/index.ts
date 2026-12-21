@@ -14,13 +14,25 @@ import { createElement, useEffect, useRef, useState, useSyncExternalStore, type 
 
 export type UseSurveyOptions = CreateSurveyOptions;
 
+/** `options` whose `onComplete` and `onChange` call the latest ones held in `ref`. */
+function withLatest(options: CreateSurveyOptions, ref: { current: CreateSurveyOptions }): CreateSurveyOptions {
+  return {
+    ...options,
+    onComplete: (result) => ref.current.onComplete?.(result),
+    onChange: (answers, questionId) => ref.current.onChange?.(answers, questionId),
+  };
+}
+
 /**
  * A survey model and its current state, re-rendering on every change. The
  * model is created once per `survey` value; pass a stable object (state,
  * `useMemo` or a module constant).
  */
 export function useSurvey(options: UseSurveyOptions): { model: SurveyModel; state: SurveyState } {
-  const [model, setModel] = useState(() => createSurvey(options));
+  // The callbacks are read through this ref when they run, so a new `onComplete` or `onChange` is used without a new model.
+  const latest = useRef(options);
+  latest.current = options;
+  const [model, setModel] = useState(() => createSurvey(withLatest(options, latest)));
   const first = useRef(true);
   useEffect(() => {
     if (first.current) {
@@ -29,7 +41,7 @@ export function useSurvey(options: UseSurveyOptions): { model: SurveyModel; stat
     }
     // The model being replaced is this hook's own: stop its time limit.
     model.dispose();
-    setModel(createSurvey(options));
+    setModel(createSurvey(withLatest(latest.current, latest)));
     // A new survey (or locale) means a new model; other options are read when they are used.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [options.survey, options.locale]);
@@ -83,7 +95,7 @@ export function Survey(props: SurveyProps): ReactElement {
   useEffect(() => {
     if (!ref.current) return;
     const { modelOptions: m, renderOptions: r } = latest.current;
-    const own = props.model ? null : createSurvey(m);
+    const own = props.model ? null : createSurvey(withLatest(m, { get current() { return latest.current.modelOptions; } }));
     const view = renderSurvey(ref.current, props.model ?? own!, r);
     return () => {
       view.destroy();
@@ -92,7 +104,7 @@ export function Survey(props: SurveyProps): ReactElement {
     };
     // Rebuilt when the survey, model, locale, layout or theme changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.model, props.survey, props.locale, props.layout, JSON.stringify(props.theme ?? null)]);
+  }, [props.model, props.survey, props.locale, props.layout, JSON.stringify(props.theme ?? null), JSON.stringify(props.classes ?? null)]);
 
   return createElement("div", { ...rest, ref });
 }

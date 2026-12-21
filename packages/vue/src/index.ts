@@ -69,7 +69,8 @@ export const Survey = defineComponent({
       view = renderSurvey(el.value, model, props.render);
     };
     onMounted(mount);
-    watch(() => [props.survey, props.model, props.options.locale, props.render.theme, props.render.layout], mount);
+    // Watch the values, not the objects: a new inline `options` or `render` object with the same values keeps the form.
+    watch([() => props.survey, () => props.model, () => props.options.locale, () => props.render.layout, () => JSON.stringify(props.render.theme ?? null), () => JSON.stringify(props.render.classes ?? null)], mount);
     onBeforeUnmount(unmount);
     return () => h("div", { ref: el });
   },

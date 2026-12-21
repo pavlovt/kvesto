@@ -44,29 +44,32 @@ export function survey(node: HTMLElement, params: SurveyActionParams) {
   const mount = () => {
     unmount();
     if (!current.model && current.survey === undefined) return;
-    const given = current.options ?? {};
     const model =
       current.model ??
       createSurvey({
-        ...given,
+        ...current.options,
         survey: current.survey,
+        // Read `current` when called, so the callbacks of the latest update are the ones that run.
         onComplete: (result) => {
           current.oncomplete?.(result);
-          return given.onComplete?.(result);
+          return current.options?.onComplete?.(result);
         },
         onChange: (answers, questionId) => {
           current.onchange?.(answers as Record<string, unknown>, questionId);
-          given.onChange?.(answers, questionId);
+          current.options?.onChange?.(answers, questionId);
         },
       });
     if (!current.model) own = model;
     view = renderSurvey(node, model, current.render ?? {});
   };
-  const key = (p: SurveyActionParams) => [p.survey, p.model, p.options?.locale, p.render?.theme, p.render?.layout, p.render?.classes];
+  // `theme` and `classes` are compared by value: an inline object with the same content keeps the form and its answers.
+  const key = (p: SurveyActionParams) => [p.survey, p.model, p.options?.locale, p.render?.layout, JSON.stringify(p.render?.theme ?? null), JSON.stringify(p.render?.classes ?? null)];
   mount();
   return {
     update(next: SurveyActionParams) {
-      const changed = key(current).some((v, i) => v !== key(next)[i]);
+      const before = key(current);
+      const after = key(next);
+      const changed = before.some((v, i) => v !== after[i]);
       current = next;
       if (changed) mount();
     },

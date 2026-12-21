@@ -78,4 +78,23 @@ describe("@kvesto/vue", () => {
     expect(target.querySelector(".kv-title")!.textContent).toBe("Second");
     app.unmount();
   });
+
+  it("a new inline render or options object with the same values does not remount the form or empty it", async () => {
+    const target = document.createElement("div");
+    const tick = ref(0);
+    const app = createApp({
+      render: () => h(Survey, { survey, options: { locale: "en", n: tick.value } as never, render: { theme: { accent: "#123456" }, classes: { "kv-title": "big" } } }),
+    });
+    app.mount(target);
+    await nextTick();
+    const form = target.querySelector("form")!;
+    const input = target.querySelector("input")!;
+    input.value = "Ana";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    tick.value++;
+    await nextTick();
+    expect(target.querySelector("form")).toBe(form);
+    expect(target.querySelector("input")!.value).toBe("Ana");
+    app.unmount();
+  });
 });

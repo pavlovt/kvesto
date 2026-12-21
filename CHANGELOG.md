@@ -112,6 +112,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - Editor, translations: text with a missing placeholder marks its own row as not saved (`aria-invalid` and a visible message tied to the field) instead of only a note at the top (M93).
 - `@kvesto/intercept`: `evaluate()` checks again after waiting on the server, so a survey is no longer shown after `destroy()` or twice when evaluations overlap, and a stale evaluation is dropped after a new page or user (M93).
 - A respondent who resumes a saved survey keeps the seed, so the random question and page order and the A/B group stay the same: the HTTP storage's `loadProgress` returns `meta` (M93).
+- Framework wrappers: a new inline `render` or `options` object with the same values no longer remounts the Vue or Svelte form and empties it (`theme` and `classes` are compared by value); Svelte reads `options` and callbacks when called; React uses the latest `onComplete` and `onChange` in `useSurvey` and `<Survey>` (M93).
 
 ### Infrastructure
 
