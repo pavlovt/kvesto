@@ -7,7 +7,13 @@ export interface OfflineQueueOptions {
   indexedDB?: IDBFactory;
   /** Database name. Default "kvesto-offline". */
   name?: string;
-  /** Called with a queued response the server refused for good (a 4xx), which is dropped from the queue. */
+  /**
+   * Called with a response that could not be sent and is not simply waiting for a connection: one the server refused
+   * for good (a 4xx, or a 409 because the survey is full or already answered), which is dropped from the queue; one
+   * refused with a 401 or 403 (a sign-in, an invitation, a survey not open yet), which stays in the queue and is
+   * reported on every flush that tries it; and one that could not be kept because the device's database could not
+   * be opened.
+   */
   onFailed?(entry: QueuedResponse, error: unknown): void;
 }
 
@@ -20,13 +26,23 @@ export interface QueuedResponse {
 }
 
 export interface OfflineQueue extends SurveyStorage {
-  /** Send the queued responses, oldest first. Stops at the first one that still can't be sent. Returns how many were sent. */
+  /**
+   * Send the queued responses, oldest first. Stops at the first one that still can't be sent (no connection, a server
+   * error, a 408, 425 or 429), and keeps it and the rest for later. Returns how many were sent.
+   */
   flush(): Promise<number>;
   /** How many responses are waiting. */
   pending(): Promise<number>;
-  /** Stop listening for the browser coming back online. */
+  /** Stop listening for the browser coming back online, stop flushing and close the database. */
   dispose(): void;
 }
+
+/** Statuses that mean "not now": the queue stops and tries again later. */
+const LATER = [408, 425, 429];
+/** Statuses that may change once the respondent signs in or the survey opens: the response is kept and reported. */
+const KEPT = [401, 403];
+/** How many times a failed `indexedDB.open()` is tried again before the queue gives up on the database. */
+const OPEN_ATTEMPTS = 3;
 
 const done = <T>(req: IDBRequest<T>) =>
   new Promise<T>((resolve, reject) => {
@@ -34,8 +50,21 @@ const done = <T>(req: IDBRequest<T>) =>
     req.onerror = () => reject(req.error);
   });
 
-/** A failed request that is worth retrying later: no connection, or a server error. A 4xx is the server's answer. */
-const retryable = (e: unknown) => !(e instanceof HttpStorageError) || e.status >= 500;
+/**
+ * A failed request that is worth retrying later: no connection, a server error, a timeout or too many requests.
+ * Any other 4xx is the server's answer.
+ */
+const retryable = (e: unknown) => !(e instanceof HttpStorageError) || e.status >= 500 || LATER.includes(e.status);
+
+/**
+ * A 409 that means the response is stored already (a resume sent twice, the same answers just submitted), so
+ * nothing is lost. A 409 with another reason (the survey is full, or takes one response per person) is a refusal.
+ */
+const alreadyStored = (e: HttpStorageError) => {
+  if (e.status !== 409) return false;
+  const reason = e.body && typeof e.body === "object" ? (e.body as { reason?: unknown }).reason : undefined;
+  return reason === undefined || reason === "duplicate";
+};
 
 /**
  * Wraps a storage so responses that can't be sent (no connection, a server error) wait in IndexedDB and are sent
@@ -46,8 +75,11 @@ const retryable = (e: unknown) => !(e instanceof HttpStorageError) || e.status >
 export function offlineQueue(inner: SurveyStorage, options: OfflineQueueOptions = {}): OfflineQueue {
   const factory = options.indexedDB ?? globalThis.indexedDB;
   let dbPromise: Promise<IDBDatabase> | null = null;
-  const db = () =>
-    (dbPromise ??= new Promise<IDBDatabase>((resolve, reject) => {
+  let failedOpens = 0;
+  let disposed = false;
+  const db = () => {
+    if (disposed) return Promise.reject(new Error("The offline queue is disposed"));
+    return (dbPromise ??= new Promise<IDBDatabase>((resolve, reject) => {
       const req = factory.open(options.name ?? "kvesto-offline", 1);
       req.onupgradeneeded = () => {
         req.result.createObjectStore("outbox", { keyPath: "key" });
@@ -55,7 +87,12 @@ export function offlineQueue(inner: SurveyStorage, options: OfflineQueueOptions 
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
+    }).catch((e: unknown) => {
+      // A failed open is tried again on the next use, a few times, then the failure is kept.
+      if (++failedOpens < OPEN_ATTEMPTS) dbPromise = null;
+      throw e;
     }));
+  };
   const store = async (name: "outbox" | "surveys", mode: IDBTransactionMode = "readonly") => (await db()).transaction(name, mode).objectStore(name);
 
   const queue = async (entry: QueuedResponse) => void (await done((await store("outbox", "readwrite")).put(entry)));
@@ -64,14 +101,21 @@ export function offlineQueue(inner: SurveyStorage, options: OfflineQueueOptions 
   let flushing: Promise<number> | null = null;
   const run = async () => {
     let sent = 0;
+    if (disposed) return sent;
     for (const entry of await all()) {
+      if (disposed) break;
       try {
         await inner.saveResponse(entry.surveyId, entry.response, entry.options);
         sent++;
       } catch (e) {
+        // No connection, a server error, a timeout or too many requests: keep this one and the rest for later.
         if (retryable(e)) break;
-        // A completed response that was already stored (409 after a resume) counts as sent; anything else is refused.
-        if (!(e instanceof HttpStorageError && e.status === 409)) options.onFailed?.(entry, e);
+        if (e instanceof HttpStorageError && KEPT.includes(e.status)) {
+          options.onFailed?.(entry, e);
+          continue;
+        }
+        // A response the server has already is dropped quietly; anything else is refused for good.
+        if (!(e instanceof HttpStorageError && alreadyStored(e))) options.onFailed?.(entry, e);
       }
       await done((await store("outbox", "readwrite")).delete(entry.key));
     }
@@ -106,13 +150,27 @@ export function offlineQueue(inner: SurveyStorage, options: OfflineQueueOptions 
         return await inner.saveResponse(surveyId, keyed, opts);
       } catch (e) {
         if (!retryable(e)) throw e;
-        await queue({ key, surveyId, response: keyed, ...(opts ? { options: opts } : {}), queuedAt: Date.now() });
+        const entry: QueuedResponse = { key, surveyId, response: keyed, ...(opts ? { options: opts } : {}), queuedAt: Date.now() };
+        try {
+          await queue(entry);
+        } catch (stored) {
+          // The device can't keep it either: report it, and fail with the send's own error.
+          options.onFailed?.(entry, stored);
+          throw e;
+        }
         // The respondent is done; the answers are on this device until they are sent.
         return { id: key, surveyId, answers: response.answers, meta: { ...keyed.meta, queued: true }, createdAt: new Date().toISOString() } as SurveyResponse;
       }
     },
     flush,
     pending: async () => (await all()).length,
-    dispose: () => target?.removeEventListener("online", onOnline),
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      target?.removeEventListener("online", onOnline);
+      // IndexedDB closes the connection once the transactions under way are done.
+      void dbPromise?.then((opened) => opened.close()).catch(() => undefined);
+      dbPromise = null;
+    },
   };
 }

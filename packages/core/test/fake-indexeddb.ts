@@ -1,6 +1,6 @@
 /**
  * The few parts of IndexedDB that `offlineQueue` uses (open, object stores with a key path, get, getAll, put,
- * delete), kept in memory. Requests complete in a microtask, like the real thing completes after the call returns.
+ * delete, close), kept in memory. Requests complete in a microtask, like the real thing completes after the call returns.
  * Passing the same factory to two queues makes them share data, as two page loads do.
  */
 export function fakeIndexedDB(): IDBFactory {
@@ -36,8 +36,13 @@ export function fakeIndexedDB(): IDBFactory {
         databases.set(name, stores);
         const db = {
           createObjectStore: (n: string, o: { keyPath: string }) => void stores.set(n, { keyPath: o.keyPath, rows: new Map() }),
-          transaction: (n: string) => ({ objectStore: () => objectStore(stores, n) }),
+          transaction: (n: string) => {
+            if (closed) throw new DOMException("The database connection is closing.", "InvalidStateError");
+            return { objectStore: () => objectStore(stores, n) };
+          },
+          close: () => void (closed = true),
         };
+        let closed = false;
         (req as { result: unknown }).result = db;
         if (fresh) req.onupgradeneeded?.({} as IDBVersionChangeEvent);
         req.onsuccess?.({} as Event);

@@ -124,6 +124,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - A respondent's file answer can no longer point the dashboard at another host: `isFileUrl` refuses `//…` and `\…` links and `data:` URLs that are not base64 with a media type, and the results show images, audio, video and download links only from the page's own origin, the API's, or a safe base64 `data:` URL, with `rel="noopener noreferrer"`; a host can allow more origins with the new `allowedFileOrigins` prop of `SurveyResults` (M93).
 - Editor: texts in several languages are no longer treated as plain text. "Insert an answer" keeps a translated title, a hotspot label and the quiz feedback keep their other languages when one is edited, and the save message, the outline, the condition choices and the drag announcement show the default language instead of `[object Object]` (M93).
 - Quotas on a hidden field, a variable or a custom function match in the runner and on the server: `matchingQuotas` and `fullQuotas` take the logic options, the runner and the HTTP, memory and local-storage adapters pass the hidden values, and `/quota-check` accepts an optional `hidden` (M93).
+- The offline queue no longer deletes queued responses on a 408, 425 or 429: the flush stops and keeps them for later. A 401 or 403 keeps the response and reports it through `onFailed`. A 409 because the survey is full or already answered calls `onFailed`. A failed IndexedDB open is tried again a few times instead of breaking the queue for good, and `dispose()` closes the database (M93).
 
 ### Infrastructure
 

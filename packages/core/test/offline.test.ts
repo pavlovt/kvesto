@@ -86,6 +86,142 @@ describe("offlineQueue", () => {
     q.dispose();
   });
 
+  it.each([408, 425, 429])("stops the flush and keeps every response on a %i", async (status) => {
+    const { state, inner } = flaky();
+    const failed = vi.fn();
+    const q = offlineQueue(inner, { indexedDB: fakeIndexedDB(), onFailed: failed });
+    await q.saveResponse("s", response);
+    await q.saveResponse("s", response);
+    state.online = true;
+    state.failWith = new HttpStorageError(status, undefined);
+    const calls = state.calls;
+    expect(await q.flush()).toBe(0);
+    expect(state.calls - calls).toBe(1);
+    expect(await q.pending()).toBe(2);
+    expect(failed).not.toHaveBeenCalled();
+    // A first send that gets the same answer is queued too, not refused.
+    expect((await q.saveResponse("s", response)).meta?.queued).toBe(true);
+    expect(await q.pending()).toBe(3);
+    state.failWith = null;
+    expect(await q.flush()).toBe(3);
+    q.dispose();
+  });
+
+  it.each([401, 403])("keeps a response the server refuses with a %i and reports it", async (status) => {
+    const { state, inner } = flaky();
+    const failed = vi.fn();
+    const q = offlineQueue(inner, { indexedDB: fakeIndexedDB(), onFailed: failed });
+    await q.saveResponse("s", response);
+    await q.saveResponse("s", response);
+    state.online = true;
+    state.failWith = new HttpStorageError(status, { error: "no" });
+    expect(await q.flush()).toBe(0);
+    expect(await q.pending()).toBe(2);
+    expect(failed).toHaveBeenCalledTimes(2);
+    expect(failed.mock.calls[0]![1]).toBeInstanceOf(HttpStorageError);
+    state.failWith = null;
+    expect(await q.flush()).toBe(2);
+    q.dispose();
+  });
+
+  it("drops a response on a 409 and reports it only when the survey is closed to it", async () => {
+    const { state, inner } = flaky();
+    const failed = vi.fn();
+    const q = offlineQueue(inner, { indexedDB: fakeIndexedDB(), onFailed: failed });
+    await q.saveResponse("s", response);
+    state.online = true;
+    state.failWith = new HttpStorageError(409, { error: "This survey has all the responses it takes", reason: "full" });
+    await q.flush();
+    expect(await q.pending()).toBe(0);
+    expect(failed).toHaveBeenCalledOnce();
+
+    state.online = false;
+    state.failWith = null;
+    await q.saveResponse("s", response);
+    state.online = true;
+    // Sent before, by a resume: the server has it, so nothing is lost.
+    state.failWith = new HttpStorageError(409, { error: "The response is already complete" });
+    await q.flush();
+    expect(await q.pending()).toBe(0);
+    expect(failed).toHaveBeenCalledOnce();
+    q.dispose();
+  });
+
+  it("opens the database again after a failed open, a bounded number of times", async () => {
+    const { inner } = flaky();
+    const idb = fakeIndexedDB();
+    let failures = 1;
+    let opens = 0;
+    const flakyOpen = {
+      open(name: string, version?: number) {
+        opens++;
+        if (failures-- > 0) {
+          const req = {} as IDBOpenDBRequest;
+          queueMicrotask(() => {
+            (req as { error: unknown }).error = new DOMException("no", "UnknownError");
+            req.onerror?.({} as Event);
+          });
+          return req;
+        }
+        return idb.open(name, version);
+      },
+    } as IDBFactory;
+    const q = offlineQueue(inner, { indexedDB: flakyOpen });
+    // The first open (the flush on start) fails; the response is still kept.
+    await expect(q.flush()).rejects.toThrow("no");
+    expect((await q.saveResponse("s", response)).meta?.queued).toBe(true);
+    expect(await q.pending()).toBe(1);
+    q.dispose();
+
+    failures = Infinity;
+    opens = 0;
+    const failed = vi.fn();
+    const broken = offlineQueue(inner, { indexedDB: flakyOpen, onFailed: failed });
+    for (let i = 0; i < 5; i++) await expect(broken.saveResponse("s", response)).rejects.toThrow("Failed to fetch");
+    expect(opens).toBeLessThanOrEqual(3);
+    expect(failed).toHaveBeenCalledTimes(5);
+    broken.dispose();
+  });
+
+  it("closes the database and stops listening on dispose", async () => {
+    const target = new EventTarget();
+    vi.stubGlobal("window", target);
+    try {
+      const { state, inner } = flaky();
+      const idb = fakeIndexedDB();
+      const close = vi.fn();
+      const watched = {
+        open(name: string, version?: number) {
+          const req = idb.open(name, version);
+          const done = () => {
+            const db = req.result as IDBDatabase & { close(): void };
+            const real = db.close.bind(db);
+            db.close = () => (close(), real());
+          };
+          let success: IDBOpenDBRequest["onsuccess"] = null;
+          Object.defineProperty(req, "onsuccess", { get: () => success, set: (f) => {
+              success = (e: Event) => (done(), f?.call(req, e));
+            },
+          });
+          return req;
+        },
+      } as IDBFactory;
+      const q = offlineQueue(inner, { indexedDB: watched });
+      await q.saveResponse("s", response);
+      q.dispose();
+      state.online = true;
+      const calls = state.calls;
+      target.dispatchEvent(new Event("online"));
+      await new Promise((r) => setTimeout(r, 10));
+      expect(close).toHaveBeenCalledOnce();
+      expect(state.calls).toBe(calls);
+      expect(await q.flush()).toBe(0);
+      expect(state.calls).toBe(calls);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("opens a survey that was loaded before from its copy on the device", async () => {
     const { state, inner } = flaky();
     const idb = fakeIndexedDB();
