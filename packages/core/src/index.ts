@@ -52,7 +52,7 @@ export {
   type TrendPoint,
 } from "./crosstab.js";
 export { STOP_WORDS, tokenize, textFrequencies, textQuestions, textAnswers, analyzeOpenText, type TermCount, type TextFrequencies, type TextFrequencyOptions, type TextAnalysis, type AnalyzeText } from "./text-analysis.js";
-export { qualityFlags, qualityReport, medianSeconds, isSpeeder, isStraightlining, isLowEffort, failedAttention, answersFingerprint, storedFlags, QUALITY_FLAGS, type QualityFlag, type QualityResult, type QualityContext } from "./quality.js";
+export { qualityFlags, qualityReport, qualityRecount, medianSeconds, isSpeeder, isStraightlining, isLowEffort, failedAttention, answersFingerprint, storedFlags, QUALITY_FLAGS, type QualityFlag, type QualityResult, type QualityContext, type QualityRecount, type QualityRecountOptions, type QualityPass } from "./quality.js";
 export { buildReport, reportAccumulator, reportQuestions, DEFAULT_REPORT_MINIMUM, type Report, type ReportConfig, type ReportQuestion } from "./report.js";
 export { lintSurvey,type LintIssue, type LintOptions, type LintRule } from "./lint.js";
 export { getTemplate, surveyTemplates, type SurveyTemplate } from "./templates.js";
