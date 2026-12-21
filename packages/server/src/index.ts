@@ -6,7 +6,7 @@ export { type Message, type SendMessage, type Channel as MessageChannel, type Li
 export { checkUploadType, imageSize, mediaDuration, safeFileName, sniffType } from "./uploads.js";
 export { drizzleRepository, ResponseCompleteError, SurveyFullError, type DrizzleRepository, type DrizzleRepositoryOptions, type StoredFile, type SurveyRepository, type SurveyScope } from "./repository.js";
 export { memoryFileStore, s3FileStore, signV4, type FileStore, type S3Options } from "./file-store.js";
-export { createEncryption, encryptionFromEnv, type Encryption, type EncryptionOptions } from "./encryption.js";
+export { answersPlace, createEncryption, encryptionFromEnv, filePlace, placeAt, revisionPlace, textPlace, type Encryption, type EncryptionOptions, type SealContext, type SealKind } from "./encryption.js";
 export { createSqliteDb, type KvestoDb } from "./db/sqlite.js";
 export { createPostgresDb, postgresMigrationsFolder, type PgDb } from "./pg/db.js";
 export { postgresRepository } from "./pg/repository.js";

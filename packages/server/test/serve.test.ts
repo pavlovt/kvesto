@@ -303,6 +303,89 @@ describe("kvesto-server", () => {
     expect(seen).toEqual([true, false, true]);
   }, 30_000);
 
+  it.each([
+    [{ KVESTO_SEALED_FORMAT: "3" }, "KVESTO_SEALED_FORMAT must be 1 or 2"],
+    [{ KVESTO_SEALED_FORMAT: "two" }, "KVESTO_SEALED_FORMAT must be 1 or 2"],
+    [{ KVESTO_SEALED_V1: "maybe" }, "KVESTO_SEALED_V1 must be on or off"],
+    [{ KVESTO_SEALED_FORMAT: "1", KVESTO_SEALED_V1: "off" }, "KVESTO_SEALED_FORMAT=1 needs KVESTO_SEALED_V1 on"],
+  ])("refuses %o: %s (M93)", async (env, message) => {
+    const dir = mkdtempSync(join(tmpdir(), "kvesto-serve-"));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    cleanup.push(() => {
+      errors.mockRestore();
+      try {
+        rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      } catch {
+        // The start stopped before it could shut down, so its database file may stay locked on Windows.
+      }
+    });
+    const server = await command(join(dir, "kvesto.db"), { KVESTO_ENCRYPTION_KEYS: `k1:${Buffer.alloc(32, 1).toString("base64")}`, ...env }, true);
+    expect(server.exit).toHaveBeenCalledWith(1);
+    expect(errors.mock.calls.map((c) => String(c[0])).join("\n")).toContain(message);
+  }, 15_000);
+
+  it("writes the second sealed format unless KVESTO_SEALED_FORMAT=1, `reencrypt` follows it, and KVESTO_SEALED_V1=off refuses the first (M93)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kvesto-serve-"));
+    const file = join(dir, "kvesto.db");
+    const key = Buffer.alloc(32, 1).toString("base64");
+    const db = createSqliteDb(file);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const argv = process.argv;
+    cleanup.push(() => {
+      process.argv = argv;
+      errors.mockRestore();
+      db.$client.close();
+      try {
+        rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      } catch {
+        // The `reencrypt` runs exited without closing their database, so the file may stay locked on Windows.
+      }
+    });
+    const pii = { ...survey(), pages: [{ id: "p", elements: [{ id: "q", type: "text" as const, title: "Q", pii: true }] }] };
+    const env = { KVESTO_ENCRYPTION_KEYS: `k1:${key}` };
+    const stored = () => (db.$client.prepare("select answers from responses order by created_at").all() as { answers: string }[]).map((r) => /kv:enc:\d:k1:/.exec(r.answers)?.[0]);
+    const post = (server: Awaited<ReturnType<typeof command>>, path: string, body: unknown) =>
+      server.request(path, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer test-key" }, body: JSON.stringify(body) });
+    const list = async (server: Awaited<ReturnType<typeof command>>) => server.request("/surveys/s/responses", { headers: { authorization: "Bearer test-key" } });
+
+    // A careful upgrade: the new release keeps writing the first format.
+    const careful = await command(file, { ...env, KVESTO_SEALED_FORMAT: "1" });
+    expect((await post(careful, "/surveys", pii)).status).toBe(201);
+    expect((await post(careful, "/surveys/s/publish", {})).status).toBe(201);
+    expect((await post(careful, "/surveys/s/responses", { answers: { q: "one" } })).status).toBe(201);
+    expect(await careful.stop()).toBe(0);
+    expect(stored()).toEqual(["kv:enc:1:k1:"]);
+
+    // The default: new values in the second format, the first still read.
+    const server = await command(file, env);
+    expect((await post(server, "/surveys/s/responses", { answers: { q: "two" } })).status).toBe(201);
+    expect(((await (await list(server)).json()) as { items: { answers: { q: string } }[] }).items.map((r) => r.answers.q).sort()).toEqual(["one", "two"]);
+    expect(await server.stop()).toBe(0);
+    expect(stored()).toEqual(["kv:enc:1:k1:", "kv:enc:2:k1:"]);
+
+    // With the first format refused before `reencrypt` ran, reading fails rather than show a value that is not tied to its place.
+    const early = await command(file, { ...env, KVESTO_SEALED_V1: "off" });
+    expect((await list(early)).status).toBe(500);
+    expect(await early.stop()).toBe(0);
+
+    process.argv = [argv[0]!, "serve.js", "reencrypt"];
+    const moved = await command(file, { ...env, KVESTO_SEALED_V1: "off" }, true);
+    expect(moved.exit).toHaveBeenCalledWith(0);
+    expect(moved.logged().join("\n")).toMatch(/Re-encrypted 1 responses, .* with key "k1" in format 2; nothing is left in format 1/);
+    expect(stored()).toEqual(["kv:enc:2:k1:", "kv:enc:2:k1:"]);
+    process.argv = argv;
+    const strict = await command(file, { ...env, KVESTO_SEALED_V1: "off" });
+    expect(((await (await list(strict)).json()) as { items: unknown[] }).items).toHaveLength(2);
+    expect(await strict.stop()).toBe(0);
+
+    // The way back before installing an older version.
+    process.argv = [argv[0]!, "serve.js", "reencrypt"];
+    const back = await command(file, { ...env, KVESTO_SEALED_FORMAT: "1" }, true);
+    expect(back.exit).toHaveBeenCalledWith(0);
+    expect(back.logged().join("\n")).toMatch(/Re-encrypted 2 responses, .* with key "k1" in format 1; nothing is left in format 2/);
+    expect(stored()).toEqual(["kv:enc:1:k1:", "kv:enc:1:k1:"]);
+  }, 60_000);
+
   it("accepts tokens made with POST /tokens when only KVESTO_API_KEYS is set, limited as in the sign-in setup (M92)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "kvesto-serve-"));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));

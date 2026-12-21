@@ -42,6 +42,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - `piiKeys` on every returned response and webhook payload (left out when empty); `piiPaths` and `mapAnswerPaths` in `@kvesto/core`; `ResponseFilter.piiHidden` in the server (M93).
 - `@kvesto/core`: accumulators that take responses one at a time and keep only counts and a few samples: `summaryAccumulator`, `completionAccumulator`, `quizAccumulator`, `resultsAccumulator` (what `GET /summary` returns), `crossTabAccumulator`, `timingAccumulator`, `funnelAccumulator`, `trendAccumulator` and `reportAccumulator`, plus `ratingMetricOfCounts` and `responseMatches`/`responseMatcher`; `summarizeResponses`, `completionStats`, `quizScores`, `crossTab`, `timingSummary`, `funnel`, `metricTrend` and `buildReport` are now thin wrappers with the same output (M93).
 - `qualityRecount(survey, { order })` in `@kvesto/core`: the quality check in two passes, which keeps only the responses of one duplicate window instead of comparing every response with every other one; `qualityReport` and `medianSeconds` use it with the same output, and `QualityContext` gets an optional `duplicate` (M93).
+- `KVESTO_SEALED_FORMAT` (1 or 2, default 2) and `KVESTO_SEALED_V1` (on or off, default on), and the `format` and `readV1` options of `encryption` (M93).
 
 ### Fixed
 
@@ -177,6 +178,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - The browser tests' helper waits for the trace to start before a test opens a page (M93): in Firefox a `goto` started while
   tracing was still starting sometimes never saw the page load. Not yet confirmed in CI.
 - Two server tests no longer depend on the order of responses saved in the same millisecond (the summary's latest sample and the list of the `__proto__` ids test) (M93).
+- The MySQL statement snapshot records `reencrypt`'s guarded update (M93).
 
 ### Changed
 
@@ -228,6 +230,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - The summary (`GET /surveys/{id}/summary`), the shared report (`GET /reports/shared`) and the quality recount (`POST /surveys/{id}/quality/recompute`) count the responses as each page is read (500 at a time, newest first, new `responsePages` helper) and keep none, so their memory no longer grows with the number of responses; the recount reads the table twice, no longer compares every response with every other one, and falls back to the in-memory check, with a warning, if the stored times are ever out of order (M93).
 - The CSV export's shape pass keeps a union (the row keys of added grid rows and the most items of each repeating panel) instead of the shape of every response, and reads the first answers (`answers_as=original`) a page at a time instead of as one map for the whole survey; the CSV is byte-identical (M93).
 - Each use of the secret has its own key (HKDF-SHA256): start tokens, signed file links and the "one response per person" hashes too; option names are unchanged. Start tokens and file links made before the upgrade keep working for this release, and earlier respondent hashes are still recognised until 1.0 (new ones start with `r2:`); `KVESTO_LEGACY_KEYS=off` (`legacyKeys: false`) turns that off. `kvesto-server` warns when `KVESTO_SECRET` is shorter than 32 characters (M93).
+- `reencrypt` also moves values to the configured sealed format, in either direction; it writes a response back only if it did not change since it was read, and reports `skippedResponses` and `otherFormat`; `kvesto-server reencrypt` prints the format and what is left in the other one (M93).
 
 ### Docs
 
@@ -239,6 +242,8 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 ### Breaking changes
 
 - **Everyone signs in again after the upgrade**: sessions, the sign-in flow cookie and the two-factor setup token are signed with keys of their own, derived from `KVESTO_SECRET` (`sessionSecret`); upgrade all instances together (M93).
+- Encrypted values are tied to their place: a second sealed format, `kv:enc:2:` (files: `KVE2`), authenticates the survey, the response and the path of an answer (also the revision and its side), the row and column of a contact, a webhook secret or a second factor, and the survey and id of a file, and uses a key derived from the configured one for each kind of value; a value copied to another row, question or repeat item no longer opens. The old format is still read: run `kvesto-server reencrypt` once, then set `KVESTO_SEALED_V1=off`. An older version can't read the new format: to go back, set `KVESTO_SEALED_FORMAT=1` and run `reencrypt` first (M93).
+- `Encryption` (from `createEncryption`): `sealValue`, `openValue`, `sealBytes` and `openBytes` take the value's place (`answersPlace`, `revisionPlace`, `textPlace`, `filePlace`, `placeAt`); answers may not start with `kv:enc:` in any version (was `kv:enc:1:`) (M93).
 
 ## [0.6.0] - 2026-12-19
 

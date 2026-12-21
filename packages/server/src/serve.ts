@@ -10,7 +10,7 @@ import { createMysqlDb } from "./mysql/db.js";
 import { mysqlRepository } from "./mysql/repository.js";
 import { createPostgresDb } from "./pg/db.js";
 import { postgresRepository } from "./pg/repository.js";
-import { encryptionFromEnv } from "./encryption.js";
+import { encryptionFromEnv, type EncryptionOptions } from "./encryption.js";
 import { s3FileStore } from "./file-store.js";
 import { newSetupCode } from "./local-accounts.js";
 import { oidcLogin, anyAuthorize, type OidcOptions } from "./oidc.js";
@@ -76,8 +76,27 @@ const adminOrigins = (process.env.KVESTO_ADMIN_ORIGINS ?? (keys.length || signIn
   .map((o) => o.trim())
   .filter(Boolean);
 
+// KVESTO_SEALED_FORMAT: the format encrypted values are written in, and the one `reencrypt` moves them to (M93). 2, the
+// default, ties a value to its place (the survey, the response and the question; a contact's or a webhook's row; a
+// file's id), so one copied elsewhere no longer opens. 1 is what versions before 0.7 read: set it and run `reencrypt`
+// before going back to one, or start an upgrade with it so that nothing on disk is new.
+const sealedFormatRaw = (process.env.KVESTO_SEALED_FORMAT ?? "").trim();
+if (sealedFormatRaw && sealedFormatRaw !== "1" && sealedFormatRaw !== "2") {
+  console.error("KVESTO_SEALED_FORMAT must be 1 or 2");
+  process.exit(1);
+}
+const sealedFormat: 1 | 2 = sealedFormatRaw === "1" ? 1 : 2;
+// KVESTO_SEALED_V1=off refuses values of the first format: reading a personal answer, a file, a contact or a secret
+// that is still in it fails. Set it once `reencrypt` has moved everything, because as long as the first format is read,
+// an old value can be put in place of a new one. `reencrypt` reads the first format either way.
+const sealedV1 = onOff("KVESTO_SEALED_V1", true);
+if (sealedFormat === 1 && !sealedV1) {
+  console.error("KVESTO_SEALED_FORMAT=1 needs KVESTO_SEALED_V1 on: the first format can't be written while it is refused");
+  process.exit(1);
+}
 // `id:base64key,id:base64key` (32-byte keys, the first one current) encrypts pii answers and files at rest.
-const encryption = encryptionFromEnv(process.env.KVESTO_ENCRYPTION_KEYS);
+const encryptionKeys = encryptionFromEnv(process.env.KVESTO_ENCRYPTION_KEYS);
+const encryption: (EncryptionOptions & { format: 1 | 2 }) | undefined = encryptionKeys ? { ...encryptionKeys, format: sealedFormat, readV1: sealedV1 } : undefined;
 // Uploaded files go to an S3-compatible bucket when KVESTO_S3_BUCKET is set (credentials from the KVESTO_S3_* variables);
 // KVESTO_S3_ENDPOINT points at MinIO, R2 and the like. Otherwise they stay in the database.
 const bucket = process.env.KVESTO_S3_BUCKET;
@@ -124,14 +143,27 @@ if (databaseUrl) {
   closeDatabase = () => void db.$client.close();
 }
 
-// `kvesto-server reencrypt`: encrypt everything with the current key, then exit.
+// `kvesto-server reencrypt`: encrypt everything with the current key, in the format of KVESTO_SEALED_FORMAT, then exit.
 if (process.argv[2] === "reencrypt") {
   if (!encryption) {
     console.error("reencrypt needs KVESTO_ENCRYPTION_KEYS (id:base64key, the first one current)");
     process.exit(1);
   } else {
     const done = await repository.reencrypt();
-    console.log(`Re-encrypted ${done.responses} responses, ${done.files} files, ${done.webhooks} webhook secrets, ${done.contacts} contacts and ${done.users} second factors with key "${encryption.current}"${done.skippedFiles ? `; ${done.skippedFiles} files were gone and skipped` : ""}`);
+    const other = encryption.format === 1 ? 2 : 1;
+    // What is left in the other format: answers that could not be opened (text that only looks encrypted), and
+    // whatever is in the responses that were written during the run.
+    const left = done.otherFormat
+      ? `${done.otherFormat} values that could not be opened are left in format ${other}`
+      : done.skippedResponses
+        ? ""
+        : `nothing is left in format ${other}`;
+    console.log(
+      `Re-encrypted ${done.responses} responses, ${done.files} files, ${done.webhooks} webhook secrets, ${done.contacts} contacts and ${done.users} second factors with key "${encryption.current}" in format ${encryption.format}` +
+        (done.skippedFiles ? `; ${done.skippedFiles} files were gone and skipped` : "") +
+        (done.skippedResponses ? `; ${done.skippedResponses} responses were written meanwhile and left as they are: run it again` : "") +
+        (left ? `; ${left}` : ""),
+    );
     process.exit(0);
   }
 }

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { aliasedTable, and, count, desc, eq, exists, gt, gte, inArray, isNotNull, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
 import { answerFacts, piiPaths, type LibraryItem, type SurveySummary } from "@kvesto/core";
 import { isFileLike, otherKey, textOf, walkElements, type Answers, type ResponseInput, type Survey, type SurveyResponse } from "@kvesto/schema";
-import { createEncryption, keepSealed, mapAnswerValues, openAnswers, openText, REENCRYPT_PAGE, rekeyAnswers, resealText, sealText } from "../encryption.js";
+import { answersPlace, createEncryption, filePlace, keepSealed, openAnswers, openText, otherFormatIn, REENCRYPT_PAGE, rekeyAnswers, resealBytes, resealText, revisionPlace, sealAnswers, sealText, textPlace, type SealContext } from "../encryption.js";
 import { knownKeys, legacyPathsReader, mergeKeys, pathsOfDefinition } from "../pii-record.js";
 import type { KvestoAction } from "../auth.js";
 import {
@@ -27,6 +27,7 @@ import type { Dialect, PgTables } from "./dialect.js";
 import { sharedInvitationStore } from "./invitations.js";
 import { sharedDurableStores } from "./stores.js";
 import { sharedWorkspaceStore } from "./workspaces.js";
+import { twoFactorPlace } from "../workspaces.js";
 
 /** The survey's title in its default locale, for listings. */
 const titleOf = (survey: Survey) => textOf(survey.title, survey.defaultLocale, survey.defaultLocale);
@@ -85,6 +86,8 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
 
   const now = () => new Date().toISOString();
   const enc = options.encryption ? createEncryption(options.encryption) : null;
+  /** Where a webhook's secret is sealed. */
+  const secretOf = (webhookId: string) => textPlace("webhooks", webhookId, "secret");
   const store = options.fileStore ?? null;
   const objectKey = (surveyId: string, id: string) => `${surveyId}/${id}`;
   /** Files whose bytes are in the store: with one set, a row with no bytes. */
@@ -118,10 +121,13 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
     }
     return { ids, facts: answerFacts(survey), paths: survey ? piiPaths(survey) : [] };
   };
-  /** The answers as they are stored (sealed where the survey says so), and the survey's personal paths for the record. */
-  const sealing = async (surveyId: string, answers: Answers): Promise<{ answers: Answers; paths: string[] }> => {
+  /**
+   * The answers as they are stored in a response (sealed where the survey says so, each value for its place in that
+   * response), and the survey's personal paths for the record.
+   */
+  const sealing = async (surveyId: string, responseId: string, answers: Answers): Promise<{ answers: Answers; paths: string[] }> => {
     const { ids, facts, paths } = await sealedQuestions(surveyId, true);
-    return { answers: enc ? (mapAnswerValues(answers, ids, (v) => enc.sealValue(v), facts) as Answers) : answers, paths };
+    return { answers: enc ? (sealAnswers(enc, answers, ids, facts, answersPlace(surveyId, responseId)) as Answers) : answers, paths };
   };
   /** Every path that was personal in a stored version of the survey (the draft before the first publish): stands in for the record of a row that has none. */
   const legacyPaths = legacyPathsReader({
@@ -145,11 +151,11 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
   /** The legacy paths for `piiHidden` with an answer filter; none otherwise (nothing to load). */
   const legacyFor = async (surveyId: string, filter: ResponseFilter | undefined) =>
     filter?.piiHidden && Object.keys(filter.answers ?? {}).length ? legacyPaths(surveyId) : new Set<string>();
-  /** Opens the encrypted values in a survey's stored answers. */
+  /** Opens the encrypted values in a survey's stored answers; `place` is where they are stored (a response, or a side of a revision). */
   const opener = async (surveyId: string) => {
-    if (!enc) return (answers: Answers) => answers;
+    if (!enc) return (answers: Answers, _place: SealContext<"answer">) => answers;
     const { ids } = await sealedQuestions(surveyId);
-    return (answers: Answers) => openAnswers(enc, answers, ids) as Answers;
+    return (answers: Answers, place: SealContext<"answer">) => openAnswers(enc, answers, ids, place) as Answers;
   };
   /**
    * Turns a survey's stored rows into responses, each with its record of personal answers: its own `pii_keys`, or for a
@@ -158,7 +164,7 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
   const reader = async (surveyId: string, rows: (typeof responses.$inferSelect)[]) => {
     const open = await opener(surveyId);
     const legacy = rows.some((r) => r.piiKeys == null) ? await legacyPaths(surveyId) : new Set<string>();
-    return (row: typeof responses.$inferSelect): SurveyResponse => toResponse({ ...row, answers: open(row.answers), piiKeys: knownKeys(enc, row, legacy) });
+    return (row: typeof responses.$inferSelect): SurveyResponse => toResponse({ ...row, answers: open(row.answers, answersPlace(row.surveyId, row.id)), piiKeys: knownKeys(enc, row, legacy) });
   };
 
   /** Reviews and revisions of responses that no longer exist (deleted, expired or test responses) go with them. */
@@ -277,32 +283,34 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
         // The row stays locked until the transaction ends: another correction waits, then reads this one's answers.
         const row = (await tx.select({ answers: responses.answers, piiKeys: responses.piiKeys }).from(responses).where(where).for("update"))[0];
         if (!row) return null;
-        const before = open(row.answers);
+        const stored = answersPlace(surveyId, responseId);
+        const before = open(row.answers, stored);
         // Sealed by the live survey, and what was sealed in the stored answers stays sealed, whatever the survey says now.
-        const sealed = (a: Answers) => (enc ? (keepSealed(enc, mapAnswerValues(a, writing.ids, (v) => enc.sealValue(v), writing.facts), row.answers) as Answers) : a);
+        // Each copy is sealed for its own place: the response's answers, and the two sides of the revision.
+        const sealed = (a: Answers, place: SealContext<"answer">) => (enc ? (keepSealed(enc, sealAnswers(enc, a, writing.ids, writing.facts, place), row.answers, place) as Answers) : a);
         const revision: ResponseRevision = { id: randomUUID(), responseId, at: now(), by, reason, before, after: typeof answers === "function" ? answers(before) : answers };
-        await tx.update(responses).set({ answers: sealed(revision.after), piiKeys: mergeKeys(knownKeys(enc, row, legacy), writing.paths), updatedAt: revision.at }).where(where);
-        await tx.insert(responseRevisions).values({ ...revision, surveyId, before: sealed(before), after: sealed(revision.after) });
+        await tx.update(responses).set({ answers: sealed(revision.after, stored), piiKeys: mergeKeys(knownKeys(enc, row, legacy), writing.paths), updatedAt: revision.at }).where(where);
+        await tx.insert(responseRevisions).values({ ...revision, surveyId, before: sealed(before, revisionPlace(surveyId, responseId, revision.id, "before")), after: sealed(revision.after, revisionPlace(surveyId, responseId, revision.id, "after")) });
         return revision;
       });
     },
     async listRevisions(surveyId, responseId) {
       const rows = await db.select().from(responseRevisions).where(and(eq(responseRevisions.surveyId, surveyId), eq(responseRevisions.responseId, responseId))).orderBy(responseRevisions.at);
       const open = await opener(surveyId);
-      return rows.map(({ surveyId: _s, ...r }) => ({ ...r, before: open(r.before), after: open(r.after) }));
+      return rows.map(({ surveyId: _s, ...r }) => ({ ...r, before: open(r.before, revisionPlace(surveyId, r.responseId, r.id, "before")), after: open(r.after, revisionPlace(surveyId, r.responseId, r.id, "after")) }));
     },
     async originalAnswers(surveyId, responseIds) {
       if (responseIds && !responseIds.length) return new Map<string, Answers>();
       // Only the first revision of each response, and only its `before`: the later revisions' answers are not read.
       const earlier = aliasedTable(responseRevisions, "earlier_revision");
       const rows = await db
-        .select({ responseId: responseRevisions.responseId, before: responseRevisions.before })
+        .select({ id: responseRevisions.id, responseId: responseRevisions.responseId, before: responseRevisions.before })
         .from(responseRevisions)
         .where(and(eq(responseRevisions.surveyId, surveyId), responseIds ? inArray(responseRevisions.responseId, responseIds) : undefined, notExists(db.select({ id: earlier.id }).from(earlier).where(and(eq(earlier.responseId, responseRevisions.responseId), lt(earlier.at, responseRevisions.at))))))
         .orderBy(responseRevisions.at);
       const out = new Map<string, Answers>();
       const open = await opener(surveyId);
-      for (const r of rows) if (!out.has(r.responseId)) out.set(r.responseId, open(r.before));
+      for (const r of rows) if (!out.has(r.responseId)) out.set(r.responseId, open(r.before, revisionPlace(surveyId, r.responseId, r.id, "before")));
       return out;
     },
     async createReport(report) {
@@ -414,30 +422,39 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
       await db.update(apiTokens).set({ lastUsedAt: at }).where(eq(apiTokens.id, id));
     },
     async reencrypt() {
-      if (!enc) throw new Error("reencrypt needs the encryption option");
+      if (!options.encryption) throw new Error("reencrypt needs the encryption option");
+      // This run reads the first format even when the server no longer does (`readV1` off): it is what moves such values on.
+      const mover = createEncryption({ ...options.encryption, readV1: true });
       let changedResponses = 0;
+      let skippedResponses = 0;
+      let otherFormat = 0;
       // A page at a time by primary key, so a large table is never in memory whole.
       for (let after = ""; ; ) {
-        const page = await db.select({ id: responses.id, surveyId: responses.surveyId, answers: responses.answers }).from(responses).where(gt(responses.id, after)).orderBy(responses.id).limit(REENCRYPT_PAGE);
+        const page = await db.select({ id: responses.id, surveyId: responses.surveyId, answers: responses.answers, updatedAt: responses.updatedAt }).from(responses).where(gt(responses.id, after)).orderBy(responses.id).limit(REENCRYPT_PAGE);
         if (!page.length) break;
         after = page[page.length - 1]!.id;
         for (const row of page) {
           const { ids, facts } = await sealedQuestions(row.surveyId);
-          const answers = rekeyAnswers(enc, row.answers, ids, facts) as Answers | null;
+          const answers = rekeyAnswers(mover, row.answers, ids, facts, answersPlace(row.surveyId, row.id)) as Answers | null;
+          otherFormat += otherFormatIn(mover, answers ?? row.answers);
           if (!answers) continue;
-          await db.update(responses).set({ answers }).where(eq(responses.id, row.id));
-          changedResponses++;
+          // Only if the row is as it was read: one written meanwhile (a respondent's or an editor's change) keeps its
+          // newer answers, which a server of this version sealed in the configured format already.
+          const unchanged = row.updatedAt === null ? isNull(responses.updatedAt) : eq(responses.updatedAt, row.updatedAt);
+          if ((await d.changed(db.update(responses).set({ answers }).where(and(eq(responses.id, row.id), unchanged)), responses.id)) > 0) changedResponses++;
+          else skippedResponses++;
         }
       }
-      // The revisions of edited answers hold sealed copies too (`before` and `after`).
+      // The revisions of edited answers hold sealed copies too (`before` and `after`). A revision is never written again.
       for (let after = ""; ; ) {
-        const page = await db.select({ id: responseRevisions.id, surveyId: responseRevisions.surveyId, before: responseRevisions.before, after: responseRevisions.after }).from(responseRevisions).where(gt(responseRevisions.id, after)).orderBy(responseRevisions.id).limit(REENCRYPT_PAGE);
+        const page = await db.select({ id: responseRevisions.id, surveyId: responseRevisions.surveyId, responseId: responseRevisions.responseId, before: responseRevisions.before, after: responseRevisions.after }).from(responseRevisions).where(gt(responseRevisions.id, after)).orderBy(responseRevisions.id).limit(REENCRYPT_PAGE);
         if (!page.length) break;
         after = page[page.length - 1]!.id;
         for (const row of page) {
           const { ids, facts } = await sealedQuestions(row.surveyId);
-          const before = rekeyAnswers(enc, row.before, ids, facts) as Answers | null;
-          const afterAnswers = rekeyAnswers(enc, row.after, ids, facts) as Answers | null;
+          const before = rekeyAnswers(mover, row.before, ids, facts, revisionPlace(row.surveyId, row.responseId, row.id, "before")) as Answers | null;
+          const afterAnswers = rekeyAnswers(mover, row.after, ids, facts, revisionPlace(row.surveyId, row.responseId, row.id, "after")) as Answers | null;
+          otherFormat += otherFormatIn(mover, before ?? row.before) + otherFormatIn(mover, afterAnswers ?? row.after);
           if (!before && !afterAnswers) continue;
           await db.update(responseRevisions).set({ before: before ?? row.before, after: afterAnswers ?? row.after }).where(eq(responseRevisions.id, row.id));
         }
@@ -451,8 +468,8 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
         // A file deleted meanwhile (its object is gone) is skipped and counted, not a reason to abort the run.
         const data = external ? await store.get(objectKey(surveyId, id)).catch((e: unknown) => { if (isNotFound(e)) return null; throw e; }) : new Uint8Array(row.data);
         if (!data) { skippedFiles++; continue; }
-        if (enc.keyOf(data) === enc.current) continue;
-        const sealed = enc.sealBytes(enc.openBytes(data));
+        const sealed = resealBytes(mover, data, filePlace(surveyId, id));
+        if (!sealed) continue;
         if (external) await store.put(objectKey(surveyId, id), sealed, "application/octet-stream");
         else await db.update(files).set({ data: sealed }).where(eq(files.id, id));
         changedFiles++;
@@ -460,7 +477,7 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
       // Webhook secrets, and contacts' addresses and names.
       let changedWebhooks = 0;
       for (const row of await db.select({ id: webhooks.id, secret: webhooks.secret }).from(webhooks)) {
-        const secret = resealText(enc, row.secret);
+        const secret = resealText(mover, row.secret, secretOf(row.id));
         if (secret === undefined) continue;
         await db.update(webhooks).set({ secret }).where(eq(webhooks.id, row.id));
         changedWebhooks++;
@@ -471,7 +488,7 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
         if (!page.length) break;
         after = page[page.length - 1]!.id;
         for (const row of page) {
-          const sealed = { email: resealText(enc, row.email), phone: resealText(enc, row.phone), name: resealText(enc, row.name) };
+          const sealed = { email: resealText(mover, row.email, textPlace("contacts", row.id, "email")), phone: resealText(mover, row.phone, textPlace("contacts", row.id, "phone")), name: resealText(mover, row.name, textPlace("contacts", row.id, "name")) };
           if (sealed.email === undefined && sealed.phone === undefined && sealed.name === undefined) continue;
           await db.update(contacts).set(sealed).where(eq(contacts.id, row.id));
           changedContacts++;
@@ -480,13 +497,22 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
       // Local accounts' second factors (the TOTP secrets).
       let changedUsers = 0;
       for (const row of await db.select({ id: users.id, totp: users.totp }).from(users).where(isNotNull(users.totp))) {
-        const totp = resealText(enc, row.totp);
+        const totp = resealText(mover, row.totp, twoFactorPlace(row.id));
         if (totp === undefined) continue;
         // Only if it is still the text read: a sign-in may have used a code meanwhile, and wrote it sealed.
         await db.update(users).set({ totp }).where(and(eq(users.id, row.id), eq(users.totp, row.totp!)));
         changedUsers++;
       }
-      return { responses: changedResponses, files: changedFiles, webhooks: changedWebhooks, contacts: changedContacts, users: changedUsers, ...(skippedFiles ? { skippedFiles } : {}) };
+      return {
+        responses: changedResponses,
+        files: changedFiles,
+        webhooks: changedWebhooks,
+        contacts: changedContacts,
+        users: changedUsers,
+        ...(skippedFiles ? { skippedFiles } : {}),
+        ...(skippedResponses ? { skippedResponses } : {}),
+        ...(otherFormat ? { otherFormat } : {}),
+      };
     },
     async surveyExists(id) {
       return ((await db.select({ id: surveys.id }).from(surveys).where(eq(surveys.id, id)))[0]) !== undefined;
@@ -568,9 +594,11 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
     },
     async saveResponse(surveyId: string, input: ResponseInput, opts?: { respondent?: RespondentRecord; tokenHash?: string; quotas?: QuotaLimit[]; idempotencyKey?: string; maxResponses?: number }) {
       const ts = now();
-      const stored = await sealing(surveyId, input.answers);
+      // The row's id first: its sealed answers are tied to it.
+      const id = randomUUID();
+      const stored = await sealing(surveyId, id, input.answers);
       const row = {
-        id: randomUUID(),
+        id,
         surveyId,
         answers: stored.answers,
         piiKeys: stored.paths,
@@ -600,9 +628,11 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
     },
     async savePartialResponse(surveyId, input, tokenHash, respondent, idempotencyKey) {
       const ts = now();
-      const stored = await sealing(surveyId, input.answers);
+      // The row's id first: its sealed answers are tied to it.
+      const id = randomUUID();
+      const stored = await sealing(surveyId, id, input.answers);
       const row = {
-        id: randomUUID(),
+        id,
         surveyId,
         answers: stored.answers,
         piiKeys: stored.paths,
@@ -633,12 +663,12 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
     async updateResponse(surveyId, responseId, input, opts) {
       const status = input.status ?? "complete";
       const where = and(eq(responses.surveyId, surveyId), eq(responses.id, responseId));
-      const stored = await sealing(surveyId, input.answers);
+      const stored = await sealing(surveyId, responseId, input.answers);
       // The record only grows: what the row already held as personal stays, and so does what was sealed in it.
       const old = (await db.select({ piiKeys: responses.piiKeys, answers: responses.answers }).from(responses).where(where))[0];
       const known = old ? knownKeys(enc, old, old.piiKeys == null ? await legacyPaths(surveyId) : []) : [];
       const set = {
-        answers: enc && old ? (keepSealed(enc, stored.answers, old.answers) as Answers) : stored.answers,
+        answers: enc && old ? (keepSealed(enc, stored.answers, old.answers, answersPlace(surveyId, responseId)) as Answers) : stored.answers,
         piiKeys: mergeKeys(known, stored.paths),
         meta: input.meta ?? null,
         status,
@@ -733,12 +763,12 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
     },
     async createWebhook(input) {
       const row = { ...input, id: randomUUID(), createdAt: now() };
-      await db.insert(webhooks).values({ ...row, secret: sealText(enc, row.secret) });
+      await db.insert(webhooks).values({ ...row, secret: sealText(enc, row.secret, secretOf(row.id)) });
       return row;
     },
     async listWebhooks(surveyId) {
       const rows = await db.select().from(webhooks).where(eq(webhooks.surveyId, surveyId)).orderBy(webhooks.createdAt);
-      return rows.map((w) => ({ ...w, secret: openText(enc, w.secret) }));
+      return rows.map((w) => ({ ...w, secret: openText(enc, w.secret, secretOf(w.id)) }));
     },
     async deleteWebhook(surveyId, webhookId) {
       return (await d.changed(db.delete(webhooks).where(and(eq(webhooks.surveyId, surveyId), eq(webhooks.id, webhookId))), webhooks.id)) > 0;
@@ -780,7 +810,7 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
           .innerJoin(webhooks, eq(webhooks.id, webhookDeliveries.webhookId))
           .where(where)
           .orderBy(webhookDeliveries.nextAttemptAt, webhookDeliveries.createdAt);
-      if (leaseUntil === undefined) return (await withHook(db, due).limit(limit)).map((r) => ({ ...r.d, url: r.url, secret: openText(enc, r.secret) }));
+      if (leaseUntil === undefined) return (await withHook(db, due).limit(limit)).map((r) => ({ ...r.d, url: r.url, secret: openText(enc, r.secret, secretOf(r.d.webhookId)) }));
       // Claimed in one transaction: rows another server has locked are skipped (only the deliveries are locked, not
       // their webhooks), and the ones taken move to the lease before the locks go.
       return d.transaction(db, async (tx) => {
@@ -790,12 +820,12 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
         ).map((r) => r.id);
         if (!ids.length) return [];
         await tx.update(webhookDeliveries).set({ nextAttemptAt: leaseUntil }).where(inArray(webhookDeliveries.id, ids));
-        return (await withHook(tx, inArray(webhookDeliveries.id, ids))).map((r) => ({ ...r.d, url: r.url, secret: openText(enc, r.secret) }));
+        return (await withHook(tx, inArray(webhookDeliveries.id, ids))).map((r) => ({ ...r.d, url: r.url, secret: openText(enc, r.secret, secretOf(r.d.webhookId)) }));
       });
     },
     async saveFile(input, data) {
       const file: StoredFile = { ...input, id: randomUUID(), createdAt: now() };
-      const sealed = enc ? enc.sealBytes(data) : data;
+      const sealed = enc ? enc.sealBytes(data, filePlace(file.surveyId, file.id)) : data;
       // The bytes first: a file row without its bytes would be served as empty.
       if (store) await store.put(objectKey(file.surveyId, file.id), sealed, "application/octet-stream");
       await db.insert(files).values({ ...file, data: store ? new Uint8Array(0) : sealed });
@@ -834,7 +864,7 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
       const stored = store && data.length === 0 ? await store.get(objectKey(surveyId, fileId)) : null;
       if (store && data.length === 0 && !stored && file.size > 0) return null;
       const bytes = stored ?? new Uint8Array(data);
-      return { file, data: enc && bytes.length ? enc.openBytes(bytes) : bytes };
+      return { file, data: enc && bytes.length ? enc.openBytes(bytes, filePlace(surveyId, fileId)) : bytes };
     },
   };
   return repo;

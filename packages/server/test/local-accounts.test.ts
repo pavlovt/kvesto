@@ -503,14 +503,14 @@ describe("a second factor for local accounts", { timeout: 120_000 }, () => {
   it("keeps the secret sealed with the encryption keys, and still signs in with it and its recovery codes (M93)", async () => {
     const t = await secured(setup({}, {}, { encryption: { keys: { k1: randomBytes(32).toString("base64") }, current: "k1" } }));
     const [row] = await t.db.select({ totp: users.totp }).from(users).all();
-    expect(row!.totp).toMatch(/^kv:enc:1:k1:/);
+    expect(row!.totp).toMatch(/^kv:enc:2:k1:/);
     expect(row!.totp).not.toContain(t.secret);
     const next = totpCode(t.secret, t.step + 1);
     expect((await withCode(t, next)).status).toBe(200);
     expect((await withCode(t, next)).status).toBe(401);
     expect((await withCode(t, t.recovery[0])).status).toBe(200);
     expect((await withCode(t, t.recovery[0])).status).toBe(401);
-    expect((await t.db.select({ totp: users.totp }).from(users).all())[0]!.totp).toMatch(/^kv:enc:1:k1:/);
+    expect((await t.db.select({ totp: users.totp }).from(users).all())[0]!.totp).toMatch(/^kv:enc:2:k1:/);
     expect((await t.send("POST", "/auth/local/two-factor/disable", t.o.who, { password: PASSWORD, code: t.recovery[1] })).status).toBe(204);
     expect((await t.db.select({ totp: users.totp }).from(users).all())[0]!.totp).toBeNull();
   });

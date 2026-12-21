@@ -560,7 +560,8 @@ export function createApp(options: CreateAppOptions) {
     const issues = answers === undefined ? [] : answerLimitIssues(answers, options.limits?.answers).map((i) => ({ ...i, path: ["answers", ...i.path] }));
     if (issues.length) return c.json({ error: "The answers are too large", issues }, 400);
     // Values starting with the encryption prefix are opened when responses are read, so one planted in a plain
-    // answer would make reading the whole survey fail. Answers never need it.
+    // answer would make reading the whole survey fail. Answers never need it. The prefix is the one every sealed
+    // format shares (`kv:enc:`), so a format of a later version is refused by this one already.
     const sealed = sealedLookingPath(answers);
     if (sealed) {
       const message = `Answers can't start with "${SEALED_PREFIX}"`;

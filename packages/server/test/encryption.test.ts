@@ -1,9 +1,11 @@
-import { randomBytes } from "node:crypto";
+import { createDecipheriv, randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createApp, createEncryption, createSqliteDb, drizzleRepository, encryptionFromEnv, openAccess, type Authorize, type EncryptionOptions } from "../src/index.js";
+import { answersPlace, createApp, createEncryption, createSqliteDb, drizzleRepository, encryptionFromEnv, filePlace, openAccess, revisionPlace, textPlace, type Authorize, type EncryptionOptions } from "../src/index.js";
+import { openAnswers, placeAt } from "../src/encryption.js";
+import { readTwoFactor, storedTwoFactor } from "../src/workspaces.js";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new TextEncoder().encode("PASSPORT-SCAN-1234")]);
 const survey = {
@@ -72,7 +74,7 @@ describe("encryption at rest", () => {
     s.close();
     const raw = onDisk(file);
     for (const secret of ["ana.secret@example.com", "Boris Hidden", "PASSPORT-SCAN-1234"]) expect(raw).not.toContain(secret);
-    expect(raw).toContain("kv:enc:1:k1:");
+    expect(raw).toContain("kv:enc:2:k1:");
   });
 
   it("seals the \"Other\" text of a pii choice question, and reencrypt seals an old plaintext one", async () => {
@@ -111,7 +113,7 @@ describe("encryption at rest", () => {
 
     const both = open(file, { keys: { k1, k2 }, current: "k2" });
     await both.json("POST", "/surveys/secret/responses", { answers: { email: "new@example.com" } });
-    const keysUsed = () => (both.db.$client.prepare("select answers from responses").all() as { answers: string }[]).map((r) => /kv:enc:1:(\w+):/.exec(r.answers)?.[1]);
+    const keysUsed = () => (both.db.$client.prepare("select answers from responses").all() as { answers: string }[]).map((r) => /kv:enc:2:(\w+):/.exec(r.answers)?.[1]);
     expect(keysUsed().sort()).toEqual(["k1", "k2"]);
     expect(await both.repository.reencrypt()).toEqual({ responses: 1, files: 1, webhooks: 0, contacts: 0, users: 0 });
     expect(keysUsed()).toEqual(["k2", "k2"]);
@@ -147,9 +149,16 @@ describe("encryption at rest", () => {
     // A plain (not pii) answer that the reader would take for an encrypted value.
     expect((await s.json("POST", "/surveys/notes/responses", { answers: { note: "kv:enc:1:nokey:AAAA" } })).status).toBe(400);
     expect((await s.json("POST", "/surveys/notes/responses", { answers: { family: [{ relative: "kv:enc:1:k1:AAAA" }] } })).status).toBe(400);
+    // Any version is refused, also one that does not exist yet (M93).
+    for (const text of ["kv:enc:2:k1:AAAA", "kv:enc:9:k1:AAAA", "kv:enc:"]) {
+      const refused = await s.json("POST", "/surveys/notes/responses", { answers: { note: text } });
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toMatchObject({ error: 'Answers can\'t start with "kv:enc:"', issues: [{ path: ["answers", "note"] }] });
+    }
+    expect((await s.json("POST", "/surveys/notes/responses", { answers: { note: "kv:encore" } })).status).toBe(201);
     const list = await s.json("GET", "/surveys/notes/responses");
     expect(list.status).toBe(200);
-    expect((await list.json()).items).toHaveLength(1);
+    expect((await list.json()).items).toHaveLength(2);
     s.close();
   });
 
@@ -212,7 +221,7 @@ describe("encryption at rest", () => {
       await s.json("POST", "/surveys", links);
       expect((await s.json("POST", "/surveys/links/responses", { answers: { links: [{ url: "https://a.test", ssn: "123-45-6789" }] } })).status).toBe(201);
       expect(stored(s).join()).not.toContain("123-45-6789");
-      expect(stored(s).join()).toContain("kv:enc:1:k1:");
+      expect(stored(s).join()).toContain("kv:enc:2:k1:");
       expect(stored(s).join()).toContain("https://a.test");
       const items = (await (await s.json("GET", "/surveys/links/responses")).json()).items;
       expect(items[0].answers.links).toEqual([{ url: "https://a.test", ssn: "123-45-6789" }]);
@@ -304,7 +313,7 @@ describe("encryption at rest", () => {
       expect((await s.json("PATCH", `/surveys/secret/responses/${saved.id}`, { token: saved.resumeToken, answers: { email: "ana.edited@example.com", family: [{ relative: "Boris Hidden" }], rating: 5 } })).status).toBe(200);
       expect((await s.json("PUT", `/surveys/secret/responses/${saved.id}/answers`, { answers: { email: "ana.corrected@example.com", family: [{ relative: "Boris Hidden" }], rating: 5 }, reason: "typo" })).status).toBe(200);
       expect(rows(s)).not.toMatch(/ana\.(secret|edited|corrected)@example\.com|Boris Hidden/);
-      expect(rows(s)).toContain("kv:enc:1:k1:");
+      expect(rows(s)).toContain("kv:enc:2:k1:");
       // Still read back in the clear by a caller that may.
       expect((await (await s.json("GET", "/surveys/secret/responses")).json()).items[0].answers).toMatchObject({ email: "ana.corrected@example.com", family: [{ relative: "Boris Hidden" }] });
       s.db.$client.exec("vacuum");
@@ -332,13 +341,362 @@ describe("encryption at rest", () => {
     expect(() => createEncryption({ keys: { k1: "c2hvcnQ=" }, current: "k1" })).toThrow("32 bytes");
     expect(() => createEncryption({ keys: { k1: key() }, current: "k9" })).toThrow("not among the keys");
     const enc = createEncryption({ keys: { k1: key() }, current: "k1" });
-    const sealed = enc.sealValue({ a: 1 });
-    expect(enc.openValue(sealed)).toEqual({ a: 1 });
+    const place = textPlace("webhooks", "w1", "secret");
+    const sealed = enc.sealValue({ a: 1 }, place);
+    expect(enc.openValue(sealed, place)).toEqual({ a: 1 });
     const tampered = sealed.slice(0, -4) + (sealed.endsWith("AAAA") ? "BBBB" : "AAAA");
-    expect(() => enc.openValue(tampered)).toThrow();
-    expect(() => createEncryption({ keys: { k2: key() }, current: "k2" }).openValue(sealed)).toThrow('No encryption key "k1"');
+    expect(() => enc.openValue(tampered, place)).toThrow();
+    expect(() => createEncryption({ keys: { k2: key() }, current: "k2" }).openValue(sealed, place)).toThrow('No encryption key "k1"');
     const k = key();
     expect(encryptionFromEnv(`new:${k},old:${k}`)).toEqual({ keys: { new: k, old: k }, current: "new" });
     expect(encryptionFromEnv("")).toBeUndefined();
+  });
+
+  describe("the second format: a sealed value opens only in its place (M93)", () => {
+    /** A value of the first format read as 0.6 read it: AES-256-GCM with the key itself, the key id as the additional data. */
+    const open06 = (keyBase64: string, text: string): unknown => {
+      const [, , version, id, body] = text.split(":");
+      expect(version).toBe("1");
+      const raw = Buffer.from(body!, "base64");
+      const decipher = createDecipheriv("aes-256-gcm", Buffer.from(keyBase64, "base64"), raw.subarray(0, 12));
+      decipher.setAAD(Buffer.from(id!));
+      decipher.setAuthTag(raw.subarray(12, 28));
+      return JSON.parse(Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString("utf8"));
+    };
+    /** The same for a file: "KVE1", the key id's length, the key id, then iv, tag and ciphertext. */
+    const openFile06 = (keyBase64: string, bytes: Uint8Array): Uint8Array => {
+      const b = Buffer.from(bytes);
+      expect(b.subarray(0, 4).toString()).toBe("KVE1");
+      const id = b.subarray(5, 5 + b[4]!);
+      const raw = b.subarray(5 + b[4]!);
+      const decipher = createDecipheriv("aes-256-gcm", Buffer.from(keyBase64, "base64"), raw.subarray(0, 12));
+      decipher.setAAD(id);
+      decipher.setAuthTag(raw.subarray(12, 28));
+      return new Uint8Array(Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]));
+    };
+    const email = placeAt(answersPlace("s", "r"), ["email"]);
+
+    it("round-trips, and refuses another survey, response, path, revision, side, version or key id", () => {
+      const K = key();
+      const enc = createEncryption({ keys: { k1: K, k2: K }, current: "k1" });
+      expect(enc.format).toBe(2);
+      const sealed = enc.sealValue("ana@example.com", email);
+      expect(sealed).toMatch(/^kv:enc:2:k1:/);
+      expect([enc.keyOf(sealed), enc.formatOf(sealed)]).toEqual(["k1", 2]);
+      expect(enc.openValue(sealed, email)).toBe("ana@example.com");
+      const elsewhere = [
+        placeAt(answersPlace("other", "r"), ["email"]),
+        placeAt(answersPlace("s", "other"), ["email"]),
+        placeAt(answersPlace("s", "r"), ["phone"]),
+        placeAt(answersPlace("s", "r"), ["kids", 0, "email"]),
+        placeAt(revisionPlace("s", "r", "v1", "after"), ["email"]),
+        textPlace("contacts", "r", "email"),
+      ];
+      for (const place of elsewhere) expect(() => enc.openValue(sealed, place), JSON.stringify(place)).toThrow();
+      // An item of a repeating panel is its own place: the index is part of it, and is not the key "1".
+      const item = enc.sealValue("Boris", placeAt(answersPlace("s", "r"), ["kids", 1, "name"]));
+      expect(enc.openValue(item, placeAt(answersPlace("s", "r"), ["kids", 1, "name"]))).toBe("Boris");
+      expect(() => enc.openValue(item, placeAt(answersPlace("s", "r"), ["kids", 0, "name"]))).toThrow();
+      expect(() => enc.openValue(item, placeAt(answersPlace("s", "r"), ["kids", "1", "name"]))).toThrow();
+      // A revision's answers: the revision and the side are part of the place.
+      const before = placeAt(revisionPlace("s", "r", "v1", "before"), ["email"]);
+      const old = enc.sealValue("old@example.com", before);
+      expect(enc.openValue(old, before)).toBe("old@example.com");
+      for (const place of [placeAt(revisionPlace("s", "r", "v2", "before"), ["email"]), placeAt(revisionPlace("s", "r", "v1", "after"), ["email"]), email]) expect(() => enc.openValue(old, place)).toThrow();
+      // Passed off as the first format, or as another key's (even one with the same bytes).
+      expect(() => enc.openValue(sealed.replace("kv:enc:2:", "kv:enc:1:"), email)).toThrow();
+      expect(() => enc.openValue(sealed.replace("kv:enc:2:k1:", "kv:enc:2:k2:"), email)).toThrow();
+      // A text column and a file have their own kinds of key: one's value is never the other's.
+      const secret = enc.sealValue("whsec", textPlace("webhooks", "w1", "secret"));
+      expect(enc.openValue(secret, textPlace("webhooks", "w1", "secret"))).toBe("whsec");
+      expect(() => enc.openValue(secret, textPlace("webhooks", "w2", "secret"))).toThrow();
+      expect(() => enc.openValue(secret, textPlace("contacts", "w1", "secret"))).toThrow();
+      expect(() => enc.openValue(secret, { kind: "answer", place: ["webhooks", "w1", "secret"] })).toThrow();
+      // A version this server does not know is not a sealed value to it.
+      expect([enc.keyOf("kv:enc:9:k1:AAAA"), enc.formatOf("kv:enc:9:k1:AAAA"), enc.openValue("kv:enc:9:k1:AAAA", email)]).toEqual([null, null, "kv:enc:9:k1:AAAA"]);
+    });
+
+    it("seals a file for its survey and file id, and still reads a file of the first format", () => {
+      const K = key();
+      const enc = createEncryption({ keys: { k1: K }, current: "k1" });
+      const sealed = enc.sealBytes(PNG, filePlace("s", "f1"));
+      expect(Buffer.from(sealed.subarray(0, 4)).toString()).toBe("KVE2");
+      expect([enc.keyOf(sealed), enc.formatOf(sealed)]).toEqual(["k1", 2]);
+      expect(enc.openBytes(sealed, filePlace("s", "f1"))).toEqual(PNG);
+      expect(() => enc.openBytes(sealed, filePlace("s", "f2"))).toThrow();
+      expect(() => enc.openBytes(sealed, filePlace("other", "f1"))).toThrow();
+      const first = createEncryption({ keys: { k1: K }, current: "k1", format: 1 }).sealBytes(PNG, filePlace("s", "f1"));
+      expect(openFile06(K, first)).toEqual(PNG);
+      expect([enc.keyOf(first), enc.formatOf(first)]).toEqual(["k1", 1]);
+      expect(enc.openBytes(first, filePlace("anywhere", "at-all"))).toEqual(PNG);
+      expect(() => createEncryption({ keys: { k1: K }, current: "k1", readV1: false }).openBytes(first, filePlace("s", "f1"))).toThrow("reencrypt");
+      // Bytes stored before encryption was on come back as they are.
+      expect(enc.openBytes(PNG, filePlace("s", "f1"))).toEqual(PNG);
+      expect(enc.formatOf(PNG)).toBeNull();
+    });
+
+    it("reads the first format wherever it is, until `readV1` is off", () => {
+      const K = key();
+      const first = createEncryption({ keys: { k1: K }, current: "k1", format: 1 });
+      expect(first.format).toBe(1);
+      const sealed = first.sealValue("ana@example.com", email);
+      expect(sealed).toMatch(/^kv:enc:1:k1:/);
+      expect(open06(K, sealed)).toBe("ana@example.com");
+      const now = createEncryption({ keys: { k1: K }, current: "k1" });
+      expect(now.formatOf(sealed)).toBe(1);
+      expect(now.openValue(sealed, placeAt(answersPlace("any", "where"), ["at", 3, "all"]))).toBe("ana@example.com");
+      const strict = createEncryption({ keys: { k1: K }, current: "k1", readV1: false });
+      expect(() => strict.openValue(sealed, email)).toThrow("reencrypt");
+      // In stored answers: an error under a `pii` question, left as text elsewhere.
+      expect(() => openAnswers(strict, { email: sealed }, new Set(["email"]), answersPlace("s", "r"))).toThrow("reencrypt");
+      expect(openAnswers(strict, { note: sealed }, new Set(["email"]), answersPlace("s", "r"))).toEqual({ note: sealed });
+      expect(openAnswers(now, { email: sealed, note: sealed }, new Set(["email"]), answersPlace("s", "r"))).toEqual({ email: "ana@example.com", note: "ana@example.com" });
+      // Writing the first format while refusing to read it makes no sense.
+      expect(() => createEncryption({ keys: { k1: K }, current: "k1", format: 1, readV1: false })).toThrow("format");
+      expect(() => createEncryption({ keys: { k1: K }, current: "k1", format: 3 as never })).toThrow("format");
+    });
+
+    it("ties a second factor to its account", () => {
+      const enc = createEncryption({ keys: { k1: key() }, current: "k1" });
+      const factor = { secret: "ABCDEFGHIJKLMNOP", step: 5, recovery: ["h-a"] };
+      const stored = storedTwoFactor(enc, factor, "u1");
+      expect(stored).toMatch(/^kv:enc:2:k1:/);
+      expect(readTwoFactor(enc, stored, "u1")).toEqual(factor);
+      expect(() => readTwoFactor(enc, stored, "u2")).toThrow();
+    });
+
+    describe("in the table", () => {
+      const twoPii = {
+        ...survey,
+        settings: { responseEdits: true },
+        pages: [{ id: "p", elements: [...survey.pages[0]!.elements, { id: "phone", type: "text", title: "Phone", pii: true }] }],
+      };
+      const start = async () => {
+        const s = open(":memory:", { keys: { k1: key() }, current: "k1" });
+        await s.json("POST", "/surveys", twoPii);
+        const post = async (answers: unknown) => ((await (await s.json("POST", "/surveys/secret/responses", { answers })).json()) as { id: string }).id;
+        const a = await post({ email: "ana@example.com", phone: "+359 1", family: [{ relative: "Boris" }, { relative: "Vera" }], rating: 4 });
+        const b = await post({ email: "bob@example.com", phone: "+359 2", family: [{ relative: "Carl" }], rating: 2 });
+        const stored = (id: string) => JSON.parse((s.db.$client.prepare("select answers from responses where id = ?").get(id) as { answers: string }).answers) as { email: string; phone: string; family: { relative: string }[] };
+        const put = (id: string, answers: unknown) => void s.db.$client.prepare("update responses set answers = ? where id = ?").run(JSON.stringify(answers), id);
+        const load = (id: string) => s.repository.loadResponse("secret", id);
+        return { s, a, b, stored, put, load };
+      };
+
+      it("does not open a sealed answer copied to another response", async () => {
+        const { s, a, b, stored, put, load } = await start();
+        put(b, { ...stored(b), email: stored(a).email });
+        await expect(load(b)).rejects.toThrow();
+        expect((await s.json("GET", "/surveys/secret/responses")).status).toBe(500);
+        expect((await load(a))!.response.answers).toMatchObject({ email: "ana@example.com", phone: "+359 1" });
+        s.close();
+      });
+
+      it("does not open one copied to another question of the same response", async () => {
+        const { s, a, b, stored, put, load } = await start();
+        put(a, { ...stored(a), phone: stored(a).email });
+        await expect(load(a)).rejects.toThrow();
+        expect((await load(b))!.response.answers).toMatchObject({ email: "bob@example.com" });
+        s.close();
+      });
+
+      it("does not open one moved to another item of a repeating panel", async () => {
+        const { s, a, stored, put, load } = await start();
+        expect((await load(a))!.response.answers).toMatchObject({ family: [{ relative: "Boris" }, { relative: "Vera" }] });
+        const [first, second] = stored(a).family;
+        put(a, { ...stored(a), family: [second, first] });
+        await expect(load(a)).rejects.toThrow();
+        s.close();
+      });
+
+      it("does not open one copied from a revision into the response, or between a revision's sides", async () => {
+        const { s, a, stored, put, load } = await start();
+        expect((await s.json("PUT", `/surveys/secret/responses/${a}/answers`, { answers: { email: "ana.new@example.com", phone: "+359 1", family: [{ relative: "Boris" }], rating: 4 }, reason: "typo" })).status).toBe(200);
+        const revision = s.db.$client.prepare("select id, before, after from response_revisions").get() as { id: string; before: string; after: string };
+        const [revisions] = await s.repository.listRevisions("secret", a);
+        expect(revisions).toMatchObject({ before: { email: "ana@example.com" }, after: { email: "ana.new@example.com" } });
+        expect((await s.repository.originalAnswers("secret")).get(a)).toMatchObject({ email: "ana@example.com" });
+        // The same plain value, sealed once for the response and once for the revision: neither stands in for the other.
+        put(a, { ...stored(a), email: (JSON.parse(revision.after) as { email: string }).email });
+        await expect(load(a)).rejects.toThrow();
+        s.db.$client.prepare("update response_revisions set before = after, after = before").run();
+        await expect(s.repository.listRevisions("secret", a)).rejects.toThrow();
+        await expect(s.repository.originalAnswers("secret")).rejects.toThrow();
+        s.close();
+      });
+
+      it("does not open a file's bytes under another file, or a contact's or a webhook's value in another row", async () => {
+        const s = open(":memory:", { keys: { k1: key() }, current: "k1" });
+        await s.json("POST", "/surveys", survey);
+        const one = (await s.upload()) as { url: string };
+        const two = (await s.upload()) as { url: string };
+        const idOf = (f: { url: string }) => f.url.split("/").pop()!;
+        expect(Buffer.from((s.db.$client.prepare("select data from files where id = ?").get(idOf(one)) as { data: Uint8Array }).data.subarray(0, 4)).toString()).toBe("KVE2");
+        s.db.$client.prepare("update files set data = (select data from files where id = ?) where id = ?").run(idOf(one), idOf(two));
+        expect((await s.repository.loadFile("secret", idOf(one)))!.data).toEqual(PNG);
+        await expect(s.repository.loadFile("secret", idOf(two))).rejects.toThrow();
+
+        await s.repository.createWebhook({ surveyId: "secret", url: "https://x.test/1", events: ["response.completed"], secret: "sec1" });
+        await s.repository.createWebhook({ surveyId: "secret", url: "https://x.test/2", events: ["response.completed"], secret: "sec2" });
+        expect((await s.repository.listWebhooks("secret")).map((w) => w.secret).sort()).toEqual(["sec1", "sec2"]);
+        s.db.$client.prepare("update webhooks set secret = (select secret from webhooks where url = 'https://x.test/1') where url = 'https://x.test/2'").run();
+        await expect(s.repository.listWebhooks("secret")).rejects.toThrow();
+
+        await s.repository.createList("secret", { id: "l1", name: "L", createdAt: "2026-01-01T00:00:00.000Z" }, [{ email: "a@x.test", name: "Ann" }, { email: "b@x.test", name: "Bob" }]);
+        expect((await s.repository.invitable("secret", "l1", "email")).map((p) => p.email).sort()).toEqual(["a@x.test", "b@x.test"]);
+        // Another column of the same row is another place too.
+        s.db.$client.prepare("update contacts set name = email").run();
+        await expect(s.repository.invitable("secret", "l1", "email")).rejects.toThrow();
+        s.close();
+      });
+    });
+
+    describe("reencrypt", () => {
+      const zeros = { responses: 0, files: 0, webhooks: 0, contacts: 0, users: 0 };
+      const editable = { ...survey, settings: { responseEdits: true } };
+      const dump = (s: ReturnType<typeof open>) =>
+        JSON.stringify([
+          s.db.$client.prepare("select answers from responses").all(),
+          s.db.$client.prepare("select before, after from response_revisions").all(),
+          s.db.$client.prepare("select secret from webhooks").all(),
+          s.db.$client.prepare("select email, phone, name from contacts").all(),
+        ]);
+      const fileMagic = (s: ReturnType<typeof open>) => (s.db.$client.prepare("select data from files").all() as { data: Uint8Array }[]).map((f) => Buffer.from(f.data.subarray(0, 4)).toString());
+      const everything = async (s: ReturnType<typeof open>, id: string, scan: { url: string }) => ({
+        answers: (await s.repository.loadResponse("secret", id))!.response.answers,
+        revisions: (await s.repository.listRevisions("secret", id)).map((r) => [r.before.email, r.after.email]),
+        first: (await s.repository.originalAnswers("secret")).get(id)?.email,
+        file: [...new Uint8Array(await (await s.app.request(scan.url)).arrayBuffer())],
+        webhook: (await s.repository.listWebhooks("secret")).map((w) => w.secret),
+        contact: (await s.repository.invitable("secret", "l1", "email")).map((p) => [p.email, p.name]),
+      });
+      const expected = {
+        answers: { email: "ana.new@example.com", family: [{ relative: "Boris Hidden" }], rating: 4 },
+        revisions: [["ana@example.com", "ana.new@example.com"]],
+        first: "ana@example.com",
+        file: [...PNG],
+        webhook: ["whsec"],
+        contact: [["a@x.test", "Ann"]],
+      };
+
+      it("moves the first format to the second, a second run changes nothing, and `format: 1` moves it back", async () => {
+        dir = mkdtempSync(join(tmpdir(), "kvesto-enc-"));
+        const file = join(dir, "kvesto.db");
+        const K = key();
+        const first = open(file, { keys: { k1: K }, current: "k1", format: 1 });
+        await first.json("POST", "/surveys", editable);
+        const scan = (await first.upload()) as { url: string };
+        const saved = (await (await first.json("POST", "/surveys/secret/responses", { answers: { email: "ana@example.com", family: [{ relative: "Boris Hidden" }], doc: [scan], rating: 4 } })).json()) as { id: string };
+        expect((await first.json("PUT", `/surveys/secret/responses/${saved.id}/answers`, { answers: { email: "ana.new@example.com", family: [{ relative: "Boris Hidden" }], doc: [scan], rating: 4 }, reason: "typo" })).status).toBe(200);
+        await first.repository.createWebhook({ surveyId: "secret", url: "https://x.test/h", events: ["response.completed"], secret: "whsec" });
+        await first.repository.createList("secret", { id: "l1", name: "L", createdAt: "2026-01-01T00:00:00.000Z" }, [{ email: "a@x.test", name: "Ann" }]);
+        expect(dump(first)).toContain("kv:enc:1:k1:");
+        expect(dump(first)).not.toContain("kv:enc:2:");
+        expect(fileMagic(first)).toEqual(["KVE1"]);
+        first.close();
+
+        // The new release: it reads what is there, writes the second format, and rewrites nothing by starting.
+        const now = open(file, { keys: { k1: K }, current: "k1" });
+        expect(await everything(now, saved.id, scan)).toMatchObject(expected);
+        expect(dump(now)).not.toContain("kv:enc:2:");
+        const later = (await (await now.json("POST", "/surveys/secret/responses", { answers: { email: "new@example.com" } })).json()) as { id: string };
+        expect(JSON.stringify(now.db.$client.prepare("select answers from responses where id = ?").get(later.id))).toContain("kv:enc:2:k1:");
+        expect(await now.repository.reencrypt()).toEqual({ ...zeros, responses: 1, files: 1, webhooks: 1, contacts: 1 });
+        expect(dump(now)).toContain("kv:enc:2:k1:");
+        expect(dump(now)).not.toContain("kv:enc:1:");
+        expect(fileMagic(now)).toEqual(["KVE2"]);
+        expect(await now.repository.reencrypt()).toEqual(zeros);
+        expect(await everything(now, saved.id, scan)).toMatchObject(expected);
+        // As before this step, the old bytes stay in free pages until the file is vacuumed.
+        now.db.$client.exec("vacuum");
+        now.close();
+        expect(onDisk(file)).not.toMatch(/kv:enc:1:|KVE1|ana(\.new)?@example\.com|Boris Hidden/);
+
+        // With the first format refused, everything still reads: nothing of it is left.
+        const strict = open(file, { keys: { k1: K }, current: "k1", readV1: false });
+        expect(await everything(strict, saved.id, scan)).toMatchObject(expected);
+        strict.close();
+
+        // The way back (an older version can't read the second format): `format: 1`, then `reencrypt`.
+        const back = open(file, { keys: { k1: K }, current: "k1", format: 1 });
+        expect(await back.repository.reencrypt()).toEqual({ ...zeros, responses: 2, files: 1, webhooks: 1, contacts: 1 });
+        expect(dump(back)).not.toContain("kv:enc:2:");
+        expect(fileMagic(back)).toEqual(["KVE1"]);
+        expect(await back.repository.reencrypt()).toEqual(zeros);
+        expect(await everything(back, saved.id, scan)).toMatchObject(expected);
+        // A reader as 0.6 had it opens every value.
+        const row = JSON.parse((back.db.$client.prepare("select answers from responses where id = ?").get(saved.id) as { answers: string }).answers) as { email: string; family: { relative: string }[] };
+        expect([open06(K, row.email), open06(K, row.family[0]!.relative)]).toEqual(["ana.new@example.com", "Boris Hidden"]);
+        const revision = back.db.$client.prepare("select before from response_revisions").get() as { before: string };
+        expect(open06(K, (JSON.parse(revision.before) as { email: string }).email)).toBe("ana@example.com");
+        expect(open06(K, (back.db.$client.prepare("select secret from webhooks").get() as { secret: string }).secret)).toBe("whsec");
+        expect(open06(K, (back.db.$client.prepare("select email from contacts").get() as { email: string }).email)).toBe("a@x.test");
+        expect(openFile06(K, (back.db.$client.prepare("select data from files").get() as { data: Uint8Array }).data)).toEqual(PNG);
+        back.close();
+      });
+
+      it("moves mixed keys and formats to the current key and the configured format", async () => {
+        dir = mkdtempSync(join(tmpdir(), "kvesto-enc-"));
+        const file = join(dir, "kvesto.db");
+        const [k1, k2] = [key(), key()];
+        const emails = (s: ReturnType<typeof open>) => (s.db.$client.prepare("select answers from responses order by created_at, id").all() as { answers: string }[]).map((r) => /kv:enc:\d:\w+:/.exec(r.answers)?.[0]).sort();
+        const a = open(file, { keys: { k1 }, current: "k1", format: 1 });
+        await a.json("POST", "/surveys", survey);
+        await a.json("POST", "/surveys/secret/responses", { answers: { email: "one@example.com" } });
+        a.close();
+        const b = open(file, { keys: { k1 }, current: "k1" });
+        await b.json("POST", "/surveys/secret/responses", { answers: { email: "two@example.com" } });
+        b.close();
+        const c = open(file, { keys: { k1, k2 }, current: "k2", format: 1 });
+        await c.json("POST", "/surveys/secret/responses", { answers: { email: "three@example.com" } });
+        c.close();
+        const d = open(file, { keys: { k1, k2 }, current: "k2" });
+        await d.json("POST", "/surveys/secret/responses", { answers: { email: "four@example.com" } });
+        expect(emails(d)).toEqual(["kv:enc:1:k1:", "kv:enc:1:k2:", "kv:enc:2:k1:", "kv:enc:2:k2:"]);
+        expect((await d.repository.reencrypt()).responses).toBe(3);
+        expect(emails(d)).toEqual(Array(4).fill("kv:enc:2:k2:"));
+        expect(await d.repository.reencrypt()).toEqual(zeros);
+        d.close();
+        // Only the new key, and the first format refused: all four read.
+        const e = open(file, { keys: { k2 }, current: "k2", readV1: false });
+        const list = (await (await e.json("GET", "/surveys/secret/responses")).json()) as { items: { answers: { email: string } }[] };
+        expect(list.items.map((r) => r.answers.email).sort()).toEqual(["four@example.com", "one@example.com", "three@example.com", "two@example.com"]);
+        e.close();
+      });
+
+      it("reads the first format even when `readV1` is off, so the run the error asks for can be made", async () => {
+        dir = mkdtempSync(join(tmpdir(), "kvesto-enc-"));
+        const file = join(dir, "kvesto.db");
+        const K = key();
+        const first = open(file, { keys: { k1: K }, current: "k1", format: 1 });
+        await first.json("POST", "/surveys", survey);
+        await first.json("POST", "/surveys/secret/responses", { answers: { email: "ana@example.com" } });
+        first.close();
+        const strict = open(file, { keys: { k1: K }, current: "k1", readV1: false });
+        expect((await strict.json("GET", "/surveys/secret/responses")).status).toBe(500);
+        expect(await strict.repository.reencrypt()).toEqual({ ...zeros, responses: 1 });
+        const list = (await (await strict.json("GET", "/surveys/secret/responses")).json()) as { items: { answers: { email: string } }[] };
+        expect(list.items[0]!.answers.email).toBe("ana@example.com");
+        strict.close();
+      });
+
+      it("counts what it could not move: text that only looks sealed stays, and is reported", async () => {
+        dir = mkdtempSync(join(tmpdir(), "kvesto-enc-"));
+        const file = join(dir, "kvesto.db");
+        const K = key();
+        const notes = { ...survey, pages: [{ id: "p", elements: [...survey.pages[0]!.elements, { id: "note", type: "text", title: "Note" }] }] };
+        const first = open(file, { keys: { k1: K }, current: "k1", format: 1 });
+        await first.json("POST", "/surveys", notes);
+        await first.json("POST", "/surveys/secret/responses", { answers: { email: "ana@example.com", note: "fine" } });
+        // As an older version stored it: a plain answer that looks like a value of the first format.
+        first.db.$client.prepare("update responses set answers = json_set(answers, '$.note', 'kv:enc:1:nokey:AAAA')").run();
+        first.close();
+        const now = open(file, { keys: { k1: K }, current: "k1" });
+        expect(await now.repository.reencrypt()).toEqual({ ...zeros, responses: 1, otherFormat: 1 });
+        expect(await now.repository.reencrypt()).toEqual({ ...zeros, otherFormat: 1 });
+        expect((await (await now.json("GET", "/surveys/secret/responses")).json()).items[0].answers).toMatchObject({ email: "ana@example.com", note: "kv:enc:1:nokey:AAAA" });
+        now.close();
+      });
+    });
   });
 });

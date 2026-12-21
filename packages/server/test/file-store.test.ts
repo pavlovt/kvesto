@@ -144,7 +144,7 @@ describe("files in a file store", () => {
   const survey = { schemaVersion: 1, id: "up", title: "Uploads", pages: [{ id: "p", elements: [{ id: "doc", type: "file", title: "Doc", maxFiles: 3 }] }] };
   const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new TextEncoder().encode("SECRET-BYTES")]);
 
-  function setup(store: FileStore, encryption?: { keys: Record<string, string>; current: string }) {
+  function setup(store: FileStore, encryption?: { keys: Record<string, string>; current: string; format?: 1 | 2 }) {
     const db = createSqliteDb(":memory:");
     const repository = drizzleRepository(db, { fileStore: store, ...(encryption ? { encryption } : {}) });
     const app = createApp({ repository, authorize: openAccess, uploads: { orphanAfterSeconds: 3600 } });
@@ -233,6 +233,29 @@ describe("files in a file store", () => {
     expect((await b.reencrypt()).files).toBe(1);
     expect(Buffer.from(store.objects.get(`up/${file.id}`)!).toString("latin1")).not.toBe(before);
     expect([...(await b.loadFile("up", file.id))!.data]).toEqual([...PNG]);
+  });
+
+  it("ties a file in the store to its id, and moves one of the first format to the second (M93)", async () => {
+    const store = memoryFileStore();
+    const keys = { k1: randomBytes(32).toString("base64") };
+    const magic = (id: string) => Buffer.from(store.objects.get(`up/${id}`)!.subarray(0, 4)).toString();
+    const old = setup(store, { keys, current: "k1", format: 1 });
+    await old.json("POST", "/surveys", survey);
+    const first = await old.upload();
+    expect(magic(first.id)).toBe("KVE1");
+    // The new release reads it, writes the second format, and `reencrypt` moves the old file.
+    const now = drizzleRepository(old.db, { fileStore: store, encryption: { keys, current: "k1" } });
+    expect([...(await now.loadFile("up", first.id))!.data]).toEqual([...PNG]);
+    const second = await now.saveFile({ surveyId: "up", questionId: "doc", name: "b.png", type: "image/png", size: PNG.length }, PNG);
+    expect(magic(second.id)).toBe("KVE2");
+    expect((await now.reencrypt()).files).toBe(1);
+    expect(magic(first.id)).toBe("KVE2");
+    expect((await now.reencrypt()).files).toBe(0);
+    for (const id of [first.id, second.id]) expect([...(await now.loadFile("up", id))!.data]).toEqual([...PNG]);
+    // One file's object put under another file's key does not open there.
+    store.objects.set(`up/${second.id}`, store.objects.get(`up/${first.id}`)!);
+    await expect(now.loadFile("up", second.id)).rejects.toThrow();
+    expect([...(await now.loadFile("up", first.id))!.data]).toEqual([...PNG]);
   });
 
   it("skips a file the store no longer has while re-encrypting, and counts it", async () => {

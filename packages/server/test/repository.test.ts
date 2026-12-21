@@ -641,10 +641,10 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
     const hook = await repo.createWebhook({ surveyId: "s", url: "https://x.test/h", events: ["response.completed"], secret: "sec" });
     expect(hook.secret).toBe("sec");
     expect((await repo.listWebhooks("s"))[0]!.secret).toBe("sec");
-    expect((await raw.listWebhooks("s"))[0]!.secret).toMatch(/^kv:enc:1:k1:/);
+    expect((await raw.listWebhooks("s"))[0]!.secret).toMatch(/^kv:enc:2:k1:/);
     await repo.createDelivery({ webhookId: hook.id, event: "response.completed", payload: "{}" });
     expect((await repo.dueDeliveries("2999-01-01T00:00:00.000Z", 10))[0]!.secret).toBe("sec");
-    expect((await raw.dueDeliveries("2999-01-01T00:00:00.000Z", 10))[0]!.secret).toMatch(/^kv:enc:1:k1:/);
+    expect((await raw.dueDeliveries("2999-01-01T00:00:00.000Z", 10))[0]!.secret).toMatch(/^kv:enc:2:k1:/);
     expect((await repo.dueDeliveries("2999-01-01T00:00:00.000Z", 10, "2999-01-02T00:00:00.000Z"))[0]!.secret).toBe("sec");
 
     const at = "2026-01-01T00:00:00.000Z";
@@ -654,9 +654,9 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
     const people = await repo.invitable("s", "l1", "email");
     expect(people.map((p) => [p.email, p.phone, p.name]).sort()).toEqual([["a@x.test", "+359881234567", "Ann"], ["b@x.test", null, null]]);
     const stored = await raw.invitable("s", "l1", "email");
-    for (const p of stored) expect(p.email).toMatch(/^kv:enc:1:k1:/);
-    expect(stored.find((p) => p.phone)!.phone).toMatch(/^kv:enc:1:k1:/);
-    expect(stored.find((p) => p.name)!.name).toMatch(/^kv:enc:1:k1:/);
+    for (const p of stored) expect(p.email).toMatch(/^kv:enc:2:k1:/);
+    expect(stored.find((p) => p.phone)!.phone).toMatch(/^kv:enc:2:k1:/);
+    expect(stored.find((p) => p.name)!.name).toMatch(/^kv:enc:2:k1:/);
     expect(await repo.invitable("s", "l1", "sms")).toEqual([expect.objectContaining({ phone: "+359881234567" })]);
 
     const b = people.find((p) => p.email === "b@x.test")!;
@@ -765,8 +765,8 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
       expect((await onlyNew.listWebhooks("s")).map((w) => w.secret).sort()).toEqual(["sec1", "sec2"]);
       expect((await onlyNew.invitable("s", "l1", "email"))[0]).toMatchObject({ email: "a@x.test", name: "Ann" });
       expect((await onlyNew.invitable("s", "l2", "sms"))[0]).toMatchObject({ phone: "+359881234567" });
-      for (const w of await plain.listWebhooks("s")) expect(w.secret).toMatch(/^kv:enc:1:k2:/);
-      expect((await plain.invitable("s", "l1", "email"))[0]!.email).toMatch(/^kv:enc:1:k2:/);
+      for (const w of await plain.listWebhooks("s")) expect(w.secret).toMatch(/^kv:enc:2:k2:/);
+      expect((await plain.invitable("s", "l1", "email"))[0]!.email).toMatch(/^kv:enc:2:k2:/);
       expect(await both.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 0, contacts: 0, users: 0 });
     });
 
@@ -809,6 +809,130 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
       expect((await onlyNew.listResponses("s")).filter((r) => /^n\d+$/.test(String(r.answers.name))).length).toBe(517);
       expect((await onlyNew.listRevisions("s", ids[2]!))).toHaveLength(1);
     }, 60_000);
+  });
+
+  describe("the second sealed format: a value opens only in its place (M93)", () => {
+    const k1 = Buffer.alloc(32, 1).toString("base64");
+    const keys = { keys: { k1 }, current: "k1" };
+    const zeros = { responses: 0, files: 0, webhooks: 0, contacts: 0, users: 0 };
+    const at = "2026-01-01T00:00:00.000Z";
+    const piiSurvey = { schemaVersion: 1, id: "s", title: "S", pages: [{ id: "p", elements: [{ id: "name", type: "text", title: "Name", pii: true }] }] } as unknown as Survey;
+    /** `update t set c = (the c of row `from`) where id = `to``, written so MySQL takes it too. */
+    const copy = (table: string, column: string, from: string, to: string) =>
+      `update ${table} set ${column} = (select ${column} from (select ${column} from ${table} where id = '${from}') x) where id = '${to}'`;
+
+    it("does not open a sealed answer, contact or webhook secret copied to another row", async () => {
+      const repo = await make({ encryption: keys });
+      await repo.createSurvey(piiSurvey);
+      const a = await repo.saveResponse("s", { answers: { name: "Ann" } });
+      const b = await repo.saveResponse("s", { answers: { name: "Bob" } });
+      const draft = await repo.savePartialResponse("s", { answers: { name: "Cy" }, status: "partial" }, "h");
+      expect((await repo.loadResponse("s", draft.id))!.response.answers).toEqual({ name: "Cy" });
+      expect((await repo.updateResponse("s", draft.id, { answers: { name: "Cyd" } })).answers).toEqual({ name: "Cyd" });
+      await rawOf(repo).exec(copy("responses", "answers", a.id, b.id));
+      expect((await repo.loadResponse("s", a.id))!.response.answers).toEqual({ name: "Ann" });
+      await expect(repo.loadResponse("s", b.id)).rejects.toThrow();
+      await expect(repo.listResponses("s")).rejects.toThrow();
+
+      const one = await repo.createWebhook({ surveyId: "s", url: "https://x.test/1", events: ["response.completed"], secret: "sec1" });
+      const two = await repo.createWebhook({ surveyId: "s", url: "https://x.test/2", events: ["response.completed"], secret: "sec2" });
+      await repo.createDelivery({ webhookId: two.id, event: "response.completed", payload: "{}" });
+      expect((await repo.dueDeliveries("2999-01-01T00:00:00.000Z", 10))[0]!.secret).toBe("sec2");
+      await rawOf(repo).exec(copy("webhooks", "secret", one.id, two.id));
+      await expect(repo.listWebhooks("s")).rejects.toThrow();
+      await expect(repo.dueDeliveries("2999-01-01T00:00:00.000Z", 10)).rejects.toThrow();
+
+      await repo.createList("s", { id: "l1", name: "L", createdAt: at }, [{ email: "a@x.test", name: "Ann" }, { email: "b@x.test" }]);
+      const people = await repo.invitable("s", "l1", "email");
+      expect(people.map((p) => p.email).sort()).toEqual(["a@x.test", "b@x.test"]);
+      await rawOf(repo).exec(copy("contacts", "email", people[0]!.id, people[1]!.id));
+      await expect(repo.invitable("s", "l1", "email")).rejects.toThrow();
+    });
+
+    it("moves everything from the first format to the second with `reencrypt`, and back with `format: 1`", async () => {
+      // Without a key (to see what the database holds), as 0.6 wrote, and as this release writes.
+      const [plain, first, second, strict] = (await share([{}, { encryption: { ...keys, format: 1 } }, { encryption: keys }, { encryption: { ...keys, readV1: false } }])) as [DrizzleRepository, DrizzleRepository, DrizzleRepository, DrizzleRepository];
+      await first.createSurvey(piiSurvey);
+      const r = await first.saveResponse("s", { answers: { name: "Ann" } });
+      await first.editAnswers("s", r.id, { name: "Anna" }, "u", "typo");
+      await first.createWebhook({ surveyId: "s", url: "https://x.test/h", events: ["response.completed"], secret: "sec" });
+      await first.createList("s", { id: "l1", name: "L", createdAt: at }, [{ email: "a@x.test", name: "Ann", phone: "+359881234567" }]);
+      const owner = (await first.createFirstOwner({ email: "boss@x.test", name: "Boss", passwordHash: "h1" }, at))!;
+      const factor = { secret: "ABCDEFGHIJKLMNOP", step: 5, recovery: ["h-a"] };
+      await first.setTwoFactor(owner.id, factor);
+      const stored = async () => JSON.stringify([await plain.listResponses("s"), await plain.listRevisions("s", r.id), await plain.listWebhooks("s"), await plain.invitable("s", "l1", "email")]);
+      const read = async (repo: DrizzleRepository) => ({
+        answers: (await repo.loadResponse("s", r.id))!.response.answers,
+        revisions: (await repo.listRevisions("s", r.id)).map((v) => [v.before, v.after]),
+        original: (await repo.originalAnswers("s")).get(r.id),
+        webhook: (await repo.listWebhooks("s"))[0]!.secret,
+        contact: (await repo.invitable("s", "l1", "email")).map((p) => [p.email, p.phone, p.name]),
+        factor: (await repo.localCredentials("boss@x.test"))!.twoFactor,
+      });
+      const expected = { answers: { name: "Anna" }, revisions: [[{ name: "Ann" }, { name: "Anna" }]], original: { name: "Ann" }, webhook: "sec", contact: [["a@x.test", "+359881234567", "Ann"]], factor };
+      expect(await stored()).toContain("kv:enc:1:k1:");
+      expect(await stored()).not.toContain("kv:enc:2:");
+      // The new release reads the first format, and a server that refuses it says what to run.
+      expect(await read(second)).toEqual(expected);
+      await expect(strict.loadResponse("s", r.id)).rejects.toThrow("reencrypt");
+      await expect(strict.listWebhooks("s")).rejects.toThrow("reencrypt");
+
+      expect(await second.reencrypt()).toEqual({ responses: 1, files: 0, webhooks: 1, contacts: 1, users: 1 });
+      expect(await stored()).toContain("kv:enc:2:k1:");
+      expect(await stored()).not.toContain("kv:enc:1:");
+      expect(await second.reencrypt()).toEqual(zeros);
+      expect(await read(second)).toEqual(expected);
+      expect(await read(strict)).toEqual(expected);
+
+      expect(await first.reencrypt()).toEqual({ responses: 1, files: 0, webhooks: 1, contacts: 1, users: 1 });
+      expect(await stored()).toContain("kv:enc:1:k1:");
+      expect(await stored()).not.toContain("kv:enc:2:");
+      expect(await first.reencrypt()).toEqual(zeros);
+      expect(await read(first)).toEqual(expected);
+    });
+
+    it("moves files too, in the database and in a file store", async () => {
+      for (const store of [undefined, memoryFileStore()]) {
+        const options = (encryption: Record<string, unknown>) => ({ encryption, ...(store ? { fileStore: store } : {}) }) as never;
+        const [first, second] = (await share([options({ ...keys, format: 1 }), options(keys)])) as [DrizzleRepository, DrizzleRepository];
+        await first.createSurvey(survey("s"));
+        const bytes = new Uint8Array([1, 2, 3, 4, 5]);
+        const old = await first.saveFile({ surveyId: "s", questionId: "q", name: "a.bin", type: "application/octet-stream", size: 5 }, bytes);
+        const fresh = await second.saveFile({ surveyId: "s", questionId: "q", name: "b.bin", type: "application/octet-stream", size: 5 }, bytes);
+        expect([...(await second.loadFile("s", old.id))!.data]).toEqual([...bytes]);
+        expect(await second.reencrypt()).toEqual({ ...zeros, files: 1 });
+        expect(await second.reencrypt()).toEqual(zeros);
+        for (const f of [old, fresh]) expect([...(await second.loadFile("s", f.id))!.data]).toEqual([...bytes]);
+        if (store) for (const f of [old, fresh]) expect(Buffer.from(store.objects.get(`s/${f.id}`)!.subarray(0, 4)).toString()).toBe("KVE2");
+        expect(await first.reencrypt()).toEqual({ ...zeros, files: 2 });
+        for (const f of [old, fresh]) expect([...(await first.loadFile("s", f.id))!.data]).toEqual([...bytes]);
+        if (store) for (const f of [old, fresh]) expect(Buffer.from(store.objects.get(`s/${f.id}`)!.subarray(0, 4)).toString()).toBe("KVE1");
+      }
+    });
+
+    it("leaves a response alone that was written while `reencrypt` had it read: the newer answers stay", async () => {
+      const [first, second] = (await share([{ encryption: { ...keys, format: 1 } }, { encryption: keys }])) as [DrizzleRepository, DrizzleRepository];
+      await first.createSurvey(piiSurvey);
+      const changed = await first.saveResponse("s", { answers: { name: "Ann" } });
+      const still = await first.saveResponse("s", { answers: { name: "Bob" } });
+      await new Promise((done) => setTimeout(done, 5));
+      // `reencrypt` loads a row's survey between reading the row and writing it back: a respondent's edit lands there.
+      const loadSurvey = second.loadSurvey.bind(second);
+      let raced = false;
+      second.loadSurvey = async (id) => {
+        if (!raced) {
+          raced = true;
+          await second.updateResponse("s", changed.id, { answers: { name: "Anna" } });
+        }
+        return loadSurvey(id);
+      };
+      expect(await second.reencrypt()).toEqual({ ...zeros, responses: 1, skippedResponses: 1 });
+      second.loadSurvey = loadSurvey;
+      expect((await second.loadResponse("s", changed.id))!.response.answers).toEqual({ name: "Anna" });
+      expect((await second.loadResponse("s", still.id))!.response.answers).toEqual({ name: "Bob" });
+      // The write that won was in the configured format already, so the next run finds nothing.
+      expect(await second.reencrypt()).toEqual(zeros);
+    });
   });
 });
 

@@ -11,7 +11,7 @@ import { RESPONDENT_ACTIONS, type Authorize } from "./auth.js";
 import { LOCAL_SUBJECT, sameOriginWrite, sessionOf } from "./oidc.js";
 import type { KvestoDb } from "./db/sqlite.js";
 import { apiTokens, invitations, memberships, surveyShares, surveys, users, workspaces } from "./db/schema.js";
-import { openText, sealText, SEALED_PREFIX, type Encryption } from "./encryption.js";
+import { openText, sealText, SEALED_PREFIX, textPlace, type Encryption } from "./encryption.js";
 import { ROLE_ACTIONS, ROLES, SITE_ACTIONS, type Role } from "./tokens.js";
 
 /** Whether a database error is a unique index refusing a second row with the same key (SQLite, Postgres or MySQL). */
@@ -62,15 +62,17 @@ export const decodeTwoFactor = (text: string | null): TwoFactor | null => {
     return null;
   }
 };
-/** The second factor as the column holds it: sealed with the encryption keys when they are set (audit S7c). */
-export const storedTwoFactor = (enc: Encryption | null, t: TwoFactor): string => sealText(enc, encodeTwoFactor(t));
+/** Where a user's second factor is sealed: the value opens only in that user's row (M93). */
+export const twoFactorPlace = (userId: string) => textPlace("users", userId, "totp");
+/** The second factor as the column holds it: sealed with the encryption keys when they are set (audit S7c), for its user. */
+export const storedTwoFactor = (enc: Encryption | null, t: TwoFactor, userId: string): string => sealText(enc, encodeTwoFactor(t), twoFactorPlace(userId));
 /**
  * The second factor from the column. One stored before the keys were set is read as it is. A sealed one with no keys
- * to open it is an error, never "no second factor".
+ * to open it is an error, never "no second factor"; so is one that was sealed for another user.
  */
-export const readTwoFactor = (enc: Encryption | null, text: string | null): TwoFactor | null => {
+export const readTwoFactor = (enc: Encryption | null, text: string | null, userId: string): TwoFactor | null => {
   if (!enc && text?.startsWith(SEALED_PREFIX)) throw new Error("The second factor is sealed with the encryption keys: set KVESTO_ENCRYPTION_KEYS");
-  return decodeTwoFactor(openText(enc, text));
+  return decodeTwoFactor(openText(enc, text, twoFactorPlace(userId)));
 };
 /** Whether two second factors are the same (a swap compares what is stored with what the request read). */
 export const sameTwoFactor = (a: TwoFactor | null, b: TwoFactor) => a !== null && encodeTwoFactor(a) === encodeTwoFactor(b);
@@ -420,17 +422,17 @@ export function workspaceStore(db: KvestoDb, enc: Encryption | null = null): Wor
         .from(users)
         .where(and(eq(users.email, email.trim().toLowerCase()), isNotNull(users.passwordHash)))
         .get();
-      return row ? { user: rowUser(row), passwordHash: row.passwordHash!, twoFactor: readTwoFactor(enc, row.totp) } : null;
+      return row ? { user: rowUser(row), passwordHash: row.passwordHash!, twoFactor: readTwoFactor(enc, row.totp, row.id) } : null;
     },
     async setTwoFactor(userId, value, endSessionsAt) {
       const ended = endSessionsAt === undefined ? {} : { sessionsValidAfter: Date.parse(endSessionsAt) };
-      await db.update(users).set({ totp: value ? storedTwoFactor(enc, value) : null, ...ended }).where(eq(users.id, userId)).run();
+      await db.update(users).set({ totp: value ? storedTwoFactor(enc, value, userId) : null, ...ended }).where(eq(users.id, userId)).run();
     },
     async swapTwoFactor(userId, expected, next) {
       // A sealed value differs each time it is written: compare it opened, then replace exactly the text that was read.
       const row = await db.select({ totp: users.totp }).from(users).where(eq(users.id, userId)).get();
-      if (!row?.totp || !sameTwoFactor(readTwoFactor(enc, row.totp), expected)) return false;
-      const done = await db.update(users).set({ totp: storedTwoFactor(enc, next) }).where(and(eq(users.id, userId), eq(users.totp, row.totp))).run();
+      if (!row?.totp || !sameTwoFactor(readTwoFactor(enc, row.totp, userId), expected)) return false;
+      const done = await db.update(users).set({ totp: storedTwoFactor(enc, next, userId) }).where(and(eq(users.id, userId), eq(users.totp, row.totp))).run();
       return done.changes > 0;
     },
     async setPassword(userId, passwordHash, endSessionsAt) {

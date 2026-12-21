@@ -250,18 +250,18 @@ export function sharedWorkspaceStore(db: PgDb, t: PgTables, d: Dialect, enc: Enc
         .from(users)
         .where(and(eq(users.email, email.trim().toLowerCase()), isNotNull(users.passwordHash)))
         )[0];
-      return row ? { user: rowUser(row), passwordHash: row.passwordHash!, twoFactor: readTwoFactor(enc, row.totp) } : null;
+      return row ? { user: rowUser(row), passwordHash: row.passwordHash!, twoFactor: readTwoFactor(enc, row.totp, row.id) } : null;
     },
     async setTwoFactor(userId, value, endSessionsAt) {
       const ended = endSessionsAt === undefined ? {} : { sessionsValidAfter: Date.parse(endSessionsAt) };
-      await db.update(users).set({ totp: value ? storedTwoFactor(enc, value) : null, ...ended }).where(eq(users.id, userId));
+      await db.update(users).set({ totp: value ? storedTwoFactor(enc, value, userId) : null, ...ended }).where(eq(users.id, userId));
     },
     async swapTwoFactor(userId, expected, next) {
       const found = await d.transaction(db, async (tx) => {
         const row = (await tx.select({ totp: users.totp }).from(users).where(eq(users.id, userId)).for("update"))[0];
         // A sealed value differs each time it is written: compare it opened.
-        if (!row?.totp || !sameTwoFactor(readTwoFactor(enc, row.totp), expected)) return false;
-        await tx.update(users).set({ totp: storedTwoFactor(enc, next) }).where(eq(users.id, userId));
+        if (!row?.totp || !sameTwoFactor(readTwoFactor(enc, row.totp, userId), expected)) return false;
+        await tx.update(users).set({ totp: storedTwoFactor(enc, next, userId) }).where(eq(users.id, userId));
         return true;
       });
       return found;

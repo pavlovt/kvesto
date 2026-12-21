@@ -8,7 +8,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { drizzle } from "drizzle-orm/mysql2";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Survey } from "@kvesto/schema";
-import { mysqlRepository, type DrizzleRepository } from "../src/index.js";
+import { answersPlace, createEncryption, mysqlRepository, placeAt, type DrizzleRepository } from "../src/index.js";
 import * as mysqlTables from "../src/mysql/schema.js";
 
 // Ids and ciphertexts come out the same on every run.
@@ -164,12 +164,15 @@ const calls: Record<string, (r: DrizzleRepository) => Promise<unknown>> = {
 let mode: "empty" | "one" = "empty";
 let budget = 0;
 const log: string[] = [];
+/** Rows for the next selects, one entry each, before `mode` answers again. */
+const scripted: unknown[][][] = [];
 /** A client with no `getConnection`: Drizzle treats it as a single connection, and runs transactions on it. */
 const client = {
   async query(q: string | { sql: string }) {
     if (++budget > 300) throw new Error("fake client: too many statements for one call");
     const text = typeof q === "string" ? q : q.sql;
-    return /^\s*\(?select/i.test(text) ? [mode === "one" ? [Array(40).fill(null)] : [], []] : [{ affectedRows: 1, insertId: 0 }, undefined];
+    if (!/^\s*\(?select/i.test(text)) return [{ affectedRows: 1, insertId: 0 }, undefined];
+    return [scripted.shift() ?? (mode === "one" ? [Array(40).fill(null)] : []), []];
   },
 };
 
@@ -186,10 +189,11 @@ describe("MySQL statements", () => {
     vi.useRealTimers();
   });
 
+  const key = Buffer.alloc(32, 1).toString("base64");
   const repo = () => {
     const db = drizzle(client as never, { schema: mysqlTables, mode: "default", logger: { logQuery: (q: string, p: unknown[]) => void log.push(`${q} -- ${JSON.stringify(p)}`) } });
     const fileStore = { put: async () => undefined, get: async () => null, delete: async () => undefined };
-    return mysqlRepository(db as never, { encryption: { keys: { k1: Buffer.alloc(32, 1).toString("base64") }, current: "k1" }, fileStore });
+    return mysqlRepository(db as never, { encryption: { keys: { k1: key }, current: "k1" }, fileStore });
   };
 
   it("covers every method", () => {
@@ -219,6 +223,14 @@ describe("MySQL statements", () => {
         }
       }
     }
+    // `reencrypt` with something to move (neither mode above gives it a sealed answer): a response in the first sealed
+    // format, then no survey for it. It is written back only if it is still as it was read (M93).
+    log.push("## reencrypt (a response in the first format)");
+    mode = "empty";
+    budget = 0;
+    const first = createEncryption({ keys: { k1: key }, current: "k1", format: 1 }).sealValue("a", placeAt(answersPlace("s1", "r1"), ["q"]));
+    scripted.push([["r1", "s1", { q: first }, at]], []);
+    log.push(`=> ${JSON.stringify(await r.reencrypt())}`);
     await expect(log.join("\n") + "\n").toMatchFileSnapshot("./__snapshots__/mysql-sql.txt");
   });
 });

@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Contact, Invite, InvitationStore } from "../invitations.js";
 import type { PgDb } from "../pg/db.js";
-import { openText, sealText, type Encryption } from "../encryption.js";
+import { openText, sealText, textPlace, type Encryption } from "../encryption.js";
 import type { PgTables } from "./dialect.js";
 
 const rowInvite = (r: PgTables["surveyInvites"]["$inferSelect"]): Invite => ({ ...r });
@@ -15,7 +15,9 @@ const rowInvite = (r: PgTables["surveyInvites"]["$inferSelect"]): Invite => ({ .
 /** The store for the Drizzle database. With `enc`, contacts' addresses and names are stored encrypted. */
 export function sharedInvitationStore(db: PgDb, t: PgTables, enc: Encryption | null = null): InvitationStore {
   const { contactLists, contacts, surveyInvites } = t;
-  const rowContact = (r: typeof contacts.$inferSelect): Contact => ({ id: r.id, listId: r.listId, surveyId: r.surveyId, email: openText(enc, r.email), phone: openText(enc, r.phone), name: openText(enc, r.name), unsubscribedAt: r.unsubscribedAt });
+  /** Where a contact's column is sealed: the value opens only in that row and column (M93). */
+  const cell = (id: string, column: "email" | "phone" | "name") => textPlace("contacts", id, column);
+  const rowContact = (r: typeof contacts.$inferSelect): Contact => ({ id: r.id, listId: r.listId, surveyId: r.surveyId, email: openText(enc, r.email, cell(r.id, "email")), phone: openText(enc, r.phone, cell(r.id, "phone")), name: openText(enc, r.name, cell(r.id, "name")), unsubscribedAt: r.unsubscribedAt });
   const countBy = (surveyId: string) =>
     db
       .select({
@@ -33,15 +35,17 @@ export function sharedInvitationStore(db: PgDb, t: PgTables, enc: Encryption | n
     async createList(surveyId, list, people) {
       // Someone who unsubscribed from this survey stays unsubscribed on a new list.
       const off = await db.select().from(contacts).where(and(eq(contacts.surveyId, surveyId), sql`${contacts.unsubscribedAt} is not null`));
-      const offEmails = new Set(off.flatMap((c) => (c.email ? [openText(enc, c.email)] : [])));
-      const offPhones = new Set(off.flatMap((c) => (c.phone ? [openText(enc, c.phone)] : [])));
+      const offEmails = new Set(off.flatMap((c) => (c.email ? [openText(enc, c.email, cell(c.id, "email"))] : [])));
+      const offPhones = new Set(off.flatMap((c) => (c.phone ? [openText(enc, c.phone, cell(c.id, "phone"))] : [])));
       await db.transaction(async (tx) => {
         await tx.insert(contactLists).values({ ...list, surveyId });
         for (const p of people) {
           const email = p.email?.trim().toLowerCase() || null;
           const phone = p.phone?.replace(/[\s()-]/g, "") || null;
           const unsubscribedAt = (email && offEmails.has(email)) || (phone && offPhones.has(phone)) ? list.createdAt : null;
-          await tx.insert(contacts).values({ id: `ct_${randomUUID()}`, listId: list.id, surveyId, email: sealText(enc, email), phone: sealText(enc, phone), name: sealText(enc, p.name?.trim() || null), unsubscribedAt });
+          // The row's id first: its sealed values are tied to it.
+          const id = `ct_${randomUUID()}`;
+          await tx.insert(contacts).values({ id, listId: list.id, surveyId, email: sealText(enc, email, cell(id, "email")), phone: sealText(enc, phone, cell(id, "phone")), name: sealText(enc, p.name?.trim() || null, cell(id, "name")), unsubscribedAt });
         }
       });
     },
@@ -108,7 +112,7 @@ export function sharedInvitationStore(db: PgDb, t: PgTables, enc: Encryption | n
       const { email, phone } = found.contact;
       // Matched here rather than in SQL: with encryption on, each stored address is sealed differently.
       const people = await db.select({ id: contacts.id, email: contacts.email, phone: contacts.phone }).from(contacts).where(and(eq(contacts.surveyId, surveyId), isNull(contacts.unsubscribedAt)));
-      const same = people.filter((p) => p.id === found.contact.id || (email && openText(enc, p.email) === email) || (phone && openText(enc, p.phone) === phone)).map((p) => p.id);
+      const same = people.filter((p) => p.id === found.contact.id || (email && openText(enc, p.email, cell(p.id, "email")) === email) || (phone && openText(enc, p.phone, cell(p.id, "phone")) === phone)).map((p) => p.id);
       if (same.length) await db.update(contacts).set({ unsubscribedAt: at }).where(and(inArray(contacts.id, same), isNull(contacts.unsubscribedAt)));
       return true;
     },
