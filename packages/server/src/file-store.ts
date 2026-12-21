@@ -98,8 +98,14 @@ export interface S3Options {
   forcePathStyle?: boolean;
   /** A folder inside the bucket, e.g. `kvesto/`. */
   prefix?: string;
+  /** The time limit of every request to the bucket, in milliseconds; a request that takes longer is aborted. Default: 30,000. */
+  timeoutMs?: number;
   fetch?: typeof fetch;
 }
+
+/** What S3 accepts in one `DeleteObjects` call. */
+const DELETE_BATCH = 1000;
+const xmlEscape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 
 /** Files in an S3-compatible bucket, signed with Signature Version 4 (no SDK needed). */
 export function s3FileStore(options: S3Options): FileStore {
@@ -118,9 +124,9 @@ export function s3FileStore(options: S3Options): FileStore {
     }
     return url;
   };
-  const request = (method: string, key: string, body?: Uint8Array, type?: string) => {
-    const url = urlOf(key);
-    const headers = signV4({
+  const timeoutMs = options.timeoutMs ?? 30_000;
+  const send = (method: string, url: URL, body?: Uint8Array, headers?: Record<string, string>) => {
+    const signed = signV4({
       method,
       url,
       payloadHash: sha256(body ?? ""),
@@ -128,12 +134,13 @@ export function s3FileStore(options: S3Options): FileStore {
       accessKeyId: options.accessKeyId,
       secretAccessKey: options.secretAccessKey,
       ...(options.sessionToken ? { sessionToken: options.sessionToken } : {}),
-      ...(type ? { headers: { "content-type": type } } : {}),
+      ...(headers ? { headers } : {}),
     });
-    // `host` is set by fetch itself.
-    const { host: _host, ...send } = headers;
-    return doFetch(url, { method, headers: send, ...(body ? { body: body as Uint8Array<ArrayBuffer> } : {}) });
+    // `host` is set by fetch itself. The signal also covers reading the body.
+    const { host: _host, ...rest } = signed;
+    return doFetch(url, { method, headers: rest, signal: AbortSignal.timeout(timeoutMs), ...(body ? { body: body as Uint8Array<ArrayBuffer> } : {}) });
   };
+  const request = (method: string, key: string, body?: Uint8Array, type?: string) => send(method, urlOf(key), body, type ? { "content-type": type } : undefined);
   return {
     async put(key, data, type) {
       const res = await request("PUT", key, data, type);
@@ -146,9 +153,20 @@ export function s3FileStore(options: S3Options): FileStore {
       return new Uint8Array(await res.arrayBuffer());
     },
     async delete(keys) {
-      for (const key of keys) {
-        const res = await request("DELETE", key);
-        if (!res.ok && res.status !== 404) throw new Error(`Deleting a file from the bucket failed: HTTP ${res.status}`);
+      for (let i = 0; i < keys.length; i += DELETE_BATCH) {
+        const objects = keys.slice(i, i + DELETE_BATCH).map((k) => `<Object><Key>${xmlEscape(`${options.prefix ?? ""}${k}`)}</Key></Object>`);
+        const body = new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?><Delete><Quiet>true</Quiet>${objects.join("")}</Delete>`);
+        // The bucket's own URL with `?delete`: the keys (with the prefix) are in the body.
+        const url = new URL(base);
+        if (pathStyle) url.pathname = `${base.pathname.replace(/\/$/, "")}/${encode(options.bucket)}`;
+        else url.hostname = `${options.bucket}.${base.hostname}`;
+        url.searchParams.set("delete", "");
+        const md5 = createHash("md5").update(body).digest("base64");
+        const res = await send("POST", url, body, { "content-type": "application/xml", "content-md5": md5 });
+        if (!res.ok) throw new Error(`Deleting files from the bucket failed: HTTP ${res.status}`);
+        // A 200 can still carry per-key errors. A key that is already gone is not one.
+        const codes = [...(await res.text()).matchAll(/<Error>[\s\S]*?<Code>([^<]*)<\/Code>[\s\S]*?<\/Error>/g)].map((m) => m[1]!).filter((c) => c !== "NoSuchKey");
+        if (codes.length) throw new Error(`Deleting files from the bucket failed: ${codes[0]} (${codes.length} of ${objects.length})`);
       }
     },
   };

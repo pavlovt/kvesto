@@ -40,6 +40,10 @@ describe("s3FileStore", () => {
         objects.set(key, { body: new Uint8Array(init!.body as Uint8Array), type: headers.get("content-type") });
         return new Response(null, { status: 200 });
       }
+      if (method === "POST" && url.searchParams.has("delete")) {
+        for (const m of new TextDecoder().decode(init!.body as Uint8Array).matchAll(/<Key>([^<]*)<\/Key>/g)) objects.delete(`/${m[1]}`);
+        return new Response("<DeleteResult/>", { status: 200 });
+      }
       if (method === "DELETE") {
         objects.delete(key);
         return new Response(null, { status: 204 });
@@ -71,6 +75,68 @@ describe("s3FileStore", () => {
     const broken = s3FileStore({ ...credentials, fetch: (async () => new Response("denied", { status: 403 })) as unknown as typeof globalThis.fetch });
     await expect(broken.put("k", new Uint8Array(1), "x/y")).rejects.toThrow("HTTP 403");
     await expect(broken.get("k")).rejects.toThrow("HTTP 403");
+  });
+});
+
+describe("s3FileStore limits (M93)", () => {
+  const credentials = { bucket: "surveys", region: "eu-west-1", accessKeyId: "AKID", secretAccessKey: "secret" };
+  const keys = (n: number) => Array.from({ length: n }, (_, i) => `up/f${i}.bin`);
+
+  it("deletes with DeleteObjects in batches of 1,000", async () => {
+    const calls: { method: string; url: string; body: string; md5: string | null }[] = [];
+    const fetch = (async (input: URL | string, init?: RequestInit) => {
+      calls.push({ method: init!.method!, url: String(input), body: new TextDecoder().decode(init!.body as Uint8Array), md5: new Headers(init!.headers).get("content-md5") });
+      return new Response("<DeleteResult></DeleteResult>", { status: 200 });
+    }) as unknown as typeof globalThis.fetch;
+    const store = s3FileStore({ ...credentials, prefix: "kvesto/", fetch });
+    await store.delete(keys(2500));
+    expect(calls.map((c) => c.method)).toEqual(["POST", "POST", "POST"]);
+    expect(calls.every((c) => new URL(c.url).searchParams.has("delete") && c.md5)).toBe(true);
+    expect(calls.map((c) => (c.body.match(/<Object>/g) ?? []).length)).toEqual([1000, 1000, 500]);
+    expect(calls[0]!.body).toContain("<Key>kvesto/up/f0.bin</Key>");
+    await store.delete([]);
+    expect(calls).toHaveLength(3);
+  });
+
+  it("escapes keys and reports per-key errors of a batch", async () => {
+    let body = "";
+    const ok = (async (_u: URL | string, init?: RequestInit) => {
+      body = new TextDecoder().decode(init!.body as Uint8Array);
+      return new Response("<DeleteResult></DeleteResult>");
+    }) as unknown as typeof globalThis.fetch;
+    await s3FileStore({ ...credentials, fetch: ok }).delete(["a&b<c>.png"]);
+    expect(body).toContain("<Key>a&amp;b&lt;c&gt;.png</Key>");
+    const partial = (async () =>
+      new Response("<DeleteResult><Error><Key>k</Key><Code>AccessDenied</Code></Error></DeleteResult>")) as unknown as typeof globalThis.fetch;
+    await expect(s3FileStore({ ...credentials, fetch: partial }).delete(["k"])).rejects.toThrow("AccessDenied");
+    const missing = (async () =>
+      new Response("<DeleteResult><Error><Key>k</Key><Code>NoSuchKey</Code></Error></DeleteResult>")) as unknown as typeof globalThis.fetch;
+    await expect(s3FileStore({ ...credentials, fetch: missing }).delete(["k"])).resolves.toBeUndefined();
+  });
+
+  it("aborts a request that hangs, after the time limit", async () => {
+    const seenSignals: (AbortSignal | undefined)[] = [];
+    const hang = ((_u: URL | string, init?: RequestInit) => {
+      seenSignals.push(init?.signal ?? undefined);
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+      });
+    }) as unknown as typeof globalThis.fetch;
+    const store = s3FileStore({ ...credentials, timeoutMs: 20, fetch: hang });
+    await expect(store.get("k")).rejects.toThrow();
+    await expect(store.put("k", new Uint8Array(1), "x/y")).rejects.toThrow();
+    await expect(store.delete(["k"])).rejects.toThrow();
+    expect(seenSignals.every((s) => s?.aborted)).toBe(true);
+  });
+
+  it("puts a time limit on every request by default", async () => {
+    let signal: AbortSignal | null | undefined;
+    const fetch = (async (_u: URL | string, init?: RequestInit) => {
+      signal = init?.signal;
+      return new Response(null, { status: 404 });
+    }) as unknown as typeof globalThis.fetch;
+    await s3FileStore({ ...credentials, fetch }).get("k");
+    expect(signal).toBeInstanceOf(AbortSignal);
   });
 });
 

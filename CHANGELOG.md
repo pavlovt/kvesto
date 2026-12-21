@@ -126,6 +126,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - Quotas on a hidden field, a variable or a custom function match in the runner and on the server: `matchingQuotas` and `fullQuotas` take the logic options, the runner and the HTTP, memory and local-storage adapters pass the hidden values, and `/quota-check` accepts an optional `hidden` (M93).
 - The offline queue no longer deletes queued responses on a 408, 425 or 429: the flush stops and keeps them for later. A 401 or 403 keeps the response and reports it through `onFailed`. A 409 because the survey is full or already answered calls `onFailed`. A failed IndexedDB open is tried again a few times instead of breaking the queue for good, and `dispose()` closes the database (M93).
 - Dashboard: a failed review request keeps the typed note and comment and shows the error, a late answer for another response is ignored, `Invitations` and `SharedReports` reload when `surveyId` changes, and `SurveyResults` resets its filters and test responses when the survey changes (M93).
+- The S3 file store puts a time limit on every request (`timeoutMs`, default 30 s) and deletes with `DeleteObjects` in batches of 1,000 instead of one request per key (M93).
 
 ### Infrastructure
 
