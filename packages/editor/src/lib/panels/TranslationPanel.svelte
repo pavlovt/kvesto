@@ -41,6 +41,9 @@
   let newLocale = $state("");
   let notice = $state("");
   let busy = $state(false);
+  // Text typed into a row but not saved (a placeholder is missing); it stays in the box, marked on the row.
+  let unsaved = $state<Record<string, string>>({});
+  const unsavedKey = (key: string) => `${locale}\u0000${key}`;
 
   const apply = (next: SurveyInput, mergeKey?: string) => doc.replace($state.snapshot(next) as SurveyInput, mergeKey ? { mergeKey } : {});
 
@@ -59,9 +62,11 @@
   function edit(key: string, value: string) {
     const r = setTranslations(survey, locale, { [key]: value });
     if (r.placeholderMismatches.length) {
+      unsaved[unsavedKey(key)] = value;
       notice = t("translations.placeholderMismatch");
       return;
     }
+    delete unsaved[unsavedKey(key)];
     notice = "";
     apply(r.survey, `translate.${locale}.${key}`);
   }
@@ -206,7 +211,9 @@
                   class={translationClass(row.translation === undefined && row.source !== '', Boolean(row.needsReview))}
                   rows=1
                   aria-label={t('translations.cellLabel', { key: row.key, locale })}
-                  value={row.translation ?? ""}
+                  value={unsaved[unsavedKey(row.key)] ?? row.translation ?? ""}
+                  aria-invalid={unsaved[unsavedKey(row.key)] !== undefined ? 'true' : undefined}
+                  aria-describedby={unsaved[unsavedKey(row.key)] !== undefined ? `kv-tr-unsaved-${row.key}` : undefined}
                   placeholder={row.source}
                   oninput={(e) => edit(row.key, e.currentTarget.value)}
                 )
@@ -215,6 +222,9 @@
                     span '{t("translations.machine")}'
                     button class={buttonClass} type=button onclick={() => apply(markReviewed(survey, locale, [row.key]))} '{t("translations.looksRight")}'
                   }
+                }
+                if unsaved[unsavedKey(row.key)] !== undefined {
+                  span.kv-translations-unsaved id={`kv-tr-unsaved-${row.key}`} class="kv:block kv:text-[0.78rem] kv:text-ui-danger" '{t("translations.notSaved")}'
                 }
                 if broken(row.source, row.translation) {
                   span.kv-translations-broken class="kv:block kv:text-[0.78rem] kv:text-ui-danger" '{t("translations.broken")}'

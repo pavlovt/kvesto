@@ -271,6 +271,7 @@ export const de: EditorLabels = {
   "translations.machine": "Maschinelle Übersetzung, noch nicht geprüft",
   "translations.looksRight": "Passt",
   "translations.broken": "Platzhalter weichen vom Original ab",
+  "translations.notSaved": "Nicht gespeichert: Übernehmen Sie jeden Platzhalter des Originaltexts.",
 
   // generate (continued)
   "generate.notJson": "Die Antwort ist kein JSON: {message}",

@@ -407,11 +407,11 @@ describe("translations in the editor", () => {
     locales: ["en", "de"],
     pages: [{ id: "p1", elements: [{ id: "name", type: "text", title: { en: "Name", de: "Name" } }, { id: "c", type: "text", title: "City" }] }],
   };
-  const mount = (translate?: (t: Record<string, string>) => Record<string, string>) => {
+  const mount = (translate?: (t: Record<string, string>) => Record<string, string>, survey: SurveyInput = multi) => {
     const target = document.createElement("div");
     document.body.append(target);
     const changes: Survey[] = [];
-    const editor = mountEditor(target, { survey: multi, preview: false, onchange: (s) => changes.push(s), ...(translate ? { translate } : {}) });
+    const editor = mountEditor(target, { survey, preview: false, onchange: (s) => changes.push(s), ...(translate ? { translate } : {}) });
     flushSync();
     const $ = <T extends Element = HTMLElement>(sel: string) => target.querySelector<T>(sel)!;
     const click = (text: string) => {
@@ -465,6 +465,38 @@ describe("translations in the editor", () => {
     ui.click("Add language");
     expect(ui.last().locales).toEqual(["en", "de", "fr"]);
     ui.editor.destroy();
+  });
+});
+
+describe("translation rows with a missing placeholder", () => {
+  it("marks the row as not saved, with an accessible message, and clears it once fixed", () => {
+    const target = document.createElement("div");
+    document.body.append(target);
+    const changes: Survey[] = [];
+    const survey: SurveyInput = { schemaVersion: 1, id: "p", title: { en: "Hi {name}" }, locales: ["en", "de"], pages: [{ id: "p1", elements: [{ id: "q", type: "text", title: "Q" }] }] };
+    const editor = mountEditor(target, { survey, preview: false, onchange: (s) => changes.push(s) });
+    flushSync();
+    [...target.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === "Translations")!.click();
+    flushSync();
+    const field = () => target.querySelector<HTMLTextAreaElement>(".kv-translations-table tbody tr textarea")!;
+    const type = (v: string) => {
+      field().value = v;
+      field().dispatchEvent(new Event("input", { bubbles: true }));
+      flushSync();
+    };
+    const before = changes.length;
+    type("Hallo");
+    expect(changes.length).toBe(before);
+    expect(field().value).toBe("Hallo");
+    expect(field().getAttribute("aria-invalid")).toBe("true");
+    const id = field().getAttribute("aria-describedby")!;
+    expect(id).toBeTruthy();
+    expect(target.querySelector(`[id="${id}"]`)!.textContent).toMatch(/not saved/i);
+    type("Hallo {name}");
+    expect(changes.length).toBe(before + 1);
+    expect(field().getAttribute("aria-invalid")).toBeNull();
+    expect(field().getAttribute("aria-describedby")).toBeNull();
+    editor.destroy();
   });
 });
 

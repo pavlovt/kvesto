@@ -271,6 +271,7 @@ export const en = {
   "translations.machine": "Machine translation, not checked yet",
   "translations.looksRight": "Looks right",
   "translations.broken": "Placeholders differ from the original",
+  "translations.notSaved": "Not saved: keep every placeholder of the original text.",
 
   // generate (continued): doc/generate.ts
   "generate.notJson": "The answer is not JSON: {message}",
