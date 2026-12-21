@@ -15,7 +15,7 @@ import type { AppContext } from "../context.js";
 
 /** Respondents' responses: sending, resuming, updating, reading their own and deleting. */
 export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
-  const { options, log, repo, dispatcher, ipOf, spamStore, signingSecret, originOfRequest, resignFiles, canReadPii, overResponseQuota, deleteWithFiles, inviteStore } = ctx;
+  const { options, log, repo, dispatcher, ipOf, spamStore, signingSecret, originOfRequest, resignFiles, canReadPii, overResponseQuota, deleteWithFiles, inviteStore, qualityWindow } = ctx;
   /** Tell webhooks and `onResponse` about a stored response, without delaying the reply. */
   const notify = (survey: Survey, response: SurveyResponse) => {
     const event: WebhookEvent = response.status === "partial" ? "response.updated" : "response.completed";
@@ -256,7 +256,7 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
   /** Quality flags (M79): with `settings.quality`, a completed response gets `meta.quality` (the flags it triggers and how long it took). */
   const withQuality = async <T extends { answers: Answers; meta?: Record<string, unknown> }>(survey: Survey, record: T, partial: boolean): Promise<T> => {
     if (partial || !survey.settings?.quality) return record;
-    const recent = await repo.listResponsesPage(survey.id, { limit: 500, offset: 0, status: "complete" });
+    const recent = await qualityWindow.get(survey.id, JSON.stringify(survey), () => repo.listResponsesPage(survey.id, { limit: 500, offset: 0, status: "complete" }));
     const candidate = { id: "", surveyId: survey.id, createdAt: new Date().toISOString(), answers: record.answers, meta: record.meta } as SurveyResponse;
     return { ...record, meta: { ...record.meta, quality: qualityFlags(survey, candidate, { median: medianSeconds(survey, recent), others: recent }) } };
   };
@@ -323,6 +323,7 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
         );
         if ("refused" in result) return c.json(result.refused, 400);
         const saved = result.stored;
+        qualityWindow.add(id, saved);
         if (invited) await inviteStore!.markCompleted(invited.invite.id, survey.settings?.anonymous ? null : saved.id, new Date().toISOString());
         notify(survey, saved);
         mail(c, survey, saved);
@@ -371,6 +372,7 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
     const found = await ownedResponse(id, responseId, c.req.valid("json").token);
     if (!("response" in found)) return c.json({ error: found.error }, found.status);
     const deleted = await repo.deleteResponse(id, responseId);
+    qualityWindow.drop(id);
     if (deleted) await deleteWithFiles(id, [deleted], originOfRequest(c));
     return c.body(null, 204);
   });
@@ -378,6 +380,7 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
   app.openapi(routes.deleteResponse, async (c) => {
     const { id, responseId } = c.req.valid("param");
     const deleted = await repo.deleteResponse(id, responseId);
+    qualityWindow.drop(id);
     if (!deleted) return c.json({ error: "Response not found" }, 404);
     await deleteWithFiles(id, [deleted], originOfRequest(c));
     return c.body(null, 204);
@@ -458,6 +461,7 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
       );
       if ("refused" in result) return c.json(result.refused, 400);
       updated = result.stored;
+      qualityWindow.drop(id);
     } catch (e) {
       if (e instanceof QuotaFullError) return c.json(quotaFull(survey, e.quotaId), 409);
       if (e instanceof SurveyFullError) return c.json({ error: CLOSED.full[1], reason: "full" as const }, 409);

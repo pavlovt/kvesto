@@ -84,3 +84,33 @@ describe("response quality flags (M79)", () => {
     expect((await send("POST", "/surveys/none/quality/recompute")).status).toBe(404);
   });
 });
+
+describe("the quality window (G3, M93)", () => {
+  it("reads the recent responses once for submissions close together, and still catches a duplicate", async () => {
+    const { send, submit, repository } = setup();
+    await send("POST", "/surveys", survey({ quality: {} }));
+    const list = repository.listResponsesPage.bind(repository);
+    let calls = 0;
+    repository.listResponsesPage = (...args: Parameters<typeof list>) => (calls++, list(...args));
+    await submit({ name: "A", check: "b" }, 60);
+    await submit({ name: "B", check: "b" }, 61);
+    const again = await submit({ name: "A", check: "b" }, 60);
+    expect(again.meta!.quality!.flags).toEqual(["duplicate"]);
+    expect(calls).toBe(1);
+  });
+
+  it("reads again after the survey changes or a response is deleted", async () => {
+    const { send, submit, repository } = setup();
+    await send("POST", "/surveys", survey({ quality: {} }));
+    const list = repository.listResponsesPage.bind(repository);
+    let calls = 0;
+    repository.listResponsesPage = (...args: Parameters<typeof list>) => (calls++, list(...args));
+    const first = await submit({ name: "A", check: "b" }, 60);
+    await send("DELETE", `/surveys/qa/responses/${first.id}`);
+    const second = await submit({ name: "A", check: "b" }, 60);
+    expect(second.meta!.quality!.flags).toEqual([]);
+    await send("PUT", "/surveys/qa", survey({ quality: { speederFraction: 0.4 } }));
+    await submit({ name: "C", check: "b" }, 60);
+    expect(calls).toBe(3);
+  });
+});

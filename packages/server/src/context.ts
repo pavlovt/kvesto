@@ -194,6 +194,44 @@ export function createContext(app: OpenAPIHono, options: CreateAppOptions) {
     return entry.value as Promise<T>;
   };
 
+  /**
+   * The newest completed responses of a survey with quality checks, kept for `QUALITY_WINDOW_MS` (audit G3): every
+   * submission compares itself with them, and loading 500 responses each time is the cost. A new accepted response is
+   * added to the window, so a duplicate sent within it is still caught. At most `QUALITY_WINDOW_SURVEYS` surveys,
+   * the oldest dropped. Per process; `stamp` says which survey definition
+   * the window was read for (a changed survey gets a new one); `drop` forgets a survey's window.
+   */
+  const QUALITY_WINDOW_MS = 5000;
+  const QUALITY_WINDOW_SURVEYS = 100;
+  const QUALITY_WINDOW_SIZE = 500;
+  const qualityWindows = new Map<string, { until: number; stamp: string; value: Promise<SurveyResponse[]> }>();
+  const qualityWindow = {
+    get(surveyId: string, stamp: string, load: () => Promise<SurveyResponse[]>): Promise<SurveyResponse[]> {
+      const now = Date.now();
+      const hit = qualityWindows.get(surveyId);
+      if (hit && hit.until > now && hit.stamp === stamp) return hit.value;
+      qualityWindows.delete(surveyId);
+      for (const [k, v] of qualityWindows) if (v.until <= now) qualityWindows.delete(k);
+      if (qualityWindows.size >= QUALITY_WINDOW_SURVEYS) qualityWindows.delete(qualityWindows.keys().next().value!);
+      const entry = { until: Number.POSITIVE_INFINITY, stamp, value: load() };
+      qualityWindows.set(surveyId, entry);
+      entry.value.then(
+        () => void (entry.until = Date.now() + QUALITY_WINDOW_MS),
+        () => void (qualityWindows.get(surveyId) === entry && qualityWindows.delete(surveyId)),
+      );
+      return entry.value;
+    },
+    /** A response that was stored joins the window (newest first), if there is one. */
+    add(surveyId: string, response: SurveyResponse) {
+      const hit = qualityWindows.get(surveyId);
+      if (!hit || hit.until === Number.POSITIVE_INFINITY) return;
+      hit.value = hit.value.then((list) => [response, ...list].slice(0, QUALITY_WINDOW_SIZE));
+    },
+    drop(surveyId: string) {
+      qualityWindows.delete(surveyId);
+    },
+  };
+
   const hostedHeaders = {
     "x-content-type-options": "nosniff",
     "referrer-policy": "strict-origin-when-cross-origin",
@@ -239,6 +277,7 @@ export function createContext(app: OpenAPIHono, options: CreateAppOptions) {
     hostedHeaders,
     sendAsset,
     memo,
+    qualityWindow,
   };
 }
 
