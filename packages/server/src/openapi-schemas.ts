@@ -32,7 +32,10 @@ export const ChoiceSourceChoices = z
   .openapi("ChoiceSourceChoices", { description: "The choices a source gave, as `{ value, label }`" });
 export const QuotaRefusalBody = z.object({ id: z.string(), name: z.string(), action: z.enum(["end", "skipToPage"]), page: z.string().optional() }).openapi("QuotaRefusal");
 export const QuotaCheckRequest = z
-  .object({ answers: z.record(z.string(), z.unknown()).default({}).openapi({ description: "The answers so far" }) })
+  .object({
+    answers: z.record(z.string(), z.unknown()).default({}).openapi({ description: "The answers so far" }),
+    hidden: z.record(z.string().max(100), z.string().max(500)).optional().openapi({ description: "The respondent's hidden field values, for a quota on one" }),
+  })
   .openapi("QuotaCheckRequest");
 export const QuotaCheckResult = z.object({ full: z.array(QuotaRefusalBody) }).openapi("QuotaCheckResult", { description: "The quotas that are full for those answers" });
 export const TargetingRequest = z

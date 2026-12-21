@@ -316,7 +316,7 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
     const secret = randomBytes(32).toString("base64url");
     try {
       if (!partial) {
-        const quotas = quotasOf(survey, checked.answers, record.meta);
+        const quotas = quotasOf(survey, checked.answers, record.meta, options.functions);
         const max = survey.settings?.maxResponses;
         const result = await storeCommitted(survey, checked.answers, partial, () =>
           repo.saveResponse(id, record, { respondent, tokenHash: hashSecret(secret), ...(quotas ? { quotas } : {}), ...(idempotencyKey ? { idempotencyKey } : {}), ...(max !== undefined ? { maxResponses: max } : {}) }),
@@ -444,7 +444,7 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
     );
     let updated: SurveyResponse;
     try {
-      const quotas = partial ? undefined : quotasOf(survey, checked.answers, record.meta);
+      const quotas = partial ? undefined : quotasOf(survey, checked.answers, record.meta, options.functions);
       // A draft is updated only while it is still one, so another request completing it at the same moment wins once.
       const draft = found.response!.status === "partial";
       const max = draft && !partial ? survey.settings?.maxResponses : undefined;

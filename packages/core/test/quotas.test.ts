@@ -81,3 +81,33 @@ describe("quotas (M46)", () => {
     expect(m.snapshot.page.id).toBe("p2");
   });
 });
+
+describe("quotas on hidden fields, variables and custom functions (B12, M93)", () => {
+  const survey = () =>
+    SurveySchema.parse({
+      ...input([
+        { id: "news", name: "Newsletter", when: { question: "source", op: "eq", value: "newsletter" }, limit: 1, action: "end" },
+        { id: "big", name: "Big", when: { expr: "{double} > 5" }, limit: 1, action: "end" },
+        { id: "vip", name: "Vip", when: { expr: "isVip({source})" }, limit: 1, action: "end" },
+      ]),
+      hiddenFields: ["source"],
+      variables: [{ name: "double", expr: "{n} * 2" }],
+      pages: [{ id: "p1", elements: [{ id: "n", type: "text", inputType: "number", title: "N" }] }],
+    });
+  const ids = (list: { id: string }[]) => list.map((q) => q.id);
+
+  it("match when given the hidden values, the variables and the functions", () => {
+    const s = survey();
+    const functions = { isVip: (v: unknown) => v === "newsletter" };
+    expect(ids(matchingQuotas(s, { n: 3 }, { hidden: { source: "newsletter" }, functions }))).toEqual(["news", "big", "vip"]);
+    expect(ids(matchingQuotas(s, { n: 1 }, { hidden: { source: "ads" }, functions }))).toEqual([]);
+  });
+
+  it("count completed responses by the same options", () => {
+    const s = survey();
+    const functions = { isVip: () => false };
+    const done = [{ id: "a", surveyId: "q", createdAt: "", answers: { n: 3 }, status: "complete" as const, meta: { hidden: { source: "newsletter" } } }];
+    const full = fullQuotas(s, { n: 1 }, done, { hidden: { source: "newsletter" }, functions });
+    expect(ids(full)).toEqual(["news"]);
+  });
+});

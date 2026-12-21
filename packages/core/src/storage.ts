@@ -50,9 +50,10 @@ export interface SurveyStorage extends Partial<LibraryStorage>, Partial<VersionS
   saveResponse(surveyId: string, response: ResponseInput, options?: { resumeToken?: string }): Promise<SurveyResponse>;
   /**
    * The quotas that are full for these answers (M46). The runner asks when the respondent leaves a page, to end
-   * them or skip them ahead before they have answered everything.
+   * them or skip them ahead before they have answered everything. `hidden` are the respondent's hidden field values, which a quota
+   * may be on.
    */
-  checkQuotas?(surveyId: string, answers: Answers): Promise<QuotaRefusal[]>;
+  checkQuotas?(surveyId: string, answers: Answers, hidden?: Record<string, string>): Promise<QuotaRefusal[]>;
   /** Save unfinished answers and return the token to update or resume them with. */
   saveProgress?(surveyId: string, draft: ProgressDraft): Promise<{ token: string }>;
   /** Load the unfinished answers saved under a token, or null. */

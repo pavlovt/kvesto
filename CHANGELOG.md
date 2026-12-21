@@ -123,6 +123,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - `mode: "kiosk"` works in the React, Vue and Svelte wrappers and in `<kvesto-survey>` (they ignored it and showed a plain survey); a destroyed kiosk disposes its model; the element keeps its inline survey when it renders again, no longer renders a survey that finished loading after it left the page, and shows an error (and fires `kvesto-error`) when the survey cannot be loaded (M93).
 - A respondent's file answer can no longer point the dashboard at another host: `isFileUrl` refuses `//…` and `\…` links and `data:` URLs that are not base64 with a media type, and the results show images, audio, video and download links only from the page's own origin, the API's, or a safe base64 `data:` URL, with `rel="noopener noreferrer"`; a host can allow more origins with the new `allowedFileOrigins` prop of `SurveyResults` (M93).
 - Editor: texts in several languages are no longer treated as plain text. "Insert an answer" keeps a translated title, a hotspot label and the quiz feedback keep their other languages when one is edited, and the save message, the outline, the condition choices and the drag announcement show the default language instead of `[object Object]` (M93).
+- Quotas on a hidden field, a variable or a custom function match in the runner and on the server: `matchingQuotas` and `fullQuotas` take the logic options, the runner and the HTTP, memory and local-storage adapters pass the hidden values, and `/quota-check` accepts an optional `hidden` (M93).
 
 ### Infrastructure
 

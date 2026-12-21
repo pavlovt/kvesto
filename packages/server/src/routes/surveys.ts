@@ -2,7 +2,7 @@ import type { OpenAPIHono } from "@hono/zod-openapi";
 import { diffSurvey, surveyAvailability, matchesAnyTrigger, inSample, matchingQuotas, refusalOf, SurveySchema, surveyIssues, type Answers } from "@kvesto/core";
 import type { Context } from "hono";
 import { startToken } from "../abuse.js";
-import { timeLimitOf, withoutAnswerKeys } from "../app-helpers.js";
+import { hiddenOf, timeLimitOf, withoutAnswerKeys } from "../app-helpers.js";
 import type { LibraryStore } from "../repository.js";
 import { userOf, workspaceOf, type WorkspaceStore } from "../workspaces.js";
 import * as routes from "../routes.js";
@@ -10,7 +10,7 @@ import type { AppContext } from "../context.js";
 
 /** The question library, and surveys: list, create, versions, read, save, delete, quotas and targeting. */
 export function registerSurveys(app: OpenAPIHono, ctx: AppContext): void {
-  const { repo, live, signingSecret, authorize, guard, people, scoped, missingFunctions } = ctx;
+  const { options, repo, live, signingSecret, authorize, guard, people, scoped, missingFunctions } = ctx;
   const library = "addLibraryItem" in repo ? (repo as unknown as LibraryStore) : null;
   const NO_LIBRARY = { error: "This repository doesn't store a library" };
   app.openapi(routes.listLibrary, async (c) => (library ? c.json({ items: await library.listLibraryItems(workspaceOf(c) ?? null) }, 200) : c.json(NO_LIBRARY, 501)));
@@ -153,7 +153,9 @@ export function registerSurveys(app: OpenAPIHono, ctx: AppContext): void {
     const { id } = c.req.valid("param");
     const survey = await repo.loadSurvey(id);
     if (!survey) return c.json({ error: "Survey not found" }, 404);
-    const mine = matchingQuotas(survey, c.req.valid("json").answers as Answers);
+    const body = c.req.valid("json");
+    const hidden = hiddenOf(survey, { hidden: body.hidden });
+    const mine = matchingQuotas(survey, body.answers as Answers, { functions: options.functions, ...(Object.keys(hidden).length ? { hidden } : {}) });
     if (!mine.length) return c.json({ full: [] }, 200);
     const counts = await repo.quotaCounts(id);
     return c.json({ full: mine.filter((q) => (counts[q.id] ?? 0) >= q.limit).map(refusalOf) }, 200);

@@ -161,7 +161,8 @@ export function httpStorage(options: HttpStorageOptions): Required<SurveyStorage
             token: opts.resumeToken,
           }))!
         : (await request<SurveyResponse>("POST", `/surveys/${enc(surveyId)}/responses`, withStart(surveyId, response)))!,
-    checkQuotas: async (surveyId, answers) => (await request<{ full: QuotaRefusal[] }>("POST", `/surveys/${enc(surveyId)}/quota-check`, { answers }))!.full,
+    checkQuotas: async (surveyId, answers, hidden) =>
+      (await request<{ full: QuotaRefusal[] }>("POST", `/surveys/${enc(surveyId)}/quota-check`, { answers, ...(hidden && Object.keys(hidden).length ? { hidden } : {}) }))!.full,
     // A partial response on the server; the token is `responseId.secret`, and the secret never goes in a URL.
     saveProgress: async (surveyId, draft) => {
       const body = { answers: draft.answers, status: "partial", meta: { ...draft.meta, progress: { pageIndex: draft.pageIndex, stepId: draft.stepId ?? null } } };

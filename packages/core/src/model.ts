@@ -1140,12 +1140,12 @@ export class SurveyModel {
    */
   private checkQuotas(): void {
     const storage = this.options.storage;
-    if (!storage?.checkQuotas || !this.survey.quotas?.length || !matchingQuotas(this.survey, this.state.logic.answers).length) return;
+    if (!storage?.checkQuotas || !this.survey.quotas?.length || !matchingQuotas(this.survey, this.state.logic.answers, this.logicOptions).length) return;
     this.waiting++;
     this.state = this.compute(this.state);
     for (const l of this.listeners) l(this.state);
     void Promise.resolve()
-      .then(() => storage.checkQuotas!(this.survey.id, { ...this.state.logic.answers }))
+      .then(() => storage.checkQuotas!(this.survey.id, { ...this.state.logic.answers }, { ...this.hidden }))
       .then((full) => {
         if (this.disposed || this.state.status !== "running") return;
         const hit = full[0];

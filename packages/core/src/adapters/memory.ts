@@ -32,9 +32,9 @@ export function memoryStorage(seed: Survey[] = []): LocalSurveyStorage {
         responseCount: responses.get(s.id)?.length ?? 0,
       }));
     },
-    async checkQuotas(surveyId, answers) {
+    async checkQuotas(surveyId, answers, hidden) {
       const survey = surveys.get(surveyId);
-      return survey ? fullQuotas(survey, answers, responses.get(surveyId) ?? []) : [];
+      return survey ? fullQuotas(survey, answers, responses.get(surveyId) ?? [], hidden ? { hidden } : {}) : [];
     },
     async saveProgress(surveyId, draft) {
       const token = draft.token && drafts.has(`${surveyId}/${draft.token}`) ? draft.token : newId();

@@ -60,9 +60,9 @@ export function localStorageStorage(options: LocalStorageOptions = {}): LocalSur
     async deleteLibraryItem(id) {
       write("library", read<LibraryItem[]>("library", []).filter((x) => x.id !== id));
     },
-    async checkQuotas(surveyId, answers) {
+    async checkQuotas(surveyId, answers, hidden) {
       const survey = read<Survey | null>(`survey:${surveyId}`, null);
-      return survey ? fullQuotas(survey, answers, read<SurveyResponse[]>(`responses:${surveyId}`, [])) : [];
+      return survey ? fullQuotas(survey, answers, read<SurveyResponse[]>(`responses:${surveyId}`, []), hidden ? { hidden } : {}) : [];
     },
     // Drafts stay in this browser, one per survey: the token only tells a new draft from an old one.
     async saveProgress(surveyId, draft) {

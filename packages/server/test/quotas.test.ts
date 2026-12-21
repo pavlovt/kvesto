@@ -97,3 +97,48 @@ describe("quotas (M46)", () => {
     expect([401, 403]).toContain((await send("GET", "/surveys/panel/quotas")).status);
   });
 });
+
+describe("quotas on hidden fields and custom functions (B12, M93)", () => {
+  const hiddenSurvey = {
+    schemaVersion: 1,
+    id: "hid",
+    title: "Hid",
+    hiddenFields: ["source"],
+    pages: [{ id: "p1", elements: [{ id: "name", type: "text", title: "Name" }] }],
+    quotas: [
+      { id: "news", name: "Newsletter", when: { question: "source", op: "eq", value: "newsletter" }, limit: 1, action: "end" },
+      { id: "vip", name: "Vip", when: { expr: "isVip({source})" }, limit: 1, action: "end" },
+    ],
+  };
+  async function setupHidden() {
+    const repository = drizzleRepository(createSqliteDb(":memory:"));
+    const app = createApp({ repository, authorize: tokenAuth({ store: repository, adminKeys: [ADMIN] }), functions: { isVip: (v: unknown) => v === "vip" } });
+    const send = (method: string, path: string, body?: unknown, token = "") =>
+      app.request(`http://x.test${path}`, {
+        method,
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      });
+    expect((await send("POST", "/surveys", hiddenSurvey, ADMIN)).status).toBe(201);
+    return send;
+  }
+
+  it("count responses by their hidden values and refuse the one over the limit", async () => {
+    const send = await setupHidden();
+    const submit = (source: string) => send("POST", "/surveys/hid/responses", { answers: { name: "x" }, meta: { hidden: { source } } });
+    expect((await submit("newsletter")).status).toBe(201);
+    const refused = await submit("newsletter");
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ quota: { id: "news" } });
+    expect((await submit("ads")).status).toBe(201);
+  });
+
+  it("check quotas against the hidden values the runner sends", async () => {
+    const send = await setupHidden();
+    await send("POST", "/surveys/hid/responses", { answers: { name: "x" }, meta: { hidden: { source: "newsletter" } } });
+    const check = async (body: unknown) => ((await (await send("POST", "/surveys/hid/quota-check", body)).json()) as { full: { id: string }[] }).full.map((q) => q.id);
+    expect(await check({ answers: {}, hidden: { source: "newsletter" } })).toEqual(["news"]);
+    expect(await check({ answers: {}, hidden: { source: "ads" } })).toEqual([]);
+    expect(await check({ answers: {} })).toEqual([]);
+  });
+});

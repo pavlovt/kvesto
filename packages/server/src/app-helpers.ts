@@ -4,6 +4,7 @@ import {
   collectHidden,
   formatBytes,
   matchingQuotas,
+  type ExpressionFunctions,
   refusalOf,
   resolveLogic,
   scoreSurvey,
@@ -184,9 +185,11 @@ export const userBody = (u: User) => ({ id: u.id, email: u.email, name: u.name, 
 export const nowIso = () => new Date().toISOString();
 
 /** The quotas a completed response counts towards, with their limits. Test responses count towards none. */
-export const quotasOf = (survey: Survey, answers: Answers, meta: Record<string, unknown> | undefined): QuotaLimit[] | undefined => {
+export const quotasOf = (survey: Survey, answers: Answers, meta: Record<string, unknown> | undefined, functions?: ExpressionFunctions): QuotaLimit[] | undefined => {
   if (!survey.quotas?.length) return undefined;
-  return meta?.test === true ? [] : matchingQuotas(survey, answers).map((q) => ({ id: q.id, limit: q.limit }));
+  if (meta?.test === true) return [];
+  const hidden = hiddenOf(survey, meta);
+  return matchingQuotas(survey, answers, { functions, ...(Object.keys(hidden).length ? { hidden } : {}) }).map((q) => ({ id: q.id, limit: q.limit }));
 };
 /** The refusal for a response that would go over quota `id`. */
 export const quotaFull = (survey: Survey, id: string) => {
