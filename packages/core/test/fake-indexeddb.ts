@@ -1,5 +1,5 @@
 /**
- * The few parts of IndexedDB that `offlineQueue` uses (open, object stores with a key path, get, getAll, put,
+ * The few parts of IndexedDB that `offlineQueue` uses (open, object stores with a key path, get, getAll, put, clear,
  * delete, close), kept in memory. Requests complete in a microtask, like the real thing completes after the call returns.
  * Passing the same factory to two queues makes them share data, as two page loads do.
  */
@@ -25,6 +25,7 @@ export function fakeIndexedDB(): IDBFactory {
       get: (key: unknown) => request(() => structuredClone(s.rows.get(key))),
       getAll: () => request(() => [...s.rows.values()].map((v) => structuredClone(v))),
       delete: (key: unknown) => request(() => void s.rows.delete(key)),
+      clear: () => request(() => void s.rows.clear()),
     };
   };
   return {

@@ -267,3 +267,33 @@ describe("@kvesto/intercept", () => {
     expect(dialogs()).toHaveLength(0);
   });
 });
+
+describe("forget (M93)", () => {
+  it("removes the stored history and the browser's own id", async () => {
+    const data = new Map<string, string>();
+    const storage = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v), removeItem: (k: string) => void data.delete(k) };
+    const t = { triggers: [{ type: "event", name: "go" }] };
+    const a = createIntercept({ storage, now: () => clock, surveys: [survey("a", t)] });
+    await a.track("go");
+    expect([...data.keys()].some((k) => k.startsWith("kvesto-intercept:"))).toBe(true);
+    a.dismiss();
+    a.forget();
+    expect(data.size).toBe(0);
+    a.destroy();
+  });
+
+  it("works with a storage that has no removeItem, and lets the survey show again", async () => {
+    const storage = memory();
+    const t = { triggers: [{ type: "event", name: "go" }], maxShows: 1 };
+    const a = setup({ storage, surveys: [survey("a", t)] });
+    await a.track("go");
+    a.dismiss();
+    await a.track("go");
+    expect(dialogs()).toHaveLength(0);
+    a.forget();
+    expect(JSON.parse(storage.getItem("kvesto-intercept:u1") ?? "{}")).toEqual({});
+    await a.track("go");
+    expect(dialogs()).toHaveLength(1);
+    a.destroy();
+  });
+});

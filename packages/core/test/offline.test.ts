@@ -235,3 +235,65 @@ describe("offlineQueue", () => {
     q.dispose();
   });
 });
+
+describe("offlineQueue clear and maxAgeMs (M93)", () => {
+  it("clear() removes every queued response", async () => {
+    const { state, inner } = flaky();
+    const q = offlineQueue(inner, { indexedDB: fakeIndexedDB() });
+    await q.saveResponse("s", response);
+    await q.saveResponse("s", response);
+    expect(await q.pending()).toBe(2);
+    await q.clear();
+    expect(await q.pending()).toBe(0);
+    state.online = true;
+    expect(await q.flush()).toBe(0);
+    expect(state.stored.size).toBe(0);
+    q.dispose();
+  });
+
+  it("drops queued responses older than maxAgeMs, and reports them", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_000_000);
+    const { state, inner } = flaky();
+    const failed = vi.fn();
+    const q = offlineQueue(inner, { indexedDB: fakeIndexedDB(), maxAgeMs: 1000, onFailed: failed });
+    await q.saveResponse("s", response);
+    vi.setSystemTime(1_000_500);
+    await q.saveResponse("s", response);
+    vi.setSystemTime(1_001_200);
+    state.online = true;
+    expect(await q.pending()).toBe(1);
+    expect(await q.flush()).toBe(1);
+    expect(failed).toHaveBeenCalledTimes(1);
+    q.dispose();
+  });
+
+  it("keeps everything without maxAgeMs", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_000_000);
+    const { state, inner } = flaky();
+    const q = offlineQueue(inner, { indexedDB: fakeIndexedDB() });
+    await q.saveResponse("s", response);
+    vi.setSystemTime(1_000_000 + 365 * 86_400_000);
+    state.online = true;
+    expect(await q.flush()).toBe(1);
+    q.dispose();
+  });
+
+  it("does not serve a cached survey older than maxAgeMs", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_000_000);
+    const { state, inner } = flaky();
+    const idb = fakeIndexedDB();
+    state.online = true;
+    const q = offlineQueue(inner, { indexedDB: idb, maxAgeMs: 1000 });
+    await q.loadSurvey("s");
+    await new Promise((r) => setTimeout(r, 20));
+    state.online = false;
+    expect((await q.loadSurvey("s"))?.id).toBe("s");
+    expect((await q.loadSurvey("s")) as unknown as Record<string, unknown>).not.toHaveProperty("cachedAt");
+    vi.setSystemTime(1_005_000);
+    await expect(q.loadSurvey("s")).rejects.toBeInstanceOf(TypeError);
+    q.dispose();
+  });
+});

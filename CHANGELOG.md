@@ -37,6 +37,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
   `@kvesto/mcp` returns them as `warnings`, and the editor's Issues tab lists them, also while the survey is invalid.
   Parsing, the server and the JSON Schema are unchanged. A misspelled key directly inside `settings` or on a custom
   question type is not reported: those accept any key by design.
+- Offline queue: `clear()` and a `maxAgeMs` option (queued responses and cached surveys older than that are dropped; the default is no maximum); `@kvesto/intercept`: `forget()` erases the stored history of the user (M93).
 
 ### Fixed
 

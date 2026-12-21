@@ -28,7 +28,9 @@ Storage is configuration: pass any object that implements `SurveyStorage`, or on
 
 For devices that go offline, wrap a storage in `offlineQueue(httpStorage({ baseUrl }))`: responses that can't be sent
 wait in IndexedDB and are sent once when the connection returns (the server stores a response once per
-`meta.idempotencyKey`). `mountSurvey(el, { survey, storage, mode: "kiosk" })` is the mode for a shared device: it
+`meta.idempotencyKey`). `offlineQueue(storage, { maxAgeMs })` drops queued responses (reported to `onFailed`) and cached
+surveys older than that (default: no maximum), and `queue.clear()` removes every queued response, for "forget this
+device". `mountSurvey(el, { survey, storage, mode: "kiosk" })` is the mode for a shared device: it
 starts over after each response and after `kiosk.idleSeconds` without use.
 
 Location questions use a map you provide (`mapAdapter`, see `MapAdapter`); without one they still take the device's

@@ -23,6 +23,7 @@ const intercept = createIntercept({
 intercept.track("checkout-complete"); // an event
 intercept.page(); // the URL (defaults to location.href); call it when the route changes
 intercept.identify(user.id, ["pro"]); // the user or their segments changed
+intercept.forget(); // erase what is stored for this user (shown surveys, last-shown times, the browser's own id)
 ```
 
 The rules live in the survey:

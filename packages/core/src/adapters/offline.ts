@@ -15,6 +15,11 @@ export interface OfflineQueueOptions {
    * be opened.
    */
   onFailed?(entry: QueuedResponse, error: unknown): void;
+  /**
+   * The longest a queued response, or a cached survey, is kept, in milliseconds. Older ones are dropped (a dropped
+   * response is reported to `onFailed`). Default: no maximum.
+   */
+  maxAgeMs?: number;
 }
 
 export interface QueuedResponse {
@@ -33,6 +38,8 @@ export interface OfflineQueue extends SurveyStorage {
   flush(): Promise<number>;
   /** How many responses are waiting. */
   pending(): Promise<number>;
+  /** Remove every queued response without sending it. */
+  clear(): Promise<void>;
   /** Stop listening for the browser coming back online, stop flushing and close the database. */
   dispose(): void;
 }
@@ -96,7 +103,23 @@ export function offlineQueue(inner: SurveyStorage, options: OfflineQueueOptions 
   const store = async (name: "outbox" | "surveys", mode: IDBTransactionMode = "readonly") => (await db()).transaction(name, mode).objectStore(name);
 
   const queue = async (entry: QueuedResponse) => void (await done((await store("outbox", "readwrite")).put(entry)));
-  const all = async () => ((await done((await store("outbox")).getAll())) as QueuedResponse[]).sort((a, b) => a.queuedAt - b.queuedAt);
+  const maxAge = options.maxAgeMs;
+  const expired = (at: number | undefined) => maxAge !== undefined && (at === undefined || Date.now() - at > maxAge);
+  /** The queued responses, oldest first; those past `maxAgeMs` are removed and reported. */
+  const all = async () => {
+    const entries = ((await done((await store("outbox")).getAll())) as QueuedResponse[]).sort((a, b) => a.queuedAt - b.queuedAt);
+    if (maxAge === undefined) return entries;
+    const kept: QueuedResponse[] = [];
+    for (const entry of entries) {
+      if (!expired(entry.queuedAt)) {
+        kept.push(entry);
+        continue;
+      }
+      await done((await store("outbox", "readwrite")).delete(entry.key));
+      options.onFailed?.(entry, new Error("The queued response is older than maxAgeMs and was dropped"));
+    }
+    return kept;
+  };
 
   let flushing: Promise<number> | null = null;
   const run = async () => {
@@ -134,12 +157,12 @@ export function offlineQueue(inner: SurveyStorage, options: OfflineQueueOptions 
     async loadSurvey(id) {
       try {
         const survey = await inner.loadSurvey(id);
-        if (survey) void store("surveys", "readwrite").then((s) => done(s.put(survey))).catch(() => undefined);
+        if (survey) void store("surveys", "readwrite").then((s) => done(s.put({ ...survey, cachedAt: Date.now() }))).catch(() => undefined);
         return survey;
       } catch (e) {
         if (!retryable(e)) throw e;
-        const cached = (await done((await store("surveys")).get(id)).catch(() => undefined)) as Survey | undefined;
-        if (cached) return cached;
+        const { cachedAt, ...cached } = ((await done((await store("surveys")).get(id)).catch(() => undefined)) ?? {}) as Survey & { cachedAt?: number };
+        if (cached.id && !expired(cachedAt)) return cached as Survey;
         throw e;
       }
     },
@@ -163,6 +186,9 @@ export function offlineQueue(inner: SurveyStorage, options: OfflineQueueOptions 
       }
     },
     flush,
+    async clear() {
+      await done((await store("outbox", "readwrite")).clear());
+    },
     pending: async () => (await all()).length,
     dispose() {
       if (disposed) return;

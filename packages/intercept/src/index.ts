@@ -36,7 +36,7 @@ export type InterceptOptions = {
   /** The user's segments. `identify` changes them. */
   segments?: string[];
   /** Where the show history is kept (key `kvesto-intercept:<user>`). Default `localStorage`. */
-  storage?: Pick<Storage, "getItem" | "setItem">;
+  storage?: Pick<Storage, "getItem" | "setItem"> & Partial<Pick<Storage, "removeItem">>;
   /** Wait this many days after any survey was shown before showing another, unless a survey's `overrideGlobalWait` is set. */
   globalWaitDays?: number;
   /** Options for the survey that is shown (storage, onComplete, locale, theme…). */
@@ -57,6 +57,11 @@ export type Intercept = {
   page(url?: string): Promise<void>;
   /** The user signed in or their segments changed. */
   identify(user: string, segments?: string[]): Promise<void>;
+  /**
+   * Erase what was stored for the current user: which surveys were shown, when, and "don't show again" choices, plus
+   * the browser's own id when there is no `user`. Surveys can be shown to them again afterwards.
+   */
+  forget(): void;
   /** Remove the survey that is showing, as if the respondent closed it. */
   dismiss(): void;
   /** Stop everything and remove what is showing. */
@@ -235,6 +240,22 @@ export function createIntercept(options: InterceptOptions): Intercept {
       user = id;
       segments = groups ?? segments;
       return evaluate({ segments });
+    },
+    forget: () => {
+      const gone = key();
+      const erase = (k: string) => {
+        try {
+          if (store?.removeItem) store.removeItem(k);
+          else store?.setItem(k, "{}");
+        } catch {
+          // Blocked storage: nothing was kept.
+        }
+      };
+      erase(gone);
+      if (!user) {
+        erase(ANON_KEY);
+        memoryAnon = "";
+      }
     },
     dismiss: remove,
     destroy: () => {
