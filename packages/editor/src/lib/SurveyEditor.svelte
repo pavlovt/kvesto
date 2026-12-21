@@ -82,6 +82,7 @@
   import SurveyPreview from "./SurveyPreview.svelte";
   import { starterSurvey } from "./starter.js";
   import { SurveyDocument } from "./doc/document.js";
+  import { validateDraft } from "./doc/draft.js";
   import { PALETTE, newElement, palette, type PaletteKind } from "./doc/factory.js";
   import { useLabels } from "./labels.js";
   import type { LabelKey } from "./locales/en.js";
@@ -159,7 +160,7 @@
   const drag = new OutlineDrag(doc, t);
   $effect(() => () => drag.destroy());
   let source = $state(JSON.stringify(doc.survey, null, 2));
-  /** JSON syntax error in the source view, while it can't be parsed. */
+  /** Why the source view's text is not applied: a JSON syntax error, or a draft `validateDraft` refuses. */
   let sourceError = $state<string | null>(null);
   let status = $state("");
   let editingSource = false;
@@ -285,7 +286,9 @@
       sourceError = (e as Error).message;
       return;
     }
-    sourceError = null;
+    // Text the panels can't show (no pages, an id used twice) stays a draft here, with the reason shown.
+    sourceError = validateDraft(json, t);
+    if (sourceError) return;
     editingSource = true;
     try {
       doc.replace(json, { mergeKey: "source" });

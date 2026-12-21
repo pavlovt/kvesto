@@ -57,6 +57,11 @@ export const en = {
   "editor.imported": 'Imported "{title}". Undo brings the previous survey back.',
   "editor.wentBack": "Went back to version {version}, and published it as a new version. Undo brings back the edits from before.",
   "editor.fixJson": "Fix the JSON before adding.",
+  "editor.draftNotObject": "Not applied: the survey must be a JSON object.",
+  "editor.draftNoPages": 'Not applied: the survey needs "pages", a list.',
+  "editor.draftContainer": 'Not applied: {path} needs an "id" and "elements", a list.',
+  "editor.draftElement": 'Not applied: {path} needs an "id".',
+  "editor.draftDuplicate": 'Not applied: the id "{id}" is used twice ({path}).',
   "editor.saved": 'Saved "{title}" at {time}.',
   "editor.saveFailed": "Save failed: {message}",
 

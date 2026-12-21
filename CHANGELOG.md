@@ -127,6 +127,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - The offline queue no longer deletes queued responses on a 408, 425 or 429: the flush stops and keeps them for later. A 401 or 403 keeps the response and reports it through `onFailed`. A 409 because the survey is full or already answered calls `onFailed`. A failed IndexedDB open is tried again a few times instead of breaking the queue for good, and `dispose()` closes the database (M93).
 - Dashboard: a failed review request keeps the typed note and comment and shows the error, a late answer for another response is ignored, `Invitations` and `SharedReports` reload when `surveyId` changes, and `SurveyResults` resets its filters and test responses when the survey changes (M93).
 - The S3 file store puts a time limit on every request (`timeoutMs`, default 30 s) and deletes with `DeleteObjects` in batches of 1,000 instead of one request per key (M93).
+- Editor, JSON tab: text without pages and elements (such as `{}`) or with an id used twice (a pasted question) is no longer committed, which broke the Design and other tabs; it stays as a draft in the JSON tab with the reason shown (M93).
 
 ### Infrastructure
 

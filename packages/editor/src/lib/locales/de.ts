@@ -55,6 +55,11 @@ export const de: EditorLabels = {
   "editor.imported": '„{title}“ wurde importiert. „Rückgängig“ bringt die vorherige Umfrage zurück.',
   "editor.wentBack": "Zu Version {version} zurückgekehrt und als neue Version veröffentlicht. „Rückgängig“ bringt die vorherigen Änderungen zurück.",
   "editor.fixJson": "Korrigieren Sie zuerst das JSON, bevor Sie etwas hinzufügen.",
+  "editor.draftNotObject": "Nicht übernommen: Die Umfrage muss ein JSON-Objekt sein.",
+  "editor.draftNoPages": 'Nicht übernommen: Die Umfrage braucht „pages“, eine Liste.',
+  "editor.draftContainer": 'Nicht übernommen: {path} braucht eine „id“ und „elements“, eine Liste.',
+  "editor.draftElement": 'Nicht übernommen: {path} braucht eine „id“.',
+  "editor.draftDuplicate": 'Nicht übernommen: Die id „{id}“ wird doppelt verwendet ({path}).',
   "editor.saved": '„{title}“ um {time} gespeichert.',
   "editor.saveFailed": "Speichern fehlgeschlagen: {message}",
 
