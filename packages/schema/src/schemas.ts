@@ -159,20 +159,19 @@ const isoTime = z
 export const MAX_PATTERN_LENGTH = 500;
 
 /** Text must match a regular expression (the whole answer, so `^`/`$` are implied). For text and comment. */
-export const PatternValidatorSchema = z.object({
-  type: z.literal("pattern"),
-  pattern: z
-    .string()
-    .min(1)
-    .max(MAX_PATTERN_LENGTH)
-    .superRefine((p, ctx) => {
-      const risk = regexRisk(p);
-      if (risk) ctx.addIssue({ code: "custom", message: risk });
-    }).meta({ description: "A regular expression the whole answer must match, such as \"^[A-Z]{3}$\"." }),
-  /** Regular expression flags: any of `i`, `m`, `s`, `u`. */
-  flags: z.string().regex(/^[imsu]*$/, "Use only the flags i, m, s and u").optional().meta({ description: "Regular expression flags: any of `i`, `m`, `s`, `u`." }),
-  ...validatorMessage,
-});
+export const PatternValidatorSchema = z
+  .object({
+    type: z.literal("pattern"),
+    pattern: z.string().min(1).max(MAX_PATTERN_LENGTH).meta({ description: "A regular expression the whole answer must match, such as \"^[A-Z]{3}$\"." }),
+    /** Regular expression flags: any of `i`, `m`, `s`, `u`. */
+    flags: z.string().regex(/^[imsu]*$/, "Use only the flags i, m, s and u").optional().meta({ description: "Regular expression flags: any of `i`, `m`, `s`, `u`." }),
+    ...validatorMessage,
+  })
+  // With its flags: they change what the pattern matches, and so which patterns are slow (`a*A*x` with `i`).
+  .superRefine((v, ctx) => {
+    const risk = regexRisk(v.pattern, v.flags);
+    if (risk) ctx.addIssue({ code: "custom", path: ["pattern"], message: risk });
+  });
 
 /** Number of characters. For text and comment. */
 export const LengthValidatorSchema = z.object({

@@ -40,6 +40,17 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Fixed
 
+- `regexRisk` refuses the slow patterns it let through (M93): `[^](a+)+` and `[](a+)+` (it read `[]` and `[^]` as the start
+  of a longer class and skipped what followed), `(a|aa){30}` (a fixed count of a group with alternatives), and patterns
+  with `\p{L}` or `\u{…}`, which it read as four atoms. It now parses the pattern as the engine does, with the validator's
+  `flags` (thirty `(?:a|A)` in a row are slow only with `i`, `[^]*a[^]*` only with `m`), and bounds the steps the worst
+  answer can take, so `a?a?a?…`, `(a|aa)(a|aa)…` and `.*a.*b.*c` are refused too. Some patterns that were accepted are
+  slow and are now refused when the survey is checked, such as `\S+@\S+\.\S+` (0.6 s on one hostile answer; write
+  `[^@\s]+@[^@\s]+\.[^@\s]+`); some that were refused are accepted, such as `\s*\d+\s*`. It also refuses what the
+  engine is slow to compile, whatever the answer: more than ten anchors and word boundaries on one way through the
+  pattern (twenty `(?:\b)` in a row take 3 s, and with `m` end the process), and with `u` more than a few `.`, `[^…]`
+  and `\p{…}` in a pattern that has `\b` or the `m` flag (`\b` and eight `[^\p{L}\p{N}]` take 1.5 s). A test makes a
+  few thousand patterns and fails when one is accepted and slow to compile or slow on a hostile answer.
 - Every JSON write route of the server now has a body size limit (M93): `jsonBytes` for all of them (fourteen had none, such
   as `PUT …/shares/:userId`, `POST …/webhooks`, `POST /library` and `POST …/reports`), `surveyBytes` for the survey and its
   live changes, and the upload's own for files. `PUT …/responses/:responseId/answers` now gets the same answer limits

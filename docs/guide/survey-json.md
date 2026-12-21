@@ -310,7 +310,7 @@ server; the first failure is shown, with the rule's optional `message` instead o
 
 | Validator | Applies to | Fields |
 | --- | --- | --- |
-| `pattern` | text, comment | `pattern` (must match the whole answer; nested repetition such as `(a+)+` and backreferences are refused, as they can take forever), `flags` (`i`, `m`, `s`, `u`) |
+| `pattern` | text, comment | `pattern` (must match the whole answer; a pattern that can take very long on some answer is refused: nested repetition such as `(a+)+`, a repeated group with alternatives such as `(a|b)+` (write `[ab]+`), text that matches in too many ways such as `.*a.*b.*c`, backreferences, more than ten anchors and word boundaries (`^`, `$`, `\b`) one after the other, and with `u` more than a few `.`, `[^…]` and `\p{…}` in a pattern that has `\b` or the `m` flag), `flags` (`i`, `m`, `s`, `u`; the pattern is checked as it reads with them) |
 | `length` | text, comment | `min`, `max` characters |
 | `range` | rating, text with `inputType` number or date | `min`, `max` (numbers, or `YYYY-MM-DD` for dates) |
 | `count` | multiple-choice, file, matrix | `min`, `max` options picked, files attached, or rows answered |
