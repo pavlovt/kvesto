@@ -17,6 +17,9 @@ export const ResponseInput = named(ResponseInputSchema, "ResponseInput", {
   description: "Answers submitted by a respondent, keyed by question id.",
 });
 export const SurveyResponse = named(SurveyResponseSchema, "SurveyResponse");
+export const ResponseReplay = z
+  .object({ id: z.string(), status: z.enum(["partial", "complete"]).optional(), createdAt: z.string() })
+  .openapi("ResponseReplay", { description: "The answer to a retry with a known idempotency key: which response it is, without its answers." });
 export const ResponseUpdate = named(ResponseUpdateSchema, "ResponseUpdate", {
   description: "More answers for a partial response, or its submission (status complete), with its resume token.",
 });

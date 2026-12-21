@@ -199,6 +199,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - create-kvesto: the app template with `--auth accounts` no longer writes a root admin key (`KVESTO_API_KEYS`) to `.env`; people sign in with accounts and the first owner is created on the first screen (M93).
 - The dashboard app mounts `<Dashboard>` from `@kvesto/dashboard` instead of its own two routes, so it gets the dark theme, workspaces, members, API tokens and the audit log; the old `/surveys/<id>` route of the app is gone (M93).
 - A password change or reset also ends the API tokens the person made, and turning on the second step ends their other sessions (the one that did it stays signed in) (M93).
+- A retry of a response submission with an idempotency key answers with `{ id, status, createdAt }` only, no longer with the stored answers (M93).
 
 ### Docs
 

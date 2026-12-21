@@ -290,7 +290,7 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
     const idempotencyKey = rawKey as string | undefined;
     if (idempotencyKey) {
       const stored = await repo.findResponseByKey(id, idempotencyKey);
-      if (stored) return c.json(forRespondent(stored), 200);
+      if (stored) return c.json(replayOf(stored), 200);
     }
     const invited = await inviteOf(c, id);
     if (invited && "body" in invited) return c.json(invited.body, invited.status);
@@ -340,12 +340,15 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
       if (!full && !duplicate(e)) throw e;
       // Two sends of the same submission at once: the second finds the first.
       const stored = idempotencyKey ? await repo.findResponseByKey(id, idempotencyKey) : null;
-      if (stored) return c.json(forRespondent(stored), 200);
+      if (stored) return c.json(replayOf(stored), 200);
       if (full) return c.json({ error: CLOSED.full[1], reason: "full" as const }, 409);
       const [status, error] = CLOSED.answered;
       return c.json({ error, reason: "answered" as const }, status);
     }
   });
+
+  /** What a retry gets back: which response it is, not its answers (the key is not a secret). */
+  const replayOf = (r: { id: string; status?: "partial" | "complete" | undefined; createdAt: string }) => ({ id: r.id, ...(r.status ? { status: r.status } : {}), createdAt: r.createdAt });
 
   /** A response, if `token` is its token. */
   const ownedResponse = async (surveyId: string, responseId: string, token: string) => {

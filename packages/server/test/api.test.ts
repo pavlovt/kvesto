@@ -152,6 +152,14 @@ describe("responses", () => {
     expect(JSON.stringify(list.items)).not.toContain("retry-key");
   });
 
+  it("answers a retry with the id, status and time only, not the stored answers", async () => {
+    const body = { answers: { email: "a@b.co" }, meta: { idempotencyKey: "retry-key-0003" } };
+    const first = await (await send("POST", "/surveys/feedback/responses", body)).json();
+    const again = await send("POST", "/surveys/feedback/responses", body);
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual({ id: first.id, status: "complete", createdAt: first.createdAt });
+  });
+
   it("refuses a malformed idempotency key", async () => {
     const res = await send("POST", "/surveys/feedback/responses", { answers: { email: "a@b.co" }, meta: { idempotencyKey: "short" } });
     expect(res.status).toBe(400);

@@ -41,6 +41,7 @@ import {
   Survey,
   SurveyIdParam,
   SurveyList,
+  ResponseReplay,
   SurveyResponse,
 } from "./openapi-schemas.js";
 
@@ -220,10 +221,10 @@ export const submitResponse = createRoute({
     "`opensAt`/`closesAt` (403), `maxResponses` and `oneResponsePer` (409), `requireRespondent` (401); the error's " +
     "`reason` says which. For `oneResponsePer: \"browser\"` send `meta.browserId` (the runner does). " +
     "`meta.idempotencyKey` (8 to 100 letters, digits, `-` or `_`) makes a retry safe: a second submission with the same " +
-    "key stores nothing and returns the stored response with status 200.",
+    "key stores nothing and returns the stored response's `id`, `status` and `createdAt` (no answers) with status 200.",
   request: { params: SurveyIdParam, body: { ...json(ResponseInput, "Answers"), required: true } },
   responses: {
-    200: json(SurveyResponse, "The response stored earlier for this idempotency key"),
+    200: json(ResponseReplay, "The response stored earlier for this idempotency key: `id`, `status` and `createdAt` only, not its answers"),
     201: json(SurveyResponse, "Stored response"),
     400: error("Answers do not match the survey"),
     401: error("The survey needs an identified respondent"),
