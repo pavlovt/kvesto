@@ -147,6 +147,13 @@ function stringArg(args: Record<string, unknown>, name: string): string {
   return v;
 }
 
+/** A survey id goes into a URL path: `.` and `..` would climb out of it. */
+function pathSurveyId(args: Record<string, unknown>, name: string): string {
+  const v = stringArg(args, name);
+  if (v === "." || v === "..") throw new ToolError(`"${name}" is not a valid survey id`);
+  return v;
+}
+
 const SURVEY_AS_STRING = "pass the survey as a JSON object, not as a string";
 
 function surveyFrom(args: Record<string, unknown>): Record<string, unknown> & { id: string } {
@@ -284,7 +291,7 @@ export function createMcpServer(options: KvestoMcpOptions) {
       case "list_surveys":
         return text(await api("GET", "surveys"));
       case "get_survey": {
-        const id = stringArg(args, "id");
+        const id = pathSurveyId(args, "id");
         return text(await api("GET", `surveys/${enc(id)}${args.published === true ? "" : "?draft=true"}`));
       }
       case "survey_format":
@@ -312,22 +319,22 @@ export function createMcpServer(options: KvestoMcpOptions) {
         return text(await api("POST", "surveys", surveyFrom(args)));
       case "update_survey": {
         const survey = surveyFrom(args);
-        return text(await api("PUT", `surveys/${enc(survey.id)}`, survey));
+        return text(await api("PUT", `surveys/${enc(pathSurveyId({ id: survey.id }, "id"))}`, survey));
       }
       case "publish_survey": {
-        const id = stringArg(args, "id");
+        const id = pathSurveyId(args, "id");
         const note = typeof args.note === "string" && args.note ? { note: args.note } : {};
         return text(await api("POST", `surveys/${enc(id)}/publish`, note));
       }
       case "list_responses": {
-        const id = stringArg(args, "id");
+        const id = pathSurveyId(args, "id");
         const query = new URLSearchParams();
         for (const k of ["limit", "offset", "status"] as const) if (args[k] !== undefined) query.set(k, String(args[k]));
         const q = query.toString();
         return respondentText(await api("GET", `surveys/${enc(id)}/responses${q ? `?${q}` : ""}`));
       }
       case "summarize_responses": {
-        const id = stringArg(args, "id");
+        const id = pathSurveyId(args, "id");
         const summary = (await api("GET", `surveys/${enc(id)}/summary`)) as ResultsSummary;
         return respondentText({ responses: summary.total, completion: summary.completion, questions: summary.questions });
       }

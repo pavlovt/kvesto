@@ -3,7 +3,7 @@ export const REDIRECT_HOST_PATTERN = /^(\*\.)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d
 
 /** The host (with the port, if any) of an absolute http(s) URL written before any `{placeholder}`, or null. */
 export function redirectHostOf(url: string): string | null {
-  const m = /^https?:\/\/([^/?#{}\s@]+)(?:[/?#]|$)/i.exec(url);
+  const m = /^https?:\/\/([^/?#{}\s@\\%]+)(?:[/?#]|$)/i.exec(url);
   return m ? m[1]!.toLowerCase() : null;
 }
 

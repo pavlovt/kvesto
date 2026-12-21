@@ -296,6 +296,7 @@ describe("tools against a Kvesto server", () => {
 
     expect((await call(editor, "update_survey", { survey: { ...survey, title: "Feedback 2" } })).isError).toBeUndefined();
     expect(JSON.parse((await call(editor, "get_survey", { id: "fb" })).content[0]!.text).title).toBe("Feedback 2");
+    for (const id of [".", ".."]) expect(await call(editor, "get_survey", { id })).toMatchObject({ isError: true });
     expect((await call(editor, "publish_survey", { id: "fb", note: "first" })).isError).toBeUndefined();
     expect(JSON.parse((await call(editor, "get_survey", { id: "fb", published: true })).content[0]!.text).title).toBe("Feedback 2");
     expect(JSON.parse((await call(editor, "list_surveys")).content[0]!.text).items.map((s: { id: string }) => s.id)).toEqual(["fb"]);

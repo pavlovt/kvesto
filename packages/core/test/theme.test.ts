@@ -32,6 +32,11 @@ describe("themes", () => {
     expect(SurveySchema.safeParse({ ...survey, settings: { theme: { "color-primary": "#123" } } }).success).toBe(true);
   });
 
+  it("drops a value with url() or a legacy expression, in the renderer", () => {
+    expect(themeVariables({ "color-bg": "url(https://evil.example/x.png)", font: "URL( 'x' )", gap: "2rem" })).toEqual([["--kv-gap", "2rem"]]);
+    expect(themeVariables({ gap: "image-set(url)", radius: "expression(1)" })).toEqual([]);
+  });
+
   it("export as CSS", () => {
     expect(themeToCss({ preset: "dark", "color-primary": "#e11d48" })).toBe(
       '/* Preset: add data-kv-theme="dark" to the survey element, or pass theme: "dark". */\n.kv-survey {\n  --kv-color-primary: #e11d48;\n}\n',

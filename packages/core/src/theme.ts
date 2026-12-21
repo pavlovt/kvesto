@@ -34,12 +34,14 @@ export const THEME_VARIABLES: readonly { name: string; default: string; kind: "c
 const NAME = /^[a-z0-9-]+$/;
 /** No characters that could end a declaration or a rule. */
 const SAFE_VALUE = /^[^;{}<>\\]{0,200}$/;
+/** A value that loads something (`url()`, `image-set()`) or runs script (`expression()`) is no theme value. */
+const LOADING_VALUE = /\b(?:url|image-set|expression)\s*\(/i;
 
 /** The theme's variables as `[ "--kv-name", value ]`, safe values only. */
 export function themeVariables(theme: Theme | undefined): [string, string][] {
   if (!theme || typeof theme === "string") return [];
   return Object.entries(theme)
-    .filter(([k, v]) => k !== "preset" && NAME.test(k.replace(/^--kv-/, "")) && typeof v === "string" && SAFE_VALUE.test(v))
+    .filter(([k, v]) => k !== "preset" && NAME.test(k.replace(/^--kv-/, "")) && typeof v === "string" && SAFE_VALUE.test(v) && !LOADING_VALUE.test(v))
     .map(([k, v]) => [`--kv-${k.replace(/^--kv-/, "")}`, v]);
 }
 

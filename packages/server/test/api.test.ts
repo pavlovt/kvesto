@@ -1640,6 +1640,13 @@ describe("remote choice sources", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("refuses . and .. as a path value", async () => {
+    await setup("https://api.example.com/cities/{country}");
+    expect((await ask("cities", { country: ".." })).status).toBe(400);
+    expect((await ask("cities", { country: "." })).status).toBe(400);
+    expect(calls).toHaveLength(0);
+  });
+
   it("only serves sources a question of the survey uses, and only with the parameters it declared", async () => {
     await setup();
     expect((await ask("secret", {})).status).toBe(404);

@@ -35,6 +35,7 @@ export function registerFiles(app: OpenAPIHono, ctx: AppContext): void {
       const given = allowed.has(key) ? params[key] : undefined;
       const text = Array.isArray(given) ? given.join(",") : typeof given === "string" || typeof given === "number" || typeof given === "boolean" ? String(given) : "";
       if (!text || text.length > 200) return c.json({ error: `The source needs "${key}"` }, 400);
+      if (text === "." || text === "..") return c.json({ error: `The source needs "${key}"` }, 400);
       url = url.replaceAll(`{${key}}`, encodeURIComponent(text));
     }
     const hit = choiceCache.get(url);
