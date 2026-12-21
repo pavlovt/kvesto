@@ -17,7 +17,9 @@ export {
   type TranslateFn,
 } from "./translations.js";
 export { completionStats, type CompletionStats, quizScores, type QuizScores, type ResultsSummary, summarizeResponses, type QuestionSummary, type MetricSummary, ratingMetric, type PanelHeading, type MatrixRowSummary, type GridRowSummary, type GridCellSummary, type RankingSummary, type ShareSummary, type MaxDiffSummary } from "./summary.js";
-export { filterResponses, responseColumns, responseRow, type ResponseColumn, type ResponseFilter } from "./table.js";
+export { completionAccumulator, quizAccumulator, ratingMetricOfCounts, summaryAccumulator, type Accumulator, type FeedOrder, type SummaryAccumulatorOptions } from "./summary-stream.js";
+export { resultsAccumulator, type ResultsAccumulatorOptions } from "./results-stream.js";
+export { filterResponses, responseMatcher, responseMatches, responseColumns, responseRow, type ResponseColumn, type ResponseFilter } from "./table.js";
 export { columnShape, columnShapeKeys, csvWriter, exportTable, responsesToCsv, safeCell, type ExportOptions } from "./export.js";
 export { answerSchema, answersJsonSchema, surveyFromJsonSchema } from "./json-schema-interop.js";
 export { mapAnswerPaths, maskAnswers, maskResponse, MASKED, piiPaths, piiQuestions } from "./privacy.js";
@@ -27,15 +29,19 @@ export { generateResponses, type GenerateOptions } from "./generate.js";
 export { diffSurveys, type ElementChange, type SurveyDiff } from "./diff.js";
 export {
   crossTab,
+  crossTabAccumulator,
   crossTabQuestions,
   chiSquareP,
   normalCdf,
   twoSidedP,
   timingSummary,
+  timingAccumulator,
   timingsOf,
   totalSeconds,
   funnel,
+  funnelAccumulator,
   metricTrend,
+  trendAccumulator,
   type CrossTab,
   type CrossTabCell,
   type CrossTabOptions,
@@ -47,7 +53,7 @@ export {
 } from "./crosstab.js";
 export { STOP_WORDS, tokenize, textFrequencies, textQuestions, textAnswers, analyzeOpenText, type TermCount, type TextFrequencies, type TextFrequencyOptions, type TextAnalysis, type AnalyzeText } from "./text-analysis.js";
 export { qualityFlags, qualityReport, medianSeconds, isSpeeder, isStraightlining, isLowEffort, failedAttention, answersFingerprint, storedFlags, QUALITY_FLAGS, type QualityFlag, type QualityResult, type QualityContext } from "./quality.js";
-export { buildReport, reportQuestions, DEFAULT_REPORT_MINIMUM, type Report, type ReportConfig, type ReportQuestion } from "./report.js";
+export { buildReport, reportAccumulator, reportQuestions, DEFAULT_REPORT_MINIMUM, type Report, type ReportConfig, type ReportQuestion } from "./report.js";
 export { lintSurvey,type LintIssue, type LintOptions, type LintRule } from "./lint.js";
 export { getTemplate, surveyTemplates, type SurveyTemplate } from "./templates.js";
 export { libraryElement, type LibraryItem, type LibraryStorage } from "./library.js";

@@ -157,10 +157,21 @@ export interface ResponseFilter {
 
 /** The responses that match a filter. */
 export function filterResponses(responses: SurveyResponse[], filter: ResponseFilter = {}): SurveyResponse[] {
+  const matches = responseMatcher(filter);
+  return responses.filter((r) => matches(r));
+}
+
+/** Whether one response matches a filter: what `filterResponses` keeps. */
+export function responseMatches(response: SurveyResponse, filter: ResponseFilter = {}): boolean {
+  return responseMatcher(filter)(response);
+}
+
+/** The test `filterResponses` applies to each response, worked out once for a filter. */
+export function responseMatcher(filter: ResponseFilter = {}): (response: SurveyResponse) => boolean {
   const { status = "complete", from, to, hidden = {}, where } = filter;
   // A bare date for `to` means the end of that day.
   const until = to && /^\d{4}-\d{2}-\d{2}$/.test(to) ? `${to}T23:59:59.999Z` : to;
-  return responses.filter((r) => {
+  return (r) => {
     const st = r.status ?? "complete";
     if (status !== "all" && st !== status) return false;
     if (from && r.createdAt < from) return false;
@@ -169,5 +180,5 @@ export function filterResponses(responses: SurveyResponse[], filter: ResponseFil
     if (Object.entries(hidden).some(([k, v]) => v !== "" && own(h, k) !== v)) return false;
     if (where && !evaluateCondition(where, r.answers)) return false;
     return true;
-  });
+  };
 }

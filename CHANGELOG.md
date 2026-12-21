@@ -40,6 +40,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - Offline queue: `clear()` and a `maxAgeMs` option (queued responses and cached surveys older than that are dropped; the default is no maximum); `@kvesto/intercept`: `forget()` erases the stored history of the user (M93).
 - Custom question types: the view `render` returns may have a `destroy()`, called when the page changes away from the question, when the rendered survey is destroyed and when the items of a repeating panel are drawn again; `@kvesto/payments` stops asking for the payment status in it, `@kvesto/scheduling` removes its `message` listener, and the maps of a repeating panel's items are released when the items are rebuilt (M93).
 - `piiKeys` on every returned response and webhook payload (left out when empty); `piiPaths` and `mapAnswerPaths` in `@kvesto/core`; `ResponseFilter.piiHidden` in the server (M93).
+- `@kvesto/core`: accumulators that take responses one at a time and keep only counts and a few samples: `summaryAccumulator`, `completionAccumulator`, `quizAccumulator`, `resultsAccumulator` (what `GET /summary` returns), `crossTabAccumulator`, `timingAccumulator`, `funnelAccumulator`, `trendAccumulator` and `reportAccumulator`, plus `ratingMetricOfCounts` and `responseMatches`/`responseMatcher`; `summarizeResponses`, `completionStats`, `quizScores`, `crossTab`, `timingSummary`, `funnel`, `metricTrend` and `buildReport` are now thin wrappers with the same output (M93).
 
 ### Fixed
 
@@ -150,6 +151,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - A survey can have at most 1,000 variables (`SURVEY_LIMITS.variables`, lowerable with `createApp({ limits: { survey: { variables } } })`), because a few variables built with `+` or `concat()` could grow a text to a billion characters; the XLSForm import keeps the first 1,000 `calculate` rows and says how many it left out (M93).
 - The answers schema no longer drops keys from a repeating-panel item that looks like a file (questions named `name`, `type`, `size` and `url` plus others): a file answer is now matched only when it has exactly the file keys, so any other item is kept whole (M93).
 - Personal answers stay masked after an editor removes the `pii` mark from a question, deletes or renames it, or removes its repeating panel: a response now keeps which of its answers were personal when it was stored (`piiKeys`, a new nullable `responses.pii_keys` column with a migration for SQLite, Postgres and MySQL), and the list, CSV, summary, revisions, webhooks, mails, the relay and shared reports mask by that record; an `?answer=` filter on such an answer matches nothing for a caller without `response:read-pii`; old rows are masked by every stored version of their survey; not recoverable: a mark removed before this fix from a never-published survey with encryption off (M93).
+- `timingSummary` no longer counts a built-in object property as a recorded time for a page or question whose id matches one, such as `constructor` (M93).
 
 ### Infrastructure
 

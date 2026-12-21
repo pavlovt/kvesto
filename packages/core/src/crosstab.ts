@@ -1,10 +1,12 @@
 /**
  * Results analysis: cross-tabs of two questions with significance tests, time spent per page and question, a
  * funnel of where people stop, and score trends over time. All of it takes the survey and its responses, runs
- * anywhere, and counts only what respondents answered.
+ * anywhere, and counts only what respondents answered. Each also comes as an accumulator (`crossTabAccumulator`, ...)
+ * that takes the responses one at a time and keeps only counts (step 4.6).
  */
 import { own, setOwn, allQuestions, localizeSurvey, textOf, type Question, type Survey, type SurveyResponse } from "@kvesto/schema";
-import { ratingMetric, type MetricSummary } from "./summary.js";
+import { feed, ratingMetricOfCounts, type Accumulator } from "./summary-stream.js";
+import type { MetricSummary } from "./summary.js";
 
 // ── Statistics ──
 
@@ -190,26 +192,40 @@ export interface CrossTabOptions {
  * test with a pooled proportion). Returns null when either question cannot be cross-tabulated.
  */
 export function crossTab(survey: Survey, responses: SurveyResponse[], rowId: string, columnId: string, options: CrossTabOptions = {}): CrossTab | null {
+  return feed(crossTabAccumulator(survey, rowId, columnId, options), responses);
+}
+
+/**
+ * `crossTab` one response at a time: only the count per pair of categories is kept. The result is null (whatever was
+ * added) when either question cannot be cross-tabulated.
+ */
+export function crossTabAccumulator(survey: Survey, rowId: string, columnId: string, options: CrossTabOptions = {}): Accumulator<CrossTab | null> {
   const questions = allQuestions(localizeSurvey(survey, options.locale));
   const find = (id: string) => questions.find((q) => q.id === id);
   const rowQ = find(rowId);
   const colQ = find(columnId);
   const row = rowQ && dimensionOf(rowQ);
   const column = colQ && dimensionOf(colQ);
-  if (!row || !column || !rowQ || !colQ) return null;
-  const alpha = options.alpha ?? 0.05;
+  if (!row || !column || !rowQ || !colQ) return { add() {}, result: () => null };
   const counts = row.categories.map(() => column.categories.map(() => 0));
   const rowIndex = new Map(row.categories.map((c, i) => [c.value, i]));
   const colIndex = new Map(column.categories.map((c, i) => [c.value, i]));
   let base = 0;
-  for (const r of responses) {
-    if (options.status !== "all" && r.status === "partial") continue;
-    const rows = row.of(own(r.answers, rowId)).filter((v) => rowIndex.has(v));
-    const cols = column.of(own(r.answers, columnId)).filter((v) => colIndex.has(v));
-    if (!rows.length || !cols.length) continue;
-    base++;
-    for (const rv of rows) for (const cv of cols) counts[rowIndex.get(rv)!]![colIndex.get(cv)!]!++;
-  }
+  return {
+    add(r) {
+      if (options.status !== "all" && r.status === "partial") return;
+      const rows = row.of(own(r.answers, rowId)).filter((v) => rowIndex.has(v));
+      const cols = column.of(own(r.answers, columnId)).filter((v) => colIndex.has(v));
+      if (!rows.length || !cols.length) return;
+      base++;
+      for (const rv of rows) for (const cv of cols) counts[rowIndex.get(rv)!]![colIndex.get(cv)!]!++;
+    },
+    result: () => crossTabOf(rowQ, colQ, row, column, counts, base, options.alpha ?? 0.05),
+  };
+}
+
+/** The cross-tab of the counts: percentages, expected counts and the tests. */
+function crossTabOf(rowQ: Question, colQ: Question, row: Dimension, column: Dimension, counts: number[][], base: number, alpha: number): CrossTab {
   const rowTotals = counts.map((cells) => cells.reduce((a, b) => a + b, 0));
   const columnTotals = column.categories.map((_, j) => counts.reduce((a, cells) => a + cells[j]!, 0));
   const grand = rowTotals.reduce((a, b) => a + b, 0);
@@ -255,8 +271,8 @@ export function crossTab(survey: Survey, responses: SurveyResponse[], rowId: str
   const result: CrossTab = {
     row: { id: rowQ.id, title: textOf(rowQ.title) },
     column: { id: colQ.id, title: textOf(colQ.title) },
-    rows: row.categories,
-    columns: column.categories,
+    rows: row.categories.map((c) => ({ ...c })),
+    columns: column.categories.map((c) => ({ ...c })),
     cells,
     rowTotals,
     columnTotals,
@@ -300,14 +316,6 @@ export interface TimingSummary {
   p90: number;
 }
 
-const percentile = (sorted: number[], p: number) => {
-  if (!sorted.length) return 0;
-  const at = (sorted.length - 1) * p;
-  const lo = Math.floor(at);
-  const hi = Math.ceil(at);
-  return sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (at - lo);
-};
-
 /** The recorded times of one response: only finite, non-negative numbers up to a day, whatever a client sent. */
 export function timingsOf(response: SurveyResponse): Record<string, number> {
   const raw = (response.meta as { timings?: unknown } | undefined)?.timings;
@@ -319,19 +327,70 @@ export function timingsOf(response: SurveyResponse): Record<string, number> {
 
 /** The seconds spent per page (and per question, where the survey was shown one at a time): mean, median and the 90th percentile. */
 export function timingSummary(survey: Survey, responses: SurveyResponse[], locale?: string): TimingSummary[] {
+  return feed(timingAccumulator(survey, locale), responses);
+}
+
+/**
+ * `timingSummary` one response at a time. Per page and question it keeps how many recorded each time (one entry per
+ * distinct time, at most one per response), so the mean, the median and the 90th percentile stay exact.
+ */
+export function timingAccumulator(survey: Survey, locale?: string): Accumulator<TimingSummary[]> {
   const localized = localizeSurvey(survey, locale);
   const rows: { id: string; title: string; kind: "page" | "question" }[] = [];
   for (const page of localized.pages) {
     rows.push({ id: page.id, title: textOf(page.title) || page.id, kind: "page" });
   }
   for (const q of allQuestions(localized)) rows.push({ id: q.id, title: textOf(q.title), kind: "question" });
-  const all = responses.map(timingsOf);
-  return rows.flatMap(({ id, title, kind }) => {
-    const times = all.flatMap((t) => (id in t ? [t[id]!] : [])).sort((a, b) => a - b);
-    if (!times.length) return [];
-    const mean = times.reduce((a, b) => a + b, 0) / times.length;
-    return [{ id, title, kind, n: times.length, mean: Math.round(mean * 10) / 10, median: Math.round(percentile(times, 0.5) * 10) / 10, p90: Math.round(percentile(times, 0.9) * 10) / 10 }];
-  });
+  const histograms = rows.map(() => new Map<number, number>());
+  return {
+    add(r) {
+      const t = timingsOf(r);
+      rows.forEach(({ id }, i) => {
+        // Own properties only: a page called `constructor` has no time unless one was recorded for it.
+        if (!Object.hasOwn(t, id)) return;
+        const histogram = histograms[i]!;
+        histogram.set(t[id]!, (histogram.get(t[id]!) ?? 0) + 1);
+      });
+    },
+    result: () =>
+      rows.flatMap(({ id, title, kind }, i) => {
+        const times = [...histograms[i]!].sort((a, b) => a[0] - b[0]);
+        if (!times.length) return [];
+        const ranks: number[] = [];
+        let n = 0;
+        let sum = 0;
+        for (const [time, count] of times) {
+          // Added one at a time, in order, as the sorted list was: the same sum to the last bit.
+          for (let k = 0; k < count; k++) sum += time;
+          n += count;
+          ranks.push(n);
+        }
+        return [{ id, title, kind, n, mean: Math.round((sum / n) * 10) / 10, median: Math.round(percentileOf(times, ranks, 0.5) * 10) / 10, p90: Math.round(percentileOf(times, ranks, 0.9) * 10) / 10 }];
+      }),
+  };
+}
+
+/**
+ * The `p` percentile of the sorted list the counts stand for (linear between the two nearest ranks), read from the
+ * times sorted with their counts; `ranks` are the running totals of the counts. The list is not empty.
+ */
+function percentileOf(times: [number, number][], ranks: number[], p: number): number {
+  const n = ranks.at(-1)!;
+  const at = (n - 1) * p;
+  const lo = Math.floor(at);
+  const hi = Math.ceil(at);
+  /** The value at a 0-based position in the sorted list. */
+  const value = (k: number) => {
+    let a = 0;
+    let b = ranks.length - 1;
+    while (a < b) {
+      const mid = (a + b) >> 1;
+      if (ranks[mid]! > k) b = mid;
+      else a = mid + 1;
+    }
+    return times[a]![0];
+  };
+  return value(lo) + (value(hi) - value(lo)) * (at - lo);
 }
 
 /** The total seconds a response took, from its page times, or null when none were recorded. */
@@ -354,28 +413,47 @@ export interface FunnelStep {
 
 /** Where people stop, page by page. Skipped pages (hidden by logic) count a response as passing through. */
 export function funnel(survey: Survey, responses: SurveyResponse[], locale?: string): FunnelStep[] {
+  return feed(funnelAccumulator(survey, locale), responses);
+}
+
+/** `funnel` one response at a time: it keeps how many stopped at each page. */
+export function funnelAccumulator(survey: Survey, locale?: string): Accumulator<FunnelStep[]> {
   const localized = localizeSurvey(survey, locale);
   const pageOfQuestion = new Map<string, number>();
   localized.pages.forEach((page, i) => {
     for (const q of allQuestions({ ...localized, pages: [page] })) pageOfQuestion.set(q.id, i);
   });
-  const furthest = responses.map((r) => {
-    if (r.status !== "partial") return localized.pages.length - 1;
-    let last = -1;
-    for (const [id, value] of Object.entries(r.answers)) {
-      const page = pageOfQuestion.get(id);
-      const answered = value !== undefined && value !== null && value !== "" && !(Array.isArray(value) && value.length === 0);
-      if (page !== undefined && answered && page > last) last = page;
-    }
-    return last;
-  });
-  let previous = responses.length;
-  return localized.pages.map((page, i) => {
-    const reached = furthest.filter((f) => f >= i).length;
-    const step: FunnelStep = { id: page.id, title: textOf(page.title) || page.id, reached, dropPercent: i === 0 || previous === 0 ? 0 : round(((previous - reached) / previous) * 100) };
-    previous = reached;
-    return step;
-  });
+  /** `stoppedAt[f + 1]`: the responses whose furthest page is `f` (-1: none answered). */
+  const stoppedAt = [0, ...localized.pages.map(() => 0)];
+  let total = 0;
+  return {
+    add(r) {
+      total++;
+      if (r.status !== "partial") {
+        stoppedAt[localized.pages.length]!++;
+        return;
+      }
+      let last = -1;
+      for (const [id, value] of Object.entries(r.answers)) {
+        const page = pageOfQuestion.get(id);
+        const answered = value !== undefined && value !== null && value !== "" && !(Array.isArray(value) && value.length === 0);
+        if (page !== undefined && answered && page > last) last = page;
+      }
+      stoppedAt[last + 1]!++;
+    },
+    result() {
+      // How many got at least to each page: the sum from the last page back.
+      const atLeast = localized.pages.map(() => 0);
+      for (let i = localized.pages.length - 1, sum = 0; i >= 0; i--) atLeast[i] = sum += stoppedAt[i + 1]!;
+      let previous = total;
+      return localized.pages.map((page, i) => {
+        const reached = atLeast[i]!;
+        const step: FunnelStep = { id: page.id, title: textOf(page.title) || page.id, reached, dropPercent: i === 0 || previous === 0 ? 0 : round(((previous - reached) / previous) * 100) };
+        previous = reached;
+        return step;
+      });
+    },
+  };
 }
 
 // ── Trends ──
@@ -399,16 +477,28 @@ function periodStart(iso: string, period: TrendPeriod): string {
 
 /** A score question's metric (NPS, CSAT, CES, Likert) by day, week (from Monday) or month, oldest first; periods with no answers are left out. */
 export function metricTrend(survey: Survey, responses: SurveyResponse[], questionId: string, period: TrendPeriod = "week"): TrendPoint[] {
+  return feed(trendAccumulator(survey, questionId, period), responses);
+}
+
+/** `metricTrend` one response at a time: per period, how many gave each number. */
+export function trendAccumulator(survey: Survey, questionId: string, period: TrendPeriod = "week"): Accumulator<TrendPoint[]> {
   const q = allQuestions(survey).find((x) => x.id === questionId);
-  if (!q || q.type !== "rating" || !q.metric) return [];
-  const byPeriod = new Map<string, number[]>();
-  for (const r of responses) {
-    const v = own(r.answers, questionId);
-    if (typeof v !== "number" || r.status === "partial") continue;
-    const key = periodStart(r.createdAt, period);
-    byPeriod.set(key, [...(byPeriod.get(key) ?? []), v]);
-  }
-  return [...byPeriod.entries()]
-    .sort(([a], [b]) => (a < b ? -1 : 1))
-    .map(([key, nums]) => ({ period: key, n: nums.length, metric: ratingMetric(q.metric!, q.min, q.max, nums) }));
+  if (!q || q.type !== "rating" || !q.metric) return { add() {}, result: () => [] };
+  const metric = q.metric;
+  const byPeriod = new Map<string, { n: number; sum: number; counts: Map<number, number> }>();
+  return {
+    add(r) {
+      const v = own(r.answers, questionId);
+      if (typeof v !== "number" || r.status === "partial") return;
+      const key = periodStart(r.createdAt, period);
+      const at = byPeriod.get(key) ?? byPeriod.set(key, { n: 0, sum: 0, counts: new Map() }).get(key)!;
+      at.n++;
+      at.sum += v;
+      at.counts.set(v, (at.counts.get(v) ?? 0) + 1);
+    },
+    result: () =>
+      [...byPeriod.entries()]
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([key, at]) => ({ period: key, n: at.n, metric: ratingMetricOfCounts(metric, q.min, q.max, at.counts, at.sum) })),
+  };
 }

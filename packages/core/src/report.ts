@@ -7,9 +7,10 @@
  * an expected count, a test) is left out.
  */
 import { allQuestions, localizeSurvey, textOf, type Condition, type Survey, type SurveyResponse } from "@kvesto/schema";
-import { crossTab, funnel, timingSummary, type CrossTab, type CrossTabCell, type TimingSummary } from "./crosstab.js";
-import { summarizeResponses, type MetricSummary } from "./summary.js";
-import { filterResponses } from "./table.js";
+import { crossTabAccumulator, funnelAccumulator, timingAccumulator, type CrossTab, type CrossTabCell, type TimingSummary } from "./crosstab.js";
+import { createSummaryAccumulator, feed, type Accumulator } from "./summary-stream.js";
+import type { MetricSummary } from "./summary.js";
+import { responseMatcher } from "./table.js";
 import { piiQuestions } from "./privacy.js";
 import { storedFlags } from "./quality.js";
 
@@ -86,62 +87,87 @@ const NOT_SHOWN = new Set(["text", "comment", "file", "signature", "recording", 
  * count under the minimum is shown exactly as computed.
  */
 export function buildReport(survey: Survey, responses: SurveyResponse[], config: ReportConfig = {}, minimumOverride?: number): Report {
+  return feed(reportAccumulator(survey, config, minimumOverride), responses);
+}
+
+/**
+ * `buildReport` one response at a time. Each response is checked against the report's filter as it comes and only
+ * counts are kept (no answer, no sample). The minimum and the complementary suppression (S25) are applied once, in
+ * `result()`, on the counts of every response added so far: nothing is hidden while counting.
+ */
+export function reportAccumulator(survey: Survey, config: ReportConfig = {}, minimumOverride?: number): Accumulator<Report> {
   const minimum = Math.max(1, minimumOverride ?? survey.settings?.reportMinimum ?? DEFAULT_REPORT_MINIMUM);
   const localized = localizeSurvey(survey, config.locale);
   const pii = piiQuestions(survey);
-  const shown = filterResponses(responses, { status: config.status ?? "complete", from: config.from, to: config.to, hidden: config.hidden ?? {}, where: config.where }).filter((r) => !config.excludeFlagged || !storedFlags(r).length);
-  const base = shown.length;
-  const head = { survey: { id: survey.id, title: textOf(localized.title) }, minimum, base };
-  if (base < minimum) return { ...head, suppressed: true, questions: [], hiddenQuestions: 0, crossTabs: [] };
-
-  /** A count a report hides: some people, but fewer than the minimum. */
-  const small = (n: number) => n > 0 && n < minimum;
-  let hiddenQuestions = 0;
-  const questions: ReportQuestion[] = [];
-  for (const item of summarizeResponses(survey, shown, 0, config.locale)) {
-    const q = item.question;
-    if (pii.has(q.id) || NOT_SHOWN.has(q.type) || item.repeat || item.answered < minimum) {
-      hiddenQuestions++;
-      continue;
-    }
-    const counts = item.counts?.map((c) => c.count) ?? [];
-    const hidden = counts.map(small);
-    // The counts and `answered` are one group: with one count hidden, `answered` minus the others gives it back.
-    hideComplements(counts, hidden, [counts.map((_, k) => k)]);
-    const anyHidden = hidden.includes(true);
-    questions.push({
-      id: q.id,
-      title: textOf(q.title),
-      type: q.type,
-      answered: item.answered,
-      ...(item.counts ? { counts: item.counts.map((c, k) => ({ ...c, count: hidden[k] ? null : c.count })) } : {}),
-      // An average or a score is a sum over the counts: next to the shown ones it solves for the hidden ones.
-      ...(item.average !== undefined && !anyHidden ? { average: item.average } : {}),
-      ...(item.metric && !anyHidden ? { metric: item.metric } : {}),
-    });
-  }
-
-  const crossTabs: Report["crossTabs"] = (config.crossTabs ?? []).map(({ row, column }) => {
-    const table = pii.has(row) || pii.has(column) ? null : crossTab(survey, shown, row, column, { locale: config.locale, status: "all" });
-    if (!table || table.base < minimum) return { row, column, hidden: true as const };
-    return suppressCrossTab(table, small);
-  });
-
-  const timing = config.timing ? timingSummary(survey, shown, config.locale).filter((t) => t.n >= minimum) : undefined;
   // The funnel needs the partial responses too: the same filter without the status.
-  const everyone = config.funnel ? filterResponses(responses, { status: "all", from: config.from, to: config.to, hidden: config.hidden ?? {}, where: config.where }).filter((r) => !config.excludeFlagged || !storedFlags(r).length) : [];
-  const steps =
-    config.funnel && everyone.length >= minimum
-      ? funnel(survey, everyone, config.locale).map((s) => (s.reached > 0 && s.reached < minimum ? { id: s.id, title: s.title, reached: null, dropPercent: null } : s))
-      : undefined;
+  const matches = responseMatcher({ status: "all", from: config.from, to: config.to, hidden: config.hidden ?? {}, where: config.where });
+  const status = config.status ?? "complete";
+  const summary = createSummaryAccumulator(survey, { locale: config.locale }, false);
+  const tables = (config.crossTabs ?? []).map(({ row, column }) => ({ row, column, table: pii.has(row) || pii.has(column) ? null : crossTabAccumulator(survey, row, column, { locale: config.locale, status: "all" }) }));
+  const timing = config.timing ? timingAccumulator(survey, config.locale) : undefined;
+  const pages = config.funnel ? funnelAccumulator(survey, config.locale) : undefined;
+  let base = 0;
+  let everyone = 0;
   return {
-    ...head,
-    suppressed: false,
-    questions,
-    hiddenQuestions,
-    crossTabs,
-    ...(steps ? { funnel: steps } : {}),
-    ...(timing ? { timing } : {}),
+    add(r) {
+      if (!matches(r) || (config.excludeFlagged && storedFlags(r).length)) return;
+      everyone++;
+      pages?.add(r);
+      if (status !== "all" && (r.status ?? "complete") !== status) return;
+      base++;
+      summary.add(r);
+      for (const { table } of tables) table?.add(r);
+      timing?.add(r);
+    },
+    result() {
+      const head = { survey: { id: survey.id, title: textOf(localized.title) }, minimum, base };
+      if (base < minimum) return { ...head, suppressed: true, questions: [], hiddenQuestions: 0, crossTabs: [] };
+
+      /** A count a report hides: some people, but fewer than the minimum. */
+      const small = (n: number) => n > 0 && n < minimum;
+      let hiddenQuestions = 0;
+      const questions: ReportQuestion[] = [];
+      for (const item of summary.result()) {
+        const q = item.question;
+        if (pii.has(q.id) || NOT_SHOWN.has(q.type) || item.repeat || item.answered < minimum) {
+          hiddenQuestions++;
+          continue;
+        }
+        const counts = item.counts?.map((c) => c.count) ?? [];
+        const hidden = counts.map(small);
+        // The counts and `answered` are one group: with one count hidden, `answered` minus the others gives it back.
+        hideComplements(counts, hidden, [counts.map((_, k) => k)]);
+        const anyHidden = hidden.includes(true);
+        questions.push({
+          id: q.id,
+          title: textOf(q.title),
+          type: q.type,
+          answered: item.answered,
+          ...(item.counts ? { counts: item.counts.map((c, k) => ({ ...c, count: hidden[k] ? null : c.count })) } : {}),
+          // An average or a score is a sum over the counts: next to the shown ones it solves for the hidden ones.
+          ...(item.average !== undefined && !anyHidden ? { average: item.average } : {}),
+          ...(item.metric && !anyHidden ? { metric: item.metric } : {}),
+        });
+      }
+
+      const crossTabs: Report["crossTabs"] = tables.map(({ row, column, table }) => {
+        const result = table?.result() ?? null;
+        if (!result || result.base < minimum) return { row, column, hidden: true as const };
+        return suppressCrossTab(result, small);
+      });
+
+      const times = timing ? timing.result().filter((t) => t.n >= minimum) : undefined;
+      const steps = pages && everyone >= minimum ? pages.result().map((s) => (s.reached > 0 && s.reached < minimum ? { id: s.id, title: s.title, reached: null, dropPercent: null } : s)) : undefined;
+      return {
+        ...head,
+        suppressed: false,
+        questions,
+        hiddenQuestions,
+        crossTabs,
+        ...(steps ? { funnel: steps } : {}),
+        ...(times ? { timing: times } : {}),
+      };
+    },
   };
 }
 
