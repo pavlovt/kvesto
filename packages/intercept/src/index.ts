@@ -84,9 +84,12 @@ export function createIntercept(options: InterceptOptions): Intercept {
   let showing: { id: string; remove: () => void } | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let destroyed = false;
+  /** Bumped when a new page or user makes an evaluation that is still waiting on the server out of date. */
+  let epoch = 0;
   let memoryAnon = "";
   /** A new page or user: a survey waiting on `delaySeconds` was chosen for the old moment. */
   const cancelPending = () => {
+    epoch++;
     clearTimeout(timer);
     timer = undefined;
   };
@@ -195,7 +198,12 @@ export function createIntercept(options: InterceptOptions): Intercept {
     // The first time anyone is seen starts the clock for `waitDays`.
     const first = read();
     if (first.firstSeenAt === undefined) write({ ...first, firstSeenAt: now() });
-    for (const survey of await matching(ctx)) {
+    const started = epoch;
+    const candidates = await matching(ctx);
+    // The wait is over: the intercept may have been destroyed, another evaluation may have shown a survey or started
+    // a delay, or a new page or user may have replaced this moment.
+    if (destroyed || showing || timer || epoch !== started) return;
+    for (const survey of candidates) {
       const rules = survey.settings!.targeting!;
       const s = read();
       if (!inSample(rules.sample, userId(), survey.id)) continue;

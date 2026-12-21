@@ -239,4 +239,31 @@ describe("@kvesto/intercept", () => {
     await expect(down.track("e")).resolves.toBeUndefined();
     expect(dialogs()).toHaveLength(0);
   });
+
+  it("does not show a survey after destroy() while the server was answering", async () => {
+    const remoteSurvey = survey("remote", { triggers: [{ type: "event", name: "e" }] });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const slow = (async (url: string) => {
+      await gate;
+      return new Response(JSON.stringify(url.endsWith("/targeting") ? { show: ["remote"] } : remoteSurvey), { status: 200 });
+    }) as unknown as typeof fetch;
+    const page = createIntercept({ user: "u1", storage: memory(), remote: { baseUrl: "https://api.test", surveyIds: ["remote"], fetch: slow } });
+    const pending = page.track("e");
+    page.destroy();
+    release();
+    await pending;
+    expect(dialogs()).toHaveLength(0);
+  });
+
+  it("shows one survey when two evaluations overlap", async () => {
+    const remoteSurvey = survey("remote", { triggers: [{ type: "event", name: "e" }] });
+    const fetchOk = (async (url: string) =>
+      new Response(JSON.stringify(url.endsWith("/targeting") ? { show: ["remote"] } : remoteSurvey), { status: 200 })) as unknown as typeof fetch;
+    const page = createIntercept({ user: "u1", storage: memory(), remote: { baseUrl: "https://api.test", surveyIds: ["remote"], fetch: fetchOk } });
+    await Promise.all([page.track("e"), page.track("e")]);
+    expect(dialogs()).toHaveLength(1);
+    page.destroy();
+    expect(dialogs()).toHaveLength(0);
+  });
 });

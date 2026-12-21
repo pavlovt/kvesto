@@ -110,6 +110,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - Small input shapes: a redirect host with `\` or `%` is refused, a theme value with `url()` is dropped by the renderer, and `.` or `..` is refused as a choice-source path value and as an MCP survey id (M93).
 - `@kvesto/export`: R reads a negative number as a number (the CSV-injection `'` goes before text only, not before numbers), and a question named `weight` no longer takes the weight variable's place in SPSS, R and Stata (it becomes `weight_2`) (M93).
 - Editor, translations: text with a missing placeholder marks its own row as not saved (`aria-invalid` and a visible message tied to the field) instead of only a note at the top (M93).
+- `@kvesto/intercept`: `evaluate()` checks again after waiting on the server, so a survey is no longer shown after `destroy()` or twice when evaluations overlap, and a stale evaluation is dropped after a new page or user (M93).
 
 ### Infrastructure
 
