@@ -171,8 +171,58 @@ describe("createRelay", () => {
     up = true;
     expect((await relay(delivery("s", payload, headers))).status).toBe(200);
     expect(records).toHaveLength(1); // the first target was not sent the same row again
-    expect((await relay(delivery("s", payload, { "kvesto-delivery": "d2" }))).status).toBe(200);
+    const next = { ...payload, response: response({ score: 4 }) };
+    expect((await relay(delivery("s", next, { "kvesto-delivery": "d2" }))).status).toBe(200);
     expect(records).toHaveLength(2); // a new delivery goes to everyone
+  });
+
+  it("remembers a delivery by the hash of its signed body, not by the unsigned Kvesto-Delivery header", async () => {
+    const { records, target } = recorder();
+    const payload = { event: "response.completed", surveyId: "fb", response: response({ score: 5 }) };
+    const seen = new Set<string>();
+    const relay = createRelay({ secret: "s", survey, targets: [target], seen });
+    expect((await relay(delivery("s", payload, { "kvesto-delivery": "d1" }))).status).toBe(200);
+    // the same signed body with another (unsigned) header value is the same delivery
+    expect((await relay(delivery("s", payload, { "kvesto-delivery": "other" }))).status).toBe(200);
+    expect(records).toHaveLength(1);
+    // and a request with no header at all is remembered too
+    const bare = new Request("https://relay.example.com/kvesto", { method: "POST", body: JSON.stringify(payload), headers: { "kvesto-signature": signWebhook("s", JSON.stringify(payload)) } });
+    expect((await relay(bare)).status).toBe(200);
+    expect(records).toHaveLength(1);
+    expect([...seen].every((k) => /^[0-9a-f]{64}:memory$/.test(k))).toBe(true);
+  });
+
+  it("refuses a body over maxBodyBytes with 413, by its length header and by its real size", async () => {
+    const { records, target } = recorder();
+    const payload = { event: "response.completed", surveyId: "fb", response: response({ note: "x".repeat(500) }) };
+    const small = createRelay({ secret: "s", targets: [target], maxBodyBytes: 200 });
+    expect((await small(delivery("s", payload))).status).toBe(413);
+    const lying = delivery("s", payload, { "content-length": "10" });
+    expect((await small(lying)).status).toBe(413);
+    expect(records).toHaveLength(0);
+    const roomy = createRelay({ secret: "s", targets: [target], maxBodyBytes: 100_000 });
+    expect((await roomy(delivery("s", payload))).status).toBe(200);
+    expect(records).toHaveLength(1);
+  });
+
+  it("answers 400, not a crash, to a payload whose response is null", async () => {
+    const { records, target } = recorder();
+    const relay = createRelay({ secret: "s", survey, targets: [target] });
+    expect((await relay(delivery("s", { event: "response.completed", surveyId: "fb", response: null }))).status).toBe(400);
+    expect(records).toHaveLength(0);
+  });
+
+  it("refuses two targets with the same name, and lets each target be named", async () => {
+    const a: Target = { name: "a", send: async () => undefined };
+    expect(() => createRelay({ secret: "s", targets: [a, { ...a }] })).toThrow(/duplicate target name "a"/i);
+    const f = mockFetch();
+    const one = slack({ webhookUrl: "https://hooks.slack.com/1", name: "slack-1", fetch: f.fetch });
+    const two = slack({ webhookUrl: "https://hooks.slack.com/2", name: "slack-2", fetch: f.fetch });
+    expect([one.name, two.name]).toEqual(["slack-1", "slack-2"]);
+    expect(() => createRelay({ secret: "s", targets: [one, two] })).not.toThrow();
+    expect(googleSheets({ spreadsheetId: "s", accessToken: "t", name: "sheet-b" }).name).toBe("sheet-b");
+    expect(automation({ url: "https://x", name: "zap" }).name).toBe("zap");
+    expect(() => createRelay({ secret: "s", targets: [slack({ webhookUrl: "https://hooks.slack.com/1" }), slack({ webhookUrl: "https://hooks.slack.com/2" })] })).toThrow(/duplicate/i);
   });
 
   it("skips events it wasn't asked for, and answers 502 when a target fails so Kvesto retries", async () => {
@@ -293,5 +343,21 @@ describe("slack", () => {
     await expect(slack({ webhookUrl: "https://hooks.slack.com/x", timeoutMs: 20, fetch: hang }).send(record)).rejects.toThrow();
     await expect(automation({ url: "https://hooks.zapier.com/x", timeoutMs: 20, fetch: hang }).send(record)).rejects.toThrow();
     await expect(googleSheets({ spreadsheetId: "s", accessToken: "t", timeoutMs: 20, fetch: hang }).send(record)).rejects.toThrow();
+  });
+});
+
+describe("outgoing requests", () => {
+  it("do not follow redirects (redirect: \"error\")", async () => {
+    const seen: (RequestRedirect | undefined)[] = [];
+    const f = (async (_url: string, init: RequestInit = {}) => {
+      seen.push(init.redirect);
+      return new Response(JSON.stringify({ values: [] }));
+    }) as unknown as typeof fetch;
+    const record = toRecord({ event: "response.completed", surveyId: "fb", response: response({}) }, survey);
+    await slack({ webhookUrl: "https://hooks.slack.com/x", fetch: f }).send(record);
+    await automation({ url: "https://hooks.zapier.com/x", fetch: f }).send(record);
+    await googleSheets({ spreadsheetId: "s", accessToken: "t", fetch: f }).send(record);
+    expect(seen.length).toBeGreaterThanOrEqual(5);
+    expect(seen.every((r) => r === "error")).toBe(true);
   });
 });

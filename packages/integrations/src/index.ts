@@ -94,6 +94,33 @@ export function toRecord(payload: { event: string; surveyId: string; response: S
   };
 }
 
+const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
+
+/** The request's body as text, or undefined when it is longer than `max` bytes (read in chunks, so a lying length header does not help). */
+async function readText(request: Request, max: number): Promise<string | undefined> {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => undefined);
+      return undefined;
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    all.set(c, at);
+    at += c.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
+
 export interface RelayOptions {
   /** The webhook's signing secret (`whsec_…`), shown once when the webhook is made. */
   secret: string;
@@ -106,9 +133,12 @@ export interface RelayOptions {
   locale?: string;
   /** How old a signature may be. Default 300 seconds. */
   toleranceSeconds?: number;
+  /** The largest body, in bytes, the relay reads; a bigger one is answered with 413. Default 1048576 (1 MiB). */
+  maxBodyBytes?: number;
   /**
    * Remembers which target got which delivery, so a retry after one target failed goes only to the targets that
-   * have not got it yet (instead of the same row twice in a sheet). Keys are `<Kvesto-Delivery id>:<target name>`.
+   * have not got it yet (instead of the same row twice in a sheet). Keys are `<SHA-256 hex of the signed body>:<target name>`
+   * (not the unsigned `Kvesto-Delivery` header, which anyone could change).
    * Any set will do: a `Set`, a KV namespace, a table. Without it a retry goes to every target again.
    */
   seen?: { has(key: string): boolean | Promise<boolean>; add(key: string): unknown };
@@ -121,17 +151,26 @@ export interface RelayOptions {
  * `app.post("/kvesto", (c) => relay(c.req.raw))`.
  */
 export function createRelay(options: RelayOptions): (request: Request) => Promise<Response> {
+  const names = new Set<string>();
+  for (const t of options.targets) {
+    if (names.has(t.name)) throw new Error(`Duplicate target name "${t.name}": give each target its own name`);
+    names.add(t.name);
+  }
+  const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   const reply = (status: number, body: Record<string, unknown>) => Response.json(body, { status });
   return async (request) => {
     if (request.method !== "POST") return reply(405, { error: "Use POST" });
-    const body = await request.text();
+    const declared = Number(request.headers.get("content-length"));
+    if (Number.isFinite(declared) && declared > maxBodyBytes) return reply(413, { error: "Body too large" });
+    const body = await readText(request, maxBodyBytes);
+    if (body === undefined) return reply(413, { error: "Body too large" });
     if (!(await verifySignature(options.secret, request.headers.get("kvesto-signature"), body, options.toleranceSeconds))) {
       return reply(401, { error: "Bad or missing Kvesto-Signature" });
     }
     let payload: { event: string; surveyId: string; response: SurveyResponse };
     try {
       payload = JSON.parse(body);
-      if (typeof payload?.event !== "string" || typeof payload.surveyId !== "string" || typeof payload.response !== "object") throw new Error();
+      if (typeof payload?.event !== "string" || typeof payload.surveyId !== "string" || typeof payload.response !== "object" || payload.response === null) throw new Error();
     } catch {
       return reply(400, { error: "Not a Kvesto webhook payload" });
     }
@@ -140,9 +179,10 @@ export function createRelay(options: RelayOptions): (request: Request) => Promis
     if (survey && survey.id !== payload.surveyId) return reply(400, { error: `This relay is for the survey "${survey.id}"` });
     const record = toRecord(payload, survey, { locale: options.locale, deliveryId: request.headers.get("kvesto-delivery") ?? undefined });
     const { seen } = options;
+    const bodyHash = seen ? hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body))) : "";
     const results = await Promise.allSettled(
       options.targets.map(async (t) => {
-        const key = record.deliveryId && seen ? `${record.deliveryId}:${t.name}` : undefined;
+        const key = seen ? `${bodyHash}:${t.name}` : undefined;
         if (key && (await seen!.has(key))) return;
         await t.send(record);
         if (key) await seen!.add(key);

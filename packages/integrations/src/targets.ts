@@ -3,6 +3,8 @@ import type { ResponseRecord, Target } from "./index.js";
 
 const failure = async (service: string, res: Response) => new Error(`${service} answered ${res.status}: ${(await res.text()).slice(0, 300)}`);
 
+/** Redirects are refused on every outgoing request: a service that answers 3xx is not followed to another host. */
+
 /** How long a request may take before it is given up (a hung service must not block the relay). */
 const DEFAULT_TIMEOUT_MS = 10_000;
 const timeout = (options: { timeoutMs?: number }) => AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
@@ -14,6 +16,8 @@ const answersOf = (record: ResponseRecord) => record.fields.filter((f) => !["id"
 const sheetQueues = new Map<string, Promise<unknown>>();
 
 export interface GoogleSheetsOptions {
+  /** The target's name in the relay's answer and in the `seen` keys. Default "google-sheets"; give each target of one kind its own name. Names must be unique in a relay. */
+  name?: string;
   /** The id in the spreadsheet's URL: `docs.google.com/spreadsheets/d/<id>/edit`. */
   spreadsheetId: string;
   /** The tab to write to. Default: the first one. */
@@ -43,6 +47,7 @@ export function googleSheets(options: GoogleSheetsOptions): Target {
     const res = await f(base + path, {
       method,
       signal: timeout(options),
+      redirect: "error",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
@@ -65,7 +70,7 @@ export function googleSheets(options: GoogleSheetsOptions): Target {
     await call("POST", `${range("A1")}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, { values: [row] });
   };
   return {
-    name: "google-sheets",
+    name: options.name ?? "google-sheets",
     // Reading the header and writing it back is not one step at Google: two deliveries at once would add the same
     // column twice. So one at a time per sheet in this process (several processes writing one sheet still can).
     send(record) {
@@ -79,6 +84,8 @@ export function googleSheets(options: GoogleSheetsOptions): Target {
 }
 
 export interface SlackOptions {
+  /** The target's name in the relay's answer and in the `seen` keys. Default "slack"; give each target of one kind its own name. Names must be unique in a relay. */
+  name?: string;
   /** An incoming webhook URL (`https://hooks.slack.com/services/…`); it decides the channel. */
   webhookUrl: string;
   /** Leave out the answers and only say that a response came in. Default false. */
@@ -119,11 +126,12 @@ export function slackMessage(record: ResponseRecord, withAnswers = true) {
 export function slack(options: SlackOptions): Target {
   const f = options.fetch ?? fetch;
   return {
-    name: "slack",
+    name: options.name ?? "slack",
     async send(record) {
       const res = await f(options.webhookUrl, {
         method: "POST",
         signal: timeout(options),
+        redirect: "error",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(slackMessage(record, options.answers !== false)),
       });
@@ -133,6 +141,8 @@ export function slack(options: SlackOptions): Target {
 }
 
 export interface AutomationOptions {
+  /** The target's name in the relay's answer and in the `seen` keys. Default "automation"; give each target of one kind its own name. Names must be unique in a relay. */
+  name?: string;
   /** The URL the tool gave you: a Zapier "Catch Hook", a Make custom webhook, an n8n Webhook node, … */
   url: string;
   /** Extra request headers, such as a key the tool checks. */
@@ -166,11 +176,12 @@ export function automationPayload(record: ResponseRecord) {
 export function automation(options: AutomationOptions): Target {
   const f = options.fetch ?? fetch;
   return {
-    name: "automation",
+    name: options.name ?? "automation",
     async send(record) {
       const res = await f(options.url, {
         method: "POST",
         signal: timeout(options),
+        redirect: "error",
         headers: { "content-type": "application/json", ...options.headers },
         body: JSON.stringify(automationPayload(record)),
       });

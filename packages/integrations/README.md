@@ -28,7 +28,9 @@ Then add the webhook in Kvesto: `POST /surveys/{id}/webhooks` with `{ "url": "ht
 The relay answers 401 to a request without a valid `Kvesto-Signature` (or one older than five minutes), and 502 when
 a target fails. Kvesto then retries the delivery (after 10 s, 1 min, 5 min, 30 min and 2 h), and a retry goes to
 every target again, unless you give the relay a `seen` store (`{ has(key), add(key) }`, a `Set` will do in one
-process): it remembers which target got which delivery, so only the one that failed is tried again.
+process): it remembers which target got which delivery (by the SHA-256 of the signed body, not the unsigned `Kvesto-Delivery` header), so only the one that failed is tried again.
+
+`maxBodyBytes` (default 1 MiB) caps the body the relay reads; a bigger one gets 413. Each target takes an optional `name` (default `google-sheets`, `slack`, `automation`); two targets of one relay may not share a name, so give the second Slack target its own. Outgoing requests never follow redirects.
 `events: ["response.completed"]` passes on only those events.
 
 ## Personal data stays masked
