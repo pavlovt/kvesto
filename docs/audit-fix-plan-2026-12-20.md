@@ -136,7 +136,7 @@ Nothing else can be called done while CI is red, so this comes first.
 
 | # | Fix | Where | Model, effort | Status |
 | --- | --- | --- | --- | --- |
-| 4.1 | `GET /audit.csv` is sent as a stream, like the responses CSV (G3) | `server/src/routes/admin.ts` | Sonnet, low | Open |
+| 4.1 | `GET /audit.csv` is sent as a stream, like the responses CSV (G3) | `server/src/routes/admin.ts` | Sonnet, low | Done: `GET /audit.csv` streams the log in pages of 1,000 like the responses CSV, with the same cell guard and byte-identical output; stream test in `audit.test.ts` (it pins the streamed output; it did not fail on the old code) |
 | 4.2 | A survey with quality checks loads and opens 500 responses on every submission: keep that window for a few seconds per survey. Ask first: how stale the duplicate check may be (G3) | `server/src/routes/responses.ts`, `context.ts` | Sonnet, medium | Open |
 | 4.3 | A shared report keeps only the answers it shows while it reads; `answers_as=original` selects only the first revision's answers (G3) | `server/src/routes/reports.ts`, `results.ts`, repositories | Sonnet, medium | Open |
 | 4.4 | S3: a time limit on every request (clear), and `DeleteObjects` in batches of 1,000 (G3) | `server/src/file-store.ts` | Sonnet, medium | Open |

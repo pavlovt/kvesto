@@ -101,6 +101,21 @@ describe("audit log", () => {
     expect(csv).not.toContain("survey:list");
   });
 
+  it("sends the audit CSV as a stream, a page at a time (audit G3)", async () => {
+    const { app, send } = setup();
+    for (let i = 0; i < 1100; i++) await send("GET", "/surveys");
+    await app.audit.flush();
+    const res = await send("GET", "/audit.csv");
+    const reader = res.body!.getReader();
+    const chunks: string[] = [];
+    for (let r = await reader.read(); !r.done; r = await reader.read()) chunks.push(new TextDecoder().decode(r.value));
+    expect(chunks.length).toBeGreaterThan(2);
+    const lines = chunks.join("").split("\r\n");
+    expect(lines[0]).toBe("seq,at,actor,action,method,path,surveyId,status,ip,requestId,hash");
+    expect(lines.length).toBeGreaterThanOrEqual(1100 + 2); // header, the entries, and the empty piece after the last line break
+    expect(lines.at(-1)).toBe("");
+  });
+
   it("detects a changed or deleted entry", async () => {
     const { app, db, send } = setup();
     await send("POST", "/surveys", survey);

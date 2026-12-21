@@ -27,14 +27,23 @@ export function registerAdmin(app: OpenAPIHono, ctx: AppContext): void {
       const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
       return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
     };
-    const lines = [cols.join(",")];
-    for (let after = 0; ; ) {
-      const page = await auditStore.listAudit({ ...filter, after, limit: 1000 });
-      for (const e of page) lines.push(cols.map((k) => cell(e[k])).join(","));
-      if (page.length < 1000) break;
-      after = page.at(-1)!.seq;
-    }
-    return c.body(`${lines.join("\r\n")}\r\n`, 200, { "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="audit.csv"' });
+    const encoder = new TextEncoder();
+    let after = 0;
+    let started = false;
+    // Sent as a stream, a page of the log at a time, as the responses export is (audit G3, M93).
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (!started) {
+          started = true;
+          controller.enqueue(encoder.encode(`${cols.join(",")}\r\n`));
+        }
+        const page = await auditStore.listAudit({ ...filter, after, limit: 1000 });
+        controller.enqueue(encoder.encode(page.map((e) => `${cols.map((k) => cell(e[k])).join(",")}\r\n`).join("")));
+        if (page.length < 1000) return controller.close();
+        after = page.at(-1)!.seq;
+      },
+    });
+    return c.body(body, 200, { "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="audit.csv"' });
   });
 
   // ── API tokens, when the repository stores them (the Drizzle one does) ──

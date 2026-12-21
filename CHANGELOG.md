@@ -179,6 +179,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - `validate_survey`, `create_survey` and `update_survey` of `@kvesto/mcp` say `pass the survey as a JSON object, not as a string`
   when the `survey` argument is a string: `validate_survey` used to answer `Invalid input: expected object, received string`
   at an empty path, and the other two said that `survey` must be a document with an `id` (M92).
+- `GET /audit.csv` is sent as a stream, a page of the log at a time, so a long audit log is no longer built in memory first (M93).
 
 ### Docs
 
