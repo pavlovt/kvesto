@@ -50,7 +50,8 @@ export function statTable(survey: Survey, responses: SurveyResponse[], options: 
   const questions = new Map(allQuestions(localized).map((q) => [q.id, q]));
   const columns = responseColumns(survey, responses, options.locale);
   const cells = responses.map((r) => responseRow(survey, columns, r, { values: true, locale: options.locale }));
-  const taken = new Set<string>();
+  // The weight variable keeps its name: a question called `weight` gets another one.
+  const taken = new Set<string>(options.weights ? ["weight"] : []);
   const out: StatVariable[] = [];
   const add = (key: string, label: string, kind: "number" | "string", values: (number | string | null)[], valueLabels?: StatVariable["valueLabels"]) =>
     out.push({ name: variableName(key, taken), label, kind, values, ...(valueLabels ? { valueLabels } : {}) });
@@ -137,7 +138,7 @@ export function statTable(survey: Survey, responses: SurveyResponse[], options: 
   }
   if (options.weights) {
     const w = options.weights;
-    add("weight", "Response weight", "number", responses.map((r) => (typeof w === "function" ? w(r) : w[r.id]) ?? 1));
+    out.push({ name: "weight", label: "Response weight", kind: "number", values: responses.map((r) => (typeof w === "function" ? w(r) : w[r.id]) ?? 1) });
   }
   return out;
 }
@@ -447,6 +448,8 @@ const csvCell = (v: string) => {
   const s = safeCell(v);
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
+/** A number is written as it is: a `'` before a negative one would make R read the column as text. */
+const csvNumber = (x: number | string | null | undefined) => (typeof x === "number" ? String(x) : "");
 const rString = (s: string) => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\r/g, "")}"`;
 
 /**
@@ -458,7 +461,7 @@ export function responsesToR(survey: Survey, responses: SurveyResponse[], option
   const csvName = options.csvName ?? `${survey.id}.csv`;
   const csv =
     "﻿" +
-    [variables.map((v) => csvCell(v.name)), ...responses.map((_, r) => variables.map((v) => csvCell(v.values[r] === null || v.values[r] === undefined ? "" : String(v.values[r]))))]
+    [variables.map((v) => csvCell(v.name)), ...responses.map((_, r) => variables.map((v) => (v.kind === "number" ? csvNumber(v.values[r]) : csvCell(v.values[r] === null || v.values[r] === undefined ? "" : String(v.values[r])))))]
       .map((row) => row.join(","))
       .join("\r\n") +
     "\r\n";

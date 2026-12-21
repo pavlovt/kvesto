@@ -129,7 +129,7 @@ Nothing else can be called done while CI is red, so this comes first.
 | 3.23 | Ask first: an uploaded file's URL is built from `publicUrl` (behind a proxy it is `http://…` today, and the purge then misses the file); `PATCH` merges `meta` instead of replacing it. The upload quota's race stays as it is: the overshoot is bounded and the option is not on by default (B13) | `server/src/routes/files.ts`, `routes/responses.ts` | Sonnet, medium | Open |
 | 3.24 | MCP: `get_survey` asks for the draft and gets 403 with a viewer or analyst token: fall back to the published survey, and say so (B9) | `mcp/src/index.ts` | Sonnet, low | Open |
 | 3.25 | `@kvesto/intercept`: check again after the wait in `evaluate()` (run: two surveys shown, one left after `destroy()`) (B15) | `intercept/src/index.ts` | Sonnet, medium | Open |
-| 3.26 | `@kvesto/export`: R reads `-5` as text because of the leading `'`; a question named `weight` takes the weight variable's place in SPSS, R and Stata (B15) | `export/src/stats.ts` | Sonnet, low | Open |
+| 3.26 | `@kvesto/export`: R reads `-5` as text because of the leading `'`; a question named `weight` takes the weight variable's place in SPSS, R and Stata (B15) | `export/src/stats.ts` | Sonnet, low | Done: the R CSV writes numbers without the `'` guard (text is still neutralised), and a question named `weight` is renamed `weight_2` so the weight variable keeps its name; two tests in `stats.test.ts` |
 | 3.27 | `GET …/status/%` answers 500 in payments; the generated Dockerfile fails with `--pm bun`; the embed template says where its built site and `/api` go in production (B15) | `payments/src/index.ts`, `create/templates/` | Sonnet, low | Open |
 
 ## Phase 4 · Scale and operations

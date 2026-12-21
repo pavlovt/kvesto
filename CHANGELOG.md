@@ -108,6 +108,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - A password reset link is checked before the password rules: a wrong, used or expired link answers 404, 410 or 403 instead of 400, and a weak password on a good link no longer uses the link up (M93).
 - The hosted page's service worker no longer keeps an editor's unstripped quiz: that answer is sent with `Cache-Control: private, no-store`, the worker caches no `no-store` or `private` response, and its cache is renamed so an old copy is dropped (M93).
 - Small input shapes: a redirect host with `\` or `%` is refused, a theme value with `url()` is dropped by the renderer, and `.` or `..` is refused as a choice-source path value and as an MCP survey id (M93).
+- `@kvesto/export`: R reads a negative number as a number (the CSV-injection `'` goes before text only, not before numbers), and a question named `weight` no longer takes the weight variable's place in SPSS, R and Stata (it becomes `weight_2`) (M93).
 
 ### Infrastructure
 

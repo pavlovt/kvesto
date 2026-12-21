@@ -55,6 +55,25 @@ describe("statTable", () => {
     expect(statTable(survey, responses, { weights: { r1: 2, r2: 0.5 } }).at(-1)).toMatchObject({ name: "weight", values: [2, 0.5, 1] });
     expect(statTable(survey, responses, { weights: (r) => (r.id === "r3" ? 3 : undefined) }).at(-1)!.values).toEqual([1, 1, 3]);
   });
+
+  it("keeps the weight variable's name unique when a question is named weight", () => {
+    const s = SurveySchema.parse({ schemaVersion: 1, id: "w", title: "W", pages: [{ id: "p", elements: [{ id: "weight", type: "rating", title: "Weight", min: 1, max: 5 }] }] });
+    const rs: SurveyResponse[] = [{ id: "a", surveyId: "w", createdAt: "2026-03-01T10:00:00Z", answers: { weight: 3 } }];
+    const table = statTable(s, rs, { weights: { a: 2 } });
+    const names = table.map((v) => v.name);
+    expect(new Set(names).size).toBe(names.length);
+    expect(table.filter((v) => v.name === "weight")).toMatchObject([{ label: "Response weight", values: [2] }]);
+    expect(table.find((v) => v.label !== "Response weight" && v.values[0] === 3)!.name).not.toBe("weight");
+    expect(responsesToR(s, rs, { weights: { a: 2 } }).script).toContain("weights = ~weight");
+  });
+
+  it("writes a negative number in the R csv without a leading quote, and still neutralises text", () => {
+    const s = SurveySchema.parse({ schemaVersion: 1, id: "n", title: "N", pages: [{ id: "p", elements: [{ id: "t", type: "text", inputType: "number", title: "T" }, { id: "c", type: "comment", title: "C" }] }] });
+    const rs: SurveyResponse[] = [{ id: "a", surveyId: "n", createdAt: "2026-03-01T10:00:00Z", answers: { t: "-5", c: "-cmd" } }];
+    const csv = responsesToR(s, rs).csv;
+    expect(csv).toContain(",-5,");
+    expect(csv).toContain("'-cmd");
+  });
 });
 
 // ── A reader for the SPSS .sav layout, written from the published format description, independent of the writer ──
