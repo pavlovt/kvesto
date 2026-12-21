@@ -115,7 +115,7 @@ if (process.argv[2] === "reencrypt") {
     process.exit(1);
   } else {
     const done = await repository.reencrypt();
-    console.log(`Re-encrypted ${done.responses} responses, ${done.files} files, ${done.webhooks} webhook secrets and ${done.contacts} contacts with key "${encryption.current}"`);
+    console.log(`Re-encrypted ${done.responses} responses, ${done.files} files, ${done.webhooks} webhook secrets and ${done.contacts} contacts with key "${encryption.current}"${done.skippedFiles ? `; ${done.skippedFiles} files were gone and skipped` : ""}`);
     process.exit(0);
   }
 }
