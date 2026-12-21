@@ -335,3 +335,183 @@ describe("what names a file comes from the survey, and a file another response m
     expect((await r.app.request(two.url)).status).toBe(200);
   });
 });
+
+describe("a response remembers which of its answers were personal (S7d, M93)", () => {
+  /** Everything allowed, and reading `pii` answers only with the header `x-pii`. */
+  const mayRead: Authorize = (c, r) => r.action !== "response:read-pii" || c.req.header("x-pii") === "1";
+  const reader = { "x-pii": "1" };
+  const unmarked = (settings: Record<string, unknown> = {}) => {
+    const base = survey(settings);
+    return { ...base, pages: [{ id: "p", elements: base.pages[0]!.elements.map((e) => (e.id === "name" ? { id: "name", type: "text", title: "Name" } : e)) }] };
+  };
+  type Items = { items: { id: string; answers: Record<string, unknown>; piiKeys?: string[] }[]; total: number };
+  const names = (list: Items) => list.items.map((r) => r.answers.name).sort();
+
+  async function rig(settings: Record<string, unknown> = {}) {
+    const s = setup(settings, mayRead);
+    await s.ready;
+    const list = async (query = "", headers: Record<string, string> = {}) => (await (await s.send("GET", `/surveys/gdpr/responses${query}`, undefined, headers)).json()) as Items;
+    const put = (body: unknown) => s.send("PUT", "/surveys/gdpr", body);
+    return { ...s, list, put };
+  }
+
+  it("keeps old answers masked after the mark is removed, in the list, the CSV and the summary; a response stored since is in the clear", async () => {
+    const { send, answer, list, put } = await rig();
+    await answer({ name: "Ana Petrova", agree: true });
+    expect((await put(unmarked())).status).toBe(200);
+    expect(names(await list())).toEqual(["[redacted]"]);
+    const csv = await (await send("GET", "/surveys/gdpr/responses.csv")).text();
+    expect(csv).not.toContain("Ana Petrova");
+    expect(csv).toContain("[redacted]");
+    const summary = await (await send("GET", "/surveys/gdpr/summary")).text();
+    expect(summary).not.toContain("Ana Petrova");
+    await answer({ name: "Bo Newer", agree: true });
+    expect(names(await list())).toEqual(["Bo Newer", "[redacted]"]);
+    // A caller who may read personal answers sees both.
+    expect(names(await list("", reader))).toEqual(["Ana Petrova", "Bo Newer"]);
+    expect(await (await send("GET", "/surveys/gdpr/responses.csv", undefined, reader)).text()).toContain("Ana Petrova");
+  });
+
+  it("does the same for a published survey whose newer version has no mark", async () => {
+    const { send, answer, list, put } = await rig();
+    expect((await send("POST", "/surveys/gdpr/publish", {})).status).toBe(201);
+    await answer({ name: "Ana Petrova", agree: true });
+    await put(unmarked());
+    expect((await send("POST", "/surveys/gdpr/publish", {})).status).toBe(201);
+    expect(names(await list())).toEqual(["[redacted]"]);
+    expect(names(await list("", reader))).toEqual(["Ana Petrova"]);
+  });
+
+  it("keeps the old key masked when the question is deleted or renamed", async () => {
+    const { answer, list, put } = await rig();
+    await answer({ name: "Ana Petrova", agree: true });
+    const base = survey();
+    const without = (elements: unknown[]) => ({ ...base, pages: [{ id: "p", elements }] });
+    const [, ...rest] = base.pages[0]!.elements;
+    await put(without(rest));
+    expect(names(await list())).toEqual(["[redacted]"]);
+    await put(without([{ id: "full_name", type: "text", title: "Name" }, ...rest]));
+    const [item] = (await list()).items;
+    expect(item!.answers).toMatchObject({ name: "[redacted]" });
+    expect((await list("", reader)).items[0]!.answers.name).toBe("Ana Petrova");
+  });
+
+  it("masks the items of a repeating panel after the panel is removed, and after its id becomes a text question", async () => {
+    const { send, answer, list, put } = await rig();
+    const base = survey();
+    const withPanel = (elements: unknown[]) => ({ ...base, pages: [{ id: "p", elements: [...elements, base.pages[0]!.elements[3]] }] });
+    const kidName = { id: "kidName", type: "text", title: "Kid", pii: true };
+    await put(withPanel([{ id: "kids", type: "panel", repeat: {}, elements: [kidName, { id: "toy", type: "text", title: "Toy" }] }]));
+    await answer({ kids: [{ kidName: "Mia", toy: "car" }, { kidName: "Leo", toy: "ball" }], agree: true });
+    const masked = { kids: [{ kidName: "[redacted]", toy: "car" }, { kidName: "[redacted]", toy: "ball" }] };
+    expect((await list()).items[0]!.answers).toMatchObject(masked);
+    await put(withPanel([]));
+    expect((await list()).items[0]!.answers).toMatchObject(masked);
+    await put(withPanel([{ id: "kids", type: "text", title: "Kids" }]));
+    expect((await list()).items[0]!.answers).toMatchObject(masked);
+    expect(await (await send("GET", "/surveys/gdpr/responses.csv")).text()).not.toMatch(/Mia|Leo/);
+  });
+
+  it("gives a filter on an answer that was personal no match, whatever the value: no count to learn it from", async () => {
+    const { send, answer, list, put } = await rig();
+    await answer({ name: "Ana Petrova", agree: true });
+    await put(unmarked());
+    const query = "?answer=name:Ana%20Petrova";
+    expect((await list(query)).total).toBe(0);
+    expect((await list(query, reader)).total).toBe(1);
+    const csv = await send("GET", `/surveys/gdpr/responses.csv${query}`);
+    expect(csv.status).toBe(200);
+    expect((await csv.text()).trim().split("\n")).toHaveLength(1);
+    const summary = async (headers: Record<string, string> = {}) => (await (await send("GET", `/surveys/gdpr/summary${query}`, undefined, headers)).json()) as { total: number };
+    expect((await summary()).total).toBe(0);
+    expect((await summary(reader)).total).toBe(1);
+    // A response stored since is found.
+    await answer({ name: "Ana Petrova", agree: true });
+    expect((await list(query)).total).toBe(1);
+    expect((await list(query, reader)).total).toBe(2);
+  });
+
+  it("keeps the answers masked in the release of a score, the revisions, an edit and the review webhook", async () => {
+    const quiz = (marked: boolean) => ({
+      ...survey({ quiz: { passMark: 0.5, releaseScores: "manual" }, responseEdits: true }),
+      pages: [{ id: "p", elements: [{ id: "name", type: "text", title: "Name", ...(marked ? { pii: true } : {}) }, { id: "q1", type: "single-choice", title: "Q1", choices: [{ value: "a", label: "A" }], correctAnswer: "a" }] }],
+    });
+    const { app, fetch, send, answer, put } = await rig();
+    await put(quiz(true));
+    const saved = await (await answer({ name: "Ana Petrova", q1: "a" })).json();
+    await put(quiz(false));
+    const released = await (await send("POST", `/surveys/gdpr/responses/${saved.id}/release`)).json();
+    expect(released.answers.name).toBe("[redacted]");
+    const edit = await send("PUT", `/surveys/gdpr/responses/${saved.id}/answers`, { answers: { name: "Ana P.", q1: "a" }, reason: "typo" });
+    expect(edit.status).toBe(200);
+    expect(JSON.stringify(await edit.json())).not.toMatch(/Ana Petrova|Ana P\./);
+    const revisions = await (await send("GET", `/surveys/gdpr/responses/${saved.id}/revisions`)).text();
+    expect(revisions).not.toMatch(/Ana Petrova|Ana P\./);
+    expect(await (await send("GET", `/surveys/gdpr/responses/${saved.id}/revisions`, undefined, reader)).text()).toContain("Ana Petrova");
+    await send("POST", "/surveys/gdpr/webhooks", { url: "https://hooks.test/h", events: ["response.reviewed", "response.updated"] });
+    expect((await send("PATCH", `/surveys/gdpr/responses/${saved.id}/review`, { status: "in-review" })).status).toBe(200);
+    await new Promise((r) => setTimeout(r, 20));
+    await app.webhooks.flush();
+    const bodies = fetch.mock.calls.map((call) => String((call as unknown as [string, RequestInit])[1].body));
+    expect(bodies.length).toBeGreaterThan(0);
+    expect(bodies.join("")).not.toMatch(/Ana Petrova|Ana P\./);
+    expect(bodies.join("")).toContain("[redacted]");
+    app.webhooks.stop();
+  });
+
+  it("keeps the record when the respondent edits an old response under the new survey", async () => {
+    const { db, send, answer, list, put } = await rig({ allowEdit: true });
+    const saved = await (await answer({ name: "Ana Petrova", agree: true })).json();
+    await put(unmarked({ allowEdit: true }));
+    const edited = await send("PATCH", `/surveys/gdpr/responses/${saved.id}`, { token: saved.resumeToken, answers: { name: "Ana B", agree: true } });
+    expect(edited.status).toBe(200);
+    expect(names(await list())).toEqual(["[redacted]"]);
+    expect(names(await list("", reader))).toEqual(["Ana B"]);
+    expect(JSON.parse((db.$client.prepare("select pii_keys from responses").get() as { pii_keys: string }).pii_keys)).toEqual(["name"]);
+  });
+
+  it("masks rows stored before the record existed by every version of their survey, and stamps a never-published survey", async () => {
+    const published = await rig();
+    await published.send("POST", "/surveys/gdpr/publish", {});
+    await published.answer({ name: "Ana Petrova", agree: true });
+    await published.put(unmarked());
+    await published.send("POST", "/surveys/gdpr/publish", {});
+    published.db.$client.exec("update responses set pii_keys = null");
+    expect(names(await published.list())).toEqual(["[redacted]"]);
+    expect((await published.list("?answer=name:Ana%20Petrova")).total).toBe(0);
+    expect((await published.list("?answer=agree:true")).total).toBe(1);
+
+    const draft = await rig();
+    await draft.answer({ name: "Ana Petrova", agree: true });
+    draft.db.$client.exec("update responses set pii_keys = null");
+    await draft.put(unmarked());
+    expect((draft.db.$client.prepare("select pii_keys from responses").get() as { pii_keys: string | null }).pii_keys).not.toBeNull();
+    expect(names(await draft.list())).toEqual(["[redacted]"]);
+    expect((await draft.list("?answer=name:Ana%20Petrova")).total).toBe(0);
+  });
+
+  it("guard: a question marked later masks the answers stored before", async () => {
+    const { answer, list, put } = await rig();
+    await put(unmarked());
+    await answer({ name: "Ana Petrova", agree: true });
+    expect(names(await list())).toEqual(["Ana Petrova"]);
+    await put(survey());
+    expect(names(await list())).toEqual(["[redacted]"]);
+  });
+
+  it("returns piiKeys, documents it, and ignores one sent with a submission", async () => {
+    const { send, answer, list } = await rig();
+    const res = await answer({ name: "Ana Petrova", rating: 5, agree: true }, undefined);
+    const created = await res.json();
+    expect(res.status).toBe(201);
+    const sent = await send("POST", "/surveys/gdpr/responses", { answers: { rating: 4, agree: true }, piiKeys: ["rating"] });
+    expect(sent.status).toBe(201);
+    const { items } = await list();
+    const byRating = (n: number) => items.find((r) => r.answers.rating === n)!;
+    expect(byRating(5).piiKeys).toEqual(["name"]);
+    expect(byRating(4).piiKeys).toEqual(["name"]); // the record is the survey's, not what the client sent
+    expect(created.piiKeys).toEqual(["name"]);
+    const spec = await (await send("GET", "/openapi.json")).json();
+    expect(spec.components.schemas.SurveyResponse.properties.piiKeys).toBeDefined();
+  });
+});

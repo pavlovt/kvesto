@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { createSurvey, maskAnswers, mountSurvey, SurveySchema, validateAnswers, type SurveyInput } from "../src/index.js";
+import { createSurvey, mapAnswerPaths, maskAnswers, maskResponse, mountSurvey, piiPaths, SurveySchema, validateAnswers, type SurveyInput } from "../src/index.js";
 
 const input: SurveyInput = {
   schemaVersion: 1,
@@ -127,5 +127,96 @@ describe("maskAnswers reads the shape from the survey", () => {
     expect(maskAnswers(removed, old)).toEqual({ kids: [{ kidName: "[redacted]", age: 7 }] });
     const plain = surveyOf({ id: "kids", type: "panel", elements: [{ id: "kidName", type: "text", title: "Name", pii: true }] });
     expect(maskAnswers(plain, old)).toEqual({ kids: [{ kidName: "[redacted]", age: 7 }] });
+  });
+});
+
+describe("piiPaths", () => {
+  it("lists where the personal answers are stored: question ids, other texts, and the repeating panels around them", () => {
+    const s = surveyOf(
+      { id: "email", type: "text", title: "Email", pii: true },
+      { id: "color", type: "single-choice", title: "Colour", pii: true, other: {}, choices: [{ value: "red", label: "Red" }] },
+      { id: "age", type: "rating", title: "Age", min: 0, max: 18 },
+      panelOf("kids", { id: "kidName", type: "text", title: "Name", pii: true }, { id: "toy", type: "text", title: "Toy" }),
+      panelOf("teams", panelOf("members", { id: "phone", type: "text", title: "Phone", pii: true })),
+      { id: "plain", type: "panel", elements: [{ id: "tax", type: "text", title: "Tax", pii: true }] },
+    );
+    expect(piiPaths(s)).toEqual(["color", "color.other", "email", "kids/kidName", "tax", "teams/members/phone"]);
+  });
+
+  it("gives nothing for a survey without pii, or a stored definition without pages", () => {
+    expect(piiPaths(surveyOf({ id: "a", type: "text", title: "A" }))).toEqual([]);
+    expect(piiPaths({ schemaVersion: 1, id: "old", title: "Old" } as never)).toEqual([]);
+  });
+});
+
+describe("mapAnswerPaths", () => {
+  const mask = (v: unknown) => (v === "" ? v : "[x]");
+
+  it("maps the value at each kind of path and leaves the rest", () => {
+    const answers = { email: "a@b.test", "color.other": "teal", kids: [{ kidName: "Mia", toy: "car" }, { kidName: "" }], teams: [{ members: [{ phone: "1", n: 2 }] }, "odd"], age: 7 };
+    expect(mapAnswerPaths(answers, ["email", "color.other", "kids/kidName", "teams/members/phone"], mask)).toEqual({
+      email: "[x]",
+      "color.other": "[x]",
+      kids: [{ kidName: "[x]", toy: "car" }, { kidName: "" }],
+      teams: [{ members: [{ phone: "[x]", n: 2 }] }, "odd"],
+      age: 7,
+    });
+  });
+
+  it("removes a key when the function gives undefined", () => {
+    expect(mapAnswerPaths({ a: 1, kids: [{ kidName: "Mia", toy: "car" }] }, ["a", "kids/kidName"], () => undefined)).toEqual({ kids: [{ toy: "car" }] });
+  });
+
+  it("never enters a value it was not told is a list of items, and skips null and undefined", () => {
+    const file = { name: "a.png", url: "/f/1" };
+    const answers = { kids: "text", teams: { members: [{ phone: "1" }] }, doc: [file], kidName: "top", nothing: null };
+    expect(mapAnswerPaths(answers, ["kids/kidName", "teams/members/phone", "nothing", "gone"], mask)).toEqual(answers);
+    expect(mapAnswerPaths({ doc: [file], kidName: "top" }, ["kids/kidName"], mask)).toEqual({ doc: [file], kidName: "top" });
+  });
+
+  it("returns the same object when there is nothing to do, and works with an id called __proto__", () => {
+    const answers = { a: 1 };
+    expect(mapAnswerPaths(answers, [], mask)).toBe(answers);
+    const proto = JSON.parse('{"__proto__": "secret", "kids": [{"__proto__": "kid"}]}');
+    const out = mapAnswerPaths(proto, ["__proto__", "kids/__proto__"], mask);
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
+    expect(Object.keys(out)).toEqual(["__proto__", "kids"]);
+    expect(Object.getOwnPropertyDescriptor(out, "__proto__")?.value).toBe("[x]");
+    expect(Object.getOwnPropertyDescriptor((out.kids as Record<string, unknown>[])[0], "__proto__")?.value).toBe("[x]");
+  });
+});
+
+describe("maskResponse with the response's own record", () => {
+  const base = { id: "r", surveyId: "s", createdAt: "t", status: "complete" as const };
+  const stored = { email: "a@b.test", kids: [{ kidName: "Mia", age: 7 }], name: "Ana" };
+  const record = ["email", "kids/kidName", "name"];
+
+  it("masks what the response recorded when the survey has no pii any more", () => {
+    const none = surveyOf({ id: "email", type: "text", title: "E" }, { id: "name", type: "text", title: "N" }, panelOf("kids", { id: "kidName", type: "text", title: "K" }, { id: "age", type: "rating", title: "A", min: 0, max: 18 }));
+    expect(maskResponse(none, { ...base, answers: stored, piiKeys: record }).answers).toEqual({ email: "[redacted]", kids: [{ kidName: "[redacted]", age: 7 }], name: "[redacted]" });
+  });
+
+  it("masks it when the question, or the whole panel, is gone", () => {
+    const empty = surveyOf({ id: "other", type: "text", title: "O" });
+    expect(maskResponse(empty, { ...base, answers: stored, piiKeys: record }).answers).toEqual({ email: "[redacted]", kids: [{ kidName: "[redacted]", age: 7 }], name: "[redacted]" });
+  });
+
+  it("masks the items of a panel whose id is a text question now, without guessing from the survey", () => {
+    const text = surveyOf({ id: "kids", type: "text", title: "Kids" });
+    expect(maskResponse(text, { ...base, answers: { kids: [{ kidName: "Mia", age: 7 }] }, piiKeys: ["kids/kidName"] }).answers).toEqual({ kids: [{ kidName: "[redacted]", age: 7 }] });
+  });
+
+  it("also masks by the live survey, keeps empty answers, and ignores a piiKeys that is not a list", () => {
+    const live = surveyOf({ id: "email", type: "text", title: "E", pii: true }, { id: "name", type: "text", title: "N" });
+    expect(maskResponse(live, { ...base, answers: { email: "a@b.test", name: "" }, piiKeys: ["name"] }).answers).toEqual({ email: "[redacted]", name: "" });
+    const response = { ...base, answers: { email: "x" }, piiKeys: "email" as never };
+    expect(maskResponse(surveyOf({ id: "email", type: "text", title: "E" }), response)).toBe(response);
+  });
+
+  it("guard: without a record it gives what it gave", () => {
+    const live = surveyOf({ id: "email", type: "text", title: "E", pii: true }, { id: "name", type: "text", title: "N" });
+    expect(maskResponse(live, { ...base, answers: { email: "a", name: "b" } }).answers).toEqual({ email: "[redacted]", name: "b" });
+    const plain = { ...base, answers: { name: "b" } };
+    expect(maskResponse(surveyOf({ id: "name", type: "text", title: "N" }), plain)).toBe(plain);
   });
 });

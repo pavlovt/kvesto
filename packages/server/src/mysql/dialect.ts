@@ -47,6 +47,7 @@ export const mysqlDialect: Dialect = {
     const path = `$.${JSON.stringify(q)}`;
     return sql`(json_unquote(json_extract(${answers}, ${path})) = ${value} collate utf8mb4_bin OR (json_type(json_extract(${answers}, ${path})) = 'ARRAY' AND json_contains(json_extract(${answers}, ${path}), json_quote(${value}))))`;
   },
+  lacksKey: (keys, q) => sql`coalesce(json_contains(${keys}, json_quote(${q})), 0) = 0`,
   isTest: (meta, only) => sql`coalesce(json_contains(${meta}, 'true', '$.test'), 0) = ${only ? 1 : 0}`,
   hasTag: (responseId, tag) => sql`EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = ${responseId} AND json_contains(rr.tags, json_quote(${tag})))`,
   hasFlag: (meta, flag) => sql`coalesce(json_contains(${meta}, json_quote(${flag}), '$.quality.flags'), 0) = 1`,

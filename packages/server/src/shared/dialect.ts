@@ -46,6 +46,8 @@ export interface Dialect {
   never(): SQL;
   hiddenIs(meta: AnyPgColumn, name: string, value: string): SQL;
   answerIs(answers: AnyPgColumn, q: string, value: string): SQL;
+  /** The list of personal paths (`responses.pii_keys`) does not hold `q`; true for a null list. */
+  lacksKey(keys: AnyPgColumn, q: string): SQL;
   isTest(meta: AnyPgColumn, only: boolean): SQL;
   hasTag(responseId: AnyPgColumn, tag: string): SQL;
   hasFlag(meta: AnyPgColumn, flag: string): SQL;

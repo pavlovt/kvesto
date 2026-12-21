@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { aliasedTable, and, count, desc, eq, exists, gt, gte, inArray, isNotNull, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
-import { answerFacts, type LibraryItem, type SurveySummary } from "@kvesto/core";
+import { answerFacts, piiPaths, type LibraryItem, type SurveySummary } from "@kvesto/core";
 import { isFileLike, otherKey, textOf, walkElements, type Answers, type ResponseInput, type Survey, type SurveyResponse } from "@kvesto/schema";
-import { createEncryption, mapAnswerValues, openAnswers, openText, REENCRYPT_PAGE, rekeyAnswers, resealText, sealText } from "../encryption.js";
+import { createEncryption, keepSealed, mapAnswerValues, openAnswers, openText, REENCRYPT_PAGE, rekeyAnswers, resealText, sealText } from "../encryption.js";
+import { knownKeys, legacyPathsReader, mergeKeys, pathsOfDefinition } from "../pii-record.js";
 import type { KvestoAction } from "../auth.js";
 import {
   QuotaFullError,
@@ -41,6 +42,7 @@ function toResponse(row: PgTables["responses"]["$inferSelect"]): SurveyResponse 
     ...(row.updatedAt ? { updatedAt: row.updatedAt } : {}),
     ...(row.respondentId ? { respondentId: row.respondentId } : {}),
     ...(row.surveyVersion != null ? { surveyVersion: row.surveyVersion } : {}),
+    ...(row.piiKeys?.length ? { piiKeys: row.piiKeys } : {}),
   };
 }
 
@@ -51,14 +53,19 @@ function toResponse(row: PgTables["responses"]["$inferSelect"]): SurveyResponse 
 export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: DrizzleRepositoryOptions): DrizzleRepository {
   const { apiTokens, auditLog, comments, contactLists, contacts, files, libraryItems, quotaHits, reports, responseReviews, responseRevisions, responses, surveyInvites, surveyShares, surveys, surveyVersions, users, webhookDeliveries, webhooks } = t;
 
-  const byFilter = (surveyId: string, { status = "complete", hidden = {}, answers = {}, from, to, test = "exclude", surveyVersion, reviewStatus, assignee, tag, flag, unflagged }: ResponseFilter = {}) =>
+  /** `legacy`: the personal paths of the survey's stored versions, for `piiHidden` (see `ResponseFilter`). */
+  const byFilter = (surveyId: string, { status = "complete", hidden = {}, answers = {}, from, to, test = "exclude", surveyVersion, reviewStatus, assignee, tag, flag, unflagged, piiHidden }: ResponseFilter = {}, legacy: ReadonlySet<string> = new Set()) =>
     and(
       eq(responses.surveyId, surveyId),
       ...(status === "all" ? [] : [eq(responses.status, status)]),
       // Names are checked by the API (letters, digits, - and _), and values are bound parameters.
       ...Object.entries(hidden).map(([name, value]) => d.hiddenIs(responses.meta, name, value)),
       // Numbers and booleans compare as their text, so `score:5` matches 5.
-      ...Object.entries(answers).map(([q, value]) => d.answerIs(responses.answers, q, value)),
+      ...Object.entries(answers).map(([q, value]) =>
+        // `piiHidden`: not where the answer was personal; a row with no record (null) passes unless a stored version of the
+        // survey had the answer as personal.
+        piiHidden ? and(d.answerIs(responses.answers, q, value), d.lacksKey(responses.piiKeys, q), legacy.has(q) ? isNotNull(responses.piiKeys) : undefined) : d.answerIs(responses.answers, q, value),
+      ),
       ...(test === "include" ? [] : [d.isTest(responses.meta, test === "only")]),
       ...(surveyVersion !== undefined ? [eq(responses.surveyVersion, surveyVersion)] : []),
       ...(reviewStatus
@@ -97,10 +104,11 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
    * The survey's `pii` questions whose answers are encrypted (file answers stay as they are: the files are), and what
    * the survey says about its answers (which keys are repeating panels, so sealing never reads that off a value).
    */
-  const sealedQuestions = async (surveyId: string) => {
+  const sealedQuestions = async (surveyId: string, writing = false) => {
     const ids = new Set<string>();
-    const survey = enc ? await repo.loadSurvey(surveyId) : null;
-    if (survey) {
+    // A write loads the survey for its personal paths, with encryption on or not; a read only to open what is sealed.
+    const survey = enc || writing ? await repo.loadSurvey(surveyId) : null;
+    if (survey && enc) {
       walkElements(survey, (el) => {
         if ("pii" in el && el.pii && !isFileLike(el)) {
           ids.add(el.id);
@@ -108,23 +116,49 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
         }
       });
     }
-    return { ids, facts: answerFacts(survey) };
+    return { ids, facts: answerFacts(survey), paths: survey ? piiPaths(survey) : [] };
   };
-  const seal = async (surveyId: string, answers: Answers): Promise<Answers> => {
-    if (!enc) return answers;
-    const { ids, facts } = await sealedQuestions(surveyId);
-    return mapAnswerValues(answers, ids, (v) => enc.sealValue(v), facts) as Answers;
+  /** The answers as they are stored (sealed where the survey says so), and the survey's personal paths for the record. */
+  const sealing = async (surveyId: string, answers: Answers): Promise<{ answers: Answers; paths: string[] }> => {
+    const { ids, facts, paths } = await sealedQuestions(surveyId, true);
+    return { answers: enc ? (mapAnswerValues(answers, ids, (v) => enc.sealValue(v), facts) as Answers) : answers, paths };
   };
+  /** Every path that was personal in a stored version of the survey (the draft before the first publish): stands in for the record of a row that has none. */
+  const legacyPaths = legacyPathsReader({
+    async head(surveyId) {
+      const row = (
+        await db
+          .select({ v: surveys.publishedVersion, at: surveyVersions.createdAt })
+          .from(surveys)
+          .leftJoin(surveyVersions, and(eq(surveyVersions.surveyId, surveys.id), eq(surveyVersions.version, surveys.publishedVersion)))
+          .where(eq(surveys.id, surveyId))
+      )[0];
+      return row ? { stamp: row.v == null ? null : `v${row.v}@${row.at ?? ""}` } : null;
+    },
+    async draft(surveyId) {
+      return (await db.select({ d: surveys.definition }).from(surveys).where(eq(surveys.id, surveyId)))[0]?.d;
+    },
+    async versions(surveyId) {
+      return (await db.select({ d: surveyVersions.definition }).from(surveyVersions).where(eq(surveyVersions.surveyId, surveyId))).map((r) => r.d);
+    },
+  });
+  /** The legacy paths for `piiHidden` with an answer filter; none otherwise (nothing to load). */
+  const legacyFor = async (surveyId: string, filter: ResponseFilter | undefined) =>
+    filter?.piiHidden && Object.keys(filter.answers ?? {}).length ? legacyPaths(surveyId) : new Set<string>();
   /** Opens the encrypted values in a survey's stored answers. */
   const opener = async (surveyId: string) => {
     if (!enc) return (answers: Answers) => answers;
     const { ids } = await sealedQuestions(surveyId);
     return (answers: Answers) => openAnswers(enc, answers, ids) as Answers;
   };
-  /** Turns a survey's stored rows into responses. */
-  const reader = async (surveyId: string) => {
+  /**
+   * Turns a survey's stored rows into responses, each with its record of personal answers: its own `pii_keys`, or for a
+   * row with none every stored version's (loaded only when one of `rows` needs it), and what is sealed in it.
+   */
+  const reader = async (surveyId: string, rows: (typeof responses.$inferSelect)[]) => {
     const open = await opener(surveyId);
-    return (row: typeof responses.$inferSelect): SurveyResponse => toResponse({ ...row, answers: open(row.answers) });
+    const legacy = rows.some((r) => r.piiKeys == null) ? await legacyPaths(surveyId) : new Set<string>();
+    return (row: typeof responses.$inferSelect): SurveyResponse => toResponse({ ...row, answers: open(row.answers), piiKeys: knownKeys(enc, row, legacy) });
   };
 
   /** Reviews and revisions of responses that no longer exist (deleted, expired or test responses) go with them. */
@@ -234,16 +268,20 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
     async editAnswers(surveyId, responseId, answers, by, reason) {
       // Read before the transaction, so it needs no second connection.
       const open = await opener(surveyId);
-      const sealing = enc ? await sealedQuestions(surveyId) : null;
-      const sealed = (a: Answers) => (enc && sealing ? (mapAnswerValues(a, sealing.ids, (v) => enc.sealValue(v), sealing.facts) as Answers) : a);
+      const writing = await sealedQuestions(surveyId, true);
       const where = and(eq(responses.surveyId, surveyId), eq(responses.id, responseId));
+      // A row with no record needs the survey's stored versions: read before the transaction too (no second connection).
+      const recorded = (await db.select({ piiKeys: responses.piiKeys }).from(responses).where(where))[0]?.piiKeys;
+      const legacy = recorded === null ? await legacyPaths(surveyId) : new Set<string>();
       return d.transaction(db, async (tx) => {
         // The row stays locked until the transaction ends: another correction waits, then reads this one's answers.
-        const row = (await tx.select({ answers: responses.answers }).from(responses).where(where).for("update"))[0];
+        const row = (await tx.select({ answers: responses.answers, piiKeys: responses.piiKeys }).from(responses).where(where).for("update"))[0];
         if (!row) return null;
         const before = open(row.answers);
+        // Sealed by the live survey, and what was sealed in the stored answers stays sealed, whatever the survey says now.
+        const sealed = (a: Answers) => (enc ? (keepSealed(enc, mapAnswerValues(a, writing.ids, (v) => enc.sealValue(v), writing.facts), row.answers) as Answers) : a);
         const revision: ResponseRevision = { id: randomUUID(), responseId, at: now(), by, reason, before, after: typeof answers === "function" ? answers(before) : answers };
-        await tx.update(responses).set({ answers: sealed(revision.after), updatedAt: revision.at }).where(where);
+        await tx.update(responses).set({ answers: sealed(revision.after), piiKeys: mergeKeys(knownKeys(enc, row, legacy), writing.paths), updatedAt: revision.at }).where(where);
         await tx.insert(responseRevisions).values({ ...revision, surveyId, before: sealed(before), after: sealed(revision.after) });
         return revision;
       });
@@ -492,6 +530,14 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
     },
     async saveSurvey(survey) {
       const ts = now();
+      // A survey that was never published keeps no history of its definition: when this save drops a personal path, the
+      // responses that have no record of their own get it now, from the definition being replaced.
+      const stored = (await db.select({ published: surveys.publishedVersion, definition: surveys.definition }).from(surveys).where(eq(surveys.id, survey.id)))[0];
+      if (stored && stored.published == null) {
+        const before = pathsOfDefinition(stored.definition);
+        const after = new Set(piiPaths(survey));
+        if (before.some((path) => !after.has(path))) await db.update(responses).set({ piiKeys: before }).where(and(eq(responses.surveyId, survey.id), isNull(responses.piiKeys)));
+      }
       await d.upsert(
         db.insert(surveys).values({ id: survey.id, title: titleOf(survey), schemaVersion: survey.schemaVersion, definition: survey, createdAt: ts, updatedAt: ts }),
         surveys.id,
@@ -521,10 +567,12 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
     },
     async saveResponse(surveyId: string, input: ResponseInput, opts?: { respondent?: RespondentRecord; tokenHash?: string; quotas?: QuotaLimit[]; idempotencyKey?: string; maxResponses?: number }) {
       const ts = now();
+      const stored = await sealing(surveyId, input.answers);
       const row = {
         id: randomUUID(),
         surveyId,
-        answers: await seal(surveyId, input.answers),
+        answers: stored.answers,
+        piiKeys: stored.paths,
         meta: input.meta ?? null,
         status: "complete" as const,
         createdAt: ts,
@@ -547,14 +595,16 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
     },
     async findResponseByKey(surveyId, key) {
       const row = (await db.select().from(responses).where(and(eq(responses.surveyId, surveyId), eq(responses.idempotencyKey, key))))[0];
-      return row ? (await reader(surveyId))(row) : null;
+      return row ? (await reader(surveyId, [row]))(row) : null;
     },
     async savePartialResponse(surveyId, input, tokenHash, respondent, idempotencyKey) {
       const ts = now();
+      const stored = await sealing(surveyId, input.answers);
       const row = {
         id: randomUUID(),
         surveyId,
-        answers: await seal(surveyId, input.answers),
+        answers: stored.answers,
+        piiKeys: stored.paths,
         meta: input.meta ?? null,
         status: "partial" as const,
         createdAt: ts,
@@ -574,15 +624,25 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
         .from(responses)
         .where(and(eq(responses.surveyId, surveyId), eq(responses.id, responseId)))
         )[0];
-      return row ? { response: (await reader(surveyId))(row), tokenHash: row.resumeTokenHash } : null;
+      return row ? { response: (await reader(surveyId, [row]))(row), tokenHash: row.resumeTokenHash } : null;
     },
     async setResponseMeta(surveyId, responseId, meta) {
       await db.update(responses).set({ meta }).where(and(eq(responses.surveyId, surveyId), eq(responses.id, responseId)));
     },
     async updateResponse(surveyId, responseId, input, opts) {
       const status = input.status ?? "complete";
-      const set = { answers: await seal(surveyId, input.answers), meta: input.meta ?? null, status, updatedAt: now() };
       const where = and(eq(responses.surveyId, surveyId), eq(responses.id, responseId));
+      const stored = await sealing(surveyId, input.answers);
+      // The record only grows: what the row already held as personal stays, and so does what was sealed in it.
+      const old = (await db.select({ piiKeys: responses.piiKeys, answers: responses.answers }).from(responses).where(where))[0];
+      const known = old ? knownKeys(enc, old, old.piiKeys == null ? await legacyPaths(surveyId) : []) : [];
+      const set = {
+        answers: enc && old ? (keepSealed(enc, stored.answers, old.answers) as Answers) : stored.answers,
+        piiKeys: mergeKeys(known, stored.paths),
+        meta: input.meta ?? null,
+        status,
+        updatedAt: now(),
+      };
       // With `quotas` (even none), the response's place in the quotas is worked out again from its new answers.
       if (opts?.quotas || opts?.onlyIfPartial || opts?.maxResponses !== undefined) {
         await d.transaction(db, async (tx) => {
@@ -613,7 +673,7 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
         await db.delete(responses).where(where);
         await dropOrphans(surveyId);
       }
-      return rows.map(await reader(surveyId));
+      return rows.map(await reader(surveyId, rows));
     },
     async deleteTestResponses(surveyId) {
       const changes = await d.changed(db.delete(responses).where(byFilter(surveyId, { status: "all", test: "only" })), responses.id);
@@ -648,7 +708,7 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
       return row !== undefined;
     },
     async countResponses(surveyId, filter) {
-      const row = (await db.select({ n: count() }).from(responses).where(byFilter(surveyId, filter)))[0];
+      const row = (await db.select({ n: count() }).from(responses).where(byFilter(surveyId, filter, await legacyFor(surveyId, filter))))[0];
       return row?.n ?? 0;
     },
     async listResponsesPage(surveyId, { limit, offset, after, ...filter }) {
@@ -659,16 +719,16 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
       const rows = await db
         .select()
         .from(responses)
-        .where(and(byFilter(surveyId, filter), page))
+        .where(and(byFilter(surveyId, filter, await legacyFor(surveyId, filter)), page))
         .orderBy(desc(responses.createdAt), desc(responses.id))
         .limit(limit)
         .offset(after ? 0 : offset)
         ;
-      return rows.map(await reader(surveyId));
+      return rows.map(await reader(surveyId, rows));
     },
     async listResponses(surveyId) {
       const rows = await db.select().from(responses).where(eq(responses.surveyId, surveyId));
-      return rows.map(await reader(surveyId));
+      return rows.map(await reader(surveyId, rows));
     },
     async createWebhook(input) {
       const row = { ...input, id: randomUUID(), createdAt: now() };

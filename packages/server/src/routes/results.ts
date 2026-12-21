@@ -13,16 +13,20 @@ export function registerResults(app: OpenAPIHono, ctx: AppContext): void {
     const query = c.req.valid("query");
     const survey = await repo.loadSurvey(id);
     if (!survey) return c.json({ error: "Survey not found" }, 404);
-    const filter = filterOf(c, query);
-    if (await piiFilterRefused(c, survey, filter.answers)) return c.json(PII_FILTER, 403);
-    const pii = (await canReadPii(c, id)) ? new Set<string>() : piiQuestions(survey);
+    const asked = filterOf(c, query);
+    if (await piiFilterRefused(c, survey, asked.answers)) return c.json(PII_FILTER, 403);
+    // A response keeps its own record of what was personal (`piiKeys`), so the mask does not depend on the survey having
+    // a personal question left: it is applied whenever the caller may not read personal answers.
+    const masked = !(await canReadPii(c, id));
+    const filter = masked ? { ...asked, piiHidden: true } : asked;
+    const pii = piiQuestions(survey);
     const origin = originOfRequest(c);
     const facts = answerFacts(survey);
     const originals = query.answers_as === "original" && "originalAnswers" in repo ? await (repo as unknown as ReviewStore).originalAnswers(id) : null;
     const prepare = (r: SurveyResponse) => {
       const original = originals?.get(r.id);
       const shown = original ? { ...r, answers: original } : r;
-      return resignFiles(pii.size ? maskResponse(survey, shown, pii, facts) : shown, origin, facts);
+      return resignFiles(masked ? maskResponse(survey, shown, pii, facts) : shown, origin, facts);
     };
     /** One page after `after`, newest first, ready to show. */
     const pageAfter = async (after?: { createdAt: string; id: string }) => {
@@ -67,16 +71,18 @@ export function registerResults(app: OpenAPIHono, ctx: AppContext): void {
     const query = c.req.valid("query");
     const survey = await repo.loadSurvey(id);
     if (!survey) return c.json({ error: "Survey not found" }, 404);
-    const filter = filterOf(c, query);
-    if (await piiFilterRefused(c, survey, filter.answers)) return c.json(PII_FILTER, 403);
-    const pii = (await canReadPii(c, id)) ? new Set<string>() : piiQuestions(survey);
+    const asked = filterOf(c, query);
+    if (await piiFilterRefused(c, survey, asked.answers)) return c.json(PII_FILTER, 403);
+    const masked = !(await canReadPii(c, id));
+    const filter = masked ? { ...asked, piiHidden: true } : asked;
+    const pii = piiQuestions(survey);
     // The same summary asked for again (a dashboard opened by several people, a filter changed back) is kept for ten
     // seconds. The key holds what a new, deleted or completed response changes (the newest response and the counts), so
     // those show at once; only a response edited in place waits for the ten seconds.
     const facts = answerFacts(survey);
     const [newest] = await repo.listResponsesPage(id, { limit: 1, offset: 0, ...filter, status: "all" });
     const [every, complete] = await Promise.all([repo.countResponses(id, { ...filter, status: "all" }), repo.countResponses(id, { ...filter, status: "complete" })]);
-    const key = `summary:${id}:${pii.size ? "masked" : "all"}:${originOfRequest(c)}:${new URL(c.req.url).search}:${every}:${complete}:${newest?.id ?? ""}`;
+    const key = `summary:${id}:${masked ? "masked" : "all"}:${originOfRequest(c)}:${new URL(c.req.url).search}:${every}:${complete}:${newest?.id ?? ""}`;
     const body = await memo(key, 10_000, async () => {
     // A page at a time, keeping only what the summary needs. Every status is read: the completion figures count the partial ones too.
     const read: SurveyResponse[] = [];
@@ -85,7 +91,7 @@ export function registerResults(app: OpenAPIHono, ctx: AppContext): void {
     for (let after: { createdAt: string; id: string } | undefined; ; ) {
       const page = await repo.listResponsesPage(id, { limit: 500, offset: 0, ...filter, status: "all", ...(after ? { after } : {}) });
       for (const r of page) {
-        const shown = resignFiles(pii.size ? maskResponse(survey, r, pii, facts) : r, originOfRequest(c), facts);
+        const shown = resignFiles(masked ? maskResponse(survey, r, pii, facts) : r, originOfRequest(c), facts);
         for (const [name, value] of Object.entries((shown.meta?.hidden ?? {}) as Record<string, unknown>)) {
           if (typeof value === "string") (hidden.get(name) ?? hidden.set(name, new Set()).get(name)!).add(value);
         }
@@ -145,18 +151,20 @@ export function registerResponseList(app: OpenAPIHono, ctx: AppContext): void {
     if (!(await repo.surveyExists(id))) return c.json({ error: "Survey not found" }, 404);
     const { cursor } = c.req.valid("query");
     // `?hidden=name:value` and `?answer=question:value` (repeatable), dates and status.
-    const filter = filterOf(c, c.req.valid("query"));
+    const asked = filterOf(c, c.req.valid("query"));
     const survey = await repo.loadSurvey(id);
-    if (survey && (await piiFilterRefused(c, survey, filter.answers))) return c.json(PII_FILTER, 403);
+    if (survey && (await piiFilterRefused(c, survey, asked.answers))) return c.json(PII_FILTER, 403);
+    const masked = !(await canReadPii(c, id));
+    const filter = masked ? { ...asked, piiHidden: true } : asked;
     const after = cursor ? decodeCursor(cursor) : undefined;
     if (cursor && !after) return c.json({ error: "Invalid cursor", issues: [{ path: ["cursor"], message: "Not a cursor from this API" }] }, 400);
     const [items, total] = await Promise.all([repo.listResponsesPage(id, { limit, offset, ...filter, ...(after ? { after } : {}) }), repo.countResponses(id, filter)]);
     const last = items.at(-1);
     const more = items.length === limit && last;
-    const pii = survey && !(await canReadPii(c, id)) ? piiQuestions(survey) : new Set<string>();
+    const pii = survey ? piiQuestions(survey) : new Set<string>();
     const facts = answerFacts(survey);
     const origin = originOfRequest(c);
-    const shown = items.map((r) => resignFiles(survey && pii.size ? maskResponse(survey, r, pii, facts) : r, origin, facts));
+    const shown = items.map((r) => resignFiles(survey && masked ? maskResponse(survey, r, pii, facts) : r, origin, facts));
     return c.json({ items: shown, total, limit, offset, ...(more ? { nextCursor: encodeCursor(last) } : {}) }, 200);
   });
 }

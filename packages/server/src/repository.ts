@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { aliasedTable, and, count, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
-import { answerFacts, type CommentStorage, type LibraryItem, type LibraryStorage, type SurveyComment, type SurveyStorage, type SurveySummary, type VersionStorage } from "@kvesto/core";
+import { answerFacts, piiPaths, type CommentStorage, type LibraryItem, type LibraryStorage, type SurveyComment, type SurveyStorage, type SurveySummary, type VersionStorage } from "@kvesto/core";
 import { isFileLike, otherKey, textOf, walkElements, type Answers, type ResponseInput, type Survey, type SurveyResponse } from "@kvesto/schema";
-import { createEncryption, mapAnswerValues, openAnswers, openText, REENCRYPT_PAGE, rekeyAnswers, resealText, sealText, type EncryptionOptions } from "./encryption.js";
+import { createEncryption, keepSealed, mapAnswerValues, openAnswers, openText, REENCRYPT_PAGE, rekeyAnswers, resealText, sealText, type EncryptionOptions } from "./encryption.js";
+import { knownKeys, legacyPathsReader, mergeKeys, pathsOfDefinition } from "./pii-record.js";
 
 /** A listing row without the columns that are empty: a survey that was never published has no `publishedVersion`. */
 export const summaryOf = <T extends { publishedVersion: number | null; publishedAt: string | null }>({ publishedVersion, publishedAt, ...rest }: T) => ({
@@ -62,6 +63,12 @@ export interface ResponseFilter {
   /** Quality flags (M79): only responses with this flag in `meta.quality.flags`, or (`unflagged`) only those with none. */
   flag?: string;
   unflagged?: boolean;
+  /**
+   * The caller may not read personal answers: an `answers` filter never matches a response in which that answer was
+   * personal when it was stored (its `piiKeys`, or for a row with no record any version of the survey that had it), so
+   * the count can't be used to guess a value that is masked.
+   */
+  piiHidden?: boolean;
 }
 
 /** One publish of a survey. */
@@ -251,10 +258,12 @@ function toResponse(row: typeof responses.$inferSelect): SurveyResponse {
     ...(row.updatedAt ? { updatedAt: row.updatedAt } : {}),
     ...(row.respondentId ? { respondentId: row.respondentId } : {}),
     ...(row.surveyVersion != null ? { surveyVersion: row.surveyVersion } : {}),
+    ...(row.piiKeys?.length ? { piiKeys: row.piiKeys } : {}),
   };
 }
 
-const byFilter = (surveyId: string, { status = "complete", hidden = {}, answers = {}, from, to, test = "exclude", surveyVersion, reviewStatus, assignee, tag, flag, unflagged }: ResponseFilter = {}) =>
+/** `legacy`: the personal paths of the survey's stored versions, for `piiHidden` (see `ResponseFilter`). */
+const byFilter = (surveyId: string, { status = "complete", hidden = {}, answers = {}, from, to, test = "exclude", surveyVersion, reviewStatus, assignee, tag, flag, unflagged, piiHidden }: ResponseFilter = {}, legacy: ReadonlySet<string> = new Set()) =>
   and(
     eq(responses.surveyId, surveyId),
     ...(status === "all" ? [] : [eq(responses.status, status)]),
@@ -264,7 +273,11 @@ const byFilter = (surveyId: string, { status = "complete", hidden = {}, answers 
     ...Object.entries(answers).map(([q, value]) => {
       const path = `$.${q}`;
       // A list answer (multiple choice) matches when it contains the value.
-      return sql`((CASE WHEN json_type(${responses.answers}, ${path}) IN ('true', 'false') THEN json_type(${responses.answers}, ${path}) ELSE CAST(json_extract(${responses.answers}, ${path}) AS TEXT) END) = ${value} OR (json_type(${responses.answers}, ${path}) = 'array' AND EXISTS (SELECT 1 FROM json_each(${responses.answers}, ${path}) j WHERE j.value = ${value})))`;
+      const match = sql`((CASE WHEN json_type(${responses.answers}, ${path}) IN ('true', 'false') THEN json_type(${responses.answers}, ${path}) ELSE CAST(json_extract(${responses.answers}, ${path}) AS TEXT) END) = ${value} OR (json_type(${responses.answers}, ${path}) = 'array' AND EXISTS (SELECT 1 FROM json_each(${responses.answers}, ${path}) j WHERE j.value = ${value})))`;
+      if (!piiHidden) return match;
+      // Not where the answer was personal: `json_each` of a null record has no rows, so a row with none passes the first
+      // test, and the second keeps it out when a stored version of the survey had the answer as personal.
+      return sql`(${match} AND NOT EXISTS (SELECT 1 FROM json_each(${responses.piiKeys}) k WHERE k.value = ${q})${legacy.has(q) ? sql` AND ${responses.piiKeys} IS NOT NULL` : sql``})`;
     }),
     ...(test === "include" ? [] : [sql`json_extract(${responses.meta}, '$.test') ${test === "only" ? sql`=` : sql`IS NOT`} 1`]),
     ...(surveyVersion !== undefined ? [eq(responses.surveyVersion, surveyVersion)] : []),
@@ -406,10 +419,11 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
    * The survey's `pii` questions whose answers are encrypted (file answers stay as they are: the files are), and what
    * the survey says about its answers (which keys are repeating panels, so sealing never reads that off a value).
    */
-  const sealedQuestions = async (surveyId: string) => {
+  const sealedQuestions = async (surveyId: string, writing = false) => {
     const ids = new Set<string>();
-    const survey = enc ? await repo.loadSurvey(surveyId) : null;
-    if (survey) {
+    // A write loads the survey for its personal paths, with encryption on or not; a read only to open what is sealed.
+    const survey = enc || writing ? await repo.loadSurvey(surveyId) : null;
+    if (survey && enc) {
       walkElements(survey, (el) => {
         if ("pii" in el && el.pii && !isFileLike(el)) {
           ids.add(el.id);
@@ -417,23 +431,48 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
         }
       });
     }
-    return { ids, facts: answerFacts(survey) };
+    return { ids, facts: answerFacts(survey), paths: survey ? piiPaths(survey) : [] };
   };
-  const seal = async (surveyId: string, answers: Answers): Promise<Answers> => {
-    if (!enc) return answers;
-    const { ids, facts } = await sealedQuestions(surveyId);
-    return mapAnswerValues(answers, ids, (v) => enc.sealValue(v), facts) as Answers;
+  /** The answers as they are stored (sealed where the survey says so), and the survey's personal paths for the record. */
+  const sealing = async (surveyId: string, answers: Answers): Promise<{ answers: Answers; paths: string[] }> => {
+    const { ids, facts, paths } = await sealedQuestions(surveyId, true);
+    return { answers: enc ? (mapAnswerValues(answers, ids, (v) => enc.sealValue(v), facts) as Answers) : answers, paths };
   };
+  /** Every path that was personal in a stored version of the survey (the draft before the first publish): stands in for the record of a row that has none. */
+  const legacyPaths = legacyPathsReader({
+    async head(surveyId) {
+      const row = await db
+        .select({ v: surveys.publishedVersion, at: surveyVersions.createdAt })
+        .from(surveys)
+        .leftJoin(surveyVersions, and(eq(surveyVersions.surveyId, surveys.id), eq(surveyVersions.version, surveys.publishedVersion)))
+        .where(eq(surveys.id, surveyId))
+        .get();
+      return row ? { stamp: row.v == null ? null : `v${row.v}@${row.at ?? ""}` } : null;
+    },
+    async draft(surveyId) {
+      return (await db.select({ d: surveys.definition }).from(surveys).where(eq(surveys.id, surveyId)).get())?.d;
+    },
+    async versions(surveyId) {
+      return (await db.select({ d: surveyVersions.definition }).from(surveyVersions).where(eq(surveyVersions.surveyId, surveyId)).all()).map((r) => r.d);
+    },
+  });
+  /** The legacy paths for `piiHidden` with an answer filter; none otherwise (nothing to load). */
+  const legacyFor = async (surveyId: string, filter: ResponseFilter | undefined) =>
+    filter?.piiHidden && Object.keys(filter.answers ?? {}).length ? legacyPaths(surveyId) : new Set<string>();
   /** Opens the encrypted values in a survey's stored answers. */
   const opener = async (surveyId: string) => {
     if (!enc) return (answers: Answers) => answers;
     const { ids } = await sealedQuestions(surveyId);
     return (answers: Answers) => openAnswers(enc, answers, ids) as Answers;
   };
-  /** Turns a survey's stored rows into responses. */
-  const reader = async (surveyId: string) => {
+  /**
+   * Turns a survey's stored rows into responses, each with its record of personal answers: its own `pii_keys`, or for a
+   * row with none every stored version's (loaded only when one of `rows` needs it), and what is sealed in it.
+   */
+  const reader = async (surveyId: string, rows: (typeof responses.$inferSelect)[]) => {
     const open = await opener(surveyId);
-    return (row: typeof responses.$inferSelect): SurveyResponse => toResponse({ ...row, answers: open(row.answers) });
+    const legacy = rows.some((r) => r.piiKeys == null) ? await legacyPaths(surveyId) : new Set<string>();
+    return (row: typeof responses.$inferSelect): SurveyResponse => toResponse({ ...row, answers: open(row.answers), piiKeys: knownKeys(enc, row, legacy) });
   };
 
   /** Reviews and revisions of responses that no longer exist (deleted, expired or test responses) go with them. */
@@ -540,16 +579,20 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
       // What sealing and opening need is read first, so the read, the change and the writes are one synchronous
       // immediate transaction.
       const open = await opener(surveyId);
-      const sealing = enc ? await sealedQuestions(surveyId) : null;
-      const sealed = (a: Answers) => (enc && sealing ? (mapAnswerValues(a, sealing.ids, (v) => enc.sealValue(v), sealing.facts) as Answers) : a);
+      const writing = await sealedQuestions(surveyId, true);
       const where = and(eq(responses.surveyId, surveyId), eq(responses.id, responseId));
+      // A row with no record needs the survey's stored versions, which can't be read inside the synchronous transaction.
+      const recorded = (await db.select({ piiKeys: responses.piiKeys }).from(responses).where(where).get())?.piiKeys;
+      const legacy = recorded === null ? await legacyPaths(surveyId) : new Set<string>();
       return db.transaction(
         (tx) => {
-          const row = tx.select({ answers: responses.answers }).from(responses).where(where).get();
+          const row = tx.select({ answers: responses.answers, piiKeys: responses.piiKeys }).from(responses).where(where).get();
           if (!row) return null;
           const before = open(row.answers);
+          // Sealed by the live survey, and what was sealed in the stored answers stays sealed, whatever the survey says now.
+          const sealed = (a: Answers) => (enc ? (keepSealed(enc, mapAnswerValues(a, writing.ids, (v) => enc.sealValue(v), writing.facts), row.answers) as Answers) : a);
           const revision: ResponseRevision = { id: randomUUID(), responseId, at: now(), by, reason, before, after: typeof answers === "function" ? answers(before) : answers };
-          tx.update(responses).set({ answers: sealed(revision.after), updatedAt: revision.at }).where(where).run();
+          tx.update(responses).set({ answers: sealed(revision.after), piiKeys: mergeKeys(knownKeys(enc, row, legacy), writing.paths), updatedAt: revision.at }).where(where).run();
           tx.insert(responseRevisions).values({ ...revision, surveyId, before: sealed(before), after: sealed(revision.after) }).run();
           return revision;
         },
@@ -800,6 +843,14 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
     },
     async saveSurvey(survey) {
       const ts = now();
+      // A survey that was never published keeps no history of its definition: when this save drops a personal path, the
+      // responses that have no record of their own get it now, from the definition being replaced.
+      const stored = await db.select({ published: surveys.publishedVersion, definition: surveys.definition }).from(surveys).where(eq(surveys.id, survey.id)).get();
+      if (stored && stored.published == null) {
+        const before = pathsOfDefinition(stored.definition);
+        const after = new Set(piiPaths(survey));
+        if (before.some((path) => !after.has(path))) await db.update(responses).set({ piiKeys: before }).where(and(eq(responses.surveyId, survey.id), isNull(responses.piiKeys))).run();
+      }
       await db
         .insert(surveys)
         .values({ id: survey.id, title: titleOf(survey), schemaVersion: survey.schemaVersion, definition: survey, createdAt: ts, updatedAt: ts })
@@ -832,10 +883,12 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
     },
     async saveResponse(surveyId: string, input: ResponseInput, opts?: { respondent?: RespondentRecord; tokenHash?: string; quotas?: QuotaLimit[]; idempotencyKey?: string; maxResponses?: number }) {
       const ts = now();
+      const stored = await sealing(surveyId, input.answers);
       const row = {
         id: randomUUID(),
         surveyId,
-        answers: await seal(surveyId, input.answers),
+        answers: stored.answers,
+        piiKeys: stored.paths,
         meta: input.meta ?? null,
         status: "complete" as const,
         createdAt: ts,
@@ -857,14 +910,16 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
     },
     async findResponseByKey(surveyId, key) {
       const row = await db.select().from(responses).where(and(eq(responses.surveyId, surveyId), eq(responses.idempotencyKey, key))).get();
-      return row ? (await reader(surveyId))(row) : null;
+      return row ? (await reader(surveyId, [row]))(row) : null;
     },
     async savePartialResponse(surveyId, input, tokenHash, respondent, idempotencyKey) {
       const ts = now();
+      const stored = await sealing(surveyId, input.answers);
       const row = {
         id: randomUUID(),
         surveyId,
-        answers: await seal(surveyId, input.answers),
+        answers: stored.answers,
+        piiKeys: stored.paths,
         meta: input.meta ?? null,
         status: "partial" as const,
         createdAt: ts,
@@ -884,15 +939,25 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
         .from(responses)
         .where(and(eq(responses.surveyId, surveyId), eq(responses.id, responseId)))
         .get();
-      return row ? { response: (await reader(surveyId))(row), tokenHash: row.resumeTokenHash } : null;
+      return row ? { response: (await reader(surveyId, [row]))(row), tokenHash: row.resumeTokenHash } : null;
     },
     async setResponseMeta(surveyId, responseId, meta) {
       await db.update(responses).set({ meta }).where(and(eq(responses.surveyId, surveyId), eq(responses.id, responseId))).run();
     },
     async updateResponse(surveyId, responseId, input, opts) {
       const status = input.status ?? "complete";
-      const set = { answers: await seal(surveyId, input.answers), meta: input.meta ?? null, status, updatedAt: now() };
       const where = and(eq(responses.surveyId, surveyId), eq(responses.id, responseId));
+      const stored = await sealing(surveyId, input.answers);
+      // The record only grows: what the row already held as personal stays, and so does what was sealed in it.
+      const old = await db.select({ piiKeys: responses.piiKeys, answers: responses.answers }).from(responses).where(where).get();
+      const known = old ? knownKeys(enc, old, old.piiKeys == null ? await legacyPaths(surveyId) : []) : [];
+      const set = {
+        answers: enc && old ? (keepSealed(enc, stored.answers, old.answers) as Answers) : stored.answers,
+        piiKeys: mergeKeys(known, stored.paths),
+        meta: input.meta ?? null,
+        status,
+        updatedAt: now(),
+      };
       // With `quotas` (even none), the response's place in the quotas is worked out again from its new answers.
       if (opts?.quotas || opts?.onlyIfPartial || opts?.maxResponses !== undefined) {
         db.transaction((tx) => {
@@ -922,7 +987,7 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
         await db.delete(responses).where(where).run();
         await dropOrphans(surveyId);
       }
-      return rows.map(await reader(surveyId));
+      return rows.map(await reader(surveyId, rows));
     },
     async deleteTestResponses(surveyId) {
       const changes = (await db.delete(responses).where(byFilter(surveyId, { status: "all", test: "only" })).run()).changes;
@@ -957,7 +1022,7 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
       return row !== undefined;
     },
     async countResponses(surveyId, filter) {
-      const row = await db.select({ n: count() }).from(responses).where(byFilter(surveyId, filter)).get();
+      const row = await db.select({ n: count() }).from(responses).where(byFilter(surveyId, filter, await legacyFor(surveyId, filter))).get();
       return row?.n ?? 0;
     },
     async listResponsesPage(surveyId, { limit, offset, after, ...filter }) {
@@ -968,16 +1033,16 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
       const rows = await db
         .select()
         .from(responses)
-        .where(and(byFilter(surveyId, filter), page))
+        .where(and(byFilter(surveyId, filter, await legacyFor(surveyId, filter)), page))
         .orderBy(desc(responses.createdAt), desc(responses.id))
         .limit(limit)
         .offset(after ? 0 : offset)
         .all();
-      return rows.map(await reader(surveyId));
+      return rows.map(await reader(surveyId, rows));
     },
     async listResponses(surveyId) {
       const rows = await db.select().from(responses).where(eq(responses.surveyId, surveyId)).all();
-      return rows.map(await reader(surveyId));
+      return rows.map(await reader(surveyId, rows));
     },
     async createWebhook(input) {
       const row = { ...input, id: randomUUID(), createdAt: now() };

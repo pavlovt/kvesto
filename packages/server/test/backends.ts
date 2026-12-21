@@ -23,6 +23,28 @@ export interface Backend {
   share(options: DrizzleRepositoryOptions[]): Promise<DrizzleRepository[]>;
 }
 
+/**
+ * What a test needs of the database under a repository that the repository itself can't do: run a statement, and read
+ * a response's stored `pii_keys` (null when the column is null).
+ */
+export interface RawAccess {
+  exec(statement: string): Promise<void>;
+  piiKeys(responseId: string): Promise<string[] | null>;
+}
+const raws = new WeakMap<DrizzleRepository, RawAccess>();
+/** The raw access of a repository made by `make`. */
+export const rawOf = (repo: DrizzleRepository): RawAccess => raws.get(repo)!;
+const parsed = (v: unknown) => (typeof v === "string" ? JSON.parse(v) : (v ?? null)) as string[] | null;
+const rawSql = (db: PgDb | Awaited<ReturnType<typeof createMysqlDb>>, repo: DrizzleRepository): DrizzleRepository => {
+  const run = db as unknown as { execute(q: unknown): Promise<unknown> };
+  const rowsOf = (r: unknown) => (Array.isArray(r) ? (Array.isArray(r[0]) ? r[0] : r) : (r as { rows: unknown[] }).rows) as { pii_keys: unknown }[];
+  raws.set(repo, {
+    exec: async (statement) => void (await run.execute(sql.raw(statement))),
+    piiKeys: async (id) => parsed(rowsOf(await run.execute(sql`select pii_keys from responses where id = ${id}`))[0]?.pii_keys),
+  });
+  return repo;
+};
+
 /** Empties every table, so one Postgres serves a whole test file. */
 async function empty(db: PgDb) {
   const rows = await db.execute<{ tablename: string }>(sql`select tablename from pg_tables where schemaname = 'public'`);
@@ -95,7 +117,15 @@ async function mysqlDb() {
 export const backends: Backend[] = [
   {
     name: "sqlite",
-    make: async (options) => drizzleRepository(createSqliteDb(":memory:"), options),
+    make: async (options) => {
+      const db = createSqliteDb(":memory:");
+      const repo = drizzleRepository(db, options);
+      raws.set(repo, {
+        exec: async (statement) => void db.$client.exec(statement),
+        piiKeys: async (id) => parsed((db.$client.prepare("select pii_keys from responses where id = ?").get(id) as { pii_keys: unknown } | undefined)?.pii_keys),
+      });
+      return repo;
+    },
     async pair() {
       // Two connections to one file (an in-memory database belongs to its connection).
       const dir = mkdtempSync(join(tmpdir(), "kvesto-pair-"));
@@ -118,7 +148,10 @@ export const backends: Backend[] = [
   },
   {
     name: "postgres (pglite)",
-    make: async (options) => postgresRepository(await pgliteDb(), options),
+    make: async (options) => {
+      const db = await pgliteDb();
+      return rawSql(db, postgresRepository(db, options));
+    },
     async pair() {
       const db = await pgliteDb();
       return [postgresRepository(db), postgresRepository(db)];
@@ -130,7 +163,10 @@ export const backends: Backend[] = [
   },
   {
     name: "postgres (pg driver)",
-    make: async (options) => postgresRepository(await wireDb(), options),
+    make: async (options) => {
+      const db = await wireDb();
+      return rawSql(db, postgresRepository(db, options));
+    },
     async pair() {
       const db = await wireDb();
       return [postgresRepository(db), postgresRepository(db)];
@@ -144,7 +180,10 @@ export const backends: Backend[] = [
     ? [
         {
           name: "postgres (server)",
-          make: async (options?: DrizzleRepositoryOptions) => postgresRepository(await realDb(), options),
+          make: async (options?: DrizzleRepositoryOptions) => {
+            const db = await realDb();
+            return rawSql(db, postgresRepository(db, options));
+          },
           async pair(): Promise<[DrizzleRepository, DrizzleRepository]> {
             const db = await realDb(); // migrated before the second pool starts, so the two don't migrate at once
             realTwin ??= createPostgresDb(process.env.KVESTO_TEST_POSTGRES_URL!);
@@ -161,7 +200,10 @@ export const backends: Backend[] = [
     ? [
         {
           name: "mysql (server)",
-          make: async (options?: DrizzleRepositoryOptions) => mysqlRepository(await mysqlDb(), options),
+          make: async (options?: DrizzleRepositoryOptions) => {
+            const db = await mysqlDb();
+            return rawSql(db, mysqlRepository(db, options));
+          },
           async pair(): Promise<[DrizzleRepository, DrizzleRepository]> {
             const db = await mysqlDb();
             mysqlTwin ??= createMysqlDb(process.env.KVESTO_TEST_MYSQL_URL!);

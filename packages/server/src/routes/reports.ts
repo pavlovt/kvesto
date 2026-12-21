@@ -1,5 +1,5 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import { allQuestions, buildReport, DEFAULT_REPORT_MINIMUM, reportQuestions, setOwn, type ReportConfig, type Survey, type SurveyResponse } from "@kvesto/core";
+import { allQuestions, buildReport, DEFAULT_REPORT_MINIMUM, mapAnswerPaths, piiPaths, reportQuestions, setOwn, type ReportConfig, type Survey, type SurveyResponse } from "@kvesto/core";
 import { newReportToken, parseReportToken } from "../reports.js";
 import type { ReportStore } from "../repository.js";
 import { userOf } from "../workspaces.js";
@@ -11,12 +11,23 @@ import type { AppContext } from "../context.js";
  * those of its cross-tabs), so the answers nobody sees are not kept. The funnel only asks whether a question was
  * answered, so the other questions keep a `true` in place of their answer. A `where` filter may read any answer: then
  * the response is kept whole.
+ *
+ * Before anything else, the answers that were personal when the response was stored but are not any more (its `piiKeys`
+ * minus the survey's own personal paths) are removed, so a shared report neither counts nor filters on them: the survey
+ * dropping a mark does not make those answers public. (Answers that are personal in the survey now are left to the
+ * report, which shows no such question.)
  */
 export function reportReader(survey: Survey, config: ReportConfig): (r: SurveyResponse) => SurveyResponse {
-  if (config.where) return (r) => r;
+  const live = new Set(piiPaths(survey));
+  const withoutHistoric = (r: SurveyResponse): SurveyResponse => {
+    const historic = Array.isArray(r.piiKeys) ? r.piiKeys.filter((path) => typeof path === "string" && !live.has(path)) : [];
+    return historic.length ? { ...r, answers: mapAnswerPaths(r.answers, historic, () => undefined) } : r;
+  };
+  if (config.where) return withoutHistoric;
   const keep = new Set([...reportQuestions(survey), ...(config.crossTabs ?? []).flatMap((t) => [t.row, t.column])]);
   const marked = config.funnel ? new Set(allQuestions(survey).map((q) => q.id)) : new Set<string>();
-  return (r) => {
+  return (stored) => {
+    const r = withoutHistoric(stored);
     const answers: SurveyResponse["answers"] = {};
     for (const [id, value] of Object.entries(r.answers)) {
       if (keep.has(id)) setOwn(answers, id, value);

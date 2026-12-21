@@ -1,0 +1,1 @@
+ALTER TABLE `responses` ADD `pii_keys` text;

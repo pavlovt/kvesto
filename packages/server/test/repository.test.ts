@@ -8,7 +8,7 @@ import { createAuditLog } from "../src/audit.js";
 import { createWebhookDispatcher } from "../src/webhooks.js";
 import { memoryFileStore } from "../src/file-store.js";
 import { QuotaFullError, ResponseCompleteError, SurveyFullError } from "../src/repository.js";
-import { backends } from "./backends.js";
+import { backends, rawOf } from "./backends.js";
 import type { DrizzleRepository } from "../src/index.js";
 
 const survey = (id: string, title = "Survey"): Survey =>
@@ -806,5 +806,131 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
       expect((await onlyNew.listResponses("s")).filter((r) => /^n\d+$/.test(String(r.answers.name))).length).toBe(517);
       expect((await onlyNew.listRevisions("s", ids[2]!))).toHaveLength(1);
     }, 60_000);
+  });
+});
+
+describe.each(backends)("the personal answers a response remembers, on $name", ({ make }) => {
+  const q = (id: string, pii = false) => ({ id, type: "text", title: id, ...(pii ? { pii: true } : {}) });
+  const kids = (...elements: unknown[]) => ({ id: "kids", type: "panel", repeat: {}, elements });
+  const def = (id: string, ...elements: unknown[]) => ({ schemaVersion: 1, id, title: "S", pages: [{ id: "p", elements }] }) as unknown as Survey;
+  const listed = async (repo: DrizzleRepository, surveyId: string, filter: Parameters<DrizzleRepository["countResponses"]>[1] = {}) =>
+    (await repo.listResponsesPage(surveyId, { limit: 20, offset: 0, ...filter })).map((r) => r.id).sort();
+  const sorted = (...rs: { id: string }[]) => rs.map((r) => r.id).sort();
+
+  it("writes the record when a response is stored and reads it back, and ignores one a client sends", async () => {
+    const repo = await make();
+    await repo.createSurvey(def("s", q("name", true), kids(q("kidName", true), q("toy"))));
+    const full = await repo.saveResponse("s", { answers: { name: "Ana", kids: [{ kidName: "Mia", toy: "car" }] }, piiKeys: ["forged"] } as never, { idempotencyKey: "k" });
+    const record = ["kids/kidName", "name"];
+    expect(full.piiKeys).toEqual(record);
+    const partial = await repo.savePartialResponse("s", { answers: { name: "Bo" }, status: "partial" }, "hash");
+    expect(partial.piiKeys).toEqual(record);
+    expect((await repo.loadResponse("s", full.id))!.response.piiKeys).toEqual(record);
+    expect((await repo.findResponseByKey("s", "k"))!.piiKeys).toEqual(record);
+    expect((await repo.listResponsesPage("s", { limit: 10, offset: 0, status: "all" })).map((r) => r.piiKeys)).toEqual([record, record]);
+    expect(await rawOf(repo).piiKeys(full.id)).toEqual(record);
+    // A survey with nothing personal: an empty record is stored, and left out of the response.
+    await repo.createSurvey(def("t", q("a")));
+    const plain = await repo.saveResponse("t", { answers: { a: "x" } });
+    expect("piiKeys" in plain).toBe(false);
+    expect(await rawOf(repo).piiKeys(plain.id)).toEqual([]);
+    expect("piiKeys" in (await repo.loadResponse("t", plain.id))!.response).toBe(false);
+  });
+
+  it("only grows: updateResponse and editAnswers add the live survey's paths and keep what was recorded", async () => {
+    const repo = await make();
+    await repo.createSurvey(def("s", q("name", true), q("email")));
+    const r = await repo.saveResponse("s", { answers: { name: "Ana", email: "a@b.test" } });
+    expect(r.piiKeys).toEqual(["name"]);
+    await repo.saveSurvey(def("s", q("name"), q("email", true)));
+    const updated = await repo.updateResponse("s", r.id, { answers: { name: "Ana B", email: "a@b.test" } });
+    expect(updated.piiKeys).toEqual(["email", "name"]);
+    await repo.saveSurvey(def("s", q("name"), q("email"), q("phone", true)));
+    expect(await repo.editAnswers("s", r.id, { name: "C", email: "x", phone: "1" }, "u", null)).not.toBeNull();
+    expect((await repo.loadResponse("s", r.id))!.response.piiKeys).toEqual(["email", "name", "phone"]);
+    expect(await rawOf(repo).piiKeys(r.id)).toEqual(["email", "name", "phone"]);
+    // Only the answers change the record: the meta does not.
+    await repo.setResponseMeta("s", r.id, { note: "x" });
+    expect(await rawOf(repo).piiKeys(r.id)).toEqual(["email", "name", "phone"]);
+  });
+
+  it("gives a row with no record the personal paths of every version of its survey, the draft until it is published", async () => {
+    const repo = await make();
+    await repo.createSurvey(def("s", q("name", true)));
+    await repo.publishSurvey!("s");
+    const r = await repo.saveResponse("s", { answers: { name: "Ana" } });
+    await repo.saveSurvey(def("s", q("name"), q("email", true)));
+    await repo.publishSurvey!("s");
+    await rawOf(repo).exec("update responses set pii_keys = null");
+    expect(await rawOf(repo).piiKeys(r.id)).toBeNull();
+    expect((await repo.loadResponse("s", r.id))!.response.piiKeys).toEqual(["email", "name"]);
+    expect((await repo.listResponsesPage("s", { limit: 10, offset: 0 }))[0]!.piiKeys).toEqual(["email", "name"]);
+    expect(await rawOf(repo).piiKeys(r.id)).toBeNull(); // reading writes nothing
+    // A later publish is seen at once (the union is kept per survey, by the published version).
+    await repo.saveSurvey(def("s", q("name"), q("email"), q("phone", true)));
+    await repo.publishSurvey!("s");
+    expect((await repo.loadResponse("s", r.id))!.response.piiKeys).toEqual(["email", "name", "phone"]);
+    // The next write turns it into a record that keeps all of that.
+    const updated = await repo.updateResponse("s", r.id, { answers: { name: "Ana" } });
+    expect(updated.piiKeys).toEqual(["email", "name", "phone"]);
+    expect(await rawOf(repo).piiKeys(r.id)).toEqual(["email", "name", "phone"]);
+    // Before the first publish the draft is all there is.
+    await repo.createSurvey(def("d", q("a", true)));
+    const d = await repo.saveResponse("d", { answers: { a: "1" } });
+    await rawOf(repo).exec(`update responses set pii_keys = null where id = '${d.id}'`);
+    expect((await repo.loadResponse("d", d.id))!.response.piiKeys).toEqual(["a"]);
+  });
+
+  it("stamps the rows with no record when a never-published survey drops a mark, and only then", async () => {
+    const repo = await make();
+    await repo.createSurvey(def("s", q("name", true)));
+    const a = await repo.saveResponse("s", { answers: { name: "Ana" } });
+    const b = await repo.saveResponse("s", { answers: { name: "Bo" } });
+    await rawOf(repo).exec("update responses set pii_keys = null");
+    await rawOf(repo).exec(`update responses set pii_keys = '[]' where id = '${b.id}'`);
+    await repo.saveSurvey({ ...def("s", q("name", true)), title: "Renamed" } as Survey);
+    await repo.saveSurvey(def("s", q("name", true), q("email", true)));
+    expect(await rawOf(repo).piiKeys(a.id)).toBeNull(); // a save that drops nothing stamps nothing
+    await repo.saveSurvey(def("s", q("name"), q("email", true)));
+    expect(await rawOf(repo).piiKeys(a.id)).toEqual(["email", "name"]);
+    expect(await rawOf(repo).piiKeys(b.id)).toEqual([]); // it had a record already
+    expect((await repo.loadResponse("s", a.id))!.response.piiKeys).toEqual(["email", "name"]);
+    // A published survey keeps its history in the versions: nothing is stamped.
+    await repo.createSurvey(def("p", q("name")));
+    await repo.publishSurvey!("p");
+    const c = await repo.saveResponse("p", { answers: { name: "C" } });
+    await rawOf(repo).exec(`update responses set pii_keys = null where id = '${c.id}'`);
+    await repo.saveSurvey(def("p", q("name", true)));
+    await repo.saveSurvey(def("p", q("name")));
+    expect(await rawOf(repo).piiKeys(c.id)).toBeNull();
+    expect((await repo.loadResponse("p", c.id))!.response.piiKeys).toBeUndefined();
+  });
+
+  it("piiHidden: an answer filter never matches a response in which that answer was personal", async () => {
+    const repo = await make();
+    await repo.createSurvey(def("s", q("name", true), q("city")));
+    await repo.publishSurvey!("s");
+    const old = await repo.saveResponse("s", { answers: { name: "Ana", city: "Sofia" } });
+    const none = await repo.saveResponse("s", { answers: { name: "Ana", city: "Sofia" } });
+    await rawOf(repo).exec(`update responses set pii_keys = null where id = '${none.id}'`);
+    await repo.saveSurvey(def("s", q("name"), q("city")));
+    await repo.publishSurvey!("s");
+    const fresh = await repo.saveResponse("s", { answers: { name: "Ana", city: "Sofia" } });
+    const all = sorted(old, none, fresh);
+    expect(await listed(repo, "s", { answers: { name: "Ana" } })).toEqual(all);
+    expect(await repo.countResponses("s", { answers: { name: "Ana" } })).toBe(3);
+    // The old row (its record holds `name`) and the one with no record (a version had it) are left out.
+    expect(await listed(repo, "s", { answers: { name: "Ana" }, piiHidden: true })).toEqual([fresh.id]);
+    expect(await repo.countResponses("s", { answers: { name: "Ana" }, piiHidden: true })).toBe(1);
+    expect(await listed(repo, "s", { answers: { name: "Ana", city: "Sofia" }, piiHidden: true })).toEqual([fresh.id]);
+    // Another answer, or no answer filter, is not touched.
+    expect(await listed(repo, "s", { answers: { city: "Sofia" }, piiHidden: true })).toEqual(all);
+    expect(await listed(repo, "s", { piiHidden: true })).toEqual(all);
+    expect(await repo.countResponses("s", { piiHidden: true })).toBe(3);
+    // A row with no record in a survey where the answer was never personal still matches.
+    await repo.createSurvey(def("t", q("a")));
+    const n = await repo.saveResponse("t", { answers: { a: "x" } });
+    await rawOf(repo).exec(`update responses set pii_keys = null where id = '${n.id}'`);
+    expect(await listed(repo, "t", { answers: { a: "x" }, piiHidden: true })).toEqual([n.id]);
   });
 });

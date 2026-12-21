@@ -56,6 +56,11 @@ export const responses = sqliteTable(
     surveyVersion: integer("survey_version"),
     /** A key the client chose for one submission, so a retry (an offline queue sending twice) stores nothing new. */
     idempotencyKey: text("idempotency_key"),
+    /**
+     * The answers that were personal (`pii`) when the response was stored or last written, as paths (`kids/kidName`).
+     * Null: stored before the record existed.
+     */
+    piiKeys: text("pii_keys", { mode: "json" }).$type<string[]>(),
   },
   (t) => [
     index("responses_survey_id_idx").on(t.surveyId, t.createdAt),

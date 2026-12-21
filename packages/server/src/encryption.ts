@@ -5,7 +5,7 @@
  * run `reencrypt`, then drop the old one.
  */
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { mapAnswersAt, type AnswerFacts } from "@kvesto/core";
+import { mapAnswerPaths, mapAnswersAt, type AnswerFacts } from "@kvesto/core";
 
 export interface EncryptionOptions {
   /** Keys by id: 32 bytes each, as a Buffer or base64. Ids are letters, digits, `-` and `_`. */
@@ -187,4 +187,32 @@ export function openAnswers(enc: Encryption, answers: Record<string, unknown>, p
     return v;
   };
   return walk(answers, false) as Record<string, unknown>;
+}
+
+/**
+ * Where the sealed values are in stored answers, as paths (sorted): the object keys from the top joined by `/`, list
+ * indexes skipped, so a value sealed in a repeating panel's item is `kids/kidName`, as in a response's record of its
+ * personal answers. What was sealed was personal when it was written, and reading erases the trace (`openAnswers`
+ * returns plain answers), so this is read from the stored answers.
+ */
+export function sealedPaths(enc: Encryption, stored: Record<string, unknown> | null | undefined): string[] {
+  const found = new Set<string>();
+  const walk = (v: unknown, path: string[]) => {
+    if (typeof v === "string") {
+      if (path.length && enc.keyOf(v) !== null) found.add(path.join("/"));
+    } else if (Array.isArray(v)) for (const x of v) walk(x, path);
+    else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, [...path, k]);
+  };
+  walk(stored, []);
+  return [...found].sort();
+}
+
+/**
+ * The answers with the values at the paths that were sealed in the stored answers they replace sealed again, so a
+ * write by a survey that no longer marks them `pii` does not put a sealed value back in the clear. A value that is
+ * sealed already stays as it is.
+ */
+export function keepSealed(enc: Encryption, answers: Record<string, unknown>, stored: Record<string, unknown> | null | undefined): Record<string, unknown> {
+  const paths = sealedPaths(enc, stored);
+  return paths.length ? (mapAnswerPaths(answers as never, paths, (v) => (enc.keyOf(v) !== null ? v : enc.sealValue(v))) as Record<string, unknown>) : answers;
 }

@@ -804,7 +804,9 @@ Text is cut at 255 bytes in `.sav` and 2045 in `.dta`; the CSV that goes with th
 - Mark questions that collect personal data with `"pii": true`. The server masks those answers (`[redacted]`) in
   response lists, CSV exports and webhooks unless `authorize` allows the `response:read-pii` action (`apiKeyAuth`
   allows it only with a key). Without that action, an `answer=` filter on such a question is refused (403), since
-  the number of matches would give the value away. `maskAnswers` in the core does the same for your own outputs.
+  the number of matches would give the value away. `maskAnswers` in the core does the same for your own outputs. A
+  response keeps which of its answers were personal when it was stored (`piiKeys`), so they stay masked after the
+  mark, the question or its panel is removed from the survey; the filter then matches no such response.
 - `{ "type": "boolean", "consent": true, "title": "I agree to …" }` is a consent checkbox (the editor's "consent"
   preset): it has to be ticked before submitting, and the server records the text and the time in `meta.consent`.
 - `settings.anonymous` keeps no respondent id, no hidden fields except `settings.anonymousHidden`, and no client meta.

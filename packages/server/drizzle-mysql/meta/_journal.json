@@ -71,6 +71,13 @@
       "when": 1797846335988,
       "tag": "0009_bookings_any_survey",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "5",
+      "when": 1797849044223,
+      "tag": "0010_smart_famine",
+      "breakpoints": true
     }
   ]
 }

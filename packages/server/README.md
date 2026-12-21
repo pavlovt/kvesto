@@ -315,7 +315,9 @@ parent.route("/api/kvesto", createApp({ repository: drizzleRepository(createSqli
 ```
 
 `createApp` takes any `SurveyRepository`, so another database can be
-plugged in without touching the routes. Migrations run automatically when `createSqliteDb` opens the database.
+plugged in without touching the routes. A repository of your own should return `piiKeys` on a response (the paths of
+its answers that were personal when it was stored, such as `email` or `kids/kidName`) and honour `ResponseFilter.piiHidden`;
+one that does neither is masked by the survey as it is now only, so answers stay visible after the survey drops a `pii` mark. Migrations run automatically when `createSqliteDb` opens the database.
 
 | Method | Path | |
 | --- | --- | --- |

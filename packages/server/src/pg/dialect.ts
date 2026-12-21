@@ -30,6 +30,7 @@ export const pgDialect: Dialect = {
   never: () => sql`false`,
   hiddenIs: (meta, name, value) => sql`jsonb_extract_path_text(${meta}, 'hidden', ${name}) = ${value}`,
   answerIs: (answers, q, value) => sql`(jsonb_extract_path_text(${answers}, ${q}) = ${value} OR (jsonb_typeof(jsonb_extract_path(${answers}, ${q})) = 'array' AND jsonb_extract_path(${answers}, ${q}) @> jsonb_build_array(${value}::text)))`,
+  lacksKey: (keys, q) => sql`NOT coalesce(${keys} @> jsonb_build_array(${q}::text), false)`,
   isTest: (meta, only) => sql`${only ? sql`` : sql`NOT `}coalesce(${meta} @> '{"test":true}'::jsonb, false)`,
   hasTag: (responseId, tag) => sql`EXISTS (SELECT 1 FROM response_reviews rr, jsonb_array_elements_text(rr.tags) t(value) WHERE rr.response_id = ${responseId} AND t.value = ${tag})`,
   hasFlag: (meta, flag) => sql`EXISTS (SELECT 1 FROM jsonb_array_elements_text(${meta} #> '{quality,flags}') f(value) WHERE f.value = ${flag})`,

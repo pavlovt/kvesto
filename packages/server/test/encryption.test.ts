@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createApp, createEncryption, createSqliteDb, drizzleRepository, encryptionFromEnv, openAccess, type EncryptionOptions } from "../src/index.js";
+import { createApp, createEncryption, createSqliteDb, drizzleRepository, encryptionFromEnv, openAccess, type Authorize, type EncryptionOptions } from "../src/index.js";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new TextEncoder().encode("PASSPORT-SCAN-1234")]);
 const survey = {
@@ -36,10 +36,10 @@ afterEach(() => {
   dir = "";
 });
 
-function open(file: string, encryption?: EncryptionOptions) {
+function open(file: string, encryption?: EncryptionOptions, authorize: Authorize = openAccess) {
   const db = createSqliteDb(file);
   const repository = drizzleRepository(db, encryption ? { encryption } : {});
-  const app = createApp({ repository, authorize: openAccess });
+  const app = createApp({ repository, authorize });
   const json = (method: string, path: string, body?: unknown) =>
     app.request(`http://kvesto.test${path}`, { method, ...(body !== undefined ? { body: JSON.stringify(body) } : {}), headers: { "content-type": "application/json" } });
   const upload = async () => {
@@ -264,6 +264,63 @@ describe("encryption at rest", () => {
       s.db.$client.prepare("update responses set answers = json_object('removed', json_extract(answers, '$.shot'))").run();
       await s.repository.reencrypt();
       expect(stored(s).join()).toContain(id);
+      vi.setSystemTime(Date.now() + 3 * 86_400_000);
+      expect(await s.app.uploads.sweep()).toBe(0);
+      expect((await s.app.request(entry.url)).status).toBe(200);
+      s.close();
+    });
+  });
+
+  describe("what was personal stays protected after the survey drops the mark (S7d, M93)", () => {
+    const noPii: Authorize = (_c, r) => r.action !== "response:read-pii";
+    const unmarked = (extra: Record<string, unknown> = {}) => ({
+      ...survey,
+      ...extra,
+      pages: [{ id: "p", elements: survey.pages[0]!.elements.map((e) => (e.id === "email" ? { id: "email", type: "text", title: "Email" } : e)) }],
+    });
+    const rows = (s: ReturnType<typeof open>) => JSON.stringify([s.db.$client.prepare("select answers from responses").all(), s.db.$client.prepare("select before, after from response_revisions").all()]);
+
+    it("masks a sealed value in a row with no record, in a survey that never had a version, for a caller who may not read it", async () => {
+      const s = open(":memory:", { keys: { k1: key() }, current: "k1" }, noPii);
+      await s.json("POST", "/surveys", survey);
+      await s.json("POST", "/surveys/secret/responses", { answers: { email: "ana.secret@example.com", family: [{ relative: "Boris Hidden" }], rating: 4 } });
+      await s.json("PUT", "/surveys/secret", unmarked());
+      s.db.$client.exec("update responses set pii_keys = null");
+      const [item] = (await (await s.json("GET", "/surveys/secret/responses")).json()).items;
+      expect(item.answers).toMatchObject({ email: "[redacted]", family: [{ relative: "[redacted]" }], rating: 4 });
+      // `doc` is still marked in the draft; `email` and `family/relative` are known only by what is sealed.
+      expect(item.piiKeys).toEqual(["doc", "email", "family/relative"]);
+      s.close();
+    });
+
+    it("keeps a sealed value sealed when a later write goes through a survey that no longer marks it", async () => {
+      dir = mkdtempSync(join(tmpdir(), "kvesto-enc-"));
+      const file = join(dir, "kvesto.db");
+      const s = open(file, { keys: { k1: key() }, current: "k1" });
+      await s.json("POST", "/surveys", { ...survey, settings: { responseEdits: true, allowEdit: true } });
+      const saved = await (await s.json("POST", "/surveys/secret/responses", { answers: { email: "ana.secret@example.com", family: [{ relative: "Boris Hidden" }], rating: 4 } })).json();
+      await s.json("PUT", "/surveys/secret", unmarked({ settings: { responseEdits: true, allowEdit: true } }));
+      // A respondent's edit (`updateResponse`) and a correction by an administrator (`editAnswers`).
+      expect((await s.json("PATCH", `/surveys/secret/responses/${saved.id}`, { token: saved.resumeToken, answers: { email: "ana.edited@example.com", family: [{ relative: "Boris Hidden" }], rating: 5 } })).status).toBe(200);
+      expect((await s.json("PUT", `/surveys/secret/responses/${saved.id}/answers`, { answers: { email: "ana.corrected@example.com", family: [{ relative: "Boris Hidden" }], rating: 5 }, reason: "typo" })).status).toBe(200);
+      expect(rows(s)).not.toMatch(/ana\.(secret|edited|corrected)@example\.com|Boris Hidden/);
+      expect(rows(s)).toContain("kv:enc:1:k1:");
+      // Still read back in the clear by a caller that may.
+      expect((await (await s.json("GET", "/surveys/secret/responses")).json()).items[0].answers).toMatchObject({ email: "ana.corrected@example.com", family: [{ relative: "Boris Hidden" }] });
+      s.db.$client.exec("vacuum");
+      s.close();
+      expect(onDisk(file)).not.toMatch(/ana\.(secret|edited|corrected)@example\.com|Boris Hidden/);
+    });
+
+    it("still finds the file of a personal file question when its response is written again, so the sweep keeps it", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const s = open(":memory:", { keys: { k1: key() }, current: "k1" });
+      await s.json("POST", "/surveys", { ...survey, settings: { responseEdits: true } });
+      const entry = await s.upload();
+      const saved = await (await s.json("POST", "/surveys/secret/responses", { answers: { email: "a@b.test", doc: [entry], rating: 4 } })).json();
+      await s.json("PUT", "/surveys/secret", unmarked({ settings: { responseEdits: true } }));
+      expect((await s.json("PUT", `/surveys/secret/responses/${saved.id}/answers`, { answers: { email: "a@b.test", doc: [entry], rating: 5 }, reason: "x" })).status).toBe(200);
+      expect(rows(s)).toContain(entry.url.split("/").pop());
       vi.setSystemTime(Date.now() + 3 * 86_400_000);
       expect(await s.app.uploads.sweep()).toBe(0);
       expect((await s.app.request(entry.url)).status).toBe(200);

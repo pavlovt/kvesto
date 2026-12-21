@@ -153,3 +153,33 @@ describe("a shared report keeps only the answers it shows (audit G3, M93)", () =
     expect(reportReader(survey as never, { where } as never)(responses[0]! as never).answers).toEqual(responses[0]!.answers);
   });
 });
+
+describe("a shared report leaves out answers that were personal when stored (S7d, M93)", () => {
+  const stored = { id: "r0", surveyId: "poll", createdAt: "2026-01-01T00:00:00.000Z", status: "complete" as const, answers: { team: "a", mood: "up", email: "ann@example.com", kids: [{ kidName: "Mia", age: 7 }] } };
+  const unmarked = { ...survey, settings: { reportMinimum: 1 }, pages: [{ id: "p", elements: survey.pages[0]!.elements.map(({ pii: _pii, ...rest }) => rest) }] };
+
+  it("reportReader drops the answers at paths the response recorded and the survey no longer marks, also with a filter", () => {
+    const response = { ...stored, piiKeys: ["email", "kids/kidName"] } as never;
+    for (const config of [{}, { funnel: true }, { where: { question: "email", operator: "equals", value: "ann@example.com" } }] as never[]) {
+      const kept = reportReader(unmarked as never, config)(response);
+      expect(kept.answers.email, JSON.stringify(config)).toBeUndefined();
+      expect(kept.answers.team === undefined || kept.answers.team === "a" || kept.answers.team === true).toBe(true);
+      expect(JSON.stringify(kept)).not.toMatch(/ann@example.com|Mia/);
+    }
+    const where = { where: { question: "team", operator: "equals", value: "a" } } as never;
+    expect(reportReader(unmarked as never, where)(response).answers).toEqual({ team: "a", mood: "up", kids: [{ age: 7 }] });
+    // Where the survey still marks the answer, it is left to the report as before.
+    expect(reportReader(survey as never, where)(response).answers.email).toBe("ann@example.com");
+    // A response with no record is not touched.
+    expect(reportReader(unmarked as never, where)(stored as never).answers).toEqual(stored.answers);
+  });
+
+  it("counts and filters only the responses stored since, for a question that stopped being personal", async () => {
+    const { send, make } = await setup();
+    expect((await send("PUT", "/surveys/poll", unmarked)).status).toBe(200);
+    for (let i = 0; i < 3; i++) await send("POST", "/surveys/poll/responses", { answers: { team: "a", mood: "up", email: "ann@example.com" } }, "");
+    const report = await make({ config: { where: { question: "email", op: "eq", value: "ann@example.com" } } });
+    const body = await (await send("GET", "/reports/shared", undefined, report.token)).json();
+    expect(body).toMatchObject({ base: 3, suppressed: false });
+  });
+});

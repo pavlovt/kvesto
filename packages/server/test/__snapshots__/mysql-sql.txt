@@ -29,15 +29,17 @@ commit -- []
 ## editAnswers (empty)
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
 set transaction isolation level read committed -- []
 begin -- []
-select `answers` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) for update -- ["s1","r1"]
+select `answers`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) for update -- ["s1","r1"]
 commit -- []
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
 set transaction isolation level read committed -- []
 begin -- []
-select `answers` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) for update -- ["s1","r1"]
+select `answers`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) for update -- ["s1","r1"]
 commit -- []
 => null
 ## listRevisions (empty)
@@ -147,6 +149,7 @@ select `survey_id`, `version`, `definition`, `note`, `created_at` from `survey_v
 insert into `surveys` (`id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by`) values (?, ?, ?, ?, ?, ?, default, default, default) -- ["s1","Survey",1,"{\"schemaVersion\":1,\"id\":\"s1\",\"title\":\"Survey\",\"pages\":[{\"id\":\"p\",\"elements\":[{\"id\":\"q\",\"type\":\"text\",\"title\":\"Q\"}]}]}","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z"]
 => {"schemaVersion":1,"id":"s1","title":"Survey","pages":[{"id":"p","elements":[{"id":"q","type":"text","title":"Q"}]}]}
 ## saveSurvey (empty)
+select `published_version`, `definition` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 insert into `surveys` (`id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by`) values (?, ?, ?, ?, ?, ?, default, default, default) on duplicate key update `title` = ?, `schema_version` = ?, `definition` = ?, `updated_at` = ? -- ["s1","Survey",1,"{\"schemaVersion\":1,\"id\":\"s1\",\"title\":\"Survey\",\"pages\":[{\"id\":\"p\",\"elements\":[{\"id\":\"q\",\"type\":\"text\",\"title\":\"Q\"}]}]}","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","Survey",1,"{\"schemaVersion\":1,\"id\":\"s1\",\"title\":\"Survey\",\"pages\":[{\"id\":\"p\",\"elements\":[{\"id\":\"q\",\"type\":\"text\",\"title\":\"Q\"}]}]}","2026-01-01T00:00:00.000Z"]
 => {"schemaVersion":1,"id":"s1","title":"Survey","pages":[{"id":"p","elements":[{"id":"q","type":"text","title":"Q"}]}]}
 ## deleteSurvey (empty)
@@ -171,10 +174,10 @@ select `quota_id`, count(*) from `quota_hits` where `quota_hits`.`survey_id` = ?
 ## saveResponse (empty)
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 select `published_version` from `surveys` where `surveys`.`id` = ? -- ["s1"]
-insert into `responses` (`id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-3","s1","{\"q\":\"a\",\"n\":5}",null,"complete","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",null,null,null,null,null]
+insert into `responses` (`id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-3","s1","{\"q\":\"a\",\"n\":5}",null,"complete","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",null,null,null,null,null,"[]"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 select `published_version` from `surveys` where `surveys`.`id` = ? -- ["s1"]
-insert into `responses` (`id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-4","s1","{\"q\":\"a\",\"n\":5}","{\"test\":true}","complete","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","h","p1","k",null,"idem"]
+insert into `responses` (`id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-4","s1","{\"q\":\"a\",\"n\":5}","{\"test\":true}","complete","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","h","p1","k",null,"idem","[]"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 select `published_version` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 set transaction isolation level read committed -- []
@@ -182,34 +185,35 @@ begin -- []
 select `id` from `surveys` where `surveys`.`id` = ? for update -- ["s1"]
 select count(*) from `responses` where (`responses`.`survey_id` = ? and `responses`.`status` = ? and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ?) -- ["s1","complete",0]
 select count(*) from `quota_hits` where (`quota_hits`.`survey_id` = ? and `quota_hits`.`quota_id` = ?) -- ["s1","qt"]
-insert into `responses` (`id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-5","s1","{\"q\":\"a\",\"n\":5}",null,"complete","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",null,null,null,null,null]
+insert into `responses` (`id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-5","s1","{\"q\":\"a\",\"n\":5}",null,"complete","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",null,null,null,null,null,"[]"]
 insert into `quota_hits` (`survey_id`, `quota_id`, `response_id`) values (?, ?, ?) -- ["s1","qt","uuid-5"]
 commit -- []
 => {"id":"uuid-5","surveyId":"s1","answers":{"q":"a","n":5},"status":"complete","createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.000Z"}
 ## findResponseByKey (empty)
-select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where (`responses`.`survey_id` = ? and `responses`.`idempotency_key` = ?) -- ["s1","idem"]
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`idempotency_key` = ?) -- ["s1","idem"]
 => null
 ## savePartialResponse (empty)
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 select `published_version` from `surveys` where `surveys`.`id` = ? -- ["s1"]
-insert into `responses` (`id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-6","s1","{\"q\":\"a\",\"n\":5}",null,"partial","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","h","p1","k",null,"idem"]
+insert into `responses` (`id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-6","s1","{\"q\":\"a\",\"n\":5}",null,"partial","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","h","p1","k",null,"idem","[]"]
 => {"id":"uuid-6","surveyId":"s1","answers":{"q":"a","n":5},"status":"partial","createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.000Z","respondentId":"p1"}
 ## loadResponse (empty)
-select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
 => null
 ## setResponseMeta (empty)
 update `responses` set `meta` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"quality\":{\"flags\":[\"speeding\"]}}","s1","r1"]
 => undefined
 ## updateResponse (empty)
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
-update `responses` set `answers` = ?, `meta` = ?, `status` = ?, `updated_at` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"q\":\"a\",\"n\":5}",null,"complete","2026-01-01T00:00:00.000Z","s1","r1"]
-select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
+select `pii_keys`, `answers` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
+update `responses` set `answers` = ?, `meta` = ?, `status` = ?, `updated_at` = ?, `pii_keys` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"q\":\"a\",\"n\":5}",null,"complete","2026-01-01T00:00:00.000Z","[]","s1","r1"]
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
 !! Cannot read properties of null (reading 'response')
 ## deleteResponse (empty)
-select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
 => null
 ## deleteResponsesBefore (empty)
-select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where (`responses`.`survey_id` = ? and `responses`.`created_at` < ?) -- ["s1","2026-01-01T00:00:00.000Z"]
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`created_at` < ?) -- ["s1","2026-01-01T00:00:00.000Z"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => []
 ## deleteTestResponses (empty)
@@ -227,17 +231,19 @@ select `id` from `responses` where (`responses`.`survey_id` = ? and `responses`.
 => false
 ## countResponses (empty)
 select count(*) from `responses` where (`responses`.`survey_id` = ? and json_unquote(json_extract(`responses`.`meta`, ?)) = ? collate utf8mb4_bin and (json_unquote(json_extract(`responses`.`answers`, ?)) = ? collate utf8mb4_bin OR (json_type(json_extract(`responses`.`answers`, ?)) = 'ARRAY' AND json_contains(json_extract(`responses`.`answers`, ?), json_quote(?)))) and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ? and `responses`.`survey_version` = ? and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.status = ?) and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.assignee = ?) and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND json_contains(rr.tags, json_quote(?))) and coalesce(json_contains(`responses`.`meta`, json_quote(?), '$.quality.flags'), 0) = 1 and `responses`.`created_at` >= ? and `responses`.`created_at` <= ?) -- ["s1","$.hidden.\"src\"","mail","$.\"n\"","5","$.\"n\"","$.\"n\"","5",1,2,"approved","u1","red","speeding","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z"]
-select count(*) from `responses` where (`responses`.`survey_id` = ? and `responses`.`status` = ? and NOT EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.status <> 'new') and COALESCE(json_length(`responses`.`meta`, '$.quality.flags'), 0) = 0) -- ["s1","complete"]
+select `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) where `surveys`.`id` = ? -- ["s1"]
+select count(*) from `responses` where (`responses`.`survey_id` = ? and `responses`.`status` = ? and ((json_unquote(json_extract(`responses`.`answers`, ?)) = ? collate utf8mb4_bin OR (json_type(json_extract(`responses`.`answers`, ?)) = 'ARRAY' AND json_contains(json_extract(`responses`.`answers`, ?), json_quote(?)))) and coalesce(json_contains(`responses`.`pii_keys`, json_quote(?)), 0) = 0) and NOT EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.status <> 'new') and COALESCE(json_length(`responses`.`meta`, '$.quality.flags'), 0) = 0) -- ["s1","complete","$.\"n\"","5","$.\"n\"","$.\"n\"","5","n"]
 select count(*) from `responses` where (`responses`.`survey_id` = ? and `responses`.`status` = ? and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ?) -- ["s1","complete",0]
 => 0
 ## listResponsesPage (empty)
-select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where (`responses`.`survey_id` = ? and json_unquote(json_extract(`responses`.`meta`, ?)) = ? collate utf8mb4_bin and (json_unquote(json_extract(`responses`.`answers`, ?)) = ? collate utf8mb4_bin OR (json_type(json_extract(`responses`.`answers`, ?)) = 'ARRAY' AND json_contains(json_extract(`responses`.`answers`, ?), json_quote(?)))) and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ? and `responses`.`survey_version` = ? and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.status = ?) and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.assignee = ?) and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND json_contains(rr.tags, json_quote(?))) and coalesce(json_contains(`responses`.`meta`, json_quote(?), '$.quality.flags'), 0) = 1 and `responses`.`created_at` >= ? and `responses`.`created_at` <= ?) order by `responses`.`created_at` desc, `responses`.`id` desc limit ? -- ["s1","$.hidden.\"src\"","mail","$.\"n\"","5","$.\"n\"","$.\"n\"","5",1,2,"approved","u1","red","speeding","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",5]
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and json_unquote(json_extract(`responses`.`meta`, ?)) = ? collate utf8mb4_bin and (json_unquote(json_extract(`responses`.`answers`, ?)) = ? collate utf8mb4_bin OR (json_type(json_extract(`responses`.`answers`, ?)) = 'ARRAY' AND json_contains(json_extract(`responses`.`answers`, ?), json_quote(?)))) and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ? and `responses`.`survey_version` = ? and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.status = ?) and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.assignee = ?) and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND json_contains(rr.tags, json_quote(?))) and coalesce(json_contains(`responses`.`meta`, json_quote(?), '$.quality.flags'), 0) = 1 and `responses`.`created_at` >= ? and `responses`.`created_at` <= ?) order by `responses`.`created_at` desc, `responses`.`id` desc limit ? -- ["s1","$.hidden.\"src\"","mail","$.\"n\"","5","$.\"n\"","$.\"n\"","5",1,2,"approved","u1","red","speeding","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",5]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
-select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where ((`responses`.`survey_id` = ? and `responses`.`status` = ? and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ?) and (`responses`.`created_at` < ? or (`responses`.`created_at` = ? and `responses`.`id` < ?))) order by `responses`.`created_at` desc, `responses`.`id` desc limit ? -- ["s1","complete",0,"2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","r1",5]
+select `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) where `surveys`.`id` = ? -- ["s1"]
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys` from `responses` where ((`responses`.`survey_id` = ? and `responses`.`status` = ? and ((json_unquote(json_extract(`responses`.`answers`, ?)) = ? collate utf8mb4_bin OR (json_type(json_extract(`responses`.`answers`, ?)) = 'ARRAY' AND json_contains(json_extract(`responses`.`answers`, ?), json_quote(?)))) and coalesce(json_contains(`responses`.`pii_keys`, json_quote(?)), 0) = 0) and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ?) and (`responses`.`created_at` < ? or (`responses`.`created_at` = ? and `responses`.`id` < ?))) order by `responses`.`created_at` desc, `responses`.`id` desc limit ? -- ["s1","complete","$.\"n\"","5","$.\"n\"","$.\"n\"","5","n",0,"2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","r1",5]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => []
 ## listResponses (empty)
-select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where `responses`.`survey_id` = ? -- ["s1"]
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys` from `responses` where `responses`.`survey_id` = ? -- ["s1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => []
 ## createWebhook (empty)
@@ -520,18 +526,24 @@ commit -- []
 ## editAnswers (one)
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
+select `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) where `surveys`.`id` = ? -- ["s1"]
+select `definition` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 set transaction isolation level read committed -- []
 begin -- []
-select `answers` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) for update -- ["s1","r1"]
-update `responses` set `answers` = ?, `updated_at` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"q\":\"a\",\"n\":5}","2026-01-01T00:00:00.000Z","s1","r1"]
+select `answers`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) for update -- ["s1","r1"]
+update `responses` set `answers` = ?, `updated_at` = ?, `pii_keys` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"q\":\"a\",\"n\":5}","2026-01-01T00:00:00.000Z","[]","s1","r1"]
 insert into `response_revisions` (`id`, `response_id`, `survey_id`, `at`, `by`, `reason`, `before`, `after`) values (?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-17","r1","s1","2026-01-01T00:00:00.000Z","u1","typo",null,"{\"q\":\"a\",\"n\":5}"]
 commit -- []
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
+select `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) where `surveys`.`id` = ? -- ["s1"]
+select `definition` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 set transaction isolation level read committed -- []
 begin -- []
-select `answers` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) for update -- ["s1","r1"]
-update `responses` set `answers` = ?, `updated_at` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"q\":\"b\"}","2026-01-01T00:00:00.000Z","s1","r1"]
+select `answers`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) for update -- ["s1","r1"]
+update `responses` set `answers` = ?, `updated_at` = ?, `pii_keys` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"q\":\"b\"}","2026-01-01T00:00:00.000Z","[]","s1","r1"]
 insert into `response_revisions` (`id`, `response_id`, `survey_id`, `at`, `by`, `reason`, `before`, `after`) values (?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-18","r1","s1","2026-01-01T00:00:00.000Z","u1",null,null,"{\"q\":\"b\"}"]
 commit -- []
 => {"id":"uuid-18","responseId":"r1","at":"2026-01-01T00:00:00.000Z","by":"u1","reason":null,"before":null,"after":{"q":"b"}}
@@ -942,6 +954,7 @@ select `survey_id`, `version`, `definition`, `note`, `created_at` from `survey_v
 insert into `surveys` (`id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by`) values (?, ?, ?, ?, ?, ?, default, default, default) -- ["s1","Survey",1,"{\"schemaVersion\":1,\"id\":\"s1\",\"title\":\"Survey\",\"pages\":[{\"id\":\"p\",\"elements\":[{\"id\":\"q\",\"type\":\"text\",\"title\":\"Q\"}]}]}","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z"]
 => {"schemaVersion":1,"id":"s1","title":"Survey","pages":[{"id":"p","elements":[{"id":"q","type":"text","title":"Q"}]}]}
 ## saveSurvey (one)
+select `published_version`, `definition` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 insert into `surveys` (`id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by`) values (?, ?, ?, ?, ?, ?, default, default, default) on duplicate key update `title` = ?, `schema_version` = ?, `definition` = ?, `updated_at` = ? -- ["s1","Survey",1,"{\"schemaVersion\":1,\"id\":\"s1\",\"title\":\"Survey\",\"pages\":[{\"id\":\"p\",\"elements\":[{\"id\":\"q\",\"type\":\"text\",\"title\":\"Q\"}]}]}","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","Survey",1,"{\"schemaVersion\":1,\"id\":\"s1\",\"title\":\"Survey\",\"pages\":[{\"id\":\"p\",\"elements\":[{\"id\":\"q\",\"type\":\"text\",\"title\":\"Q\"}]}]}","2026-01-01T00:00:00.000Z"]
 => {"schemaVersion":1,"id":"s1","title":"Survey","pages":[{"id":"p","elements":[{"id":"q","type":"text","title":"Q"}]}]}
 ## deleteSurvey (one)
@@ -966,10 +979,10 @@ select `quota_id`, count(*) from `quota_hits` where `quota_hits`.`survey_id` = ?
 ## saveResponse (one)
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 select `published_version` from `surveys` where `surveys`.`id` = ? -- ["s1"]
-insert into `responses` (`id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-20","s1","{\"q\":\"a\",\"n\":5}",null,"complete","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",null,null,null,null,null]
+insert into `responses` (`id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-20","s1","{\"q\":\"a\",\"n\":5}",null,"complete","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",null,null,null,null,null,"[]"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 select `published_version` from `surveys` where `surveys`.`id` = ? -- ["s1"]
-insert into `responses` (`id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-21","s1","{\"q\":\"a\",\"n\":5}","{\"test\":true}","complete","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","h","p1","k",null,"idem"]
+insert into `responses` (`id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-21","s1","{\"q\":\"a\",\"n\":5}","{\"test\":true}","complete","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","h","p1","k",null,"idem","[]"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 select `published_version` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 set transaction isolation level read committed -- []
@@ -977,32 +990,44 @@ begin -- []
 select `id` from `surveys` where `surveys`.`id` = ? for update -- ["s1"]
 select count(*) from `responses` where (`responses`.`survey_id` = ? and `responses`.`status` = ? and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ?) -- ["s1","complete",0]
 select count(*) from `quota_hits` where (`quota_hits`.`survey_id` = ? and `quota_hits`.`quota_id` = ?) -- ["s1","qt"]
-insert into `responses` (`id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-22","s1","{\"q\":\"a\",\"n\":5}",null,"complete","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",null,null,null,null,null]
+insert into `responses` (`id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-22","s1","{\"q\":\"a\",\"n\":5}",null,"complete","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",null,null,null,null,null,"[]"]
 insert into `quota_hits` (`survey_id`, `quota_id`, `response_id`) values (?, ?, ?) -- ["s1","qt","uuid-22"]
 commit -- []
 => {"id":"uuid-22","surveyId":"s1","answers":{"q":"a","n":5},"status":"complete","createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.000Z"}
 ## findResponseByKey (one)
-select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where (`responses`.`survey_id` = ? and `responses`.`idempotency_key` = ?) -- ["s1","idem"]
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`idempotency_key` = ?) -- ["s1","idem"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) where `surveys`.`id` = ? -- ["s1"]
+select `definition` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => {"id":null,"surveyId":null,"answers":null,"status":null,"createdAt":null}
 ## savePartialResponse (one)
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 select `published_version` from `surveys` where `surveys`.`id` = ? -- ["s1"]
-insert into `responses` (`id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-23","s1","{\"q\":\"a\",\"n\":5}",null,"partial","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","h","p1","k",null,"idem"]
+insert into `responses` (`id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys`) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-23","s1","{\"q\":\"a\",\"n\":5}",null,"partial","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","h","p1","k",null,"idem","[]"]
 => {"id":"uuid-23","surveyId":"s1","answers":{"q":"a","n":5},"status":"partial","createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.000Z","respondentId":"p1"}
 ## loadResponse (one)
-select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) where `surveys`.`id` = ? -- ["s1"]
+select `definition` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => {"response":{"id":null,"surveyId":null,"answers":null,"status":null,"createdAt":null},"tokenHash":null}
 ## setResponseMeta (one)
 update `responses` set `meta` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"quality\":{\"flags\":[\"speeding\"]}}","s1","r1"]
 => undefined
 ## updateResponse (one)
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
-update `responses` set `answers` = ?, `meta` = ?, `status` = ?, `updated_at` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"q\":\"a\",\"n\":5}",null,"complete","2026-01-01T00:00:00.000Z","s1","r1"]
-select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
+select `pii_keys`, `answers` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
+select `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) where `surveys`.`id` = ? -- ["s1"]
+select `definition` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+update `responses` set `answers` = ?, `meta` = ?, `status` = ?, `updated_at` = ?, `pii_keys` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"q\":\"a\",\"n\":5}",null,"complete","2026-01-01T00:00:00.000Z","[]","s1","r1"]
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) where `surveys`.`id` = ? -- ["s1"]
+select `definition` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `pii_keys`, `answers` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
+select `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) where `surveys`.`id` = ? -- ["s1"]
+select `definition` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 set transaction isolation level read committed -- []
 begin -- []
 select `id` from `surveys` where `surveys`.`id` = ? for update -- ["s1"]
@@ -1010,20 +1035,24 @@ select `status` from `responses` where (`responses`.`survey_id` = ? and `respons
 rollback -- []
 !! The response is already complete
 ## deleteResponse (one)
-select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) where `surveys`.`id` = ? -- ["s1"]
+select `definition` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 delete from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
 delete from `quota_hits` where (`quota_hits`.`survey_id` = ? and `quota_hits`.`response_id` NOT IN (SELECT id FROM responses WHERE survey_id = ?)) -- ["s1","s1"]
 delete from `response_reviews` where (`response_reviews`.`survey_id` = ? and `response_reviews`.`response_id` NOT IN (SELECT id FROM responses WHERE survey_id = ?)) -- ["s1","s1"]
 delete from `response_revisions` where (`response_revisions`.`survey_id` = ? and `response_revisions`.`response_id` NOT IN (SELECT id FROM responses WHERE survey_id = ?)) -- ["s1","s1"]
 => {"id":null,"surveyId":null,"answers":null,"status":null,"createdAt":null}
 ## deleteResponsesBefore (one)
-select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where (`responses`.`survey_id` = ? and `responses`.`created_at` < ?) -- ["s1","2026-01-01T00:00:00.000Z"]
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`created_at` < ?) -- ["s1","2026-01-01T00:00:00.000Z"]
 delete from `responses` where (`responses`.`survey_id` = ? and `responses`.`created_at` < ?) -- ["s1","2026-01-01T00:00:00.000Z"]
 delete from `quota_hits` where (`quota_hits`.`survey_id` = ? and `quota_hits`.`response_id` NOT IN (SELECT id FROM responses WHERE survey_id = ?)) -- ["s1","s1"]
 delete from `response_reviews` where (`response_reviews`.`survey_id` = ? and `response_reviews`.`response_id` NOT IN (SELECT id FROM responses WHERE survey_id = ?)) -- ["s1","s1"]
 delete from `response_revisions` where (`response_revisions`.`survey_id` = ? and `response_revisions`.`response_id` NOT IN (SELECT id FROM responses WHERE survey_id = ?)) -- ["s1","s1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) where `surveys`.`id` = ? -- ["s1"]
+select `definition` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => [{"id":null,"surveyId":null,"answers":null,"status":null,"createdAt":null}]
 ## deleteTestResponses (one)
 delete from `responses` where (`responses`.`survey_id` = ? and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ?) -- ["s1",1]
@@ -1040,18 +1069,28 @@ select `id` from `responses` where (`responses`.`survey_id` = ? and `responses`.
 => true
 ## countResponses (one)
 select count(*) from `responses` where (`responses`.`survey_id` = ? and json_unquote(json_extract(`responses`.`meta`, ?)) = ? collate utf8mb4_bin and (json_unquote(json_extract(`responses`.`answers`, ?)) = ? collate utf8mb4_bin OR (json_type(json_extract(`responses`.`answers`, ?)) = 'ARRAY' AND json_contains(json_extract(`responses`.`answers`, ?), json_quote(?)))) and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ? and `responses`.`survey_version` = ? and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.status = ?) and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.assignee = ?) and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND json_contains(rr.tags, json_quote(?))) and coalesce(json_contains(`responses`.`meta`, json_quote(?), '$.quality.flags'), 0) = 1 and `responses`.`created_at` >= ? and `responses`.`created_at` <= ?) -- ["s1","$.hidden.\"src\"","mail","$.\"n\"","5","$.\"n\"","$.\"n\"","5",1,2,"approved","u1","red","speeding","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z"]
-select count(*) from `responses` where (`responses`.`survey_id` = ? and `responses`.`status` = ? and NOT EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.status <> 'new') and COALESCE(json_length(`responses`.`meta`, '$.quality.flags'), 0) = 0) -- ["s1","complete"]
+select `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) where `surveys`.`id` = ? -- ["s1"]
+select `definition` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select count(*) from `responses` where (`responses`.`survey_id` = ? and `responses`.`status` = ? and ((json_unquote(json_extract(`responses`.`answers`, ?)) = ? collate utf8mb4_bin OR (json_type(json_extract(`responses`.`answers`, ?)) = 'ARRAY' AND json_contains(json_extract(`responses`.`answers`, ?), json_quote(?)))) and coalesce(json_contains(`responses`.`pii_keys`, json_quote(?)), 0) = 0) and NOT EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.status <> 'new') and COALESCE(json_length(`responses`.`meta`, '$.quality.flags'), 0) = 0) -- ["s1","complete","$.\"n\"","5","$.\"n\"","$.\"n\"","5","n"]
 select count(*) from `responses` where (`responses`.`survey_id` = ? and `responses`.`status` = ? and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ?) -- ["s1","complete",0]
 => 0
 ## listResponsesPage (one)
-select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where (`responses`.`survey_id` = ? and json_unquote(json_extract(`responses`.`meta`, ?)) = ? collate utf8mb4_bin and (json_unquote(json_extract(`responses`.`answers`, ?)) = ? collate utf8mb4_bin OR (json_type(json_extract(`responses`.`answers`, ?)) = 'ARRAY' AND json_contains(json_extract(`responses`.`answers`, ?), json_quote(?)))) and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ? and `responses`.`survey_version` = ? and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.status = ?) and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.assignee = ?) and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND json_contains(rr.tags, json_quote(?))) and coalesce(json_contains(`responses`.`meta`, json_quote(?), '$.quality.flags'), 0) = 1 and `responses`.`created_at` >= ? and `responses`.`created_at` <= ?) order by `responses`.`created_at` desc, `responses`.`id` desc limit ? -- ["s1","$.hidden.\"src\"","mail","$.\"n\"","5","$.\"n\"","$.\"n\"","5",1,2,"approved","u1","red","speeding","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",5]
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and json_unquote(json_extract(`responses`.`meta`, ?)) = ? collate utf8mb4_bin and (json_unquote(json_extract(`responses`.`answers`, ?)) = ? collate utf8mb4_bin OR (json_type(json_extract(`responses`.`answers`, ?)) = 'ARRAY' AND json_contains(json_extract(`responses`.`answers`, ?), json_quote(?)))) and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ? and `responses`.`survey_version` = ? and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.status = ?) and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND rr.assignee = ?) and EXISTS (SELECT 1 FROM response_reviews rr WHERE rr.response_id = `responses`.`id` AND json_contains(rr.tags, json_quote(?))) and coalesce(json_contains(`responses`.`meta`, json_quote(?), '$.quality.flags'), 0) = 1 and `responses`.`created_at` >= ? and `responses`.`created_at` <= ?) order by `responses`.`created_at` desc, `responses`.`id` desc limit ? -- ["s1","$.hidden.\"src\"","mail","$.\"n\"","5","$.\"n\"","$.\"n\"","5",1,2,"approved","u1","red","speeding","2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z",5]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
-select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where ((`responses`.`survey_id` = ? and `responses`.`status` = ? and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ?) and (`responses`.`created_at` < ? or (`responses`.`created_at` = ? and `responses`.`id` < ?))) order by `responses`.`created_at` desc, `responses`.`id` desc limit ? -- ["s1","complete",0,"2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","r1",5]
+select `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) where `surveys`.`id` = ? -- ["s1"]
+select `definition` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) where `surveys`.`id` = ? -- ["s1"]
+select `definition` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys` from `responses` where ((`responses`.`survey_id` = ? and `responses`.`status` = ? and ((json_unquote(json_extract(`responses`.`answers`, ?)) = ? collate utf8mb4_bin OR (json_type(json_extract(`responses`.`answers`, ?)) = 'ARRAY' AND json_contains(json_extract(`responses`.`answers`, ?), json_quote(?)))) and coalesce(json_contains(`responses`.`pii_keys`, json_quote(?)), 0) = 0) and coalesce(json_contains(`responses`.`meta`, 'true', '$.test'), 0) = ?) and (`responses`.`created_at` < ? or (`responses`.`created_at` = ? and `responses`.`id` < ?))) order by `responses`.`created_at` desc, `responses`.`id` desc limit ? -- ["s1","complete","$.\"n\"","5","$.\"n\"","$.\"n\"","5","n",0,"2026-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","r1",5]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) where `surveys`.`id` = ? -- ["s1"]
+select `definition` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => [{"id":null,"surveyId":null,"answers":null,"status":null,"createdAt":null}]
 ## listResponses (one)
-select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key` from `responses` where `responses`.`survey_id` = ? -- ["s1"]
+select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys` from `responses` where `responses`.`survey_id` = ? -- ["s1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) where `surveys`.`id` = ? -- ["s1"]
+select `definition` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => [{"id":null,"surveyId":null,"answers":null,"status":null,"createdAt":null}]
 ## createWebhook (one)
 insert into `webhooks` (`id`, `survey_id`, `url`, `events`, `secret`, `created_at`) values (?, ?, ?, ?, ?, ?) -- ["uuid-24","s1","https://example.com/hook","[\"response.created\"]","kv:enc:1:k1:BwcHBwcHBwcHBwcH3oUWoVhedILKfVQav5QMV6+EgtdqzZM=","2026-01-01T00:00:00.000Z"]

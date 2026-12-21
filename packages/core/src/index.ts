@@ -20,7 +20,7 @@ export { completionStats, type CompletionStats, quizScores, type QuizScores, typ
 export { filterResponses, responseColumns, responseRow, type ResponseColumn, type ResponseFilter } from "./table.js";
 export { columnShape, columnShapeKeys, csvWriter, exportTable, responsesToCsv, safeCell, type ExportOptions } from "./export.js";
 export { answerSchema, answersJsonSchema, surveyFromJsonSchema } from "./json-schema-interop.js";
-export { maskAnswers, maskResponse, MASKED, piiQuestions } from "./privacy.js";
+export { mapAnswerPaths, maskAnswers, maskResponse, MASKED, piiPaths, piiQuestions } from "./privacy.js";
 export { answerFacts, fileUrlsIn, mapAnswersAt, mapFileAnswers, type AnswerFacts, type StoredFileAnswer } from "./answer-facts.js";
 
 export { generateResponses, type GenerateOptions } from "./generate.js";
