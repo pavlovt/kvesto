@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp, createEncryption, createSqliteDb, drizzleRepository, encryptionFromEnv, openAccess, type EncryptionOptions } from "../src/index.js";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new TextEncoder().encode("PASSPORT-SCAN-1234")]);
@@ -31,6 +31,7 @@ const key = () => randomBytes(32).toString("base64");
 
 let dir = "";
 afterEach(() => {
+  vi.useRealTimers();
   if (dir) rmSync(dir, { recursive: true, force: true });
   dir = "";
 });
@@ -178,6 +179,96 @@ describe("encryption at rest", () => {
     expect((await wrong.json("GET", "/surveys/secret/responses")).status).toBe(500);
     await expect(wrong.repository.reencrypt()).rejects.toThrow('No encryption key "k2"');
     wrong.close();
+  });
+
+  describe("what a panel and a file are comes from the survey (M93)", () => {
+    // A repeating panel with a question called `url`: its items are not files, and its `pii` answers are sealed.
+    const links = {
+      schemaVersion: 1,
+      id: "links",
+      title: "Links",
+      pages: [
+        {
+          id: "p",
+          elements: [
+            { id: "shot", type: "file", title: "Shot" },
+            {
+              id: "links",
+              type: "panel",
+              repeat: {},
+              elements: [
+                { id: "url", type: "text", title: "Url" },
+                { id: "ssn", type: "text", title: "SSN", pii: true },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const stored = (s: ReturnType<typeof open>) => (s.db.$client.prepare("select answers from responses").all() as { answers: string }[]).map((r) => r.answers);
+
+    it("seals the pii answers of a repeating panel that has a url question", async () => {
+      const s = open(":memory:", { keys: { k1: key() }, current: "k1" });
+      await s.json("POST", "/surveys", links);
+      expect((await s.json("POST", "/surveys/links/responses", { answers: { links: [{ url: "https://a.test", ssn: "123-45-6789" }] } })).status).toBe(201);
+      expect(stored(s).join()).not.toContain("123-45-6789");
+      expect(stored(s).join()).toContain("kv:enc:1:k1:");
+      expect(stored(s).join()).toContain("https://a.test");
+      const items = (await (await s.json("GET", "/surveys/links/responses")).json()).items;
+      expect(items[0].answers.links).toEqual([{ url: "https://a.test", ssn: "123-45-6789" }]);
+      s.close();
+    });
+
+    it("reencrypt seals those answers when they were stored with encryption off", async () => {
+      dir = mkdtempSync(join(tmpdir(), "kvesto-enc-"));
+      const file = join(dir, "kvesto.db");
+      const plain = open(file);
+      await plain.json("POST", "/surveys", links);
+      await plain.json("POST", "/surveys/links/responses", { answers: { links: [{ url: "https://a.test", ssn: "123-45-6789" }] } });
+      plain.close();
+      const s = open(file, { keys: { k1: key() }, current: "k1" });
+      expect(stored(s).join()).toContain("123-45-6789");
+      expect((await s.repository.reencrypt()).responses).toBe(1);
+      expect(stored(s).join()).not.toContain("123-45-6789");
+      expect((await (await s.json("GET", "/surveys/links/responses")).json()).items[0].answers.links).toEqual([{ url: "https://a.test", ssn: "123-45-6789" }]);
+      s.close();
+    });
+
+    it("never seals what sits under a key the survey no longer has, so the sweep still finds its file", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const gone = {
+        ...links,
+        id: "gone",
+        pages: [
+          {
+            id: "p",
+            elements: [
+              { id: "shot", type: "file", title: "Shot" },
+              { id: "name", type: "text", title: "Name", pii: true },
+              { id: "url", type: "text", title: "Url", pii: true },
+            ],
+          },
+        ],
+      };
+      dir = mkdtempSync(join(tmpdir(), "kvesto-enc-"));
+      const file = join(dir, "kvesto.db");
+      const s = open(file, { keys: { k1: key() }, current: "k1" });
+      await s.json("POST", "/surveys", gone);
+      const form = new FormData();
+      form.set("questionId", "shot");
+      form.set("file", new File([PNG], "a.png", { type: "image/png" }));
+      const entry = await (await s.app.request("http://kvesto.test/surveys/gone/files", { method: "POST", body: form })).json();
+      const id = entry.url.split("/").pop();
+      await s.json("POST", "/surveys/gone/responses", { answers: { shot: [entry] } });
+      // As an older version of the survey stored it: the file under a key that is not a question any more.
+      s.db.$client.prepare("update responses set answers = json_object('removed', json_extract(answers, '$.shot'))").run();
+      await s.repository.reencrypt();
+      expect(stored(s).join()).toContain(id);
+      vi.setSystemTime(Date.now() + 3 * 86_400_000);
+      expect(await s.app.uploads.sweep()).toBe(0);
+      expect((await s.app.request(entry.url)).status).toBe(200);
+      s.close();
+    });
   });
 
   it("checks keys, refuses tampering, and reads keys from the environment", () => {

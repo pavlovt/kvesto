@@ -1,5 +1,5 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import { maskResponse, piiQuestions, textOf, validateAnswers, hasRandomGroups, qualityReport, randomizeSurvey, type Answers, type SurveyResponse, type Survey } from "@kvesto/core";
+import { maskResponse, own, piiQuestions, textOf, validateAnswers, hasRandomGroups, qualityReport, randomizeSurvey, type Answers, type SurveyResponse, type Survey } from "@kvesto/core";
 import type { Context } from "hono";
 import { withQuiz, preferredLocale } from "../app-helpers.js";
 import { actorOf } from "../audit.js";
@@ -158,9 +158,9 @@ export function registerReview(app: OpenAPIHono, ctx: AppContext): void {
       locale: preferredLocale(c.req.header("accept-language"), asShown),
       partial: hit.response.status === "partial",
     });
-    const mine = result.issues.filter((i) => i.path[0] !== undefined && String(i.path[0]) in given);
+    const mine = result.issues.filter((i) => i.path[0] !== undefined && Object.hasOwn(given, String(i.path[0])));
     if (mine.length) return c.json({ error: "Answers do not match the survey", issues: mine.map((i) => ({ path: ["answers", ...i.path], message: i.message })) }, 400);
-    const changes = Object.fromEntries(Object.keys(given).map((k) => [k, result.answers[k]]).filter(([, v]) => v !== undefined)) as Answers;
+    const changes = Object.fromEntries(Object.keys(given).map((k) => [k, own(result.answers, k)]).filter(([, v]) => v !== undefined)) as Answers;
     // Put on top of the answers as stored when the change is written, so a correction made at the same moment is kept.
     const revision = await reviewStore.editAnswers(id, responseId, (current) => ({ ...current, ...changes }), whoIs(c), reason ?? null);
     if (!revision) return c.json({ error: "No such response" }, 404);

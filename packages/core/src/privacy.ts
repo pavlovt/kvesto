@@ -1,5 +1,6 @@
 /** Masking personal data (questions marked `pii`) in responses. */
 import { otherKey, walkElements, type Answers, type Survey, type SurveyResponse } from "@kvesto/schema";
+import { answerFacts, mapAnswersAt, type AnswerFacts } from "./answer-facts.js";
 
 /** What a masked answer shows. */
 export const MASKED = "[redacted]";
@@ -16,24 +17,17 @@ export function piiQuestions(survey: Survey): Set<string> {
   return ids;
 }
 
-/** The answers with every `pii` answer (also inside repeat items) replaced by `MASKED`. */
-export function maskAnswers(survey: Survey, answers: Answers, pii = piiQuestions(survey)): Answers {
+/**
+ * The answers with every `pii` answer (also inside repeat items) replaced by `MASKED`. What is a repeating panel's list
+ * and what is one question's answer comes from the survey (`facts`), not from the shape of the value. A key the survey
+ * no longer has (an older version stored it) is searched to any depth, so a removed panel's `pii` answers stay masked.
+ */
+export function maskAnswers(survey: Survey, answers: Answers, pii = piiQuestions(survey), facts?: AnswerFacts): Answers {
   if (!pii.size) return answers;
-  const mask = (record: Record<string, unknown>): Record<string, unknown> =>
-    Object.fromEntries(
-      Object.entries(record).map(([k, v]) => {
-        if (pii.has(k)) return [k, v === undefined || v === null || v === "" ? v : MASKED];
-        // A repeating panel's items are records of answers.
-        if (Array.isArray(v) && v.every((x) => x && typeof x === "object" && !Array.isArray(x) && !("url" in x))) {
-          return [k, v.map((item) => mask(item as Record<string, unknown>))];
-        }
-        return [k, v];
-      }),
-    );
-  return mask(answers) as Answers;
+  return mapAnswersAt(answers, pii, facts ?? answerFacts(survey), (v) => (v === "" ? v : MASKED), "deep") as Answers;
 }
 
 /** The response with its `pii` answers masked. */
-export function maskResponse<T extends Pick<SurveyResponse, "answers">>(survey: Survey, response: T, pii = piiQuestions(survey)): T {
-  return pii.size ? { ...response, answers: maskAnswers(survey, response.answers, pii) } : response;
+export function maskResponse<T extends Pick<SurveyResponse, "answers">>(survey: Survey, response: T, pii = piiQuestions(survey), facts?: AnswerFacts): T {
+  return pii.size ? { ...response, answers: maskAnswers(survey, response.answers, pii, facts) } : response;
 }

@@ -2,7 +2,7 @@
  * Emails about responses: a notification to the survey's owners and an autoresponder to the respondent. The
  * server sends nothing itself; `createApp({ sendMail })` is where the host plugs in an SMTP client or a mail API.
  */
-import { allQuestions, formatAnswer, maskResponse, pipeText, textOf, type Survey, type SurveyResponse } from "@kvesto/core";
+import { allQuestions, formatAnswer, maskResponse, own, pipeText, textOf, type Survey, type SurveyResponse } from "@kvesto/core";
 
 export interface Mail {
   to: string;
@@ -16,7 +16,7 @@ export type SendMail = (mail: Mail) => void | Promise<void>;
 /** One line per answered question, `Title: answer`. Questions inside repeating panels are left out. */
 function answerLines(survey: Survey, answers: SurveyResponse["answers"]): string[] {
   return allQuestions(survey).flatMap((q) => {
-    const value = answers[q.id];
+    const value = own(answers, q.id);
     if (value === undefined || value === null || value === "") return [];
     const text = formatAnswer(q, value);
     return text ? [`${textOf(q.title)}: ${text}`] : [];

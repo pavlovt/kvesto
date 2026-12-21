@@ -20,7 +20,7 @@ import {
   type Survey,
 } from "@kvesto/schema";
 import { fitsDecimals, matchesPattern } from "./mask.js";
-import { ITEM_CHOICE, PHONE_PATTERN } from "@kvesto/schema";
+import { ITEM_CHOICE, PHONE_PATTERN, own } from "@kvesto/schema";
 import { isEmptyAnswer, pickedIn, repeatChoices, repeatItems, repeatTarget, resolveLogic, type LogicOptions, type ItemLogic, type QuestionChoiceStates, type SurveyLogic } from "./logic.js";
 import { isHttpUrl, runValidators, type CustomValidators } from "./validators.js";
 import { questionType } from "./question-types.js";
@@ -225,7 +225,7 @@ function checkShape(question: Question, value: AnswerValue, required: boolean, o
         }
       }
       if (required) {
-        const missing = question.rows.filter((r) => isEmptyAnswer(value[r.value] as AnswerValue | undefined));
+        const missing = question.rows.filter((r) => isEmptyAnswer(own(value, r.value) as AnswerValue | undefined));
         if (missing.length) return message(L, "matrixMissing", { rows: missing.map((r) => textOf(r.label, L)).join(", ") });
       }
       return null;
@@ -240,7 +240,7 @@ function checkShape(question: Question, value: AnswerValue, required: boolean, o
         if (!/^[A-Za-z0-9_-]{1,64}$/.test(row)) return `Unknown row "${row.slice(0, 40)}".`;
         rows.set(row, labelsFor(L).gridRow.replace("{n}", String(i + 1)));
       }
-      const used = added.filter((k) => isRecord(value[k]) && Object.values(value[k] as object).some((c) => !isEmptyAnswer(c as AnswerValue)));
+      const used = added.filter((k) => isRecord(own(value, k)) && Object.values(own(value, k) as object).some((c) => !isEmptyAnswer(c as AnswerValue)));
       if (question.maxRows !== undefined && added.length > question.maxRows) return message(L, "gridMaxRows", { n: question.maxRows });
       if (required && question.minRows !== undefined && used.length < question.minRows) return message(L, "gridMinRows", { n: question.minRows });
       for (const [row, cells] of Object.entries(value)) {
@@ -269,7 +269,7 @@ function checkShape(question: Question, value: AnswerValue, required: boolean, o
         }
         const filled = Object.values(cells).some((c) => !isEmptyAnswer(c as AnswerValue));
         for (const column of question.columns) {
-          if (filled && column.required && isEmptyAnswer(cells[column.value] as AnswerValue | undefined)) {
+          if (filled && column.required && isEmptyAnswer(own(cells, column.value) as AnswerValue | undefined)) {
             return message(L, "cellRequired", { row: rows.get(row)!, column: textOf(column.label, L) });
           }
         }
@@ -304,7 +304,7 @@ function checkShape(question: Question, value: AnswerValue, required: boolean, o
         if (item.inputType === "tel" && !TEL_PATTERN.test(v)) return prefixed("phone");
       }
       for (const item of question.items) {
-        if (item.required && isEmptyAnswer(value[item.value] as AnswerValue | undefined)) return message(L, "fieldRequired", { label: textOf(item.label, L) });
+        if (item.required && isEmptyAnswer(own(value, item.value) as AnswerValue | undefined)) return message(L, "fieldRequired", { label: textOf(item.label, L) });
       }
       return null;
     }
@@ -512,7 +512,7 @@ function repeatIssues(
     for (const q of questions) {
       if (!il.visibleQuestions.has(q.id)) continue;
       // Read-only and disabled answers must be left as they started, as at the top level.
-      const given = raw[i]?.[q.id] as AnswerValue | undefined;
+      const given = own(raw[i], q.id) as AnswerValue | undefined;
       if (q.type !== "computed" && il.disabledQuestions.has(q.id) && !isEmptyValue(given)) {
         const itemExpression = { ...options.expression, item: il.answers, ...(parent ? { parent } : {}) };
         if (!sameAnswer(given, defaultAnswer(q, { ...logic.answers, ...parent, ...il.answers }, itemExpression))) {
@@ -520,19 +520,19 @@ function repeatIssues(
           continue;
         }
       }
-      const error = validateAnswer(q, il.answers[q.id], {
+      const error = validateAnswer(q, own(il.answers, q.id), {
         required: !options.partial && il.requiredQuestions.has(q.id),
         validators: options.validators,
         answers: { ...logic.answers, ...parent, ...il.answers },
         expression: { ...options.expression, item: il.answers, ...(parent ? { parent } : {}) },
         locale: L,
       });
-      const refused = unavailablePick(q, raw[i]?.[q.id] as AnswerValue | undefined, il.choiceStates[q.id], L);
+      const refused = unavailablePick(q, own(raw[i], q.id) as AnswerValue | undefined, il.choiceStates[q.id], L);
       if (error || refused) add(itemKey(key, i, q.id), (refused ?? error)!, [...path, i, q.id]);
     }
     for (const p of inner) {
       if (!il.visiblePanels.has(p.id)) continue;
-      issues.push(...repeatIssues(p, item[p.id] as AnswerValue | undefined, il.items[p.id] ?? [], logic, options, itemKey(key, i, p.id), [...path, i, p.id], il.answers));
+      issues.push(...repeatIssues(p, own(item, p.id) as AnswerValue | undefined, il.items[p.id] ?? [], logic, options, itemKey(key, i, p.id), [...path, i, p.id], il.answers));
     }
   });
   return issues;
@@ -579,25 +579,25 @@ export function validateAnswers(
   for (const q of questions) {
     if (!logic.visibleQuestions.has(q.id)) continue;
     // Read-only and disabled answers must be left as they started.
-    if (q.type !== "computed" && logic.disabledQuestions.has(q.id) && !isEmptyValue(answers[q.id])) {
-      if (!sameAnswer(answers[q.id], defaultAnswer(q, logic.answers, expression))) {
+    if (q.type !== "computed" && logic.disabledQuestions.has(q.id) && !isEmptyValue(own(answers, q.id))) {
+      if (!sameAnswer(own(answers, q.id), defaultAnswer(q, logic.answers, expression))) {
         issues.push({ questionId: q.id, message: message(options.locale, "readOnly"), path: [q.id] });
         continue;
       }
     }
-    const error = validateAnswer(q, logic.answers[q.id], {
+    const error = validateAnswer(q, own(logic.answers, q.id), {
       required: !options.partial && logic.requiredQuestions.has(q.id),
       validators: options.validators,
       answers: logic.answers,
       expression,
       locale: options.locale,
     });
-    const refused = unavailablePick(q, answers[q.id], logic.choiceStates[q.id], options.locale);
+    const refused = unavailablePick(q, own(answers, q.id), logic.choiceStates[q.id], options.locale);
     if (refused ?? error) issues.push({ questionId: q.id, message: (refused ?? error)!, path: [q.id] });
   }
   for (const panel of repeats) {
     if (!logic.visiblePanels.has(panel.id)) continue;
-    issues.push(...validateRepeat(panel, answers[panel.id], logic, {
+    issues.push(...validateRepeat(panel, own(answers, panel.id), logic, {
         validators: options.validators,
         expression,
         locale: options.locale,

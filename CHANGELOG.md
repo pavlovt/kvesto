@@ -142,6 +142,10 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - A site-level API token keeps the person who made it and is refused once they are disabled, and does no more than their site role now allows (taken off KVESTO_OIDC_ADMINS: at once); a token is refused on the account routes (password, second step) and on `POST /workspaces`, so a token and the password no longer give a session without the second step (M93).
 - `@kvesto/scheduling`: the server refuses a Calendly booking that has already ended, and a question can name its `eventType` so only a booking of that event type answers it (M93).
 - `@kvesto/payments`: Stripe refunds and disputes (`charge.refunded`, `charge.dispute.created`) make the payment `refunded`; the payment intent is kept with the payment (new column `payments.payment_intent`, new store method `getByPaymentIntent`); a response already stored with a refunded payment is not changed (M93).
+- A repeating panel that has a question called `url` no longer shows its `pii` answers unmasked, and with encryption on they are sealed (what a panel and a file are is now read from the survey, not guessed from the value); after upgrading, run `reencrypt` once to seal such answers stored earlier (M93).
+- A text, multi-text or custom-type answer shaped like `{ "url": "/surveys/S/files/F" }` can no longer make the server delete file `F` when that response is forgotten, deleted or purged; a file is deleted only with the last response of the survey that mentions it (M93).
+- A list of more than 500 objects is refused even when the objects have a `url` key, and a `data:` URL outside a file answer no longer counts toward `responseQuota` (M93).
+- Ids that are names on `Object.prototype` (`constructor`, `__proto__`, `toString`, `hasOwnProperty`, …) work as question, choice, page and quota ids: an unanswered optional `constructor` no longer fails or shows "function Object()" in pages, exports and emails, an answer keyed `__proto__` is kept by the API, and every lookup by id reads own properties only, through the new `own` and `setOwn` of `@kvesto/schema` (M93).
 
 ### Infrastructure
 
@@ -211,6 +215,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - The shared report page shows every hidden figure as "hidden" (German: "ausgeblendet") instead of `< minimum`, because a count hidden as the complement of a small one can be above the minimum (M93).
 - With `KVESTO_ENCRYPTION_KEYS` set, the two-step sign-in (TOTP) secrets of local accounts are stored encrypted, values stored before are still read, and `kvesto-server reencrypt` seals and re-keys them and reports how many (M93).
 - `@kvesto/scheduling` and `@kvesto/server`: a booking answers one response across all surveys, not one per survey; `repository.bookings` is keyed by the booking alone (migration in SQLite, Postgres and MySQL: a booking used by several surveys stays with the first) (M93).
+- Forget and the admin's delete remove a response's file whatever host its URL names, as the purge does, so a file stored under an earlier host is no longer left behind (M93).
 
 ### Docs
 

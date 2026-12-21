@@ -212,7 +212,8 @@ export const RUN_JS = `(function () {
     (function scan(list) {
       (list || []).forEach(function (el) {
         var name = el.choicesFrom && el.choicesFrom.source;
-        if (name) choiceSources[name] = K.httpChoiceSource({ baseUrl: base, surveyId: id, name: name, headers: invite ? { "x-kvesto-invite": invite } : undefined });
+        // defineProperty: a source may be called "__proto__" (S26).
+        if (name) Object.defineProperty(choiceSources, name, { value: K.httpChoiceSource({ baseUrl: base, surveyId: id, name: name, headers: invite ? { "x-kvesto-invite": invite } : undefined }), enumerable: true, writable: true, configurable: true });
         scan(el.elements);
       });
     })(survey.pages.reduce(function (all, p) { return all.concat(p.elements); }, []));

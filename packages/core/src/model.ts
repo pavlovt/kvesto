@@ -15,6 +15,8 @@ import {
   isQuestion,
   migrateSurvey,
   OTHER_SUFFIX,
+  own,
+  setOwn,
   walkElements,
   type Panel,
   type RepeatItem,
@@ -242,7 +244,7 @@ export class SurveyModel {
   private pageDeadline: { pageIndex: number; at: number } | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** Seconds spent on each page (and, shown one question at a time, each question), sent as `meta.timings`. */
-  private readonly timings: Record<string, number> = {};
+  private readonly timings: Record<string, number> = Object.create(null); // keyed by ids, which may be `constructor`
   private timedSince = 0;
   private disposed = false;
   private progressTimer: ReturnType<typeof setTimeout> | undefined;
@@ -299,16 +301,16 @@ export class SurveyModel {
     this.token = options.resume?.token;
     const answers: Answers = { ...(options.initialAnswers ?? {}), ...(options.resume?.answers ?? {}) };
     for (const q of this.topQuestions) {
-      if (answers[q.id] === undefined && q.defaultValue !== undefined) answers[q.id] = q.defaultValue as AnswerValue;
+      if (own(answers, q.id) === undefined && q.defaultValue !== undefined) setOwn(answers, q.id, q.defaultValue as AnswerValue);
       // A grid whose respondents add rows starts with its minimum number of them.
-      if (answers[q.id] === undefined && q.type === "grid" && q.addRows && q.minRows) {
-        answers[q.id] = Object.fromEntries(Array.from({ length: q.minRows }, (_, i) => [`r${i + 1}`, {}]));
+      if (own(answers, q.id) === undefined && q.type === "grid" && q.addRows && q.minRows) {
+        setOwn(answers, q.id, Object.fromEntries(Array.from({ length: q.minRows }, (_, i) => [`r${i + 1}`, {}])));
       }
     }
     // Repeating panels start with their minimum number of items.
     for (const [id, panel] of this.repeats) {
       const min = panel.repeat?.min ?? 0;
-      if (answers[id] === undefined && min > 0) answers[id] = Array.from({ length: min }, () => this.newItem(panel));
+      if (own(answers, id) === undefined && min > 0) setOwn(answers, id, Array.from({ length: min }, () => this.newItem(panel)));
     }
     const answered = options.answered ?? (this.survey.settings?.oneResponsePer === "browser" && answeredInBrowser(this.survey.id));
     const available = surveyAvailability(this.survey, { now: options.now?.(), answered, completeResponses: options.completeResponses });
@@ -365,13 +367,13 @@ export class SurveyModel {
         switch (a.type) {
           case "setValue":
             answers ??= { ...this.state.answers };
-            answers[a.question] = a.value as AnswerValue;
+            setOwn(answers, a.question, a.value as AnswerValue);
             break;
           case "copyValue": {
             answers ??= { ...this.state.answers };
-            const v = logic.answers[a.from];
+            const v = own(logic.answers, a.from);
             if (v === undefined) delete answers[a.to];
-            else answers[a.to] = v;
+            else setOwn(answers, a.to, v);
             break;
           }
           case "skipToPage": {
@@ -403,7 +405,7 @@ export class SurveyModel {
 
   /** Run a host action. It starts after the current change has settled, so it never runs inside the trigger loop. */
   private callAction(name: string, wait: boolean): void {
-    const run = this.options.actions?.[name];
+    const run = own(this.options.actions, name);
     if (!run || this.disposed) return;
     const alive = () => !this.disposed && !this.abort.signal.aborted;
     const context: HostActionContext = {
@@ -447,11 +449,11 @@ export class SurveyModel {
   private newItem(panel: Panel, choice?: string): RepeatItem {
     const item: RepeatItem = choice === undefined ? {} : { [ITEM_CHOICE]: choice };
     const { questions, repeats } = validationTargets(panel.elements);
-    for (const q of questions) if (q.defaultValue !== undefined) item[q.id] = q.defaultValue as RepeatItem[string];
+    for (const q of questions) if (q.defaultValue !== undefined) setOwn(item, q.id, q.defaultValue as RepeatItem[string]);
     // Panels repeated inside the item start with their minimum number of items.
     for (const inner of repeats) {
       const min = inner.repeat?.min ?? 0;
-      if (min > 0) item[inner.id] = Array.from({ length: min }, () => this.newItem(inner));
+      if (min > 0) setOwn(item, inner.id, Array.from({ length: min }, () => this.newItem(inner)));
     }
     return item;
   }
@@ -487,8 +489,8 @@ export class SurveyModel {
         let copy: RepeatItem | null = null;
         for (const p of inner) {
           if (!il.visiblePanels.has(p.id)) continue;
-          const next = this.syncItems(p, repeatItems(item[p.id]), il.items[p.id], answers, il.answers);
-          if (next) (copy ??= { ...item })[p.id] = next;
+          const next = this.syncItems(p, repeatItems(own(item, p.id)), il.items[p.id], answers, il.answers);
+          if (next) setOwn((copy ??= { ...item }), p.id, next);
         }
         if (copy) changed = true;
         return copy ?? item;
@@ -510,18 +512,18 @@ export class SurveyModel {
           const holds = evaluateCondition(q.resetIf, logic.answers, undefined, this.logicOptions);
           const before = this.resetState.get(q.id) ?? false;
           this.resetState.set(q.id, holds);
-          if (holds && !before && !isEmptyAnswer((next ?? this.state.answers)[q.id])) {
+          if (holds && !before && !isEmptyAnswer(own(next ?? this.state.answers, q.id))) {
             next ??= { ...this.state.answers };
             delete next[q.id];
           }
         }
         if (q.defaultExpr && !this.defaulted.has(q.id) && logic.visibleQuestions.has(q.id)) {
           this.defaulted.add(q.id);
-          if (isEmptyAnswer((next ?? this.state.answers)[q.id])) {
+          if (isEmptyAnswer(own(next ?? this.state.answers, q.id))) {
             const d = defaultAnswer(q, logic.answers, this.expression);
             if (d !== undefined) {
               next ??= { ...this.state.answers };
-              next[q.id] = d;
+              setOwn(next, q.id, d);
             }
           }
         }
@@ -530,12 +532,12 @@ export class SurveyModel {
         if (!logic.visiblePanels.has(id)) continue;
         // `defaultExpr` and `resetIf` of the questions inside the items, then a repeating panel with `count` follows
         // the answer it counts by.
-        const items = repeatItems(this.state.answers[id]);
+        const items = repeatItems(own(this.state.answers, id));
         const ruled = this.ruleItems(panel, items, logic.items[id], [], undefined, logic.answers);
         const synced = this.syncItems(panel, ruled ?? items, logic.items[id], logic.answers, undefined) ?? ruled;
         if (!synced) continue;
         next ??= { ...this.state.answers };
-        next[id] = synced;
+        setOwn(next, id, synced);
       }
       if (!next) return;
       this.state = this.compute({ ...this.state, answers: next });
@@ -565,14 +567,14 @@ export class SurveyModel {
           const holds = evaluateCondition(q.resetIf, answers, il.answers, options);
           const before = this.resetState.get(key);
           this.resetState.set(key, holds);
-          if (holds && before === false && !isEmptyAnswer(current[q.id])) {
+          if (holds && before === false && !isEmptyAnswer(own(current, q.id))) {
             current = { ...current };
             delete current[q.id];
           }
         }
         if (q.defaultExpr && !this.defaulted.has(key) && il.visibleQuestions.has(q.id)) {
           this.defaulted.add(key);
-          if (isEmptyAnswer(current[q.id])) {
+          if (isEmptyAnswer(own(current, q.id))) {
             const d = defaultAnswer(q, answers, { ...this.expression, item: il.answers, ...(outer ? { parent: outer } : {}) });
             if (d !== undefined) current = { ...current, [q.id]: d as RepeatItem[string] };
           }
@@ -580,7 +582,7 @@ export class SurveyModel {
       }
       for (const inner of repeats) {
         if (!il.visiblePanels.has(inner.id)) continue;
-        const innerItems = repeatItems(current[inner.id]);
+        const innerItems = repeatItems(own(current, inner.id));
         const ruled = this.ruleItems(inner, innerItems, il.items[inner.id], here, il.answers, answers);
         if (ruled) current = { ...current, [inner.id]: ruled };
       }
@@ -751,7 +753,7 @@ export class SurveyModel {
   }
 
   getValue(questionId: string): AnswerValue | undefined {
-    return this.state.answers[questionId];
+    return own(this.state.answers, questionId);
   }
 
   isVisible(questionId: string): boolean {
@@ -796,15 +798,15 @@ export class SurveyModel {
     const go = (holder: Answers | RepeatItem, depth: number): Answers => {
       const copy = { ...holder } as Answers;
       if (depth === parent.length) {
-        const next = change(repeatItems(holder[panelId]));
+        const next = change(repeatItems(own(holder, panelId)));
         if (next === undefined) delete copy[panelId];
-        else copy[panelId] = next;
+        else setOwn(copy, panelId, next);
         return copy;
       }
       const seg = parent[depth]!;
-      const items = repeatItems(holder[seg.panel]);
+      const items = repeatItems(own(holder, seg.panel));
       if (!items[seg.index]) throw new Error(`"${seg.panel}" has no item ${seg.index}`);
-      copy[seg.panel] = items.map((it, i) => (i === seg.index ? (go(it, depth + 1) as RepeatItem) : it));
+      setOwn(copy, seg.panel, items.map((it, i) => (i === seg.index ? (go(it, depth + 1) as RepeatItem) : it)));
       return copy;
     };
     return go(answers, 0);
@@ -831,10 +833,10 @@ export class SurveyModel {
     if (inside) throw new Error(`"${questionId}" is inside repeating panel "${inside}": use setItemValue`);
     if (q.type === "computed") throw new Error(`"${questionId}" is computed from other answers`);
     if (q.readOnly) throw new Error(`"${questionId}" is read-only`);
-    if (!isOther) value = this.applyExclusive(q, this.state.answers[id], value);
+    if (!isOther) value = this.applyExclusive(q, own(this.state.answers, id), value);
     const answers = { ...this.state.answers };
     if (value === undefined) delete answers[questionId];
-    else answers[questionId] = value;
+    else setOwn(answers, questionId, value);
     const errors = { ...this.state.errors };
     delete errors[id];
     this.update({ answers, errors });
@@ -873,8 +875,8 @@ export class SurveyModel {
     this.repeat(panelId);
     this.checkPath(panelId, parent);
     let holder: Answers | RepeatItem = this.state.answers;
-    for (const seg of parent) holder = repeatItems(holder[seg.panel])[seg.index] ?? {};
-    return repeatItems(holder[panelId]);
+    for (const seg of parent) holder = repeatItems(own(holder, seg.panel))[seg.index] ?? {};
+    return repeatItems(own(holder, panelId));
   }
 
   /** Add an empty item to a repeating panel. Returns false when it already has `max` items. */
@@ -911,13 +913,13 @@ export class SurveyModel {
     let holder: SurveyLogic["items"] | undefined = this.state.logic.items;
     for (const seg of parent) holder = holder?.[seg.panel]?.[seg.index]?.items;
     if (holder?.[panelId]?.[index]?.disabledQuestions.has(id)) throw new Error(`"${questionId}" is disabled`);
-    if (!isOther) value = this.applyExclusive(this.question(id), items[index]![id] as AnswerValue | undefined, value);
+    if (!isOther) value = this.applyExclusive(this.question(id), own(items[index], id) as AnswerValue | undefined, value);
     const answers = this.editItems(this.state.answers, panelId, parent, (list) =>
       list.map((it, i) => {
         if (i !== index) return it;
         const item: RepeatItem = { ...it };
         if (value === undefined) delete item[questionId];
-        else item[questionId] = value as RepeatItem[string];
+        else setOwn(item, questionId, value as RepeatItem[string]);
         return item;
       }),
     );
@@ -984,9 +986,9 @@ export class SurveyModel {
 
   /** The answer to a question, at the top level or inside the item at the end of `item`. */
   private valueAt(questionId: string, item: ItemPath | undefined): AnswerValue | undefined {
-    if (!item?.length) return this.state.answers[questionId];
+    if (!item?.length) return own(this.state.answers, questionId);
     const last = item.at(-1)!;
-    return this.getItems(last.panel, item.slice(0, -1))[last.index]?.[questionId] as AnswerValue | undefined;
+    return own(this.getItems(last.panel, item.slice(0, -1))[last.index], questionId) as AnswerValue | undefined;
   }
 
   private setAt(questionId: string, value: AnswerValue | undefined, item: ItemPath | undefined): void {
@@ -1013,7 +1015,7 @@ export class SurveyModel {
     let ok = true;
     for (const q of questions) {
       const err = logic.visibleQuestions.has(q.id)
-        ? validateAnswer(q, logic.answers[q.id], {
+        ? validateAnswer(q, own(logic.answers, q.id), {
             required: logic.requiredQuestions.has(q.id),
             validators: this.options.validators,
             answers: logic.answers,
@@ -1022,15 +1024,15 @@ export class SurveyModel {
           })
         : null;
       if (err) {
-        errors[q.id] = err;
+        setOwn(errors, q.id, err);
         ok = false;
       } else delete errors[q.id];
     }
     for (const panel of repeats) {
       for (const k of Object.keys(errors)) if (k === panel.id || k.startsWith(`${panel.id}.`)) delete errors[k];
       if (!logic.visiblePanels.has(panel.id)) continue;
-      for (const issue of validateRepeat(panel, this.state.answers[panel.id], logic, { validators: this.options.validators, expression: this.expression, locale: this.locale })) {
-        errors[issue.questionId] = issue.message;
+      for (const issue of validateRepeat(panel, own(this.state.answers, panel.id), logic, { validators: this.options.validators, expression: this.expression, locale: this.locale })) {
+        setOwn(errors, issue.questionId, issue.message);
         ok = false;
       }
     }
@@ -1078,7 +1080,7 @@ export class SurveyModel {
     let ok = true;
     for (const q of questions) {
       const err = logic.visibleQuestions.has(q.id)
-        ? validateAnswer(q, logic.answers[q.id], {
+        ? validateAnswer(q, own(logic.answers, q.id), {
             required: logic.requiredQuestions.has(q.id),
             validators: this.options.validators,
             answers: logic.answers,
@@ -1087,15 +1089,15 @@ export class SurveyModel {
           })
         : null;
       if (err) {
-        errors[q.id] = err;
+        setOwn(errors, q.id, err);
         ok = false;
       } else delete errors[q.id];
     }
     for (const panel of repeats) {
       for (const k of Object.keys(errors)) if (k === panel.id || k.startsWith(`${panel.id}.`)) delete errors[k];
       if (!logic.visiblePanels.has(panel.id)) continue;
-      for (const issue of validateRepeat(panel, this.state.answers[panel.id], logic, { validators: this.options.validators, expression: this.expression, locale: this.locale })) {
-        errors[issue.questionId] = issue.message;
+      for (const issue of validateRepeat(panel, own(this.state.answers, panel.id), logic, { validators: this.options.validators, expression: this.expression, locale: this.locale })) {
+        setOwn(errors, issue.questionId, issue.message);
         ok = false;
       }
     }
@@ -1296,7 +1298,7 @@ export class SurveyModel {
     let changed = false;
     for (const { q, source, dependsOn } of this.remote) {
       const answers = this.state.answers;
-      const params = Object.fromEntries(dependsOn.map((id) => [id, answers[id]]));
+      const params = Object.fromEntries(dependsOn.map((id) => [id, own(answers, id)]));
       const key = JSON.stringify(params);
       const before = this.asked.get(q.id);
       if (before === key) continue;
@@ -1306,10 +1308,10 @@ export class SurveyModel {
       this.asking.set(q.id, ticket);
       this.failedChoices.delete(q.id);
       const filled = dependsOn.every((id) => {
-        const v = answers[id];
+        const v = own(answers, id);
         return v !== undefined && v !== null && v !== "" && !(Array.isArray(v) && v.length === 0);
       });
-      const run = this.options.choiceSources?.[source];
+      const run = own(this.options.choiceSources, source);
       if (!filled || !run) {
         if (filled && !run) this.failedChoices.add(q.id);
         this.loadingChoices.delete(q.id);
@@ -1349,16 +1351,16 @@ export class SurveyModel {
     const values = new Set(choices.map((c) => c.value));
     const answers = { ...this.state.answers };
     const keep = (v: unknown) => keepKnown && typeof v === "string" && (values.has(v) || v === OTHER_CHOICE);
-    const was = answers[q.id];
+    const was = own(answers, q.id);
     if (Array.isArray(was)) {
       const next = was.filter(keep);
       if (next.length !== was.length) {
-        if (next.length) answers[q.id] = next as AnswerValue;
+        if (next.length) setOwn(answers, q.id, next as AnswerValue);
         else delete answers[q.id];
       }
     } else if (was !== undefined && !keep(was)) delete answers[q.id];
-    if (answers[q.id] === undefined) delete answers[otherKey(q.id)];
-    const changed = Object.keys(answers).length !== Object.keys(this.state.answers).length || answers[q.id] !== this.state.answers[q.id];
+    if (own(answers, q.id) === undefined) delete answers[otherKey(q.id)];
+    const changed = Object.keys(answers).length !== Object.keys(this.state.answers).length || own(answers, q.id) !== own(this.state.answers, q.id);
     if (changed) this.update({ answers });
     else if (notify) this.update({});
   }
@@ -1449,7 +1451,7 @@ export function collectHidden(
   const params = url === undefined ? undefined : new URL(String(url), "http://x").searchParams;
   for (const name of survey.hiddenFields ?? []) {
     const value = Object.hasOwn(given, name) ? given[name] : (params?.get(name) ?? undefined);
-    if (typeof value === "string" && value !== "") out[name] = value.slice(0, MAX_HIDDEN_LENGTH);
+    if (typeof value === "string" && value !== "") setOwn(out, name, value.slice(0, MAX_HIDDEN_LENGTH));
   }
   return out;
 }

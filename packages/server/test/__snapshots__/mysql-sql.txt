@@ -278,6 +278,10 @@ select `id`, `size` from `files` where (`files`.`survey_id` = ? and `files`.`id`
 select `id`, `survey_id` from `files` where ((`files`.`created_at` < ? and not exists (select 1 from `responses` where `responses`.`survey_id` = `files`.`survey_id` and locate(`files`.`id`, cast(`responses`.`answers` as char character set utf8mb4) collate utf8mb4_bin) > 0)) and length(`files`.`data`) = 0) -- ["2026-01-01T00:00:00.000Z"]
 delete from `files` where (`files`.`created_at` < ? and not exists (select 1 from `responses` where `responses`.`survey_id` = `files`.`survey_id` and locate(`files`.`id`, cast(`responses`.`answers` as char character set utf8mb4) collate utf8mb4_bin) > 0)) -- ["2026-01-01T00:00:00.000Z"]
 => 1
+## deleteUnreferencedFiles (empty)
+select `id`, `survey_id` from `files` where ((`files`.`survey_id` = ? and `files`.`id` in (?) and not exists (select 1 from `responses` where `responses`.`survey_id` = `files`.`survey_id` and locate(`files`.`id`, cast(`responses`.`answers` as char character set utf8mb4) collate utf8mb4_bin) > 0)) and length(`files`.`data`) = 0) -- ["s1","f1"]
+delete from `files` where (`files`.`survey_id` = ? and `files`.`id` in (?) and not exists (select 1 from `responses` where `responses`.`survey_id` = `files`.`survey_id` and locate(`files`.`id`, cast(`responses`.`answers` as char character set utf8mb4) collate utf8mb4_bin) > 0)) -- ["s1","f1"]
+=> 1
 ## loadFile (empty)
 select `id`, `survey_id`, `question_id`, `name`, `type`, `size`, `data`, `created_at` from `files` where (`files`.`survey_id` = ? and `files`.`id` = ?) -- ["s1","f1"]
 => null
@@ -1088,6 +1092,10 @@ select `id`, `size` from `files` where (`files`.`survey_id` = ? and `files`.`id`
 ## deleteOrphanFiles (one)
 select `id`, `survey_id` from `files` where ((`files`.`created_at` < ? and not exists (select 1 from `responses` where `responses`.`survey_id` = `files`.`survey_id` and locate(`files`.`id`, cast(`responses`.`answers` as char character set utf8mb4) collate utf8mb4_bin) > 0)) and length(`files`.`data`) = 0) -- ["2026-01-01T00:00:00.000Z"]
 delete from `files` where (`files`.`created_at` < ? and not exists (select 1 from `responses` where `responses`.`survey_id` = `files`.`survey_id` and locate(`files`.`id`, cast(`responses`.`answers` as char character set utf8mb4) collate utf8mb4_bin) > 0)) -- ["2026-01-01T00:00:00.000Z"]
+=> 1
+## deleteUnreferencedFiles (one)
+select `id`, `survey_id` from `files` where ((`files`.`survey_id` = ? and `files`.`id` in (?) and not exists (select 1 from `responses` where `responses`.`survey_id` = `files`.`survey_id` and locate(`files`.`id`, cast(`responses`.`answers` as char character set utf8mb4) collate utf8mb4_bin) > 0)) and length(`files`.`data`) = 0) -- ["s1","f1"]
+delete from `files` where (`files`.`survey_id` = ? and `files`.`id` in (?) and not exists (select 1 from `responses` where `responses`.`survey_id` = `files`.`survey_id` and locate(`files`.`id`, cast(`responses`.`answers` as char character set utf8mb4) collate utf8mb4_bin) > 0)) -- ["s1","f1"]
 => 1
 ## loadFile (one)
 select `id`, `survey_id`, `question_id`, `name`, `type`, `size`, `data`, `created_at` from `files` where (`files`.`survey_id` = ? and `files`.`id` = ?) -- ["s1","f1"]

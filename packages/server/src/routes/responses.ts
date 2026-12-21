@@ -1,6 +1,6 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { maskResponse, piiQuestions, questionType, walkElements, surveyAvailability, textOf, validateAnswers, SEED_PATTERN, hasRandomGroups, medianSeconds, qualityFlags, randomizeSurvey, type ClosedReason, type Answers, type SurveyResponse, type Survey } from "@kvesto/core";
+import { answerFacts, maskResponse, piiQuestions, questionType, setOwn, walkElements, surveyAvailability, textOf, validateAnswers, SEED_PATTERN, hasRandomGroups, medianSeconds, qualityFlags, randomizeSurvey, type ClosedReason, type Answers, type SurveyResponse, type Survey } from "@kvesto/core";
 import type { Context } from "hono";
 import { startTime } from "../abuse.js";
 import { CLOSED, BROWSER_ID, IDEMPOTENCY_KEY, withoutBrowserId, hiddenOf, withHidden, timedOut, timeLimitOf, withoutTimeout, TIMEOUT_SLACK_MS, withQuiz, forRespondent, hashSecret, preferredLocale, DUPLICATE, quotasOf, quotaFull, invitedAs } from "../app-helpers.js";
@@ -149,7 +149,7 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
       const at = new Date().toISOString();
       walkElements(survey, (el) => {
         if (el.type === "boolean" && el.consent && input.answers[el.id] === true) {
-          consent[el.id] = { text: textOf(el.title, survey.defaultLocale, survey.defaultLocale), at };
+          setOwn(consent, el.id, { text: textOf(el.title, survey.defaultLocale, survey.defaultLocale), at });
         }
       });
       if (Object.keys(consent).length) meta = { ...meta, consent };
@@ -311,7 +311,7 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
     const checked = check(survey, input.answers, partial, c.req.header("accept-language"), hidden, input.meta, late);
     if ("bad" in checked) return c.json(checked.bad, 400);
     if (!partial && (await isDuplicate(c, survey, checked.answers))) return c.json(DUPLICATE, 409);
-    const overQuota = await overResponseQuota(id, checked.answers, originOfRequest(c));
+    const overQuota = await overResponseQuota(survey, checked.answers, originOfRequest(c));
     if (overQuota) return c.json(overQuota, 413);
     const refused = await verified(survey, checked.answers, partial);
     if (refused) return c.json(refused, 400);
@@ -384,7 +384,7 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
     if (!("response" in found)) return c.json({ error: found.error }, found.status);
     const deleted = await repo.deleteResponse(id, responseId);
     qualityWindow.drop(id);
-    if (deleted) await deleteWithFiles(id, [deleted], originOfRequest(c));
+    if (deleted) await deleteWithFiles(id, [deleted]);
     return c.body(null, 204);
   });
 
@@ -393,7 +393,7 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
     const deleted = await repo.deleteResponse(id, responseId);
     qualityWindow.drop(id);
     if (!deleted) return c.json({ error: "Response not found" }, 404);
-    await deleteWithFiles(id, [deleted], originOfRequest(c));
+    await deleteWithFiles(id, [deleted]);
     return c.body(null, 204);
   });
 
@@ -443,7 +443,7 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
     const checked = check(survey, input.answers, partial, c.req.header("accept-language"), hidden, meta, late);
     if ("bad" in checked) return c.json(checked.bad, 400);
     if (!partial && (await isDuplicate(c, survey, checked.answers))) return c.json(DUPLICATE, 409);
-    const overQuota = await overResponseQuota(id, checked.answers, originOfRequest(c));
+    const overQuota = await overResponseQuota(survey, checked.answers, originOfRequest(c));
     if (overQuota) return c.json(overQuota, 413);
     // An edit of a completed response: what its stored answers hold is its own already (see `verifyAnswers`).
     const stored = found.response!.status === "partial" ? undefined : found.response!.answers;
@@ -511,7 +511,7 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
     // Like every route that returns a stored response: without response:read-pii the pii answers are masked.
     const survey = await repo.loadSurvey(id);
     const shown = survey && !(await canReadPii(c, id)) ? maskResponse(survey, updated, piiQuestions(survey)) : updated;
-    return c.json(resignFiles(shown, originOfRequest(c)), 200);
+    return c.json(resignFiles(shown, originOfRequest(c), answerFacts(survey)), 200);
   });
 
   app.openapi(routes.resumeResponse, async (c) => {

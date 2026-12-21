@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { unregisterQuestionType } from "@kvesto/core";
 import { createApp, createSqliteDb, drizzleRepository, openAccess, type Authorize } from "../src/index.js";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]);
@@ -200,5 +201,137 @@ describe("deleting responses", () => {
     const list = await (await send("GET", "/surveys/gdpr/responses")).json();
     expect(list.items.map((r: { answers: { name: string } }) => r.answers.name)).toEqual(["Newer"]);
     expect((await app.request(file.url)).status).toBe(404);
+  });
+});
+
+describe("what names a file comes from the survey, and a file another response mentions stays (M93)", () => {
+  const attack = (settings: Record<string, unknown> = {}) => ({
+    schemaVersion: 1,
+    id: "att",
+    title: "Files",
+    settings,
+    pages: [
+      {
+        id: "p",
+        elements: [
+          { id: "shot", type: "file", title: "Shot", accept: ["image/*"] },
+          {
+            id: "links",
+            type: "panel",
+            repeat: {},
+            elements: [
+              { id: "url", type: "text", title: "Url" },
+              { id: "proof", type: "file", title: "Proof", accept: ["image/*"], maxFiles: 2 },
+            ],
+          },
+          { id: "geo", type: "x-geo", title: "Where" },
+        ],
+      },
+    ],
+  });
+  const png16 = () => {
+    const bytes = new Uint8Array(16).fill(1);
+    bytes.set(PNG.slice(0, 8));
+    return bytes;
+  };
+
+  function rig(settings: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) {
+    const app = createApp({
+      repository: drizzleRepository(createSqliteDb(":memory:")),
+      authorize: openAccess,
+      questionTypes: [{ type: "x-geo" as const }],
+      ...extra,
+    });
+    const send = (method: string, path: string, body?: unknown, host = "kvesto.test") =>
+      app.request(`http://${host}${path}`, { method, ...(body !== undefined ? { body: JSON.stringify(body) } : {}), headers: { "content-type": "application/json" } });
+    const upload = async (questionId = "shot", host = "kvesto.test") => {
+      const form = new FormData();
+      form.set("questionId", questionId);
+      form.set("file", new File([png16()], "me.png", { type: "image/png" }));
+      return (await app.request(`http://${host}/surveys/att/files`, { method: "POST", body: form })).json() as Promise<{ name: string; type: string; size: number; url: string }>;
+    };
+    const answer = async (answers: Record<string, unknown>, host = "kvesto.test") => {
+      const res = await send("POST", "/surveys/att/responses", { answers }, host);
+      expect(res.status).toBe(201);
+      return (await res.json()) as { id: string; resumeToken: string };
+    };
+    const served = async (file: { url: string }) => (await app.request(`http://kvesto.test${pathOf(file)}`)).status;
+    return { app, send, upload, answer, served, ready: send("POST", "/surveys", attack(settings)) };
+  }
+  /** `/surveys/S/files/F`, whatever is in front of it (a `publicUrl` can have a path). */
+  const pathOf = (file: { url: string }) => /\/surveys\/[^/]+\/files\/[^/?]+/.exec(file.url)![0];
+
+  afterEach(() => unregisterQuestionType("x-geo"));
+
+  /** The victim's file `F`, named by the victim's response, and an attacker's response that names it by `named`. */
+  async function victimAndAttacker(named: (path: string) => Record<string, unknown>, settings: Record<string, unknown> = {}) {
+    const r = rig(settings);
+    await r.ready;
+    const file = await r.upload();
+    const attacker = await r.answer(named(pathOf(file)));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 20 * 86_400_000);
+    const victim = await r.answer({ shot: [file] });
+    return { ...r, file, attacker, victim };
+  }
+
+  it("does not delete a file that an attacker's text answer names, on forget, delete or purge", async () => {
+    const text = (path: string) => ({ links: [{ url: path }] });
+    const forgot = await victimAndAttacker(text);
+    expect((await forgot.send("POST", `/surveys/att/responses/${forgot.attacker.id}/forget`, { token: forgot.attacker.resumeToken })).status).toBe(204);
+    expect(await forgot.served(forgot.file)).toBe(200);
+    const deleted = await victimAndAttacker(text);
+    expect((await deleted.send("DELETE", `/surveys/att/responses/${deleted.attacker.id}`)).status).toBe(204);
+    expect(await deleted.served(deleted.file)).toBe(200);
+    const purged = await victimAndAttacker(text, { retentionDays: 30 });
+    vi.setSystemTime(Date.now() + 15 * 86_400_000);
+    expect(await purged.app.privacy.purge()).toBe(1);
+    expect(await purged.served(purged.file)).toBe(200);
+  });
+
+  it("does the same for an absolute URL and for a custom type's answer", async () => {
+    for (const named of [
+      (path: string) => ({ links: [{ url: `https://other.example${path}` }] }),
+      (path: string) => ({ geo: { url: path } }),
+      (path: string) => ({ geo: { url: `https://other.example${path}` } }),
+    ]) {
+      const t = await victimAndAttacker(named);
+      expect((await t.send("POST", `/surveys/att/responses/${t.attacker.id}/forget`, { token: t.attacker.resumeToken })).status).toBe(204);
+      expect(await t.served(t.file)).toBe(200);
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a file that another response names as a file, until that response goes too (S15)", async () => {
+    const t = await victimAndAttacker((path) => ({ shot: [{ name: "x.png", type: "image/png", size: 16, url: path }] }));
+    expect((await t.send("POST", `/surveys/att/responses/${t.attacker.id}/forget`, { token: t.attacker.resumeToken })).status).toBe(204);
+    expect(await t.served(t.file)).toBe(200);
+    expect((await t.send("DELETE", `/surveys/att/responses/${t.victim.id}`)).status).toBe(204);
+    expect(await t.served(t.file)).toBe(404);
+  });
+
+  it("deletes a response's own file on forget whatever host its URL names (an earlier publicUrl)", async () => {
+    const r = rig({}, { publicUrl: "https://forms.example.com/kvesto" });
+    await r.ready;
+    const file = await r.upload();
+    const saved = await r.answer({ shot: [{ ...file, url: `http://internal:3000${pathOf(file)}` }] });
+    expect(await r.served(file)).toBe(200);
+    expect((await r.send("POST", `/surveys/att/responses/${saved.id}/forget`, { token: saved.resumeToken })).status).toBe(204);
+    expect(await r.served(file)).toBe(404);
+  });
+
+  it("signs, counts and deletes the file of a repeating panel's item", async () => {
+    const r = rig({}, { uploads: { signedUrls: { ttlSeconds: 60 }, responseQuota: 20 } });
+    await r.ready;
+    const [one, two] = [await r.upload("proof"), await r.upload("proof")];
+    expect((await r.send("POST", "/surveys/att/responses", { answers: { links: [{ url: "u", proof: [one, two] }] } })).status).toBe(413);
+    const saved = await r.answer({ links: [{ url: "u", proof: [one] }] });
+    const [stored] = (await (await r.send("GET", "/surveys/att/responses")).json()).items;
+    expect(stored.answers.links[0].url).toBe("u");
+    expect(stored.answers.links[0].proof[0].url).toMatch(/\?expires=\d+&signature=/);
+    expect((await r.send("DELETE", `/surveys/att/responses/${saved.id}`)).status).toBe(204);
+    // The upload's URLs are signed, so they are asked for as they are.
+    expect((await r.app.request(one.url)).status).toBe(404);
+    expect((await r.app.request(two.url)).status).toBe(200);
   });
 });

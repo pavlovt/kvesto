@@ -5,7 +5,7 @@
  * tests). Only visible questions count. The server recalculates scores, so a
  * client-sent score is never trusted.
  */
-import { allQuestions, isCustomQuestion, type AnswerValue, type Answers, type Question, type Survey } from "@kvesto/schema";
+import { own, allQuestions, isCustomQuestion, type AnswerValue, type Answers, type Question, type Survey } from "@kvesto/schema";
 
 export interface QuestionScore {
   questionId: string;
@@ -46,7 +46,7 @@ export function scoreQuestion(question: Question, value: AnswerValue | undefined
     if (q.type === "matrix" && expected && typeof expected === "object" && !Array.isArray(expected)) {
       const rows = Object.entries(expected as Record<string, unknown>);
       const given = (value ?? {}) as Record<string, unknown>;
-      const right = rows.filter(([row, col]) => same(given[row], col)).length;
+      const right = rows.filter(([row, col]) => same(own(given, row), col)).length;
       const correct = right === rows.length;
       const score = q.partialCredit ? (rows.length ? (points * right) / rows.length : 0) : correct ? points : 0;
       return { questionId: q.id, score: round(score), max: points, correct };
@@ -81,7 +81,7 @@ export function scoreQuestion(question: Question, value: AnswerValue | undefined
 export function scoreSurvey(survey: Survey, answers: Answers, visible?: Set<string>): SurveyScore {
   const questions = allQuestions(survey)
     .filter((q) => !visible || visible.has(q.id))
-    .map((q) => scoreQuestion(q, answers[q.id]))
+    .map((q) => scoreQuestion(q, own(answers, q.id)))
     .filter((s): s is QuestionScore => s !== null);
   const score = round(questions.reduce((a, s) => a + s.score, 0));
   const max = round(questions.reduce((a, s) => a + s.max, 0));

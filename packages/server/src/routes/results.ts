@@ -1,5 +1,5 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import { columnShape, columnShapeKeys, completionStats, csvWriter, maskResponse, piiQuestions, quizScores, storedFlags, summarizeResponses, generateResponses, newSeed, type SurveyResponse } from "@kvesto/core";
+import { answerFacts, columnShape, columnShapeKeys, completionStats, csvWriter, maskResponse, piiQuestions, quizScores, storedFlags, summarizeResponses, generateResponses, newSeed, type SurveyResponse } from "@kvesto/core";
 import { encodeCursor, decodeCursor, preferredLocale, filterOf, PII_FILTER } from "../app-helpers.js";
 import type { ReviewStore } from "../repository.js";
 import * as routes from "../routes.js";
@@ -17,11 +17,12 @@ export function registerResults(app: OpenAPIHono, ctx: AppContext): void {
     if (await piiFilterRefused(c, survey, filter.answers)) return c.json(PII_FILTER, 403);
     const pii = (await canReadPii(c, id)) ? new Set<string>() : piiQuestions(survey);
     const origin = originOfRequest(c);
+    const facts = answerFacts(survey);
     const originals = query.answers_as === "original" && "originalAnswers" in repo ? await (repo as unknown as ReviewStore).originalAnswers(id) : null;
     const prepare = (r: SurveyResponse) => {
       const original = originals?.get(r.id);
       const shown = original ? { ...r, answers: original } : r;
-      return resignFiles(pii.size ? maskResponse(survey, shown, pii) : shown, origin);
+      return resignFiles(pii.size ? maskResponse(survey, shown, pii, facts) : shown, origin, facts);
     };
     /** One page after `after`, newest first, ready to show. */
     const pageAfter = async (after?: { createdAt: string; id: string }) => {
@@ -72,6 +73,7 @@ export function registerResults(app: OpenAPIHono, ctx: AppContext): void {
     // The same summary asked for again (a dashboard opened by several people, a filter changed back) is kept for ten
     // seconds. The key holds what a new, deleted or completed response changes (the newest response and the counts), so
     // those show at once; only a response edited in place waits for the ten seconds.
+    const facts = answerFacts(survey);
     const [newest] = await repo.listResponsesPage(id, { limit: 1, offset: 0, ...filter, status: "all" });
     const [every, complete] = await Promise.all([repo.countResponses(id, { ...filter, status: "all" }), repo.countResponses(id, { ...filter, status: "complete" })]);
     const key = `summary:${id}:${pii.size ? "masked" : "all"}:${originOfRequest(c)}:${new URL(c.req.url).search}:${every}:${complete}:${newest?.id ?? ""}`;
@@ -83,7 +85,7 @@ export function registerResults(app: OpenAPIHono, ctx: AppContext): void {
     for (let after: { createdAt: string; id: string } | undefined; ; ) {
       const page = await repo.listResponsesPage(id, { limit: 500, offset: 0, ...filter, status: "all", ...(after ? { after } : {}) });
       for (const r of page) {
-        const shown = resignFiles(pii.size ? maskResponse(survey, r, pii) : r, originOfRequest(c));
+        const shown = resignFiles(pii.size ? maskResponse(survey, r, pii, facts) : r, originOfRequest(c), facts);
         for (const [name, value] of Object.entries((shown.meta?.hidden ?? {}) as Record<string, unknown>)) {
           if (typeof value === "string") (hidden.get(name) ?? hidden.set(name, new Set()).get(name)!).add(value);
         }
@@ -152,7 +154,9 @@ export function registerResponseList(app: OpenAPIHono, ctx: AppContext): void {
     const last = items.at(-1);
     const more = items.length === limit && last;
     const pii = survey && !(await canReadPii(c, id)) ? piiQuestions(survey) : new Set<string>();
-    const shown = items.map((r) => resignFiles(survey && pii.size ? maskResponse(survey, r, pii) : r, originOfRequest(c)));
+    const facts = answerFacts(survey);
+    const origin = originOfRequest(c);
+    const shown = items.map((r) => resignFiles(survey && pii.size ? maskResponse(survey, r, pii, facts) : r, origin, facts));
     return c.json({ items: shown, total, limit, offset, ...(more ? { nextCursor: encodeCursor(last) } : {}) }, 200);
   });
 }

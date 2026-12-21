@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { aliasedTable, and, count, desc, eq, exists, gt, gte, inArray, isNotNull, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
-import type { LibraryItem, SurveySummary } from "@kvesto/core";
+import { answerFacts, type LibraryItem, type SurveySummary } from "@kvesto/core";
 import { isFileLike, otherKey, textOf, walkElements, type Answers, type ResponseInput, type Survey, type SurveyResponse } from "@kvesto/schema";
 import { createEncryption, mapAnswerValues, openAnswers, openText, REENCRYPT_PAGE, rekeyAnswers, resealText, sealText } from "../encryption.js";
 import type { KvestoAction } from "../auth.js";
@@ -82,6 +82,8 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
   const objectKey = (surveyId: string, id: string) => `${surveyId}/${id}`;
   /** Files whose bytes are in the store: with one set, a row with no bytes. */
   const inStore = d.emptyBytes(files.data);
+  /** A file no response of its survey refers to: a response refers to a file through its URL, which ends in the file id. */
+  const unreferenced = sql`not exists (select 1 from ${responses} where ${responses.surveyId} = ${files.surveyId} and ${d.mentions(responses.answers, files.id)})`;
   /** Delete the stored bytes of files whose rows are gone. A failure is logged: the row is already deleted. */
   const dropObjects = async (rows: { surveyId: string; id: string }[]) => {
     if (!store || !rows.length) return;
@@ -91,7 +93,10 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
       console.error("[kvesto] deleting stored files failed; they stay in the bucket", e);
     }
   };
-  /** The survey's `pii` questions whose answers are encrypted. File answers stay as they are: the files are. */
+  /**
+   * The survey's `pii` questions whose answers are encrypted (file answers stay as they are: the files are), and what
+   * the survey says about its answers (which keys are repeating panels, so sealing never reads that off a value).
+   */
   const sealedQuestions = async (surveyId: string) => {
     const ids = new Set<string>();
     const survey = enc ? await repo.loadSurvey(surveyId) : null;
@@ -103,15 +108,18 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
         }
       });
     }
-    return ids;
+    return { ids, facts: answerFacts(survey) };
   };
-  const seal = async (surveyId: string, answers: Answers): Promise<Answers> =>
-    enc ? (mapAnswerValues(answers, await sealedQuestions(surveyId), (v) => enc.sealValue(v)) as Answers) : answers;
+  const seal = async (surveyId: string, answers: Answers): Promise<Answers> => {
+    if (!enc) return answers;
+    const { ids, facts } = await sealedQuestions(surveyId);
+    return mapAnswerValues(answers, ids, (v) => enc.sealValue(v), facts) as Answers;
+  };
   /** Opens the encrypted values in a survey's stored answers. */
   const opener = async (surveyId: string) => {
     if (!enc) return (answers: Answers) => answers;
-    const pii = await sealedQuestions(surveyId);
-    return (answers: Answers) => openAnswers(enc, answers, pii) as Answers;
+    const { ids } = await sealedQuestions(surveyId);
+    return (answers: Answers) => openAnswers(enc, answers, ids) as Answers;
   };
   /** Turns a survey's stored rows into responses. */
   const reader = async (surveyId: string) => {
@@ -226,8 +234,8 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
     async editAnswers(surveyId, responseId, answers, by, reason) {
       // Read before the transaction, so it needs no second connection.
       const open = await opener(surveyId);
-      const pii = enc ? await sealedQuestions(surveyId) : null;
-      const sealed = (a: Answers) => (enc && pii ? (mapAnswerValues(a, pii, (v) => enc.sealValue(v)) as Answers) : a);
+      const sealing = enc ? await sealedQuestions(surveyId) : null;
+      const sealed = (a: Answers) => (enc && sealing ? (mapAnswerValues(a, sealing.ids, (v) => enc.sealValue(v), sealing.facts) as Answers) : a);
       const where = and(eq(responses.surveyId, surveyId), eq(responses.id, responseId));
       return d.transaction(db, async (tx) => {
         // The row stays locked until the transaction ends: another correction waits, then reads this one's answers.
@@ -375,7 +383,8 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
         if (!page.length) break;
         after = page[page.length - 1]!.id;
         for (const row of page) {
-          const answers = rekeyAnswers(enc, row.answers, await sealedQuestions(row.surveyId)) as Answers | null;
+          const { ids, facts } = await sealedQuestions(row.surveyId);
+          const answers = rekeyAnswers(enc, row.answers, ids, facts) as Answers | null;
           if (!answers) continue;
           await db.update(responses).set({ answers }).where(eq(responses.id, row.id));
           changedResponses++;
@@ -387,9 +396,9 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
         if (!page.length) break;
         after = page[page.length - 1]!.id;
         for (const row of page) {
-          const pii = await sealedQuestions(row.surveyId);
-          const before = rekeyAnswers(enc, row.before, pii) as Answers | null;
-          const afterAnswers = rekeyAnswers(enc, row.after, pii) as Answers | null;
+          const { ids, facts } = await sealedQuestions(row.surveyId);
+          const before = rekeyAnswers(enc, row.before, ids, facts) as Answers | null;
+          const afterAnswers = rekeyAnswers(enc, row.after, ids, facts) as Answers | null;
           if (!before && !afterAnswers) continue;
           await db.update(responseRevisions).set({ before: before ?? row.before, after: afterAnswers ?? row.after }).where(eq(responseRevisions.id, row.id));
         }
@@ -619,6 +628,17 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
       await dropObjects(stored);
       return deleted;
     },
+    async deleteUnreferencedFiles(surveyId, fileIds) {
+      let deleted = 0;
+      // In chunks: a purge can name thousands of files, and an `IN` list has a limit.
+      for (let i = 0; i < fileIds.length; i += 500) {
+        const where = and(eq(files.surveyId, surveyId), inArray(files.id, fileIds.slice(i, i + 500)), unreferenced);
+        const stored = store ? await db.select({ id: files.id, surveyId: files.surveyId }).from(files).where(and(where, inStore)) : [];
+        deleted += await d.changed(db.delete(files).where(where), files.id);
+        await dropObjects(stored);
+      }
+      return deleted;
+    },
     async hasRespondent(surveyId, key) {
       const row = (await db
         .select({ id: responses.id })
@@ -735,10 +755,7 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
     },
     async deleteOrphanFiles(before) {
       // A response refers to a file through its URL, which ends in the file id.
-      const where = and(
-        lt(files.createdAt, before),
-        sql`not exists (select 1 from ${responses} where ${responses.surveyId} = ${files.surveyId} and ${d.mentions(responses.answers, files.id)})`,
-      );
+      const where = and(lt(files.createdAt, before), unreferenced);
       const stored = store ? await db.select({ id: files.id, surveyId: files.surveyId }).from(files).where(and(where, inStore)) : [];
       const result = await d.changed(db.delete(files).where(where), files.id);
       await dropObjects(stored);

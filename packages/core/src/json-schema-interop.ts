@@ -12,6 +12,7 @@
 import {
   OTHER_CHOICE,
   otherKey,
+  setOwn,
   resolveChoiceLists,
   isCustomQuestion,
   textOf,
@@ -209,17 +210,17 @@ export function answersJsonSchema(survey: Survey): Schema {
         const props: Record<string, Schema> = {};
         const itemReq: string[] = [];
         collect(el.elements, props, itemReq, true);
-        into[el.id] = {
+        setOwn(into, el.id, {
           ...(el.title ? { title: textOf(el.title) } : {}),
           type: "array",
           items: { type: "object", properties: props, additionalProperties: false, ...(itemReq.length ? { required: itemReq } : {}) },
           ...(el.repeat.min !== undefined ? { minItems: el.repeat.min } : {}),
           ...(el.repeat.max !== undefined ? { maxItems: el.repeat.max } : {}),
-        };
+        });
         if (always && (el.repeat.min ?? 0) > 0) req.push(el.id);
         continue;
       }
-      into[el.id] = answerSchema(el);
+      setOwn(into, el.id, answerSchema(el));
       if ("other" in el && el.other) into[otherKey(el.id)] = { type: "string", maxLength: 1000, title: `${textOf(el.title)}: ${textOf((el.other as { label?: string }).label) || "Other"}` };
       if (always && el.required && !el.requiredIf && el.type !== "computed") req.push(el.id);
     }

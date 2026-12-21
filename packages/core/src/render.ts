@@ -3,6 +3,8 @@ import {
   panelQuestions,
   OTHER_CHOICE,
   otherKey,
+  own,
+  setOwn,
   textOf,
   type LocalizedText,
   type DisplayElement,
@@ -579,7 +581,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
       const list = h(doc, "ol", { class: "kv-quiz-answers" });
       for (const qs of s.questions) {
         const q = model.questions.find((x) => x.id === qs.questionId)!;
-        const answer = formatAnswer(q, state.logic.answers[q.id], [], pipeOptions);
+        const answer = formatAnswer(q, own(state.logic.answers, q.id), [], pipeOptions);
         const right = (q as { correctAnswer?: unknown }).correctAnswer;
         const fb = (q as { feedback?: { correct?: string; wrong?: string } }).feedback;
         const item = h(doc, "li", { class: qs.correct === false ? "kv-quiz-wrong" : "kv-quiz-right" }, h(doc, "strong", {}, q.title));
@@ -646,12 +648,12 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
   function topBinding(q: Question): Binding {
     return {
       key: q.id,
-      get: (s) => s.answers[q.id],
+      get: (s) => own(s.answers, q.id),
       set: (v) => model.setValue(q.id, v),
       visible: (s) => s.logic.visibleQuestions.has(q.id),
       required: (s) => s.logic.requiredQuestions.has(q.id),
       enabled: (s) => !s.logic.disabledQuestions.has(q.id),
-      shown: (s) => s.logic.answers[q.id],
+      shown: (s) => own(s.logic.answers, q.id),
       states: (s) => s.logic.choiceStates[q.id],
       getOther: (s) => String(s.answers[otherKey(q.id)] ?? ""),
       setOther: (text) => model.setValue(otherKey(q.id), text === "" ? undefined : text),
@@ -783,7 +785,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
               const inner = renderRepeat(el, s, {
                 key: itemKey(scope.key, index, el.id),
                 parent: here,
-                items: (st) => repeatItems(scope.items(st)[index]?.[el.id]),
+                items: (st) => repeatItems(own(scope.items(st)[index], el.id)),
                 logic: (st) => logicOf(st)?.items[el.id],
                 visible: (st) => Boolean(logicOf(st)?.visiblePanels.has(el.id)),
               });
@@ -802,12 +804,12 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
             }
             const view = renderQuestion(el, s, {
               key: itemKey(scope.key, index, el.id),
-              get: (st) => scope.items(st)[index]?.[el.id] as AnswerValue | undefined,
+              get: (st) => own(scope.items(st)[index], el.id) as AnswerValue | undefined,
               set: (v) => model.setItemValue(panel.id, index, el.id, v, scope.parent),
               visible: (st) => Boolean(logicOf(st)?.visibleQuestions.has(el.id)),
               required: (st) => Boolean(logicOf(st)?.requiredQuestions.has(el.id)),
               enabled: (st) => !logicOf(st)?.disabledQuestions.has(el.id),
-              shown: (st) => logicOf(st)?.answers[el.id],
+              shown: (st) => own(logicOf(st)?.answers, el.id),
               item: itemAnswers,
               at: here,
               states: (st) => logicOf(st)?.choiceStates[el.id],
@@ -842,8 +844,8 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
         for (const btn of list.querySelectorAll<HTMLButtonElement>(":scope > .kv-repeat-item > .kv-repeat-item-head > .kv-repeat-remove")) {
           btn.hidden = repeat.count !== undefined || repeat.from !== undefined || count <= min;
         }
-        err.textContent = s.errors[scope.key] ?? "";
-        err.hidden = !s.errors[scope.key];
+        err.textContent = own(s.errors, scope.key) ?? "";
+        err.hidden = !own(s.errors, scope.key);
         for (const v of itemViews) v.update(s);
         for (const t of itemTexts) t(s);
       },
@@ -864,7 +866,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     return {
       key: panel.id,
       parent: [],
-      items: (st) => repeatItems(st.answers[panel.id]),
+      items: (st) => repeatItems(own(st.answers, panel.id)),
       logic: (st) => st.logic.items[panel.id],
       visible: (st) => st.logic.visiblePanels.has(panel.id),
     };
@@ -1067,7 +1069,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
             const prev = b.get(model.snapshot);
             const next: Record<string, string> = { ...(isRecordValue(prev) ? (prev as Record<string, string>) : {}) };
             if (input.value === "") delete next[item.value];
-            else next[item.value] = input.value;
+            else setOwn(next, item.value, input.value);
             set(Object.keys(next).length ? next : undefined);
           });
           inputs.push([input, item.value]);
@@ -1193,7 +1195,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     const err = h(doc, "p", { class: "kv-error", id: `${qid}-error`, role: "alert", hidden: "" });
     wrap.append(err);
     // The question's own inputs (not those of a nested question), which point at the error while there is one.
-    const own = () => [...wrap.querySelectorAll<HTMLElement>("input, select, textarea")].filter((i) => i.closest("[data-question]") === wrap);
+    const ownInputs = () => [...wrap.querySelectorAll<HTMLElement>("input, select, textarea")].filter((i) => i.closest("[data-question]") === wrap);
     let invalid = false;
     return {
       el: wrap,
@@ -1202,12 +1204,12 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
         star.hidden = !b.required(s);
         // A disabled fieldset disables every input inside it.
         wrap.disabled = q.type !== "computed" && !b.enabled(s);
-        const message = s.errors[b.key];
+        const message = own(s.errors, b.key);
         err.textContent = message ?? "";
         err.hidden = !message;
         if (Boolean(message) !== invalid) {
           invalid = Boolean(message);
-          for (const input of own()) {
+          for (const input of ownInputs()) {
             if (invalid) {
               input.setAttribute("aria-invalid", "true");
               input.setAttribute("aria-describedby", err.id);
@@ -1617,20 +1619,20 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
           value: col.value,
           "aria-label": `${row.label}: ${col.label}`,
         });
-        const cell = initial[row.value];
+        const cell = own(initial, row.value);
         input.checked = Array.isArray(cell) ? cell.includes(col.value) : cell === col.value;
         input.addEventListener("change", () => {
           const next = { ...current() };
           if (q.multiple) {
-            const prev = next[row.value];
+            const prev = own(next, row.value);
             const picked = new Set(Array.isArray(prev) ? prev : []);
             if (input.checked) picked.add(col.value);
             else picked.delete(col.value);
             const ordered = q.columns.map((c) => c.value).filter((c) => picked.has(c));
-            if (ordered.length) next[row.value] = ordered;
+            if (ordered.length) setOwn(next, row.value, ordered);
             else delete next[row.value];
           } else {
-            next[row.value] = col.value;
+            setOwn(next, row.value, col.value);
           }
           set(Object.keys(next).length ? next : undefined);
         });
@@ -1648,7 +1650,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
       const answer = b.get(s);
       const answers = answer && typeof answer === "object" && !Array.isArray(answer) ? (answer as MatrixAnswer) : {};
       for (const c of cells) {
-        const picked = answers[c.row];
+        const picked = own(answers, c.row);
         c.input.checked = Array.isArray(picked) ? picked.includes(c.column) : picked === c.column;
         c.td.hidden = st?.columns?.hidden.has(c.column) ?? false;
         c.input.disabled = (st?.rows?.disabled.has(c.row) ?? false) || (st?.columns?.disabled.has(c.column) ?? false);
@@ -1665,10 +1667,10 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     };
     const setCell = (row: string, col: string, cell: string | number | boolean | undefined) => {
       const next: GridAnswer = { ...current() };
-      const cells = { ...(next[row] ?? {}) };
+      const cells = { ...(own(next, row) ?? {}) };
       if (cell === undefined || cell === "") delete cells[col];
-      else cells[col] = cell;
-      if (Object.keys(cells).length || q.addRows) next[row] = cells;
+      else setOwn(cells, col, cell);
+      if (Object.keys(cells).length || q.addRows) setOwn(next, row, cells);
       else delete next[row];
       b.set(Object.keys(next).length ? next : undefined);
     };
@@ -1684,7 +1686,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
       const tr = h(doc, "tr", {}, h(doc, "th", { scope: "row" }, row.label));
       for (const col of q.columns) {
         const label = `${row.label}: ${col.label}`;
-        const cell = answers[row.value]?.[col.value];
+        const cell = own(own(answers, row.value), col.value);
         let input: HTMLInputElement | HTMLSelectElement;
         if (col.cellType === "dropdown" || col.cellType === "boolean") {
           const options =
@@ -1745,7 +1747,7 @@ export function renderSurvey(target: El, model: SurveyModel, options: RenderOpti
     const syncCells = (v: AnswerValue | undefined) => {
       const answers = v && typeof v === "object" && !Array.isArray(v) ? (v as GridAnswer) : {};
       for (const c of cellInputs) {
-        const cell = answers[c.row]?.[c.col];
+        const cell = own(own(answers, c.row), c.col);
         const want = cell === undefined ? "" : String(cell);
         if (c.input.value !== want && doc.activeElement !== c.input) c.input.value = want;
       }

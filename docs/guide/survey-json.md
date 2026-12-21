@@ -814,7 +814,8 @@ Text is cut at 255 bytes in `.sav` and 2045 in `.dta`; the CSV that goes with th
   `KVESTO_PURGE_HOURS`, 24 by default).
 - Every response comes back with a `resumeToken`, with which the respondent can download it
   (`POST …/responses/{id}/mine`) or delete it (`POST …/responses/{id}/forget`). Admins delete with
-  `DELETE /surveys/{id}/responses/{responseId}` (`response:delete`), which removes the files too.
+  `DELETE /surveys/{id}/responses/{responseId}` (`response:delete`), which removes the files too. A file is deleted with
+  the last response that mentions it: while another response of the survey names the same file, it stays.
 
 ## Availability
 

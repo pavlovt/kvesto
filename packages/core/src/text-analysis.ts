@@ -3,7 +3,7 @@
  * per language, and an optional hook for sentiment or topic tagging. Kvesto bundles no AI provider: the hook is the
  * host's own function, and it only ever sees answers to questions that are not marked `pii`.
  */
-import { allQuestions, localizeSurvey, textOf, type Survey, type SurveyResponse } from "@kvesto/schema";
+import { own, allQuestions, localizeSurvey, textOf, type Survey, type SurveyResponse } from "@kvesto/schema";
 import { MASKED, piiQuestions } from "./privacy.js";
 
 const words = (s: string) => new Set(s.split(/\s+/).filter(Boolean));
@@ -104,7 +104,7 @@ export function textQuestions(survey: Survey, locale?: string): { id: string; ti
 export function textAnswers(survey: Survey, responses: SurveyResponse[], questionId: string): string[] {
   if (piiQuestions(survey).has(questionId)) return [];
   return responses.flatMap((r) => {
-    const v = r.answers[questionId];
+    const v = own(r.answers, questionId);
     return typeof v === "string" && v.trim() && v !== MASKED ? [v.trim()] : [];
   });
 }

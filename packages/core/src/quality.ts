@@ -2,7 +2,7 @@
  * Response quality flags (M79): pure functions that say which signs of a careless or repeated response a completed
  * response shows. A flag is a hint for whoever reads the results: nothing here blocks or deletes a response.
  */
-import { allQuestions, type Survey, type SurveyResponse } from "@kvesto/schema";
+import { own, allQuestions, type Survey, type SurveyResponse } from "@kvesto/schema";
 import { totalSeconds } from "./crosstab.js";
 
 export type QualityFlag = "speeder" | "straightline" | "duplicate" | "lowEffort" | "attentionFailed";
@@ -23,7 +23,7 @@ const same = (a: unknown, b: unknown): boolean => {
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x) => b.some((y) => same(x, y)));
   if (a && b && typeof a === "object" && typeof b === "object" && !Array.isArray(a) && !Array.isArray(b)) {
     const ka = Object.keys(a);
-    return ka.length === Object.keys(b).length && ka.every((k) => same((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+    return ka.length === Object.keys(b).length && ka.every((k) => same(own(a as Record<string, unknown>, k), own(b as Record<string, unknown>, k)));
   }
   return a === b;
 };
@@ -49,7 +49,7 @@ export const isSpeeder = (seconds: number | null, median: number | null, fractio
 export function isStraightlining(survey: Survey, answers: SurveyResponse["answers"], minRows = 5): boolean {
   return allQuestions(survey).some((q) => {
     if (q.type !== "matrix" && q.type !== "grid") return false;
-    const value = answers[q.id];
+    const value = own(answers, q.id);
     if (!value || typeof value !== "object" || Array.isArray(value)) return false;
     const rows = Object.values(value as Record<string, unknown>).filter((v) => v !== undefined && v !== null && v !== "");
     return rows.length >= minRows && rows.every((v) => same(v, rows[0]));
@@ -60,7 +60,7 @@ export function isStraightlining(survey: Survey, answers: SurveyResponse["answer
 export function isLowEffort(survey: Survey, answers: SurveyResponse["answers"]): boolean {
   const texts = allQuestions(survey).flatMap((q) => {
     if ((q.type !== "text" && q.type !== "comment") || q.pii) return [];
-    const v = answers[q.id];
+    const v = own(answers, q.id);
     return typeof v === "string" && v.trim() ? [v.trim()] : [];
   });
   if (!texts.length) return false;
@@ -74,7 +74,7 @@ export function failedAttention(survey: Survey, answers: SurveyResponse["answers
   return allQuestions(survey).some((q) => {
     const expected = (q as { attentionCheck?: { expected: unknown } }).attentionCheck?.expected;
     if (expected === undefined) return false;
-    const given = answers[q.id];
+    const given = own(answers, q.id);
     if (given === undefined || given === null || given === "") return !q.visibleIf;
     return !same(given, expected);
   });

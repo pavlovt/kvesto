@@ -1,7 +1,7 @@
 import { formatLocation } from "./location.js";
 import { repeatItems, resolveLogic } from "./logic.js";
 import { questionType } from "./question-types.js";
-import { OTHER_CHOICE, otherKey, allQuestions, localizeSurvey, textOf, walkElements, type LocalizedText, type AnswerValue, type GridAnswer, type MatrixAnswer, type FileAnswer, type Question, type Survey, type SurveyResponse } from "@kvesto/schema";
+import { own, OTHER_CHOICE, otherKey, allQuestions, localizeSurvey, textOf, walkElements, type LocalizedText, type AnswerValue, type GridAnswer, type MatrixAnswer, type FileAnswer, type Question, type Survey, type SurveyResponse } from "@kvesto/schema";
 
 export interface MatrixRowSummary {
   value: string;
@@ -127,12 +127,12 @@ export function summarizeResponses(survey: Survey, responses: SurveyResponse[], 
   // A question inside a repeating panel is summarised over every item of every response.
   const answersTo = (questionId: string, key = questionId): (AnswerValue | undefined)[] => {
     const chain = chainOf.get(questionId);
-    if (!chain) return responses.map((r) => r.answers[key]);
+    if (!chain) return responses.map((r) => own(r.answers, key));
     // Every item of the outer panel, and every item of the panel inside it.
     return responses.flatMap((r) => {
       let items = repeatItems(r.answers[chain[0]!]);
-      for (const inner of chain.slice(1)) items = items.flatMap((item) => repeatItems(item[inner]));
-      return items.map((item) => item[key]);
+      for (const inner of chain.slice(1)) items = items.flatMap((item) => repeatItems(own(item, inner)));
+      return items.map((item) => own(item, key));
     });
   };
   return allQuestions(survey)
@@ -199,7 +199,7 @@ export function summarizeResponses(survey: Survey, responses: SurveyResponse[], 
         case "matrix":
           summary.matrix = question.rows.map((row) => {
             const cells = values
-              .map((v) => (v && typeof v === "object" && !Array.isArray(v) ? (v as MatrixAnswer)[row.value] : undefined))
+              .map((v) => (v && typeof v === "object" && !Array.isArray(v) ? own(v as MatrixAnswer, row.value) : undefined))
               .filter((c): c is string | string[] => typeof c === "string" || Array.isArray(c));
             const counts = new Map(question.columns.map((c) => [c.value, 0]));
             for (const cell of cells) {
@@ -229,7 +229,7 @@ export function summarizeResponses(survey: Survey, responses: SurveyResponse[], 
               label: textOf(row.label),
               answered: cellsOf.filter((c) => Object.values(c).some((x) => x !== "")).length,
               columns: question.columns.map((col) => {
-                const cells = cellsOf.map((c) => c[col.value]).filter((x) => x !== undefined && x !== "");
+                const cells = cellsOf.map((c) => own(c, col.value)).filter((x) => x !== undefined && x !== "");
                 const column: GridCellSummary = { value: col.value, label: textOf(col.label), answered: cells.length };
                 if (col.cellType === "number") {
                   const nums = cells.filter((x): x is number => typeof x === "number");
@@ -287,7 +287,7 @@ export function summarizeResponses(survey: Survey, responses: SurveyResponse[], 
             .reverse()
             .map((v) =>
               question.items
-                .map((item) => [item.label, (v as Record<string, unknown>)?.[item.value]] as const)
+                .map((item) => [item.label, own(v as Record<string, unknown>, item.value)] as const)
                 .filter(([, x]) => typeof x === "string" && x !== "")
                 .map(([label, x]) => `${label}: ${x}`)
                 .join("; "),
@@ -312,7 +312,7 @@ export function summarizeResponses(survey: Survey, responses: SurveyResponse[], 
           const records = values.filter((v): v is Record<string, string> => typeof v === "object" && v !== null && !Array.isArray(v));
           summary.shares = question.choices
             .map((c) => {
-              const average = records.length ? records.reduce((sum, r) => sum + (Number(r[c.value]) || 0), 0) / records.length : 0;
+              const average = records.length ? records.reduce((sum, r) => sum + (Number(own(r, c.value)) || 0), 0) / records.length : 0;
               return { value: c.value, label: textOf(c.label), average, percent: (average / question.total) * 100 };
             })
             .sort((a, b) => b.average - a.average);
@@ -324,7 +324,7 @@ export function summarizeResponses(survey: Survey, responses: SurveyResponse[], 
         case "card-sort":
           // Cards are the rows and groups the columns: how often each card went into each group.
           summary.matrix = question.cards.map((card) => {
-            const cells = values.map((v) => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as MatrixAnswer)[card.value] : undefined)).filter((c): c is string => typeof c === "string");
+            const cells = values.map((v) => (typeof v === "object" && v !== null && !Array.isArray(v) ? own(v as MatrixAnswer, card.value) : undefined)).filter((c): c is string => typeof c === "string");
             return {
               value: card.value,
               label: textOf(card.label),
@@ -390,7 +390,7 @@ export function completionStats(survey: Survey, responses: SurveyResponse[], loc
   const furthest = responses.map((r) => {
     let last = -1;
     questions.forEach((q, i) => {
-      const v = r.answers[q.id];
+      const v = own(r.answers, q.id);
       if (v !== undefined && v !== null && v !== "" && !(Array.isArray(v) && v.length === 0)) last = i;
     });
     return r.status === "partial" ? last : questions.length - 1;

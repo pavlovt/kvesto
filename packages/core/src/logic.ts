@@ -8,7 +8,7 @@ import {
   type ExpressionFunctions,
 } from "./expression.js";
 import { scoreSurvey } from "./scoring.js";
-import { ANSWER_LIMITS, ITEM_CHOICE, OTHER_CHOICE, otherKey, pageQuestions, type Choice, type AnswerValue, type Element, type Panel, type RepeatItem, type Answers, type Comparison, type Condition, type ConditionValue, type Page, type Question, type Survey } from "@kvesto/schema";
+import { ANSWER_LIMITS, ITEM_CHOICE, OTHER_CHOICE, otherKey, own, pageQuestions, setOwn, type Choice, type AnswerValue, type Element, type Panel, type RepeatItem, type Answers, type Comparison, type Condition, type ConditionValue, type Page, type Question, type Survey } from "@kvesto/schema";
 
 export function isEmptyAnswer(value: AnswerValue | undefined): boolean {
   if (value === undefined || value === null || value === "") return true;
@@ -194,11 +194,11 @@ function withoutHidden(value: AnswerValue, q: Question, states: QuestionChoiceSt
     for (const [row, cell] of Object.entries(value as Record<string, string | string[]>)) {
       if (states.rows?.hidden.has(row)) continue;
       const hidden = states.columns?.hidden;
-      if (!hidden) out[row] = cell;
+      if (!hidden) setOwn(out, row, cell);
       else if (Array.isArray(cell)) {
         const kept = cell.filter((c) => !hidden.has(c));
-        if (kept.length) out[row] = kept;
-      } else if (!hidden.has(cell)) out[row] = cell;
+        if (kept.length) setOwn(out, row, kept);
+      } else if (!hidden.has(cell)) setOwn(out, row, cell);
     }
     return Object.keys(out).length ? out : undefined;
   }
@@ -273,7 +273,7 @@ export function repeatTarget(panel: Panel, answers: Answers, options: LogicOptio
 export function repeatChoices(panel: Panel, answers: Answers): string[] | null {
   const from = panel.repeat?.from;
   if (!from) return null;
-  const v = answers[from];
+  const v = own(answers, from);
   const picked = (Array.isArray(v) ? v : [v]).filter((x): x is string => typeof x === "string" && x !== "");
   return [...new Set(picked)].slice(0, panel.repeat?.max ?? ANSWER_LIMITS.repeatItems);
 }
@@ -306,12 +306,13 @@ export function resolveLogic(survey: Survey, answers: Answers, options: LogicOpt
     visibleBlocks: new Set(),
     requiredQuestions: new Set(),
     disabledQuestions: new Set(),
-    choiceStates: {},
-    items: {},
+    // Null prototypes: these are read by id, and an id may be `constructor` (S26).
+    choiceStates: Object.create(null) as Record<string, QuestionChoiceStates>,
+    items: Object.create(null) as Record<string, ItemLogic[]>,
     answers: into,
   });
   const top = fresh(effective);
-  const items: Record<string, ItemLogic[]> = {};
+  const items: Record<string, ItemLogic[]> = Object.create(null);
 
   /**
    * Walk elements, recording into `into`. Outside repeats, `into` is the
@@ -331,7 +332,7 @@ export function resolveLogic(survey: Survey, answers: Answers, options: LogicOpt
         if (visible) into.visiblePanels.add(el.id);
         if (el.repeat) {
           if (!visible) continue;
-          const list = repeatItems((item ?? answers)[el.id]).map((raw) => {
+          const list = repeatItems(own(item ?? answers, el.id)).map((raw) => {
             // An item of a panel that repeats `from` a question keeps its choice, so texts can show it.
             const logic = fresh(el.repeat?.from && typeof raw[ITEM_CHOICE] === "string" ? { [ITEM_CHOICE]: raw[ITEM_CHOICE] } : {});
             // Inside an item, the item around is the one these are the items of.
@@ -340,7 +341,7 @@ export function resolveLogic(survey: Survey, answers: Answers, options: LogicOpt
           });
           if (item) into.items[el.id] = list;
           else items[el.id] = list;
-          if ((item ?? answers)[el.id] !== undefined) into.answers[el.id] = list.map((l) => l.answers as RepeatItem);
+          if (own(item ?? answers, el.id) !== undefined) setOwn(into.answers, el.id, list.map((l) => l.answers as RepeatItem));
           continue;
         }
         // Still walk a hidden panel: nothing inside is visible, but the walk keeps document order.
@@ -368,11 +369,11 @@ export function resolveLogic(survey: Survey, answers: Answers, options: LogicOpt
         } catch {
           v = null;
         }
-        if (!isEmptyValue(v)) into.answers[el.id] = v as AnswerValue;
+        if (!isEmptyValue(v)) setOwn(into.answers, el.id, v as AnswerValue);
         continue;
       }
       const source = item ?? answers;
-      let v = source[el.id];
+      let v = own(source, el.id);
       // Rows a respondent added to a grid but left empty are not part of the answer.
       if (el.type === "grid" && el.addRows && v && typeof v === "object" && !Array.isArray(v)) {
         const kept = Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([, cells]) => cells && typeof cells === "object" && Object.values(cells).some((c) => c !== "" && c !== undefined)));
@@ -383,11 +384,11 @@ export function resolveLogic(survey: Survey, answers: Answers, options: LogicOpt
         into.choiceStates[el.id] = states;
         if (v !== undefined) v = withoutHidden(v as AnswerValue, el, states);
       }
-      if (v !== undefined) into.answers[el.id] = v;
+      if (v !== undefined) setOwn(into.answers, el.id, v);
       // The text typed into "Other" goes with the answer only while "Other" is picked.
       if ("other" in el && el.other && v !== undefined && (Array.isArray(v) ? (v as unknown[]).includes(OTHER_CHOICE) : v === OTHER_CHOICE)) {
-        const text = source[otherKey(el.id)];
-        if (typeof text === "string" && text !== "") into.answers[otherKey(el.id)] = text;
+        const text = own(source, otherKey(el.id));
+        if (typeof text === "string" && text !== "") setOwn(into.answers, otherKey(el.id), text);
       }
     }
   };
@@ -400,9 +401,9 @@ export function resolveLogic(survey: Survey, answers: Answers, options: LogicOpt
   const variables: Record<string, unknown> = {};
   for (const [name, expr] of Object.entries(opts.variables ?? {})) {
     try {
-      variables[name] = toAnswerValue(evaluateNode(compileExpression(expr), effective, opts));
+      setOwn(variables, name, toAnswerValue(evaluateNode(compileExpression(expr), effective, opts)));
     } catch {
-      variables[name] = null;
+      setOwn(variables, name, null);
     }
   }
   return {

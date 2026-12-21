@@ -161,8 +161,9 @@ export function answerLimitIssues(answers: unknown, limits: Partial<AnswerLimits
       if (isObject(value)) for (const [k, v] of Object.entries(value)) lists(v, [...path, k]);
       return;
     }
-    // A list of objects is a repeating panel's items (or files); a list of strings is choices or tags.
-    const repeat = value.length > 0 && value.every((v) => isObject(v) && !("url" in v));
+    // A list of objects is a repeating panel's items (or files, far fewer than the limit); a list of strings is choices
+    // or tags. The survey isn't known here, so the keys of the objects can't tell them apart.
+    const repeat = value.length > 0 && value.every(isObject);
     const max = repeat ? l.repeatItems : l.arrayLength;
     if (value.length > max) add({ path, message: repeat ? `More than ${max} items` : `More than ${max} values` });
     value.forEach((v, i) => lists(v, [...path, i]));

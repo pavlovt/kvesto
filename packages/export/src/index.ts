@@ -3,7 +3,7 @@
  * for the `.xlsx` format (an uncompressed zip of SpreadsheetML parts). The
  * columns are the same as the CSV export's (`exportTable` in the core).
  */
-import { allQuestions, exportTable, locationFeature, textOf, validateLocation, type ExportOptions, type Survey, type SurveyResponse } from "@kvesto/core";
+import { allQuestions, exportTable, locationFeature, own, textOf, validateLocation, type ExportOptions, type Survey, type SurveyResponse } from "@kvesto/core";
 
 export interface XlsxOptions extends ExportOptions {
   /** Worksheet name. Default: the survey id (Excel allows 31 characters, and not `\ / ? * [ ] :`). */
@@ -172,13 +172,13 @@ export function responsesToGeoJson(survey: Survey, responses: SurveyResponse[], 
   const features: GeoJsonCollection["features"] = [];
   for (const response of responses) {
     for (const q of questions) {
-      const feature = locationFeature(response.answers[q.id], {
+      const feature = locationFeature(own(response.answers, q.id), {
         responseId: response.id,
         questionId: q.id,
         question: textOf(q.title, options.locale ?? survey.defaultLocale, survey.defaultLocale),
         createdAt: response.createdAt,
       });
-      if (feature && validateLocation(q as never, response.answers[q.id]) === null) features.push(feature);
+      if (feature && validateLocation(q as never, own(response.answers, q.id)) === null) features.push(feature);
     }
   }
   return { type: "FeatureCollection", features };

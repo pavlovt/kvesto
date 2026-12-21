@@ -4,7 +4,7 @@
  * responses. Used by the dashboard's table view and by exports.
  */
 import { labelsFor } from "./i18n.js";
-import { OTHER_SUFFIX, otherKey, allQuestions, localizeSurvey, textOf, walkElements, type Condition, type Question, type Survey, type SurveyResponse } from "@kvesto/schema";
+import { own, setOwn, OTHER_SUFFIX, otherKey, allQuestions, localizeSurvey, textOf, walkElements, type Condition, type Question, type Survey, type SurveyResponse } from "@kvesto/schema";
 import { evaluateCondition, repeatItems } from "./logic.js";
 import { formatAnswer } from "./piping.js";
 
@@ -41,7 +41,7 @@ export function responseColumns(survey: Survey, responses: SurveyResponse[] = []
         // Rows respondents added: one set of columns for each row key found in the responses.
         const declared = new Set(q.rows.map((r) => r.value));
         const added = q.addRows
-          ? [...new Set(responses.flatMap((r) => { const v = r.answers[q.id]; return v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v).filter((k) => !declared.has(k)) : []; }))]
+          ? [...new Set(responses.flatMap((r) => { const v = own(r.answers, q.id); return v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v).filter((k) => !declared.has(k)) : []; }))]
           : [];
         const rows = [...q.rows.map((r) => ({ value: r.value, label: textOf(r.label) })), ...added.map((k, i) => ({ value: k, label: labels.gridRow.replace("{n}", String(i + 1)) }))];
         return rows.flatMap((r) => q.columns.map((c) => ({ key: `${r.value}.${c.value}`, label: `${title}: ${r.label} / ${textOf(c.label)}` })));
@@ -72,9 +72,9 @@ export function responseColumns(survey: Survey, responses: SurveyResponse[] = []
   for (const chain of new Set([...chainOf.values()].map((c) => c.join(">")))) {
     const [outer, inner] = chain.split(">") as [string, string | undefined];
     for (const r of responses) {
-      const items = repeatItems(r.answers[outer]);
+      const items = repeatItems(own(r.answers, outer));
       bump(outer, items.length);
-      if (inner) for (const item of items) bump(inner, repeatItems(item[inner]).length);
+      if (inner) for (const item of items) bump(inner, repeatItems(own(item, inner)).length);
     }
   }
   const out: ResponseColumn[] = [];
@@ -118,24 +118,24 @@ export function responseRow(
   const row: Record<string, string> = {};
   for (const col of columns) {
     const q = questions.get(col.questionId);
-    const outerItem = col.repeat ? (repeatItems(response.answers[col.repeat.panelId])[col.repeat.index] ?? {}) : undefined;
-    const source = col.inner ? (repeatItems(outerItem?.[col.inner.panelId])[col.inner.index] ?? {}) : (outerItem ?? response.answers);
+    const outerItem = col.repeat ? (repeatItems(own(response.answers, col.repeat.panelId))[col.repeat.index] ?? {}) : undefined;
+    const source = col.inner ? (repeatItems(own(outerItem, col.inner.panelId))[col.inner.index] ?? {}) : (outerItem ?? response.answers);
     const prefix = col.repeat
       ? `${col.repeat.panelId}.${col.repeat.index + 1}.${col.inner ? `${col.inner.panelId}.${col.inner.index + 1}.` : ""}${col.questionId}`
       : col.questionId;
     const path = col.key === prefix ? [] : col.key.slice(prefix.length + 1).split(".");
     if (q && "other" in q && q.other && path.length === 1 && path[0] === OTHER_SUFFIX.slice(1)) {
       const text = source[otherKey(q.id)];
-      row[col.key] = typeof text === "string" ? text : "";
+      setOwn(row, col.key, typeof text === "string" ? text : "");
       continue;
     }
-    const value = source[col.questionId];
+    const value = own(source, col.questionId);
     if (values) {
       let v: unknown = value;
-      for (const p of path) v = v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>)[p] : undefined;
-      row[col.key] = v === undefined || v === null ? "" : Array.isArray(v) ? v.map((x) => (typeof x === "object" ? (x as { name?: string }).name ?? "" : String(x))).join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v);
+      for (const p of path) v = v && typeof v === "object" && !Array.isArray(v) ? own(v as Record<string, unknown>, p) : undefined;
+      setOwn(row, col.key, v === undefined || v === null ? "" : Array.isArray(v) ? v.map((x) => (typeof x === "object" ? (x as { name?: string }).name ?? "" : String(x))).join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v));
     } else {
-      row[col.key] = formatAnswer(q, value, path);
+      setOwn(row, col.key, formatAnswer(q, value, path));
     }
   }
   return row;
@@ -166,7 +166,7 @@ export function filterResponses(responses: SurveyResponse[], filter: ResponseFil
     if (from && r.createdAt < from) return false;
     if (until && r.createdAt > until) return false;
     const h = (r.meta?.hidden ?? {}) as Record<string, unknown>;
-    if (Object.entries(hidden).some(([k, v]) => v !== "" && h[k] !== v)) return false;
+    if (Object.entries(hidden).some(([k, v]) => v !== "" && own(h, k) !== v)) return false;
     if (where && !evaluateCondition(where, r.answers)) return false;
     return true;
   });

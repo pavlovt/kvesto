@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { Survey } from "@kvesto/schema";
 import { createAuditLog } from "../src/audit.js";
 import { createWebhookDispatcher } from "../src/webhooks.js";
+import { memoryFileStore } from "../src/file-store.js";
 import { QuotaFullError, ResponseCompleteError, SurveyFullError } from "../src/repository.js";
 import { backends } from "./backends.js";
 import type { DrizzleRepository } from "../src/index.js";
@@ -177,6 +178,35 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
     expect(await repo.loadFile("s", lost.id)).toBeNull();
     expect(await repo.deleteFiles("s", [kept.id])).toBe(1);
     expect(await repo.loadFile("s", kept.id)).toBeNull();
+  });
+
+  it("deletes the files of a survey that no response of the survey mentions (M93)", async () => {
+    const store = memoryFileStore();
+    const repo = await make({ fileStore: store });
+    await repo.createSurvey(survey("s"));
+    await repo.createSurvey(survey("t"));
+    const put = (surveyId: string) => repo.saveFile({ surveyId, questionId: "f", name: "a.png", type: "image/png", size: 3 }, new Uint8Array([1, 2, 3]));
+    const free = await put("s");
+    const kept = await put("s");
+    const other = await put("t");
+    const alsoFree = await put("s");
+    expect(await repo.deleteUnreferencedFiles("s", [])).toBe(0);
+    // A response of the same survey keeps its file, one of another survey that holds the id keeps nothing.
+    await repo.saveResponse("s", { answers: { f: [{ url: `/surveys/s/files/${kept.id}` }] } });
+    await repo.saveResponse("t", { answers: { f: [{ url: `/surveys/s/files/${free.id}` }] } });
+    // The ids of another survey are not touched, and neither are files that are not named.
+    expect(await repo.deleteUnreferencedFiles("s", [free.id, kept.id, other.id, "missing"])).toBe(1);
+    expect(await repo.loadFile("s", free.id)).toBeNull();
+    expect(await repo.loadFile("s", kept.id)).not.toBeNull();
+    expect(await repo.loadFile("t", other.id)).not.toBeNull();
+    expect(await repo.loadFile("s", alsoFree.id)).not.toBeNull();
+    // With a file store the object goes only with the deleted file.
+    expect([...store.objects.keys()].sort()).toEqual([`s/${alsoFree.id}`, `s/${kept.id}`, `t/${other.id}`].sort());
+    // Once the last response that names a file is gone, the file can go.
+    const [mine] = await repo.listResponses("s");
+    await repo.deleteResponse("s", mine!.id);
+    expect(await repo.deleteUnreferencedFiles("s", [kept.id])).toBe(1);
+    expect([...store.objects.keys()]).not.toContain(`s/${kept.id}`);
   });
 
   it("keeps tokens, an audit chain, library items and reports", async () => {

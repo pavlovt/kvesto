@@ -2,7 +2,7 @@
  * Responses as CSV. Columns come from `responseColumns`, so the CSV, the
  * dashboard table and the Excel export (in `@kvesto/export`) agree.
  */
-import { walkElements, type Survey, type SurveyResponse } from "@kvesto/schema";
+import { own, setOwn, walkElements, type Survey, type SurveyResponse } from "@kvesto/schema";
 import { responseColumns, responseRow } from "./table.js";
 
 export interface ExportOptions {
@@ -27,7 +27,7 @@ function exportLayout(survey: Survey, responses: SurveyResponse[], options: Expo
       r.id,
       r.createdAt,
       r.status ?? "complete",
-      ...columns.map((c) => cells[c.key] ?? ""),
+      ...columns.map((c) => own(cells, c.key) ?? ""),
       ...hidden.map((name) => (typeof h[name] === "string" ? (h[name] as string) : "")),
     ];
   };
@@ -73,7 +73,7 @@ export function columnShapeKeys(survey: Survey): string[] {
 /** What `columnShapeKeys` names from one response: pass these, for every response, to `csvWriter`. */
 export function columnShape(response: SurveyResponse, keys: string[]): SurveyResponse {
   const answers: SurveyResponse["answers"] = {};
-  for (const key of keys) if (response.answers[key] !== undefined) answers[key] = response.answers[key];
+  for (const key of keys) if (own(response.answers, key) !== undefined) setOwn(answers, key, own(response.answers, key)!);
   return { ...response, answers, meta: undefined } as SurveyResponse;
 }
 /**

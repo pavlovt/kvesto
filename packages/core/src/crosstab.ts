@@ -3,7 +3,7 @@
  * funnel of where people stop, and score trends over time. All of it takes the survey and its responses, runs
  * anywhere, and counts only what respondents answered.
  */
-import { allQuestions, localizeSurvey, textOf, type Question, type Survey, type SurveyResponse } from "@kvesto/schema";
+import { own, setOwn, allQuestions, localizeSurvey, textOf, type Question, type Survey, type SurveyResponse } from "@kvesto/schema";
 import { ratingMetric, type MetricSummary } from "./summary.js";
 
 // ── Statistics ──
@@ -204,8 +204,8 @@ export function crossTab(survey: Survey, responses: SurveyResponse[], rowId: str
   let base = 0;
   for (const r of responses) {
     if (options.status !== "all" && r.status === "partial") continue;
-    const rows = row.of(r.answers[rowId]).filter((v) => rowIndex.has(v));
-    const cols = column.of(r.answers[columnId]).filter((v) => colIndex.has(v));
+    const rows = row.of(own(r.answers, rowId)).filter((v) => rowIndex.has(v));
+    const cols = column.of(own(r.answers, columnId)).filter((v) => colIndex.has(v));
     if (!rows.length || !cols.length) continue;
     base++;
     for (const rv of rows) for (const cv of cols) counts[rowIndex.get(rv)!]![colIndex.get(cv)!]!++;
@@ -313,7 +313,7 @@ export function timingsOf(response: SurveyResponse): Record<string, number> {
   const raw = (response.meta as { timings?: unknown } | undefined)?.timings;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const out: Record<string, number> = {};
-  for (const [id, v] of Object.entries(raw as Record<string, unknown>)) if (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 86_400) out[id] = v;
+  for (const [id, v] of Object.entries(raw as Record<string, unknown>)) if (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 86_400) setOwn(out, id, v);
   return out;
 }
 
@@ -337,7 +337,7 @@ export function timingSummary(survey: Survey, responses: SurveyResponse[], local
 /** The total seconds a response took, from its page times, or null when none were recorded. */
 export function totalSeconds(response: SurveyResponse, survey: Survey): number | null {
   const t = timingsOf(response);
-  const pages = survey.pages.map((p) => t[p.id]).filter((v): v is number => v !== undefined);
+  const pages = survey.pages.map((p) => own(t, p.id)).filter((v): v is number => v !== undefined);
   return pages.length ? pages.reduce((a, b) => a + b, 0) : null;
 }
 
@@ -403,7 +403,7 @@ export function metricTrend(survey: Survey, responses: SurveyResponse[], questio
   if (!q || q.type !== "rating" || !q.metric) return [];
   const byPeriod = new Map<string, number[]>();
   for (const r of responses) {
-    const v = r.answers[questionId];
+    const v = own(r.answers, questionId);
     if (typeof v !== "number" || r.status === "partial") continue;
     const key = periodStart(r.createdAt, period);
     byPeriod.set(key, [...(byPeriod.get(key) ?? []), v]);

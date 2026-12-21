@@ -1469,11 +1469,11 @@ const uniqueValues = (items: { value: string }[]) => new Set(items.map((i) => i.
  * parts (conditions, panels, repeat items) would overflow the stack long before a `superRefine` ran.
  * Keeps the input and output types of `schema`.
  */
-function depthChecked<T extends z.ZodType>(schema: T, jsonDepth: number) {
+function depthChecked<T extends z.ZodType>(schema: T, jsonDepth: number, prepare: (value: unknown) => unknown = (v) => v) {
   return z.preprocess<unknown, T, z.input<T>>((value, ctx) => {
     const issue = jsonDepthIssue(value, jsonDepth);
     if (issue) ctx.addIssue({ code: "custom", ...issue, input: value });
-    return value;
+    return issue ? value : prepare(value);
   }, schema);
 }
 
@@ -2227,11 +2227,50 @@ export const FileAnswerSchema = z.object({
   url: z.string().min(1),
 });
 
+/** `record[key]` when the record has `key` as its own property: an id such as `constructor` must not read `Object.prototype` (S26). */
+export function own<T>(record: Readonly<Record<string, T>> | null | undefined, key: string): T | undefined {
+  return record != null && Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
+/** `record[key] = value` as an own property, also when `key` is `__proto__` (an assignment would replace the prototype). */
+export function setOwn<T>(record: Record<string, T>, key: string, value: T): void {
+  if (key === "__proto__") Object.defineProperty(record, key, { value, writable: true, enumerable: true, configurable: true });
+  else record[key] = value;
+}
+
+/**
+ * Zod leaves a `__proto__` key out of a record it parses, but answers are keyed by question ids and choice values, which
+ * may be `__proto__` (S26). So `AnswersSchema` first renames every `__proto__` key to this stand-in (not a valid id),
+ * the value is checked like any other, and `ownKeyRecord` puts the key back as an own property.
+ */
+const PROTO_STAND_IN = "\u0000__proto__";
+
+/** `value` with every `__proto__` key, at any depth, renamed to `PROTO_STAND_IN`; `value` itself when it has none. */
+function standInProtoKeys(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    const out = value.map(standInProtoKeys);
+    return out.some((v, i) => v !== value[i]) ? out : value;
+  }
+  if (!value || typeof value !== "object") return value;
+  const entries = Object.entries(value).map(([k, v]) => [k === "__proto__" ? PROTO_STAND_IN : k, standInProtoKeys(v)] as const);
+  // `Object.fromEntries` makes every key an own property and keeps the order.
+  return Object.hasOwn(value, "__proto__") || entries.some(([k, v]) => v !== (value as Record<string, unknown>)[k]) ? Object.fromEntries(entries) : value;
+}
+
+/** `z.record(z.string(), value)` that gives a key `PROTO_STAND_IN` back its name, `__proto__`, as an own property. */
+function ownKeyRecord<V extends z.ZodType>(value: V) {
+  return z
+    .record(z.string(), value)
+    .overwrite((out) =>
+      Object.hasOwn(out, PROTO_STAND_IN) ? Object.fromEntries(Object.entries(out).map(([k, v]) => [k === PROTO_STAND_IN ? "__proto__" : k, v])) : out,
+    );
+}
+
 /** A matrix answer: row value → column value (or values with `multiple`). */
-export const MatrixAnswerSchema = z.record(z.string(), z.union([z.string(), z.array(z.string())]));
+export const MatrixAnswerSchema = ownKeyRecord(z.union([z.string(), z.array(z.string())]));
 
 /** A grid answer: row value → column value → cell value. */
-export const GridAnswerSchema = z.record(z.string(), z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])));
+export const GridAnswerSchema = ownKeyRecord(ownKeyRecord(z.union([z.string(), z.number(), z.boolean()])));
 
 /**
  * A location answer: a GeoJSON geometry (`[longitude, latitude]` positions) and, for a point taken from the
@@ -2266,10 +2305,7 @@ export type RepeatItem = {
 export const RepeatItemSchema: z.ZodType<RepeatItem> = z
   .lazy(() =>
     // A repeating panel inside a repeating panel keeps its items under its own id, inside the outer item.
-    z.record(
-      z.string(),
-      z.union([ItemAnswerValueSchema, z.array(RepeatItemSchema)]),
-    ),
+    ownKeyRecord(z.union([ItemAnswerValueSchema, z.array(RepeatItemSchema)])),
   )
   .meta({
     id: "RepeatItem",
@@ -2299,10 +2335,11 @@ export const AnswerValueSchema = z.union([
 ]);
 
 export const AnswersSchema = depthChecked(
-  z.record(z.string(), AnswerValueSchema).superRefine((answers, ctx) => {
+  ownKeyRecord(AnswerValueSchema).superRefine((answers, ctx) => {
     for (const issue of answerLimitIssues(answers)) ctx.addIssue({ code: "custom", ...issue });
   }),
   ANSWER_LIMITS.jsonDepth,
+  standInProtoKeys,
 );
 
 /** Whether a response was submitted, or saved along the way so the respondent can come back. */

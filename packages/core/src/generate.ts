@@ -5,7 +5,7 @@
  * response that is still not valid is dropped, so what comes back is what the server would accept.
  */
 import { ITEM_CHOICE, isQuestion, type Answers, type AnswerValue, type Choice, type Panel, type Question, type Survey } from "@kvesto/schema";
-import { resolveChoiceLists } from "@kvesto/schema";
+import { own, resolveChoiceLists, setOwn } from "@kvesto/schema";
 import { resolveLogic } from "./logic.js";
 import { validateAnswers } from "./validate.js";
 import { maxdiffDesign } from "./maxdiff.js";
@@ -157,7 +157,7 @@ function answerFor(q: Question, r: Rng): AnswerValue | undefined {
       return q.consent ? true : r() < 0.5;
     case "matrix": {
       const out: Record<string, string | string[]> = {};
-      for (const row of q.rows) out[row.value] = q.multiple ? [pick(r, q.columns).value] : pick(r, q.columns).value;
+      for (const row of q.rows) setOwn(out, row.value, q.multiple ? [pick(r, q.columns).value] : pick(r, q.columns).value);
       return out as AnswerValue;
     }
     case "multi-text":
@@ -166,11 +166,15 @@ function answerFor(q: Question, r: Rng): AnswerValue | undefined {
       const rows = q.addRows ? Array.from({ length: Math.max(q.minRows ?? 1, int(r, 1, Math.min(q.maxRows ?? 3, 3))) }, (_, i) => `r${i + 1}`) : q.rows.map((x) => x.value);
       const out: Record<string, Record<string, string | number | boolean>> = {};
       for (const row of rows) {
-        out[row] = Object.fromEntries(
-          q.columns.map((c) => [
-            c.value,
-            c.cellType === "number" ? int(r, 0, 100) : c.cellType === "boolean" ? r() < 0.5 : c.cellType === "dropdown" ? pick(r, c.choices ?? []).value : words(r, 1),
-          ]),
+        setOwn(
+          out,
+          row,
+          Object.fromEntries(
+            q.columns.map((c) => [
+              c.value,
+              c.cellType === "number" ? int(r, 0, 100) : c.cellType === "boolean" ? r() < 0.5 : c.cellType === "dropdown" ? pick(r, c.choices ?? []).value : words(r, 1),
+            ]),
+          ),
         );
       }
       return out as AnswerValue;
@@ -227,20 +231,21 @@ function fill(elements: readonly unknown[], r: Rng, answers: Answers): void {
       if (panel.repeat) {
         const min = panel.repeat.min ?? 0;
         const max = panel.repeat.max ?? 3;
-        const picked = panel.repeat.from ? (Array.isArray(answers[panel.repeat.from]) ? (answers[panel.repeat.from] as string[]) : [answers[panel.repeat.from]].filter((x): x is string => typeof x === "string")) : null;
+        const from = panel.repeat.from ? own(answers, panel.repeat.from) : undefined;
+        const picked = panel.repeat.from ? (Array.isArray(from) ? (from as string[]) : [from].filter((x): x is string => typeof x === "string")) : null;
         const n = picked ? Math.min(picked.length, max) : int(r, Math.max(min, 1), Math.max(min, Math.min(max, 3)));
-        answers[panel.id] = Array.from({ length: n }, (_, i) => {
+        setOwn(answers, panel.id, Array.from({ length: n }, (_, i) => {
           const item: Answers = picked ? { [ITEM_CHOICE]: picked[i]! } : {};
           for (const q of flat(panel.elements)) {
             const v = answerFor(q, r);
-            if (v !== undefined) item[q.id] = v;
+            if (v !== undefined) setOwn(item, q.id, v);
           }
           return item;
-        }) as unknown as AnswerValue;
+        }) as unknown as AnswerValue);
       } else fill(panel.elements, r, answers);
-    } else if (isQuestion(el) && answers[el.id] === undefined) {
+    } else if (isQuestion(el) && own(answers, el.id) === undefined) {
       const v = answerFor(el, r);
-      if (v !== undefined) answers[el.id] = v;
+      if (v !== undefined) setOwn(answers, el.id, v);
     }
   }
 }

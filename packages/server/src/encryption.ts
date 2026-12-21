@@ -5,6 +5,7 @@
  * run `reencrypt`, then drop the old one.
  */
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { mapAnswersAt, type AnswerFacts } from "@kvesto/core";
 
 export interface EncryptionOptions {
   /** Keys by id: 32 bytes each, as a Buffer or base64. Ids are letters, digits, `-` and `_`. */
@@ -106,20 +107,13 @@ export function createEncryption(options: EncryptionOptions): Encryption {
   };
 }
 
-/** The answers with `fn` applied to the values of these question ids (also inside repeat items). */
-export function mapAnswerValues(answers: Record<string, unknown>, ids: Set<string>, fn: (value: unknown) => unknown): Record<string, unknown> {
-  if (!ids.size) return answers;
-  const walk = (record: Record<string, unknown>): Record<string, unknown> =>
-    Object.fromEntries(
-      Object.entries(record).map(([k, v]) => {
-        if (ids.has(k)) return [k, v === undefined || v === null ? v : fn(v)];
-        if (Array.isArray(v) && v.length && v.every((x) => x && typeof x === "object" && !Array.isArray(x) && !("url" in x))) {
-          return [k, v.map((item) => walk(item as Record<string, unknown>))];
-        }
-        return [k, v];
-      }),
-    );
-  return walk(answers);
+/**
+ * The answers with `fn` applied to the values of these question ids (also inside repeat items). Where a repeating panel
+ * is, and which answers are one question's, comes from the survey (`facts`); what sits under a key the survey does not
+ * have stays as it is: guessing there could seal a file's `url` or `name`.
+ */
+export function mapAnswerValues(answers: Record<string, unknown>, ids: Set<string>, fn: (value: unknown) => unknown, facts: AnswerFacts): Record<string, unknown> {
+  return ids.size ? mapAnswersAt(answers, ids, facts, fn, "keep") : answers;
 }
 
 /** A text column (a webhook secret, a contact's address or name) as it is stored: sealed when encryption is on. */
@@ -140,7 +134,7 @@ export const REENCRYPT_PAGE = 500;
  * (stored before encryption, or before the question was marked) sealed; `null` when nothing changes. Values under the
  * current key stay as they are. Text that only looks encrypted is left alone, as when reading.
  */
-export function rekeyAnswers(enc: Encryption, answers: Record<string, unknown>, pii: Set<string>): Record<string, unknown> | null {
+export function rekeyAnswers(enc: Encryption, answers: Record<string, unknown>, pii: Set<string>, facts: AnswerFacts): Record<string, unknown> | null {
   let changed = false;
   const rekey = (v: unknown, strict: boolean): unknown => {
     if (typeof v === "string") {
@@ -160,11 +154,16 @@ export function rekeyAnswers(enc: Encryption, answers: Record<string, unknown>, 
     if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, rekey(x, strict || pii.has(k))]));
     return v;
   };
-  const out = mapAnswerValues(rekey(answers, false) as Record<string, unknown>, pii, (v) => {
-    if (enc.keyOf(v) !== null) return v;
-    changed = true;
-    return enc.sealValue(v);
-  });
+  const out = mapAnswerValues(
+    rekey(answers, false) as Record<string, unknown>,
+    pii,
+    (v) => {
+      if (enc.keyOf(v) !== null) return v;
+      changed = true;
+      return enc.sealValue(v);
+    },
+    facts,
+  );
   return changed ? out : null;
 }
 

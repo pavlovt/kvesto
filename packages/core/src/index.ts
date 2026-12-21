@@ -21,6 +21,7 @@ export { filterResponses, responseColumns, responseRow, type ResponseColumn, typ
 export { columnShape, columnShapeKeys, csvWriter, exportTable, responsesToCsv, safeCell, type ExportOptions } from "./export.js";
 export { answerSchema, answersJsonSchema, surveyFromJsonSchema } from "./json-schema-interop.js";
 export { maskAnswers, maskResponse, MASKED, piiQuestions } from "./privacy.js";
+export { answerFacts, fileUrlsIn, mapAnswersAt, mapFileAnswers, type AnswerFacts, type StoredFileAnswer } from "./answer-facts.js";
 
 export { generateResponses, type GenerateOptions } from "./generate.js";
 export { diffSurveys, type ElementChange, type SurveyDiff } from "./diff.js";

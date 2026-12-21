@@ -1,6 +1,7 @@
 /**
  * The research question types (M55): constant sum, hotspot, card sort and MaxDiff.
  */
+import { own, setOwn } from "@kvesto/schema";
 import type { AnswerValue, CardSortQuestion, ConstantSumQuestion, HotspotQuestion, MaxDiffQuestion, LocalizedText } from "@kvesto/schema";
 import type { Labels } from "./i18n.js";
 import { maxdiffDesign } from "./maxdiff.js";
@@ -48,7 +49,7 @@ export function renderConstantSum(ctx: ResearchContext, q: ConstantSumQuestion, 
     input.addEventListener("input", () => {
       const next = { ...current(lastState) };
       if (input.value === "") delete next[c.value];
-      else next[c.value] = input.value;
+      else setOwn(next, c.value, input.value);
       b.set(Object.keys(next).length ? next : undefined);
     });
     inputs.push([input, c.value]);
@@ -161,7 +162,7 @@ export function renderCardSort(ctx: ResearchContext, q: CardSortQuestion, qid: s
     if (!enabled) return;
     const next = { ...sorted(lastState) };
     if (group === "") delete next[card];
-    else next[card] = group;
+    else setOwn(next, card, group);
     b.set(Object.keys(next).length ? next : undefined);
   };
   const items = new Map<string, { li: HTMLElement; select: HTMLSelectElement }>();
@@ -185,13 +186,13 @@ export function renderCardSort(ctx: ResearchContext, q: CardSortQuestion, qid: s
       const { li, select } = items.get(c.value)!;
       li.setAttribute("draggable", String(enabled));
       select.disabled = !enabled;
-      const target = lists.get(where[c.value] ?? "") ?? poolList;
+      const target = lists.get(own(where, c.value) ?? "") ?? poolList;
       if (li.parentElement !== target) {
         const hadFocus = doc.activeElement === select;
         target.append(li);
         if (hadFocus) select.focus();
       }
-      select.value = where[c.value] ?? "";
+      select.value = own(where, c.value) ?? "";
     }
   };
 }

@@ -69,6 +69,13 @@ describe("answer limits", () => {
     expect(answerLimitIssues({ kids: [{ n: "a", tags: ["x"] }], m: { r1: "c1" } })).toEqual([]);
   });
 
+  it("limits a list of objects to the repeat items whatever their keys, a list of strings to the values (M93)", () => {
+    const withUrl = Array.from({ length: 501 }, (_, i) => ({ url: `/surveys/s/files/${i}` }));
+    expect(messages(answerLimitIssues({ links: withUrl }))).toEqual(["More than 500 items"]);
+    expect(answerLimitIssues({ links: withUrl.slice(0, 500) })).toEqual([]);
+    expect(answerLimitIssues({ tags: Array.from({ length: 501 }, (_, i) => String(i)) })).toEqual([]);
+  });
+
   it("is part of AnswersSchema", () => {
     expect(AnswersSchema.safeParse({ a: "x".repeat(100_001) }).success).toBe(false);
     expect(AnswersSchema.safeParse({ a: "x".repeat(1000) }).success).toBe(true);

@@ -5,7 +5,7 @@
  * question becomes one 0/1 variable per choice; ratings, sliders and yes/no are numbers; the rest is text.
  * No dependencies: the binary formats are written here.
  */
-import { OTHER_SUFFIX, allQuestions, localizeSurvey, responseColumns, responseRow, safeCell, textOf, type Question, type Survey, type SurveyResponse } from "@kvesto/core";
+import { OTHER_SUFFIX, allQuestions, own, localizeSurvey, responseColumns, responseRow, safeCell, textOf, type Question, type Survey, type SurveyResponse } from "@kvesto/core";
 
 export interface StatsOptions {
   /** Labels in this locale (default: the survey's). */
@@ -69,7 +69,7 @@ export function statTable(survey: Survey, responses: SurveyResponse[], options: 
 
   for (const col of columns) {
     const q = questions.get(col.questionId);
-    const texts = cells.map((c) => c[col.key] ?? "");
+    const texts = cells.map((c) => own(c, col.key) ?? "");
     const key = col.key;
     const label = col.label;
     const path = key.split(".");
@@ -134,11 +134,11 @@ export function statTable(survey: Survey, responses: SurveyResponse[], options: 
     }
   }
   for (const name of survey.hiddenFields ?? []) {
-    add(`hidden_${name}`, `Hidden field ${name}`, "string", responses.map((r) => ((r.meta?.hidden as Record<string, unknown> | undefined)?.[name] as string | undefined) ?? ""));
+    add(`hidden_${name}`, `Hidden field ${name}`, "string", responses.map((r) => (own(r.meta?.hidden as Record<string, unknown> | undefined, name) as string | undefined) ?? ""));
   }
   if (options.weights) {
     const w = options.weights;
-    out.push({ name: "weight", label: "Response weight", kind: "number", values: responses.map((r) => (typeof w === "function" ? w(r) : w[r.id]) ?? 1) });
+    out.push({ name: "weight", label: "Response weight", kind: "number", values: responses.map((r) => (typeof w === "function" ? w(r) : own(w, r.id)) ?? 1) });
   }
   return out;
 }

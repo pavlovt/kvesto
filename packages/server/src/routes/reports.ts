@@ -1,5 +1,5 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import { allQuestions, buildReport, DEFAULT_REPORT_MINIMUM, reportQuestions, type ReportConfig, type Survey, type SurveyResponse } from "@kvesto/core";
+import { allQuestions, buildReport, DEFAULT_REPORT_MINIMUM, reportQuestions, setOwn, type ReportConfig, type Survey, type SurveyResponse } from "@kvesto/core";
 import { newReportToken, parseReportToken } from "../reports.js";
 import type { ReportStore } from "../repository.js";
 import { userOf } from "../workspaces.js";
@@ -19,8 +19,8 @@ export function reportReader(survey: Survey, config: ReportConfig): (r: SurveyRe
   return (r) => {
     const answers: SurveyResponse["answers"] = {};
     for (const [id, value] of Object.entries(r.answers)) {
-      if (keep.has(id)) answers[id] = value;
-      else if (marked.has(id) && value !== undefined && value !== null && value !== "" && !(Array.isArray(value) && value.length === 0)) answers[id] = true;
+      if (keep.has(id)) setOwn(answers, id, value);
+      else if (marked.has(id) && value !== undefined && value !== null && value !== "" && !(Array.isArray(value) && value.length === 0)) setOwn(answers, id, true);
     }
     return { ...r, answers };
   };

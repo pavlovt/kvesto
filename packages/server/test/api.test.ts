@@ -2333,3 +2333,68 @@ describe("sign-in with OpenID Connect", () => {
     expect((await (await send("GET", "/openapi.json")).json()).paths).not.toHaveProperty(["/auth/login"]);
   });
 });
+
+describe("question ids that are Object.prototype names (S26)", () => {
+  const proto = {
+    schemaVersion: 1,
+    id: "proto",
+    title: "Prototype ids",
+    pages: [
+      {
+        id: "constructor",
+        elements: [
+          { id: "constructor", type: "text", title: "Name" },
+          { id: "__proto__", type: "single-choice", title: "Pick", required: true, choices: [{ value: "toString", label: "To string" }, { value: "valueOf", label: "Value of" }] },
+          { id: "toString", type: "text", title: "Why {__proto__}?", visibleIf: { question: "__proto__", op: "eq", value: "toString" } },
+          { id: "hasOwnProperty", type: "matrix", title: "Rate", rows: [{ value: "__proto__", label: "Row P" }], columns: [{ value: "constructor", label: "C" }] },
+        ],
+      },
+    ],
+  };
+  // Raw JSON: an object literal with a `__proto__` key would set the prototype instead.
+  const post = (json: string) => app.request("/surveys/proto/responses", { method: "POST", body: json, headers: { "content-type": "application/json" } });
+
+  it("validates, stores, lists, sums up and exports the answers", async () => {
+    expect((await send("POST", "/surveys", proto)).status).toBe(201);
+    const missing = await post('{"answers":{"constructor":"Ann"}}');
+    expect(missing.status).toBe(400);
+    expect((await missing.json()).issues.map((i: { path: string[] }) => i.path.join("."))).toEqual(["answers.__proto__"]);
+    expect((await post('{"answers":{"__proto__":"nope"}}')).status).toBe(400);
+    expect((await post('{"answers":{"__proto__":"valueOf"}}')).status).toBe(201);
+    const full = await post('{"answers":{"__proto__":"toString","constructor":"Ann","toString":"why","hasOwnProperty":{"__proto__":"constructor"}}}');
+    expect(full.status).toBe(201);
+
+    const { items } = (await (await send("GET", "/surveys/proto/responses")).json()) as { items: SurveyResponse[] };
+    expect(items.map((r) => JSON.stringify(r.answers))).toEqual([
+      '{"constructor":"Ann","__proto__":"toString","toString":"why","hasOwnProperty":{"__proto__":"constructor"}}',
+      '{"__proto__":"valueOf"}',
+    ]);
+
+    const body = await (await send("GET", "/surveys/proto/summary")).json();
+    expect(body.total).toBe(2);
+    const pick = body.questions.find((q: { question: { id: string } }) => q.question.id === "__proto__");
+    expect(pick.counts.map((c: { count: number }) => c.count)).toEqual([1, 1]);
+    expect(body.questions.find((q: { question: { id: string } }) => q.question.id === "constructor").answered).toBe(1);
+    expect((await (await send("GET", "/surveys/proto/summary?answer=__proto__:valueOf")).json()).total).toBe(1);
+
+    const csv = await (await send("GET", "/surveys/proto/responses.csv")).text();
+    expect(csv.split("\r\n")[0]).toBe("id,submitted,status,Name,Pick,Why {__proto__}?,Rate: Row P");
+    expect(csv).toContain(",Ann,To string,why,C");
+    expect(csv).toContain(",,Value of,,");
+    expect(csv).not.toMatch(/function|\[object/);
+    expect(({} as Record<string, unknown>).toString).toBe(Object.prototype.toString);
+  });
+
+  it("mails the answers and counts quotas named like Object.prototype names", async () => {
+    const mails: { text: string }[] = [];
+    app = createApp({ repository: drizzleRepository(createSqliteDb(":memory:")), authorize: openAccess, sendMail: (m) => void mails.push(m) });
+    const quotas = [{ id: "toString", name: "T", when: { question: "__proto__", op: "eq", value: "toString" }, limit: 5, action: "end" }];
+    expect((await send("POST", "/surveys", { ...proto, quotas, settings: { notify: { to: ["owner@example.com"] } } })).status).toBe(201);
+    expect((await post('{"answers":{"__proto__":"valueOf"}}')).status).toBe(201);
+    await vi.waitFor(() => expect(mails).toHaveLength(1));
+    expect(mails[0]!.text).toContain("Pick: Value of");
+    expect(mails[0]!.text).not.toMatch(/function|\[object/);
+    const { items } = await (await send("GET", "/surveys/proto/quotas")).json();
+    expect(items).toMatchObject([{ id: "toString", count: 0, full: false }]);
+  });
+});

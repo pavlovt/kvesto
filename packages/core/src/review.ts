@@ -2,7 +2,7 @@
  * A response as something to read: for the review page before submitting, and for `mode: "display"`.
  * Every answer becomes lines of text, whatever the question type.
  */
-import { OTHER_CHOICE, otherKey, resolveChoiceLists, textOf, type Answers, type Page, type Panel, type Question, type RepeatItem, type Survey } from "@kvesto/schema";
+import { own, OTHER_CHOICE, otherKey, resolveChoiceLists, textOf, type Answers, type Page, type Panel, type Question, type RepeatItem, type Survey } from "@kvesto/schema";
 import type { ItemLogic, SurveyLogic } from "./logic.js";
 import { repeatItems } from "./logic.js";
 import { formatAnswer, formatComputed, pipeText, type PipeOptions } from "./piping.js";
@@ -41,7 +41,7 @@ export function answerLines(q: Question, value: unknown, answers: Answers, label
     case "matrix": {
       if (!isRecord(value)) return [];
       return q.rows.flatMap((row) => {
-        const cell = value[row.value];
+        const cell = own(value, row.value);
         const text = formatAnswer(q, value, [row.value], pipe);
         return cell === undefined ? [] : [`${textOf(row.label)}: ${text}`];
       });
@@ -100,7 +100,7 @@ export function reviewPages(survey: Survey, logic: SurveyLogic, labels: ReviewLa
         const panel = el as Panel;
         if (!panels.has(panel.id)) return [];
         if (!panel.repeat) return entries(panel.elements, answers, source, item, panels, questions, items, raw);
-        const list = repeatItems((raw as Answers)[panel.id]);
+        const list = repeatItems(own(raw as Answers, panel.id));
         const logics = items[panel.id] ?? [];
         return [
           {
@@ -120,7 +120,7 @@ export function reviewPages(survey: Survey, logic: SurveyLogic, labels: ReviewLa
       }
       const q = el as Question;
       if (!questions.has(q.id)) return [];
-      return [{ id: q.id, title: title(q.title, answers, item?.answers), lines: answerLines(q, source[q.id], source, labels, { ...options, ...(item ? { item: item.answers } : {}) }) }];
+      return [{ id: q.id, title: title(q.title, answers, item?.answers), lines: answerLines(q, own(source, q.id), source, labels, { ...options, ...(item ? { item: item.answers } : {}) }) }];
     });
   return survey.pages.flatMap((page, pageIndex): ReviewPage[] => {
     if (!logic.visiblePages.has(page.id)) return [];

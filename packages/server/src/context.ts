@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import type { Context } from "hono";
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import { checkQuestionTypes, formatBytes, piiQuestions, unknownFunctions, type Answers, type Survey, type SurveyResponse } from "@kvesto/core";
+import { answerFacts, checkQuestionTypes, fileUrlsIn, formatBytes, mapFileAnswers, piiQuestions, unknownFunctions, type AnswerFacts, type Answers, type Survey, type SurveyResponse } from "@kvesto/core";
 import { DEFAULT_BUDGETS, clientAddress, memoryRateLimitStore } from "./abuse.js";
 import type { AuditStore } from "./audit.js";
 import { openAccess, type KvestoAction } from "./auth.js";
@@ -49,13 +49,12 @@ export function createContext(app: OpenAPIHono, options: CreateAppOptions) {
   const signingSecret = options.signingSecret ?? randomBytes(32).toString("hex");
   // ── Uploads ──
   const FILE_PATH = /\/surveys\/([^/?]+)\/files\/([^/?]+)$/;
-  /**
-   * The survey and file ids of a URL that is one of this server's files: a path (`/surveys/S/files/F`), or an absolute
-   * URL on `publicUrl`'s origin or the request's. A respondent's URL to any other host is not ours. With neither origin
-   * known (the purge, without `publicUrl`) any host passes, so the files of a purged response are still removed.
-   */
   const FILE_BASE = "http://file.invalid";
-  const ownFile = (url: string, origin?: string): RegExpExecArray | null => {
+  /**
+   * The survey and file ids of a URL that is `/surveys/S/files/F`: a path, or an absolute http(s) URL whose origin
+   * `hostOk` accepts (a `data:` URL's "path" can end the same way, so it is refused).
+   */
+  const fileMatch = (url: string, hostOk: (origin: string) => boolean): RegExpExecArray | null => {
     let u: URL;
     try {
       u = new URL(url, FILE_BASE);
@@ -63,81 +62,82 @@ export function createContext(app: OpenAPIHono, options: CreateAppOptions) {
       return null;
     }
     const relative = u.origin === FILE_BASE && /^\/(?![/\\])/.test(url);
-    const own = [origin, options.publicUrl ? new URL(options.publicUrl).origin : undefined].filter((o): o is string => !!o);
-    // Without a request origin (the purge) any host passes, `publicUrl` or not: an older file's URL may be on the host
-    // the request had back then (behind a proxy, an internal one).
-    if (!relative && origin && !own.includes(u.origin)) return null;
-    if (!relative && !/^https?:$/.test(u.protocol)) return null;
+    if (!relative && (!/^https?:$/.test(u.protocol) || !hostOk(u.origin))) return null;
     return FILE_PATH.exec(u.pathname);
   };
+  /**
+   * A file of this server for signing and for the quota, which always have a request: a path, or an absolute URL on the
+   * request's origin or `publicUrl`'s. A respondent's URL to any other host is not ours, and must not be signed (the
+   * signature would hand that host a working link).
+   */
+  const ownFile = (url: string, origin: string): RegExpExecArray | null => {
+    const own = [origin, options.publicUrl ? new URL(options.publicUrl).origin : undefined];
+    return fileMatch(url, (o) => own.includes(o));
+  };
+  /**
+   * The file a URL names, for deleting: the same on every host. The host never protected a file (a path names it as
+   * well), and a file stored under an earlier host (behind a proxy, an internal one) is still that file. What protects it
+   * is that only a file answer names one, the survey in the path is the response's, and a file another response mentions
+   * is kept (`deleteUnreferencedFiles`).
+   */
+  const namedFile = (url: string): RegExpExecArray | null => fileMatch(url, () => true);
   const originOfRequest = (c: Context) => new URL(c.req.url).origin;
   /** A file's URL, signed for `uploads.signedUrls.ttlSeconds` when that is on. */
   const fileUrl = (url: string, surveyId: string, fileId: string) => {
     const ttl = options.uploads?.signedUrls?.ttlSeconds;
     return ttl ? `${url.split("?")[0]}?${signFileUrl(signingSecret, surveyId, fileId, Math.floor(Date.now() / 1000) + ttl)}` : url;
   };
-  /** The same answers with every file URL of this server signed again, for admins reading them later. */
-  const resignFiles = <T extends SurveyResponse>(response: T, origin?: string): T => {
+  /**
+   * The same answers with every file URL of this server signed again, for admins reading them later. What a file is
+   * comes from the survey's `facts`, not from a `url` key.
+   */
+  const resignFiles = <T extends SurveyResponse>(response: T, origin: string, facts: AnswerFacts): T => {
     if (!options.uploads?.signedUrls) return response;
-    const visit = (v: unknown): unknown => {
-      if (Array.isArray(v)) return v.map(visit);
-      if (!v || typeof v !== "object") return v;
-      const o = v as Record<string, unknown>;
-      const m = typeof o.url === "string" ? ownFile(o.url, origin) : null;
-      if (m && m[1] === response.surveyId) return { ...o, url: fileUrl(o.url as string, m[1]!, decodeURIComponent(m[2]!)) };
-      return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, visit(x)]));
-    };
-    return { ...response, answers: visit(response.answers) as Answers };
+    const answers = mapFileAnswers(response.answers, facts, (file) => {
+      const m = ownFile(file.url, origin);
+      return m && m[1] === response.surveyId ? { ...file, url: fileUrl(file.url, m[1]!, decodeURIComponent(m[2]!)) } : file;
+    });
+    return { ...response, answers: answers as Answers };
   };
   /** Bytes the files in these answers take (this server's files by their stored size, data: URLs by length). */
-  const answerFileBytes = async (surveyId: string, answers: Answers, origin?: string) => {
+  const answerFileBytes = async (survey: Survey, answers: Answers, origin: string) => {
     const ids: string[] = [];
     let inline = 0;
-    const visit = (v: unknown) => {
-      if (Array.isArray(v)) return v.forEach(visit);
-      if (!v || typeof v !== "object") return;
-      const o = v as Record<string, unknown>;
-      if (typeof o.url === "string") {
-        const m = ownFile(o.url, origin);
-        if (m && m[1] === surveyId) ids.push(decodeURIComponent(m[2]!));
-        else if (o.url.startsWith("data:")) inline += Math.floor(o.url.length * 0.75);
-        return;
-      }
-      Object.values(o).forEach(visit);
-    };
-    visit(answers);
-    const sizes = await repo.fileSizes(surveyId, [...new Set(ids)]);
+    mapFileAnswers(answers, answerFacts(survey), (file) => {
+      const m = ownFile(file.url, origin);
+      if (m && m[1] === survey.id) ids.push(decodeURIComponent(m[2]!));
+      else if (file.url.startsWith("data:")) inline += Math.floor(file.url.length * 0.75);
+      return file;
+    });
+    const sizes = await repo.fileSizes(survey.id, [...new Set(ids)]);
     return inline + Object.values(sizes).reduce((a, b) => a + b, 0);
   };
-  const overResponseQuota = async (surveyId: string, answers: Answers, origin?: string) => {
+  const overResponseQuota = async (survey: Survey, answers: Answers, origin: string) => {
     const quota = options.uploads?.responseQuota;
-    return quota !== undefined && (await answerFileBytes(surveyId, answers, origin)) > quota
+    return quota !== undefined && (await answerFileBytes(survey, answers, origin)) > quota
       ? { error: `The files of one response are limited to ${formatBytes(quota)}` }
       : null;
   };
   /** May this request see `pii` answers unmasked? */
   const canReadPii = async (c: Context, surveyId: string) => (await authorize(c, { action: "response:read-pii", surveyId })) === true;
-  /** File ids of this server that the answers refer to. */
-  const fileIdsIn = (surveyId: string, answers: Answers, origin?: string) => {
+  /** File ids of this survey that the answers name as files (by what the survey says is a file answer). */
+  const fileIdsIn = (surveyId: string, answers: Answers, facts: AnswerFacts) => {
     const ids: string[] = [];
-    const visit = (v: unknown) => {
-      if (Array.isArray(v)) return v.forEach(visit);
-      if (!v || typeof v !== "object") return;
-      const o = v as Record<string, unknown>;
-      const m = typeof o.url === "string" ? ownFile(o.url, origin) : null;
-      if (m) {
-        if (m[1] === surveyId) ids.push(decodeURIComponent(m[2]!));
-        return;
-      }
-      Object.values(o).forEach(visit);
-    };
-    visit(answers);
+    for (const url of fileUrlsIn(answers, facts)) {
+      const m = namedFile(url);
+      if (m && m[1] === surveyId) ids.push(decodeURIComponent(m[2]!));
+    }
     return [...new Set(ids)];
   };
-  /** Delete a response's files along with it. */
-  const deleteWithFiles = async (surveyId: string, deleted: SurveyResponse[], origin?: string) => {
-    const ids = [...new Set(deleted.flatMap((r) => fileIdsIn(surveyId, r.answers, origin)))];
-    if (ids.length) await repo.deleteFiles(surveyId, ids);
+  /**
+   * Delete a response's files along with it: those of them that no remaining response mentions. `survey` is the one
+   * the responses belong to; left out, it is loaded here.
+   */
+  const deleteWithFiles = async (surveyId: string, deleted: SurveyResponse[], survey?: Survey | null) => {
+    if (!deleted.length) return;
+    const facts = answerFacts(survey === undefined ? await repo.loadSurvey(surveyId) : survey);
+    const ids = [...new Set(deleted.flatMap((r) => fileIdsIn(surveyId, r.answers, facts)))];
+    if (ids.length) await repo.deleteUnreferencedFiles(surveyId, ids);
   };
   const authorize = options.authorize ?? openAccess;
   const guard = (method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, action: KvestoAction) =>

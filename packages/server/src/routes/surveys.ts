@@ -1,5 +1,5 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import { diffSurvey, surveyAvailability, matchesAnyTrigger, inSample, matchingQuotas, refusalOf, SurveySchema, surveyIssues, type Answers } from "@kvesto/core";
+import { diffSurvey, own, surveyAvailability, matchesAnyTrigger, inSample, matchingQuotas, refusalOf, SurveySchema, surveyIssues, type Answers } from "@kvesto/core";
 import type { Context } from "hono";
 import { startToken } from "../abuse.js";
 import { hiddenOf, timeLimitOf, withoutAnswerKeys } from "../app-helpers.js";
@@ -158,7 +158,7 @@ export function registerSurveys(app: OpenAPIHono, ctx: AppContext): void {
     const mine = matchingQuotas(survey, body.answers as Answers, { functions: options.functions, ...(Object.keys(hidden).length ? { hidden } : {}) });
     if (!mine.length) return c.json({ full: [] }, 200);
     const counts = await repo.quotaCounts(id);
-    return c.json({ full: mine.filter((q) => (counts[q.id] ?? 0) >= q.limit).map(refusalOf) }, 200);
+    return c.json({ full: mine.filter((q) => (own(counts, q.id) ?? 0) >= q.limit).map(refusalOf) }, 200);
   });
 
   app.openapi(routes.targeting, async (c) => {
@@ -181,6 +181,6 @@ export function registerSurveys(app: OpenAPIHono, ctx: AppContext): void {
     const survey = await repo.loadSurvey(id);
     if (!survey) return c.json({ error: "Survey not found" }, 404);
     const counts = await repo.quotaCounts(id);
-    return c.json({ items: (survey.quotas ?? []).map((q) => ({ id: q.id, name: q.name, limit: q.limit, count: counts[q.id] ?? 0, full: (counts[q.id] ?? 0) >= q.limit, action: q.action })) }, 200);
+    return c.json({ items: (survey.quotas ?? []).map((q) => ({ id: q.id, name: q.name, limit: q.limit, count: own(counts, q.id) ?? 0, full: (own(counts, q.id) ?? 0) >= q.limit, action: q.action })) }, 200);
   });
 }

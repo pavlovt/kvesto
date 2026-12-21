@@ -3,7 +3,7 @@
  * current answer. The result is plain text, never HTML.
  */
 import { formatLocation } from "./location.js";
-import { ITEM_CHOICE, OTHER_CHOICE, allQuestions, isCustomQuestion, replacePlaceholders, resolveChoiceLists, textOf, type Answers, type LocalizedText, type Question, type Survey } from "@kvesto/schema";
+import { ITEM_CHOICE, OTHER_CHOICE, allQuestions, isCustomQuestion, own, replacePlaceholders, resolveChoiceLists, textOf, type Answers, type LocalizedText, type Question, type Survey } from "@kvesto/schema";
 
 export interface PipeOptions {
   /** Answers of the current item of a repeating panel, for `{$item.q}`. */
@@ -115,6 +115,6 @@ export function pipeText(text: string | LocalizedText, survey: Survey, answers: 
       return null;
     }
     const source = p.scope === "item" ? (options.item ?? {}) : answers;
-    return formatAnswer(question, source[p.name], p.path, options);
+    return formatAnswer(question, own(source, p.name), p.path, options);
   });
 }

@@ -510,10 +510,11 @@ export function createApp(options: CreateAppOptions) {
     async purge(): Promise<number> {
       let n = 0;
       for (const { id } of await repo.listSurveys()) {
-        const days = (await repo.loadSurvey(id))?.settings?.retentionDays;
+        const survey = await repo.loadSurvey(id);
+        const days = survey?.settings?.retentionDays;
         if (!days) continue;
         const deleted = await repo.deleteResponsesBefore(id, new Date(Date.now() - days * 86_400_000).toISOString());
-        await deleteWithFiles(id, deleted);
+        await deleteWithFiles(id, deleted, survey);
         n += deleted.length;
       }
       return n;
