@@ -147,6 +147,8 @@ test("a location question gets the device's position inside the embed on another
   await page.goto(`${hostBase}where`);
   const frame = page.frameLocator("iframe");
   await frame.getByRole("button", { name: "Use my location" }).click();
+  // The position arrives later and moves Submit down: a click made before it can miss.
+  await frame.locator(".kv-location-clear").waitFor();
   await frame.getByRole("button", { name: "Submit" }).click();
   await frame.getByText("Thank you!").waitFor();
   const list = await (await app.request("/surveys/located/responses")).json();

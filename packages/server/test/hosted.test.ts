@@ -217,6 +217,8 @@ describe("hosted page and embed script", () => {
     const handlers: Record<string, (e: unknown) => void> = {};
     const stored: string[] = [];
     const answers: Record<string, Response> = {
+      // The hosted page is sent with `no-store` and still has to open offline.
+      "/api/s/hosted": new Response("page", { headers: { "cache-control": "no-store" } }),
       "/api/surveys/nostore": new Response("a", { headers: { "cache-control": "private, no-store" } }),
       "/api/surveys/private": new Response("b", { headers: { "cache-control": "Private, max-age=60" } }),
     };
@@ -246,7 +248,7 @@ describe("hosted page and embed script", () => {
     await visit("/api/reports/shared?token=t");
     await visit("/api/surveys/hosted", { method: "POST", body: "{}" });
     await visit("/other/s/hosted");
-    // An answer marked no-store or private (an editor's unstripped quiz) goes through, but is never kept.
+    // An answer marked private (an editor's unstripped quiz) goes through, but is never kept.
     await visit("/api/surveys/nostore");
     await visit("/api/surveys/private");
     expect(handled).toEqual(["/api/s/hosted?lang=de", "/api/s/assets/kvesto.js", "/api/surveys/hosted", "/api/surveys/nostore", "/api/surveys/private"]);

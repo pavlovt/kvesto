@@ -129,8 +129,8 @@ test("a shared report opens for someone with no account, and shows counts only, 
   await report.getByText("6 responses. Groups under 3 are not shown.").waitFor();
   const text = await report.locator("body").innerText();
   assert.match(text, /Red\s*3/);
-  assert.match(text, /Green\s*< 3/, "the group of two is hidden");
-  assert.match(text, /Blue\s*< 3/, "the group of one is hidden");
+  assert.match(text, /Green\s*hidden/, "the group of two is hidden");
+  assert.match(text, /Blue\s*hidden/, "the group of one is hidden");
   for (const [, why] of votes) assert.ok(!text.includes(why), `"${why}" is in a report that must hold counts only`);
   assert.equal(await report.getByRole("button", { name: "CSV" }).count(), 0);
 

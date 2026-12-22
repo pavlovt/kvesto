@@ -260,7 +260,8 @@ export const RUN_JS = `(function () {
  * Only what a survey needs to open is kept: the pages and files under `/s/` and the survey itself
  * (`/surveys/{id}`). Everything else (uploaded files, responses, reports), requests that carry credentials (an
  * Authorization header) and every non-GET request pass through untouched, so nothing a respondent sent or saw stays
- * on a shared device. The cache's name changes when what may be in it does: the old one is deleted on activation.
+ * on a shared device. A `private` answer (an editor's unstripped quiz) is never kept; `no-store` alone is not a reason,
+ * since the hosted page itself is sent with it. The cache's name changes when what may be in it does: the old one is deleted on activation.
  */
 export const SW_JS = `var CACHE = "kvesto-hosted-3";
 var ROOT = new URL("..", location.href).pathname;
@@ -283,7 +284,7 @@ self.addEventListener("fetch", function (e) {
   var url = new URL(r.url);
   if (r.method !== "GET" || r.headers.has("authorization") || url.origin !== location.origin || !kept(url.pathname)) return;
   e.respondWith(fetch(r).then(function (res) {
-    if (res.ok && !/no-store|private/i.test(res.headers.get("cache-control") || "")) { var copy = res.clone(); caches.open(CACHE).then(function (c) { return c.put(r, copy); }); }
+    if (res.ok && !/private/i.test(res.headers.get("cache-control") || "")) { var copy = res.clone(); caches.open(CACHE).then(function (c) { return c.put(r, copy); }); }
     return res;
   }).catch(function () {
     return caches.match(r).then(function (hit) { return hit || Response.error(); });

@@ -6,6 +6,7 @@ import { serve } from "@hono/node-server";
 import * as playwright from "playwright";
 import { noPageErrors, watched } from "../../../../scripts/e2e-watch.mjs";
 import { createApp, createSqliteDb, drizzleRepository, openAccess, userAuth } from "../../dist/index.js";
+import { purposeKey } from "../../dist/keys.js";
 
 let api;
 let browser;
@@ -161,7 +162,7 @@ test("a signed-in user makes a workspace, invites someone and creates a survey i
   const url = `http://127.0.0.1:${server.address().port}`;
   const body = Buffer.from(JSON.stringify({ sub: "ana", email: "ana@example.com", name: "Ana", role: "viewer", exp: Math.floor(Date.now() / 1000) + 600 })).toString("base64url");
   const context = await browser.newContext();
-  await context.addCookies([{ name: "kvesto_session", value: `${body}.${createHmac("sha256", secret).update(body).digest("base64url")}`, url }]);
+  await context.addCookies([{ name: "kvesto_session", value: `${body}.${createHmac("sha256", purposeKey(secret, "session")).update(body).digest("base64url")}`, url }]);
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
