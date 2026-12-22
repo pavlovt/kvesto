@@ -248,6 +248,37 @@ describe("upload hardening", () => {
     expect((await app.request(orphan.url)).status).toBe(404);
   });
 
+  it("deletes a forgotten response's uploads even when another response names them (M93)", async () => {
+    const { app, upload, answer, ready } = setup();
+    await ready;
+    const file = await (await upload("shot", png(), "mine.png", "image/png")).json();
+    const mine = await (await answer({ shot: [file] })).json();
+    const other = await (await answer({ shot: [file] })).json();
+    const forget = (r: { id: string; resumeToken: string }) =>
+      app.request(`http://kvesto.test/surveys/up/responses/${r.id}/forget`, { method: "POST", body: JSON.stringify({ token: r.resumeToken }), headers: { "content-type": "application/json" } });
+    // The second response only names it: forgetting that one leaves the uploader's file.
+    expect((await forget(other)).status).toBe(204);
+    expect((await app.request(file.url)).status).toBe(200);
+    // Another one names it: that must not keep the file once its uploader asks to be forgotten.
+    expect((await answer({ shot: [file] })).status).toBe(201);
+    expect((await forget(mine)).status).toBe(204);
+    expect((await app.request(file.url)).status).toBe(404);
+  });
+
+  it("keeps a file another response names when an admin deletes the response that uploaded it (M93)", async () => {
+    const { app, upload, answer, ready } = setup();
+    await ready;
+    const file = await (await upload("shot", png(), "mine.png", "image/png")).json();
+    const mine = await (await answer({ shot: [file] })).json();
+    // The same upload sent twice (the reply to the first was lost).
+    const again = await (await answer({ shot: [file] })).json();
+    const remove = (id: string) => app.request(`http://kvesto.test/surveys/up/responses/${id}`, { method: "DELETE" });
+    expect((await remove(mine.id)).status).toBe(204);
+    expect((await app.request(file.url)).status).toBe(200);
+    expect((await remove(again.id)).status).toBe(204);
+    expect((await app.request(file.url)).status).toBe(404);
+  });
+
   it("asks the scanner, and refuses what it flags", async () => {
     const scanFile = vi.fn((_f: unknown, bytes: Uint8Array) => (new TextDecoder().decode(bytes).includes("EICAR") ? "Infected: EICAR test file" : true));
     const { upload, ready } = setup({ scanFile });

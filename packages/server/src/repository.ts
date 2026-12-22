@@ -175,6 +175,13 @@ export interface SurveyRepository extends Required<Omit<SurveyStorage, "uploadFi
    * response still names stays.
    */
   deleteUnreferencedFiles(surveyId: string, fileIds: string[]): Promise<number>;
+  /**
+   * Record that these files of a survey are this response's: the first response that names a file owns it, and a file
+   * with an owner keeps it. Call it after the response is stored.
+   */
+  claimFiles(surveyId: string, responseId: string, fileIds: string[]): Promise<void>;
+  /** Delete the files a response owns, whoever else names them: its respondent asked to be forgotten. Returns how many. */
+  deleteOwnedFiles(surveyId: string, responseId: string): Promise<number>;
   surveyExists(id: string): Promise<boolean>;
   /** Whether a response with this respondent key exists (any status). */
   hasRespondent(surveyId: string, key: string): Promise<boolean>;
@@ -1060,6 +1067,18 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
       }
       return deleted;
     },
+    async claimFiles(surveyId, responseId, fileIds) {
+      for (let i = 0; i < fileIds.length; i += 500) {
+        await db.update(files).set({ responseId }).where(and(eq(files.surveyId, surveyId), inArray(files.id, fileIds.slice(i, i + 500)), isNull(files.responseId))).run();
+      }
+    },
+    async deleteOwnedFiles(surveyId, responseId) {
+      const where = and(eq(files.surveyId, surveyId), eq(files.responseId, responseId));
+      const stored = store ? await db.select({ id: files.id, surveyId: files.surveyId }).from(files).where(and(where, inStore)).all() : [];
+      const deleted = (await db.delete(files).where(where).run()).changes;
+      await dropObjects(stored);
+      return deleted;
+    },
     async hasRespondent(surveyId, key) {
       const row = await db
         .select({ id: responses.id })
@@ -1189,7 +1208,7 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
         .where(and(eq(files.surveyId, surveyId), eq(files.id, fileId)))
         .get();
       if (!row) return null;
-      const { data, ...file } = row;
+      const { data, responseId: _owner, ...file } = row;
       // With a store set, a row with no bytes has them there (an empty file stays empty if the store doesn't have it).
       const stored = store && data.length === 0 ? await store.get(objectKey(surveyId, fileId)) : null;
       if (store && data.length === 0 && !stored && file.size > 0) return null;

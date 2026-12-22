@@ -105,6 +105,8 @@ const calls: Record<string, (r: DrizzleRepository) => Promise<unknown>> = {
   fileSizes: (r) => r.fileSizes("s1", ["f1"]),
   deleteOrphanFiles: (r) => r.deleteOrphanFiles(at),
   deleteUnreferencedFiles: (r) => r.deleteUnreferencedFiles("s1", ["f1"]),
+  claimFiles: (r) => r.claimFiles("s1", "r1", ["f1"]),
+  deleteOwnedFiles: (r) => r.deleteOwnedFiles("s1", "r1"),
   loadFile: (r) => r.loadFile("s1", "f1"),
 
   signIn: async (r) => (await r.signIn({ subject: "sub", email: "ann@example.com", name: "Ann" }, at), r.signIn({ subject: "sub" }, "2026-01-01T00:05:00.000Z")),

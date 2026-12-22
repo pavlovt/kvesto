@@ -209,6 +209,29 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
     expect([...store.objects.keys()]).not.toContain(`s/${kept.id}`);
   });
 
+  it("gives a file to the first response that claims it, and deletes a response's own files (M93)", async () => {
+    const store = memoryFileStore();
+    const repo = await make({ fileStore: store });
+    await repo.createSurvey(survey("s"));
+    await repo.createSurvey(survey("t"));
+    const put = (surveyId: string) => repo.saveFile({ surveyId, questionId: "f", name: "a.png", type: "image/png", size: 3 }, new Uint8Array([1, 2, 3]));
+    const mine = await put("s");
+    const theirs = await put("s");
+    const unclaimed = await put("s");
+    const elsewhere = await put("t");
+    await repo.claimFiles("s", "r1", [mine.id, elsewhere.id]);
+    await repo.claimFiles("s", "r2", [mine.id, theirs.id]);
+    await repo.claimFiles("s", "r1", []);
+    // The owner is not part of what a file is read as.
+    expect((await repo.loadFile("s", mine.id))!.file).not.toHaveProperty("responseId");
+    expect(await repo.deleteOwnedFiles("t", "r1")).toBe(0);
+    expect(await repo.deleteOwnedFiles("s", "r1")).toBe(1);
+    expect(await repo.loadFile("s", mine.id)).toBeNull();
+    for (const f of [theirs, unclaimed]) expect(await repo.loadFile("s", f.id)).not.toBeNull();
+    expect(await repo.loadFile("t", elsewhere.id)).not.toBeNull();
+    expect([...store.objects.keys()].sort()).toEqual([`s/${theirs.id}`, `s/${unclaimed.id}`, `t/${elsewhere.id}`].sort());
+  });
+
   it("keeps tokens, an audit chain, library items and reports", async () => {
     const repo = await make();
     await repo.createSurvey(survey("s"));

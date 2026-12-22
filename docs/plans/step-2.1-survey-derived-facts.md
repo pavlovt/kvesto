@@ -312,7 +312,7 @@ and 1.10). Say in the report which tests ran and on what.
    panel and is kept whole. It changes what the public schema keeps (a file answer sent with extra keys keeps them
    instead of losing them) and the JSON Schema of the answer. Not in the steps below; say yes and it becomes step 8
    (Sonnet, medium), or give it its own row.
-2. **Who uploaded a file.** A column on `files` (the response it belongs to, or a key the uploader holds) would let
+2. **Who uploaded a file.** (Done later: `files.response_id`, set by the first response that names the file.) A column on `files` (the response it belongs to, or a key the uploader holds) would let
    "forget" delete exactly the respondent's own files and end the keep-alive above. It is a stored-data change in
    three dialects; it fits the migration step 2.2 is likely to bring.
 

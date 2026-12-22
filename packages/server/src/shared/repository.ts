@@ -742,6 +742,18 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
       }
       return deleted;
     },
+    async claimFiles(surveyId, responseId, fileIds) {
+      for (let i = 0; i < fileIds.length; i += 500) {
+        await db.update(files).set({ responseId }).where(and(eq(files.surveyId, surveyId), inArray(files.id, fileIds.slice(i, i + 500)), isNull(files.responseId)));
+      }
+    },
+    async deleteOwnedFiles(surveyId, responseId) {
+      const where = and(eq(files.surveyId, surveyId), eq(files.responseId, responseId));
+      const stored = store ? await db.select({ id: files.id, surveyId: files.surveyId }).from(files).where(and(where, inStore)) : [];
+      const deleted = await d.changed(db.delete(files).where(where), files.id);
+      await dropObjects(stored);
+      return deleted;
+    },
     async hasRespondent(surveyId, key) {
       const row = (await db
         .select({ id: responses.id })
@@ -871,7 +883,7 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
         .where(and(eq(files.surveyId, surveyId), eq(files.id, fileId)))
         )[0];
       if (!row) return null;
-      const { data, ...file } = row;
+      const { data, responseId: _owner, ...file } = row;
       // With a store set, a row with no bytes has them there (an empty file stays empty if the store doesn't have it).
       const stored = store && data.length === 0 ? await store.get(objectKey(file.surveyId, file.id)) : null;
       if (store && data.length === 0 && !stored && file.size > 0) return null;

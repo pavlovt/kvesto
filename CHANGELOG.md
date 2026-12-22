@@ -158,6 +158,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - MySQL: a response or survey id with spaces at its end in the address no longer seals answers so that they can't be opened again (M93).
 - `reencrypt` skips files whose bytes are in a bucket the run was not given, instead of storing them as empty, and no longer brings back a file deleted while it was being re-encrypted (M93).
 - A sealed value with a shortened authentication tag is always refused, and a session cookie with a malformed signature gets a 401 instead of a 500 (M93).
+- A respondent who asks to be forgotten now has their uploads deleted even when another response names them: a file belongs to the first response that names it (new column `files.response_id`, added by the migration on start). An admin's delete and the retention purge still keep a file another response names; files uploaded before the upgrade have no owner and are treated as before (M93).
 
 ### Infrastructure
 
@@ -249,6 +250,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - **Everyone signs in again after the upgrade**: sessions, the sign-in flow cookie and the two-factor setup token are signed with keys of their own, derived from `KVESTO_SECRET` (`sessionSecret`); upgrade all instances together (M93).
 - Encrypted values are tied to their place: a second sealed format, `kv:enc:2:` (files: `KVE2`), authenticates the survey, the response and the path of an answer (also the revision and its side), the row and column of a contact, a webhook secret or a second factor, and the survey and id of a file, and uses a key derived from the configured one for each kind of value; a value copied to another row, question or repeat item no longer opens. The old format is still read: run `kvesto-server reencrypt` once, then set `KVESTO_SEALED_V1=off`. An older version can't read the new format: to go back, set `KVESTO_SEALED_FORMAT=1` and run `reencrypt` first (M93).
 - `Encryption` (from `createEncryption`): `sealValue`, `openValue`, `sealBytes` and `openBytes` take the value's place (`answersPlace`, `revisionPlace`, `textPlace`, `filePlace`, `placeAt`); answers may not start with `kv:enc:` in any version (was `kv:enc:1:`) (M93).
+- A custom `Repository` has two new methods to implement, `claimFiles` and `deleteOwnedFiles` (M93).
 
 ## [0.6.0] - 2026-12-19
 

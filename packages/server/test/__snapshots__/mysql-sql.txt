@@ -274,7 +274,7 @@ select `id` from `webhook_deliveries` where ((`webhook_deliveries`.`status` = ? 
 commit -- []
 => []
 ## saveFile (empty)
-insert into `files` (`id`, `survey_id`, `question_id`, `name`, `type`, `size`, `data`, `created_at`) values (?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-9","s1","q","a.txt","text/plain",3,{"type":"Buffer","data":[]},"2026-01-01T00:00:00.000Z"]
+insert into `files` (`id`, `survey_id`, `question_id`, `name`, `type`, `size`, `data`, `created_at`, `response_id`) values (?, ?, ?, ?, ?, ?, ?, ?, default) -- ["uuid-9","s1","q","a.txt","text/plain",3,{"type":"Buffer","data":[]},"2026-01-01T00:00:00.000Z"]
 => {"surveyId":"s1","questionId":"q","name":"a.txt","type":"text/plain","size":3,"id":"uuid-9","createdAt":"2026-01-01T00:00:00.000Z"}
 ## fileBytes (empty)
 select coalesce(sum(`size`), 0) from `files` where `files`.`survey_id` = ? -- ["s1"]
@@ -290,8 +290,15 @@ delete from `files` where (`files`.`created_at` < ? and not exists (select 1 fro
 select `id`, `survey_id` from `files` where ((`files`.`survey_id` = ? and `files`.`id` in (?) and not exists (select 1 from `responses` where `responses`.`survey_id` = `files`.`survey_id` and locate(`files`.`id`, cast(`responses`.`answers` as char character set utf8mb4) collate utf8mb4_bin) > 0)) and length(`files`.`data`) = 0) -- ["s1","f1"]
 delete from `files` where (`files`.`survey_id` = ? and `files`.`id` in (?) and not exists (select 1 from `responses` where `responses`.`survey_id` = `files`.`survey_id` and locate(`files`.`id`, cast(`responses`.`answers` as char character set utf8mb4) collate utf8mb4_bin) > 0)) -- ["s1","f1"]
 => 1
+## claimFiles (empty)
+update `files` set `response_id` = ? where (`files`.`survey_id` = ? and `files`.`id` in (?) and `files`.`response_id` is null) -- ["r1","s1","f1"]
+=> undefined
+## deleteOwnedFiles (empty)
+select `id`, `survey_id` from `files` where ((`files`.`survey_id` = ? and `files`.`response_id` = ?) and length(`files`.`data`) = 0) -- ["s1","r1"]
+delete from `files` where (`files`.`survey_id` = ? and `files`.`response_id` = ?) -- ["s1","r1"]
+=> 1
 ## loadFile (empty)
-select `id`, `survey_id`, `question_id`, `name`, `type`, `size`, `data`, `created_at` from `files` where (`files`.`survey_id` = ? and `files`.`id` = ?) -- ["s1","f1"]
+select `id`, `survey_id`, `question_id`, `name`, `type`, `size`, `data`, `created_at`, `response_id` from `files` where (`files`.`survey_id` = ? and `files`.`id` = ?) -- ["s1","f1"]
 => null
 ## signIn (empty)
 select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`subject` = ? -- ["sub"]
@@ -1124,7 +1131,7 @@ select `webhook_deliveries`.`id`, `webhook_deliveries`.`webhook_id`, `webhook_de
 commit -- []
 => [{"id":null,"webhookId":null,"event":null,"payload":null,"status":null,"attempts":null,"lastStatusCode":null,"lastError":null,"nextAttemptAt":null,"createdAt":null,"updatedAt":null,"url":null,"secret":null}]
 ## saveFile (one)
-insert into `files` (`id`, `survey_id`, `question_id`, `name`, `type`, `size`, `data`, `created_at`) values (?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-26","s1","q","a.txt","text/plain",3,{"type":"Buffer","data":[]},"2026-01-01T00:00:00.000Z"]
+insert into `files` (`id`, `survey_id`, `question_id`, `name`, `type`, `size`, `data`, `created_at`, `response_id`) values (?, ?, ?, ?, ?, ?, ?, ?, default) -- ["uuid-26","s1","q","a.txt","text/plain",3,{"type":"Buffer","data":[]},"2026-01-01T00:00:00.000Z"]
 => {"surveyId":"s1","questionId":"q","name":"a.txt","type":"text/plain","size":3,"id":"uuid-26","createdAt":"2026-01-01T00:00:00.000Z"}
 ## fileBytes (one)
 select coalesce(sum(`size`), 0) from `files` where `files`.`survey_id` = ? -- ["s1"]
@@ -1140,8 +1147,15 @@ delete from `files` where (`files`.`created_at` < ? and not exists (select 1 fro
 select `id`, `survey_id` from `files` where ((`files`.`survey_id` = ? and `files`.`id` in (?) and not exists (select 1 from `responses` where `responses`.`survey_id` = `files`.`survey_id` and locate(`files`.`id`, cast(`responses`.`answers` as char character set utf8mb4) collate utf8mb4_bin) > 0)) and length(`files`.`data`) = 0) -- ["s1","f1"]
 delete from `files` where (`files`.`survey_id` = ? and `files`.`id` in (?) and not exists (select 1 from `responses` where `responses`.`survey_id` = `files`.`survey_id` and locate(`files`.`id`, cast(`responses`.`answers` as char character set utf8mb4) collate utf8mb4_bin) > 0)) -- ["s1","f1"]
 => 1
+## claimFiles (one)
+update `files` set `response_id` = ? where (`files`.`survey_id` = ? and `files`.`id` in (?) and `files`.`response_id` is null) -- ["r1","s1","f1"]
+=> undefined
+## deleteOwnedFiles (one)
+select `id`, `survey_id` from `files` where ((`files`.`survey_id` = ? and `files`.`response_id` = ?) and length(`files`.`data`) = 0) -- ["s1","r1"]
+delete from `files` where (`files`.`survey_id` = ? and `files`.`response_id` = ?) -- ["s1","r1"]
+=> 1
 ## loadFile (one)
-select `id`, `survey_id`, `question_id`, `name`, `type`, `size`, `data`, `created_at` from `files` where (`files`.`survey_id` = ? and `files`.`id` = ?) -- ["s1","f1"]
+select `id`, `survey_id`, `question_id`, `name`, `type`, `size`, `data`, `created_at`, `response_id` from `files` where (`files`.`survey_id` = ? and `files`.`id` = ?) -- ["s1","f1"]
 !! Cannot read properties of null (reading 'length')
 ## signIn (one)
 select `id`, `subject`, `email`, `name`, `created_at`, `last_seen_at`, `disabled`, `password_hash`, `totp`, `site_role`, `sessions_valid_after`, `reset_hash`, `reset_expires_at`, `local_email` from `users` where `users`.`subject` = ? -- ["sub"]

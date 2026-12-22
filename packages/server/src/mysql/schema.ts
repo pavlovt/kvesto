@@ -96,6 +96,11 @@ export const files = mysqlTable(
     size: int("size").notNull(),
     data: blob("data").notNull(),
     createdAt: stamp("created_at").notNull(),
+    /**
+     * The response that first named the file, so forgetting it deletes the file whoever else names it. Null until a
+     * response does; "" for files from before this was recorded, which are never claimed.
+     */
+    responseId: key("response_id"),
   },
   (t) => [index("files_survey_id_idx").on(t.surveyId)],
 );

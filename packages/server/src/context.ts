@@ -131,6 +131,13 @@ export function createContext(app: OpenAPIHono, options: CreateAppOptions) {
     }
     return [...new Set(ids)];
   };
+  /** Record the files a stored response is the first to name as its own (see `deleteOwnedFiles`). */
+  const claimFiles = async (survey: Survey, response: SurveyResponse) => {
+    const ids = fileIdsIn(survey.id, response.answers, answerFacts(survey));
+    if (!ids.length) return;
+    // The response is stored already: failing the request now would make the client send it again.
+    await repo.claimFiles(survey.id, response.id, ids).catch((e) => log.error("[kvesto] recording whose files these are failed", e));
+  };
   /**
    * Delete a response's files along with it: those of them that no remaining response mentions. `survey` is the one
    * the responses belong to; left out, it is loaded here.
@@ -272,6 +279,7 @@ export function createContext(app: OpenAPIHono, options: CreateAppOptions) {
     overResponseQuota,
     canReadPii,
     deleteWithFiles,
+    claimFiles,
     authorize,
     guard,
     people,

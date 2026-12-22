@@ -16,7 +16,7 @@ import type { AppContext } from "../context.js";
 
 /** Respondents' responses: sending, resuming, updating, reading their own and deleting. */
 export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
-  const { options, log, repo, dispatcher, ipOf, spamStore, signingSecret, legacyKeys, originOfRequest, resignFiles, canReadPii, overResponseQuota, deleteWithFiles, inviteStore, qualityWindow } = ctx;
+  const { options, log, repo, dispatcher, ipOf, spamStore, signingSecret, legacyKeys, originOfRequest, resignFiles, canReadPii, overResponseQuota, deleteWithFiles, claimFiles, inviteStore, qualityWindow } = ctx;
   /** Tell webhooks and `onResponse` about a stored response, without delaying the reply. */
   const notify = (survey: Survey, response: SurveyResponse) => {
     const event: WebhookEvent = response.status === "partial" ? "response.updated" : "response.completed";
@@ -352,6 +352,7 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
         );
         if ("refused" in result) return c.json(result.refused, 400);
         const saved = result.stored;
+        await claimFiles(survey, saved);
         qualityWindow.add(id, saved);
         if (invited) await inviteStore!.markCompleted(invited.invite.id, survey.settings?.anonymous ? null : saved.id, new Date().toISOString());
         notify(survey, saved);
@@ -359,6 +360,7 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
         return c.json({ ...forRespondent(saved), resumeToken: `${saved.id}.${secret}` }, 201);
       }
       const saved = await repo.savePartialResponse(id, record, hashSecret(secret), respondent, idempotencyKey);
+      await claimFiles(survey, saved);
       // The draft is kept with the invitation, so finishing it without the header still completes the invitation.
       if (invited) await inviteStore!.markStarted(invited.invite.id, new Date().toISOString(), saved.id);
       notify(survey, saved);
@@ -405,7 +407,12 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
     if (!("response" in found)) return c.json({ error: found.error }, found.status);
     const deleted = await repo.deleteResponse(id, responseId);
     qualityWindow.drop(id);
-    if (deleted) await deleteWithFiles(id, [deleted]);
+    if (deleted) {
+      // The respondent's own uploads go whoever else names them: naming someone's file must not keep it alive. An
+      // admin's delete and the purge leave a file another response names, which may be a second send of this one.
+      await repo.deleteOwnedFiles(id, deleted.id);
+      await deleteWithFiles(id, [deleted]);
+    }
     return c.body(null, 204);
   });
 
@@ -501,6 +508,7 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
       );
       if ("refused" in result) return c.json(result.refused, 400);
       updated = result.stored;
+      await claimFiles(survey, updated);
       qualityWindow.drop(id);
     } catch (e) {
       if (e instanceof QuotaFullError) return c.json(quotaFull(survey, e.quotaId), 409);

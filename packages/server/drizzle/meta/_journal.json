@@ -169,6 +169,13 @@
       "when": 1797849043007,
       "tag": "0023_harsh_the_anarchist",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1797923087443,
+      "tag": "0024_ordinary_sabra",
+      "breakpoints": true
     }
   ]
 }

@@ -304,7 +304,9 @@ describe("what names a file comes from the survey, and a file another response m
 
   it("keeps a file that another response names as a file, until that response goes too (S15)", async () => {
     const t = await victimAndAttacker((path) => ({ shot: [{ name: "x.png", type: "image/png", size: 16, url: path }] }));
-    expect((await t.send("POST", `/surveys/att/responses/${t.attacker.id}/forget`, { token: t.attacker.resumeToken })).status).toBe(204);
+    // An admin's delete: forgetting also removes the files a response owns, and here the other response named it first,
+    // which takes knowing an upload's address before its uploader has sent it (`uploads.test.ts` has the forget case).
+    expect((await t.send("DELETE", `/surveys/att/responses/${t.attacker.id}`)).status).toBe(204);
     expect(await t.served(t.file)).toBe(200);
     expect((await t.send("DELETE", `/surveys/att/responses/${t.victim.id}`)).status).toBe(204);
     expect(await t.served(t.file)).toBe(404);

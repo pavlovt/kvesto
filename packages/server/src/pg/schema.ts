@@ -91,6 +91,11 @@ export const files = pgTable(
     size: integer("size").notNull(),
     data: bytea("data").notNull(),
     createdAt: text("created_at").notNull(),
+    /**
+     * The response that first named the file, so forgetting it deletes the file whoever else names it. Null until a
+     * response does; "" for files from before this was recorded, which are never claimed.
+     */
+    responseId: text("response_id"),
   },
   (t) => [index("files_survey_id_idx").on(t.surveyId)],
 );
