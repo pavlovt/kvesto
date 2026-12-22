@@ -59,9 +59,22 @@ after(async () => {
 
 /** The owner, signed in with the admin key, on the results of a survey (the poll unless another is named). */
 async function results(context, id = "poll", count = 6) {
-  const page = await context.newPage();
-  await page.goto(`${base}/app#/results/${id}`);
-  await page.getByPlaceholder("Admin key").fill(KEY);
+  const open = async () => {
+    const page = await context.newPage();
+    await page.goto(`${base}/app#/results/${id}`);
+    return page;
+  };
+  let page = await open();
+  try {
+    await page.getByPlaceholder("Admin key").fill(KEY, { timeout: 15_000 });
+  } catch (e) {
+    // Firefox only: now and then the app page never finishes loading, also after `goto` came back (see e2e-watch.mjs).
+    // One new page; a second hang fails.
+    if (process.env.KVESTO_E2E_BROWSER !== "firefox" || e?.name !== "TimeoutError") throw e;
+    await page.close();
+    page = await open();
+    await page.getByPlaceholder("Admin key").fill(KEY);
+  }
   await page.getByRole("button", { name: "Use key" }).click();
   await page.getByText(`${count} responses`).waitFor();
   return page;
