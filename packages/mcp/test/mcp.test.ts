@@ -302,8 +302,10 @@ describe("tools against a Kvesto server", () => {
     expect(JSON.parse((await call(editor, "list_surveys")).content[0]!.text).items.map((s: { id: string }) => s.id)).toEqual(["fb"]);
 
     await app.audit.flush();
-    const writes = (await repository.listAudit({ limit: 100 })).filter((e) => e.action === "survey:write" && e.status < 300 && e.actor !== "admin-key");
+    const entries = (await repository.listAudit({ limit: 100 })).filter((e) => e.action === "survey:write" && e.status < 300 && e.actor !== "admin-key");
+    const writes = entries.filter((e) => e.method !== "GET");
     expect(writes.length).toBe(3); // create, update, publish
+    expect(entries.filter((e) => e.method === "GET").map((e) => e.path)).toEqual(["/surveys/fb"]); // reading a draft is audited too
     expect(writes.every((e) => e.actor.startsWith("token:"))).toBe(true);
     expect((await admin("GET", "/surveys/fb?draft=true")).status).toBe(200);
   });
