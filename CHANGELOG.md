@@ -154,6 +154,10 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - The answers schema no longer drops keys from a repeating-panel item that looks like a file (questions named `name`, `type`, `size` and `url` plus others): a file answer is now matched only when it has exactly the file keys, so any other item is kept whole (M93).
 - Personal answers stay masked after an editor removes the `pii` mark from a question, deletes or renames it, or removes its repeating panel: a response now keeps which of its answers were personal when it was stored (`piiKeys`, a new nullable `responses.pii_keys` column with a migration for SQLite, Postgres and MySQL), and the list, CSV, summary, revisions, webhooks, mails, the relay and shared reports mask by that record; an `?answer=` filter on such an answer matches nothing for a caller without `response:read-pii`; old rows are masked by every stored version of their survey; not recoverable: a mark removed before this fix from a never-published survey with encryption off (M93).
 - `timingSummary` no longer counts a built-in object property as a recorded time for a page or question whose id matches one, such as `constructor` (M93).
+- Going back to a version before 0.7 no longer turns two-step sign-in off: with `KVESTO_SEALED_FORMAT=1` (`format: 1`) second-factor secrets are stored as plain text, which is all those versions read, and `reencrypt` writes the encrypted ones back that way (M93).
+- MySQL: a response or survey id with spaces at its end in the address no longer seals answers so that they can't be opened again (M93).
+- `reencrypt` skips files whose bytes are in a bucket the run was not given, instead of storing them as empty, and no longer brings back a file deleted while it was being re-encrypted (M93).
+- A sealed value with a shortened authentication tag is always refused, and a session cookie with a malformed signature gets a 401 instead of a 500 (M93).
 
 ### Infrastructure
 
@@ -238,6 +242,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - The app template's `.env.example` lists the ten server settings it left out (among them `KVESTO_SMTP_URL`, `KVESTO_TRUST_PROXY` and the Turnstile keys) and says that `KVESTO_DATABASE_URL` takes MySQL too (M93).
 - The editor and dashboard READMEs match the code again: `editor.save` in the locale keys, the missing editor props and the ten views, the missing dashboard props and the exports the dashboard README left out, and the new `allowedFileOrigins` of `SurveyResults` (its name and shape may still change) (M93).
 - Self-hosting: after `reencrypt` on SQLite the old plain text stays in free pages of the file until it is vacuumed, so vacuum it and replace the old backups; the test of the sealed "Other" text vacuums before it reads the raw file (M93).
+- Self-hosting has an "Upgrading to 0.7" part (upgrade order, `reencrypt`, `KVESTO_SEALED_V1=off`, the way back) and the settings `KVESTO_SEALED_FORMAT`, `KVESTO_SEALED_V1` and `KVESTO_LEGACY_KEYS`; the server README, SECURITY.md, the threat model and `create-kvesto`'s `.env.example` describe the keys per purpose and what a sealed value's additional data covers and does not (M93).
 
 ### Breaking changes
 

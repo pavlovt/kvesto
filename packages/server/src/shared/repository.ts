@@ -27,7 +27,7 @@ import type { Dialect, PgTables } from "./dialect.js";
 import { sharedInvitationStore } from "./invitations.js";
 import { sharedDurableStores } from "./stores.js";
 import { sharedWorkspaceStore } from "./workspaces.js";
-import { twoFactorPlace } from "../workspaces.js";
+import { restoredTwoFactor } from "../workspaces.js";
 
 /** The survey's title in its default locale, for listings. */
 const titleOf = (survey: Survey) => textOf(survey.title, survey.defaultLocale, survey.defaultLocale);
@@ -122,12 +122,12 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
     return { ids, facts: answerFacts(survey), paths: survey ? piiPaths(survey) : [] };
   };
   /**
-   * The answers as they are stored in a response (sealed where the survey says so, each value for its place in that
-   * response), and the survey's personal paths for the record.
+   * The answers as they are stored in a response (sealed where the survey says so, each value for its place in
+   * `place`, the response's), and the survey's personal paths for the record.
    */
-  const sealing = async (surveyId: string, responseId: string, answers: Answers): Promise<{ answers: Answers; paths: string[] }> => {
+  const sealing = async (surveyId: string, place: SealContext<"answer">, answers: Answers): Promise<{ answers: Answers; paths: string[] }> => {
     const { ids, facts, paths } = await sealedQuestions(surveyId, true);
-    return { answers: enc ? (sealAnswers(enc, answers, ids, facts, answersPlace(surveyId, responseId)) as Answers) : answers, paths };
+    return { answers: enc ? (sealAnswers(enc, answers, ids, facts, place) as Answers) : answers, paths };
   };
   /** Every path that was personal in a stored version of the survey (the draft before the first publish): stands in for the record of a row that has none. */
   const legacyPaths = legacyPathsReader({
@@ -281,9 +281,11 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
       const legacy = recorded === null ? await legacyPaths(surveyId) : new Set<string>();
       return d.transaction(db, async (tx) => {
         // The row stays locked until the transaction ends: another correction waits, then reads this one's answers.
-        const row = (await tx.select({ answers: responses.answers, piiKeys: responses.piiKeys }).from(responses).where(where).for("update"))[0];
+        const row = (await tx.select({ id: responses.id, surveyId: responses.surveyId, answers: responses.answers, piiKeys: responses.piiKeys }).from(responses).where(where).for("update"))[0];
         if (!row) return null;
-        const stored = answersPlace(surveyId, responseId);
+        // By the row's own ids: MySQL finds `r1` for `r1 ` too (it ignores spaces at the end), and a value sealed for
+        // that would not open again.
+        const stored = answersPlace(row.surveyId, row.id);
         const before = open(row.answers, stored);
         // Sealed by the live survey, and what was sealed in the stored answers stays sealed, whatever the survey says now.
         // Each copy is sealed for its own place: the response's answers, and the two sides of the revision.
@@ -297,20 +299,20 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
     async listRevisions(surveyId, responseId) {
       const rows = await db.select().from(responseRevisions).where(and(eq(responseRevisions.surveyId, surveyId), eq(responseRevisions.responseId, responseId))).orderBy(responseRevisions.at);
       const open = await opener(surveyId);
-      return rows.map(({ surveyId: _s, ...r }) => ({ ...r, before: open(r.before, revisionPlace(surveyId, r.responseId, r.id, "before")), after: open(r.after, revisionPlace(surveyId, r.responseId, r.id, "after")) }));
+      return rows.map(({ surveyId: at, ...r }) => ({ ...r, before: open(r.before, revisionPlace(at, r.responseId, r.id, "before")), after: open(r.after, revisionPlace(at, r.responseId, r.id, "after")) }));
     },
     async originalAnswers(surveyId, responseIds) {
       if (responseIds && !responseIds.length) return new Map<string, Answers>();
       // Only the first revision of each response, and only its `before`: the later revisions' answers are not read.
       const earlier = aliasedTable(responseRevisions, "earlier_revision");
       const rows = await db
-        .select({ id: responseRevisions.id, responseId: responseRevisions.responseId, before: responseRevisions.before })
+        .select({ id: responseRevisions.id, surveyId: responseRevisions.surveyId, responseId: responseRevisions.responseId, before: responseRevisions.before })
         .from(responseRevisions)
         .where(and(eq(responseRevisions.surveyId, surveyId), responseIds ? inArray(responseRevisions.responseId, responseIds) : undefined, notExists(db.select({ id: earlier.id }).from(earlier).where(and(eq(earlier.responseId, responseRevisions.responseId), lt(earlier.at, responseRevisions.at))))))
         .orderBy(responseRevisions.at);
       const out = new Map<string, Answers>();
       const open = await opener(surveyId);
-      for (const r of rows) if (!out.has(r.responseId)) out.set(r.responseId, open(r.before, revisionPlace(surveyId, r.responseId, r.id, "before")));
+      for (const r of rows) if (!out.has(r.responseId)) out.set(r.responseId, open(r.before, revisionPlace(r.surveyId, r.responseId, r.id, "before")));
       return out;
     },
     async createReport(report) {
@@ -461,17 +463,26 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
       }
       let changedFiles = 0;
       let skippedFiles = 0;
-      for (const { id, surveyId } of await db.select({ id: files.id, surveyId: files.surveyId }).from(files)) {
+      for (const { id, surveyId, size } of await db.select({ id: files.id, surveyId: files.surveyId, size: files.size }).from(files)) {
         const row = (await db.select({ data: files.data }).from(files).where(eq(files.id, id)))[0];
         if (!row) { skippedFiles++; continue; } // deleted meanwhile
         const external = store !== null && row.data.length === 0;
+        // The bytes are in a file store this run was not given: sealing "no bytes" would put an empty file in their place.
+        if (!external && row.data.length === 0 && size > 0) { skippedFiles++; continue; }
         // A file deleted meanwhile (its object is gone) is skipped and counted, not a reason to abort the run.
         const data = external ? await store.get(objectKey(surveyId, id)).catch((e: unknown) => { if (isNotFound(e)) return null; throw e; }) : new Uint8Array(row.data);
         if (!data) { skippedFiles++; continue; }
         const sealed = resealBytes(mover, data, filePlace(surveyId, id));
         if (!sealed) continue;
-        if (external) await store.put(objectKey(surveyId, id), sealed, "application/octet-stream");
-        else await db.update(files).set({ data: sealed }).where(eq(files.id, id));
+        if (external) {
+          await store.put(objectKey(surveyId, id), sealed, "application/octet-stream");
+          // Deleted while it was being sealed: the object just written would stay in the bucket, with no row to find it by.
+          if ((await db.select({ id: files.id }).from(files).where(eq(files.id, id))).length === 0) {
+            await dropObjects([{ surveyId, id }]);
+            skippedFiles++;
+            continue;
+          }
+        } else await db.update(files).set({ data: sealed }).where(eq(files.id, id));
         changedFiles++;
       }
       // Webhook secrets, and contacts' addresses and names.
@@ -497,11 +508,10 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
       // Local accounts' second factors (the TOTP secrets).
       let changedUsers = 0;
       for (const row of await db.select({ id: users.id, totp: users.totp }).from(users).where(isNotNull(users.totp))) {
-        const totp = resealText(mover, row.totp, twoFactorPlace(row.id));
+        const totp = restoredTwoFactor(mover, row.totp, row.id);
         if (totp === undefined) continue;
         // Only if it is still the text read: a sign-in may have used a code meanwhile, and wrote it sealed.
-        await db.update(users).set({ totp }).where(and(eq(users.id, row.id), eq(users.totp, row.totp!)));
-        changedUsers++;
+        if ((await d.changed(db.update(users).set({ totp }).where(and(eq(users.id, row.id), eq(users.totp, row.totp!))), users.id)) > 0) changedUsers++;
       }
       return {
         responses: changedResponses,
@@ -596,7 +606,7 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
       const ts = now();
       // The row's id first: its sealed answers are tied to it.
       const id = randomUUID();
-      const stored = await sealing(surveyId, id, input.answers);
+      const stored = await sealing(surveyId, answersPlace(surveyId, id), input.answers);
       const row = {
         id,
         surveyId,
@@ -630,7 +640,7 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
       const ts = now();
       // The row's id first: its sealed answers are tied to it.
       const id = randomUUID();
-      const stored = await sealing(surveyId, id, input.answers);
+      const stored = await sealing(surveyId, answersPlace(surveyId, id), input.answers);
       const row = {
         id,
         surveyId,
@@ -663,12 +673,14 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
     async updateResponse(surveyId, responseId, input, opts) {
       const status = input.status ?? "complete";
       const where = and(eq(responses.surveyId, surveyId), eq(responses.id, responseId));
-      const stored = await sealing(surveyId, responseId, input.answers);
       // The record only grows: what the row already held as personal stays, and so does what was sealed in it.
-      const old = (await db.select({ piiKeys: responses.piiKeys, answers: responses.answers }).from(responses).where(where))[0];
+      const old = (await db.select({ id: responses.id, surveyId: responses.surveyId, piiKeys: responses.piiKeys, answers: responses.answers }).from(responses).where(where))[0];
+      // Sealed for the row's own ids, as in `editAnswers`.
+      const place = answersPlace(old?.surveyId ?? surveyId, old?.id ?? responseId);
+      const stored = await sealing(surveyId, place, input.answers);
       const known = old ? knownKeys(enc, old, old.piiKeys == null ? await legacyPaths(surveyId) : []) : [];
       const set = {
-        answers: enc && old ? (keepSealed(enc, stored.answers, old.answers, answersPlace(surveyId, responseId)) as Answers) : stored.answers,
+        answers: enc && old ? (keepSealed(enc, stored.answers, old.answers, place) as Answers) : stored.answers,
         piiKeys: mergeKeys(known, stored.paths),
         meta: input.meta ?? null,
         status,
@@ -861,10 +873,10 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
       if (!row) return null;
       const { data, ...file } = row;
       // With a store set, a row with no bytes has them there (an empty file stays empty if the store doesn't have it).
-      const stored = store && data.length === 0 ? await store.get(objectKey(surveyId, fileId)) : null;
+      const stored = store && data.length === 0 ? await store.get(objectKey(file.surveyId, file.id)) : null;
       if (store && data.length === 0 && !stored && file.size > 0) return null;
       const bytes = stored ?? new Uint8Array(data);
-      return { file, data: enc && bytes.length ? enc.openBytes(bytes, filePlace(surveyId, fileId)) : bytes };
+      return { file, data: enc && bytes.length ? enc.openBytes(bytes, filePlace(file.surveyId, file.id)) : bytes };
     },
   };
   return repo;

@@ -11,7 +11,7 @@ import { RESPONDENT_ACTIONS, type Authorize } from "./auth.js";
 import { LOCAL_SUBJECT, sameOriginWrite, sessionOf } from "./oidc.js";
 import type { KvestoDb } from "./db/sqlite.js";
 import { apiTokens, invitations, memberships, surveyShares, surveys, users, workspaces } from "./db/schema.js";
-import { openText, sealText, SEALED_PREFIX, textPlace, type Encryption } from "./encryption.js";
+import { openText, resealText, sealText, SEALED_PREFIX, textPlace, type Encryption } from "./encryption.js";
 import { ROLE_ACTIONS, ROLES, SITE_ACTIONS, type Role } from "./tokens.js";
 
 /** Whether a database error is a unique index refusing a second row with the same key (SQLite, Postgres or MySQL). */
@@ -64,8 +64,17 @@ export const decodeTwoFactor = (text: string | null): TwoFactor | null => {
 };
 /** Where a user's second factor is sealed: the value opens only in that user's row (M93). */
 export const twoFactorPlace = (userId: string) => textPlace("users", userId, "totp");
-/** The second factor as the column holds it: sealed with the encryption keys when they are set (audit S7c), for its user. */
-export const storedTwoFactor = (enc: Encryption | null, t: TwoFactor, userId: string): string => sealText(enc, encodeTwoFactor(t), twoFactorPlace(userId));
+/**
+ * The second factor as the column holds it: sealed with the encryption keys when they are set (audit S7c), for its user.
+ * Not with `format: 1`, which writes what versions before 0.7 read: they take a sealed second factor for none, and let
+ * the account in with its password only.
+ */
+export const storedTwoFactor = (enc: Encryption | null, t: TwoFactor, userId: string): string => (enc?.format === 1 ? encodeTwoFactor(t) : sealText(enc, encodeTwoFactor(t), twoFactorPlace(userId)));
+/** For `reencrypt`: the column as `storedTwoFactor` would write it now (plain with `format: 1`), or undefined when it already is. */
+export const restoredTwoFactor = (enc: Encryption, text: string | null, userId: string): string | undefined => {
+  if (enc.format !== 1) return resealText(enc, text, twoFactorPlace(userId));
+  return text === null || enc.keyOf(text) === null ? undefined : openText(enc, text, twoFactorPlace(userId));
+};
 /**
  * The second factor from the column. One stored before the keys were set is read as it is. A sealed one with no keys
  * to open it is an error, never "no second factor"; so is one that was sealed for another user.

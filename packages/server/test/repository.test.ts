@@ -891,6 +891,29 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
       expect(await read(first)).toEqual(expected);
     });
 
+    it("keeps a second factor in the clear with `format: 1`, as 0.6 reads it, and seals it again after (M93)", async () => {
+      const [first, second] = (await share([{ encryption: { ...keys, format: 1 } }, { encryption: keys }])) as [DrizzleRepository, DrizzleRepository];
+      const owner = (await second.createFirstOwner({ email: "boss@x.test", name: "Boss", passwordHash: "h1" }, at))!;
+      const factor = { secret: "ABCDEFGHIJKLMNOP", step: 5, recovery: ["h-a"] };
+      const stored = async () => (await rawOf(first).cell("users", "totp", owner.id))!;
+      const factorOf = async (repo: DrizzleRepository) => (await repo.localCredentials("boss@x.test"))!.twoFactor;
+      await second.setTwoFactor(owner.id, factor);
+      expect(await stored()).toMatch(/^kv:enc:2:/);
+      expect(await factorOf(first)).toEqual(factor);
+      expect(await first.reencrypt()).toEqual({ ...zeros, users: 1 });
+      expect(JSON.parse(await stored())).toEqual(factor);
+      expect(await first.reencrypt()).toEqual(zeros);
+      // Written by a server in that mode: a new one, and one whose code was used.
+      await first.setTwoFactor(owner.id, factor);
+      expect(await first.swapTwoFactor(owner.id, factor, { ...factor, step: 6 })).toBe(true);
+      expect(JSON.parse(await stored())).toEqual({ ...factor, step: 6 });
+      expect(await factorOf(second)).toEqual({ ...factor, step: 6 });
+      expect(await second.reencrypt()).toEqual({ ...zeros, users: 1 });
+      expect(await stored()).toMatch(/^kv:enc:2:/);
+      // A sealed one swapped by a server in that mode comes out in the clear too.
+      expect(await first.swapTwoFactor(owner.id, { ...factor, step: 6 }, { ...factor, step: 7 })).toBe(true);
+      expect(JSON.parse(await stored())).toEqual({ ...factor, step: 7 });
+    });
     it("moves files too, in the database and in a file store", async () => {
       for (const store of [undefined, memoryFileStore()]) {
         const options = (encryption: Record<string, unknown>) => ({ encryption, ...(store ? { fileStore: store } : {}) }) as never;

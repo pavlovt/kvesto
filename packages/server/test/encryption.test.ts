@@ -1,4 +1,4 @@
-import { createDecipheriv, randomBytes } from "node:crypto";
+import { createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -454,6 +454,108 @@ describe("encryption at rest", () => {
       // Writing the first format while refusing to read it makes no sense.
       expect(() => createEncryption({ keys: { k1: K }, current: "k1", format: 1, readV1: false })).toThrow("format");
       expect(() => createEncryption({ keys: { k1: K }, current: "k1", format: 3 as never })).toThrow("format");
+    });
+
+    it("keeps places apart that would look the same joined together, whatever their parts hold", () => {
+      const enc = createEncryption({ keys: { k1: key() }, current: "k1" });
+      const at = (surveyId: string, responseId: string, ...path: (string | number)[]) => placeAt(answersPlace(surveyId, responseId), path);
+      const places = [
+        at("s", "r", "a", "b"),
+        at("s", "r", "a,b"),
+        at("s", "r", 'a","b'),
+        at("s", "r", 'a\\","b'),
+        at("s", "r", "a/b"),
+        at("s", "r", "a\0b"),
+        at("s", "r", "a", 0),
+        at("s", "r", "a", "0"),
+        at("s", "r", "a", 0, 0),
+        at("s", "r", "a", "0,0"),
+        at("s", "r", "a", "00"),
+        at("s", "r", "a", ""),
+        at("s", "r", "a"),
+        at("s", "r"),
+        at("s,r", "a"),
+        at('s","r', "a"),
+        at("s", "r", "answers"),
+        at("s", "answers", "r"),
+        placeAt(revisionPlace("s", "r", "a", "before"), []),
+        placeAt(revisionPlace("s", "r", "a", "after"), []),
+        placeAt(revisionPlace("s", "r", "before", "after"), []),
+        at("s", "r", "revision", "a", "before"),
+        at("s", "r", "é"),
+        at("s", "r", "e\u0301"),
+        textPlace("users", "r", "totp"),
+        textPlace("contacts", "r", "totp"),
+      ];
+      const sealed = places.map((p) => enc.sealValue("x", p));
+      sealed.forEach((text, i) =>
+        places.forEach((p, j) => {
+          if (i === j) expect(enc.openValue(text, p)).toBe("x");
+          else expect(() => enc.openValue(text, p), `${JSON.stringify(places[i])} at ${JSON.stringify(p)}`).toThrow();
+        }),
+      );
+    });
+
+    it("refuses a value or a file that is cut short, extended or has a bit flipped, in both formats", () => {
+      const K = key();
+      for (const format of [1, 2] as const) {
+        const enc = createEncryption({ keys: { k1: K }, current: "k1", format });
+        const text = enc.sealValue("ana", email);
+        const prefix = text.slice(0, text.lastIndexOf(":") + 1);
+        const raw = Buffer.from(text.slice(prefix.length), "base64");
+        const opens = (b: Buffer) => () => enc.openValue(prefix + b.toString("base64"), email);
+        expect(opens(raw)()).toBe("ana");
+        for (let n = 0; n < raw.length; n++) expect(opens(raw.subarray(0, n)), `cut to ${n}`).toThrow();
+        expect(opens(Buffer.concat([raw, Buffer.from([0])]))).toThrow();
+        for (let i = 0; i < raw.length * 8; i++) {
+          const flipped = Buffer.from(raw);
+          flipped[i >> 3]! ^= 1 << (i & 7);
+          expect(opens(flipped), `bit ${i}`).toThrow();
+        }
+        // Files, an empty one too: with no ciphertext to miss, a cut tag is all there is to notice.
+        for (const bytes of [PNG, new Uint8Array(0)]) {
+          const file = enc.sealBytes(bytes, filePlace("s", "f"));
+          expect(enc.openBytes(file, filePlace("s", "f"))).toEqual(bytes);
+          for (let n = 7; n < file.length; n++) expect(() => enc.openBytes(file.subarray(0, n), filePlace("s", "f")), `file cut to ${n}`).toThrow();
+          for (let i = 4; i < file.length; i++) {
+            const flipped = new Uint8Array(file);
+            flipped[i]! ^= 1;
+            expect(() => enc.openBytes(flipped, filePlace("s", "f")), `file byte ${i}`).toThrow();
+          }
+        }
+      }
+    });
+
+    it("uses a key of its own for each kind: HKDF-SHA256 with the salt kvesto/enc/2 and the kind as info", () => {
+      const K = randomBytes(32);
+      const enc = createEncryption({ keys: { k1: K }, current: "k1" });
+      const opened = (raw: Buffer, info: string | null, place: unknown[]) => {
+        const decipher = createDecipheriv("aes-256-gcm", info === null ? K : Buffer.from(hkdfSync("sha256", K, "kvesto/enc/2", info, 32)), raw.subarray(0, 12));
+        decipher.setAAD(Buffer.from(JSON.stringify([2, "k1", ...place])));
+        decipher.setAuthTag(raw.subarray(12, 28));
+        return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString();
+      };
+      const body = (text: string) => Buffer.from(text.split(":")[4]!, "base64");
+      const sealed: [string, Buffer, unknown[], string][] = [
+        ["answer", body(enc.sealValue("x", email)), ["answer", "s", "r", "answers", "email"], '"x"'],
+        ["text", body(enc.sealValue("x", textPlace("users", "u", "totp"))), ["text", "users", "u", "totp"], '"x"'],
+        ["file", Buffer.from(enc.sealBytes(Buffer.from("x"), filePlace("s", "f"))).subarray(7), ["file", "s", "f"], "x"],
+      ];
+      for (const [kind, raw, place, plain] of sealed) {
+        for (const info of ["answer", "text", "file", null]) {
+          if (info === kind) expect(opened(raw, info, place)).toBe(plain);
+          else expect(() => opened(raw, info, place), `${kind} with the key of ${info}`).toThrow();
+        }
+      }
+    });
+
+    it("keeps a second factor in the clear with `format: 1`: 0.6 reads a sealed one as none", () => {
+      const keys = { keys: { k1: key() }, current: "k1" };
+      const factor = { secret: "ABCDEFGHIJKLMNOP", step: 5, recovery: ["h-a"] };
+      const first = createEncryption({ ...keys, format: 1 });
+      expect(JSON.parse(storedTwoFactor(first, factor, "u1"))).toEqual(factor);
+      // Sealed by a server with the second format, it is still read.
+      expect(readTwoFactor(first, storedTwoFactor(createEncryption(keys), factor, "u1"), "u1")).toEqual(factor);
     });
 
     it("ties a second factor to its account", () => {

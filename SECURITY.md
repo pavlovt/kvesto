@@ -38,8 +38,14 @@ anything sent to the public routes are untrusted. Problems that need a malicious
 email addresses, phone numbers and names) and local accounts' two-factor (TOTP) secrets in `users.totp`. It does not
 encrypt users' emails, the other answers, survey definitions, comments, the audit log, or the secret the server keeps
 in its `settings` table. Protect those with disk encryption and access to the database and its backups. Without the
-keys the TOTP secrets are stored as plain JSON, and those stored before the keys were set stay plain until
-`kvesto-server reencrypt` runs. Details are in [docs/threat-model.md](docs/threat-model.md).
+keys, or with `KVESTO_SEALED_FORMAT=1` (for going back to 0.6, which can't read them encrypted), the TOTP secrets are
+stored as plain JSON, and those stored before the keys were set stay plain until `kvesto-server reencrypt` runs.
+
+An encrypted value is tied to its place: its additional data covers the survey, the response and the path of an answer,
+the row and column of a contact, webhook secret or second factor, or the survey and id of a file. So someone who can
+write to the database but has no key can't move a value to another place. Someone with a key can still forge values.
+Values in the older format 1 stay movable until `reencrypt` has run and `KVESTO_SEALED_V1=off` is set. Details are in
+[docs/threat-model.md](docs/threat-model.md).
 
 ## How the project is kept safe
 

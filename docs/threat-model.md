@@ -42,7 +42,9 @@ entries are detectable; cutting off the newest entries is only detectable agains
 - TLS, and the network in front of the server (a reverse proxy, a WAF).
 - Database backups and encryption of the disk.
 - The HTML sanitizer, if you allow HTML in content blocks.
-- Keeping `respondentSecret` and API keys secret.
+- Keeping `KVESTO_SECRET` (`sessionSecret`, `signingSecret`, `respondentSecret`), the encryption keys and API keys
+  secret. The secrets must be long and random: each use gets its own key derived from them, which does not make a weak
+  one stronger.
 
 ## Known limits
 
@@ -53,7 +55,13 @@ entries are detectable; cutting off the newest entries is only detectable agains
   contacts (email addresses, phone numbers and names) and local accounts' two-factor (TOTP) secrets in `users.totp`,
   and only when the repository has `encryption` keys. It does not cover users' emails, other answers, survey
   definitions, comments, the audit log or the secret kept in the `settings` table: those are plain in the database and
-  its backups. Without keys the TOTP secrets are plain JSON in the database, and those stored before the keys were set
-  stay plain until `reencrypt` runs. A sealed TOTP secret that the server has no key for stops the sign-in with an
-  error: it is never read as "no second factor".
+  its backups. Without keys, or with `KVESTO_SEALED_FORMAT=1` (what 0.6 reads), the TOTP secrets are plain JSON in the
+  database, and those stored before the keys were set stay plain until `reencrypt` runs. A sealed TOTP secret that the
+  server has no key for stops the sign-in with an error: it is never read as "no second factor".
+- A sealed value's additional data covers its place: the survey, the response and the path of an answer (with the repeat
+  index, and the revision and its side in the edit history), the table, row and column of a contact, webhook secret or
+  second factor, and the survey and id of a file (not its response). It stops someone with database access but no key
+  from moving a value elsewhere. It does not stop them deleting a value or putting back an older one of the same place,
+  and someone with a key can forge any value. Values in format 1 (written before 0.7) stay movable, and can replace
+  newer ones, until `reencrypt` has moved them and `KVESTO_SEALED_V1=off` (`readV1: false`) refuses that format.
   The server holds the keys, so a compromised server can read everything; end-to-end encryption is not built yet.

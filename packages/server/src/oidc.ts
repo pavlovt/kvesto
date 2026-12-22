@@ -84,7 +84,9 @@ function unsigned<T>(key: Buffer, cookie: string | undefined): T | null {
   if (!cookie) return null;
   const [body = "", sig = ""] = cookie.split(".");
   const expected = Buffer.from(createHmac("sha256", key).update(body).digest("base64url"));
-  if (expected.length !== sig.length || !timingSafeEqual(expected, Buffer.from(sig))) return null;
+  // Compared as bytes: a signature with a character of several bytes would make `timingSafeEqual` throw.
+  const given = Buffer.from(sig);
+  if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
   try {
     const value = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as T & { exp?: number };
     return typeof value.exp === "number" && value.exp * 1000 > Date.now() ? value : null;

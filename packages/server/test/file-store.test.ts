@@ -269,4 +269,35 @@ describe("files in a file store", () => {
     const b = drizzleRepository(a.db, { fileStore: gone, encryption: { keys: both, current: "k2" } });
     expect(await b.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 0, contacts: 0, users: 0, skippedFiles: 1 });
   });
+
+  it("does not bring back a file that is deleted while `reencrypt` has its bytes (M93)", async () => {
+    const store = memoryFileStore();
+    const keys = { k1: randomBytes(32).toString("base64") };
+    const old = setup(store, { keys, current: "k1", format: 1 });
+    await old.json("POST", "/surveys", survey);
+    const file = await old.upload();
+    const slow: FileStore = {
+      ...store,
+      async get(key) {
+        const bytes = await store.get(key);
+        await old.repository.deleteFiles("up", [file.id]);
+        return bytes;
+      },
+    };
+    const now = drizzleRepository(old.db, { fileStore: slow, encryption: { keys, current: "k1" } });
+    expect(await now.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 0, contacts: 0, users: 0, skippedFiles: 1 });
+    expect([...store.objects.keys()]).toEqual([]);
+  });
+
+  it("leaves a file alone when `reencrypt` runs without the store its bytes are in (M93)", async () => {
+    const store = memoryFileStore();
+    const keys = { k1: randomBytes(32).toString("base64") };
+    const s = setup(store, { keys, current: "k1" });
+    await s.json("POST", "/surveys", survey);
+    const file = await s.upload();
+    // As with KVESTO_S3_BUCKET missing from the environment of the run.
+    const without = drizzleRepository(s.db, { encryption: { keys, current: "k1" } });
+    expect(await without.reencrypt()).toEqual({ responses: 0, files: 0, webhooks: 0, contacts: 0, users: 0, skippedFiles: 1 });
+    expect([...(await s.repository.loadFile("up", file.id))!.data]).toEqual([...PNG]);
+  });
 });

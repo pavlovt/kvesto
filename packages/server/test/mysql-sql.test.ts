@@ -163,6 +163,8 @@ const calls: Record<string, (r: DrizzleRepository) => Promise<unknown>> = {
 
 let mode: "empty" | "one" = "empty";
 let budget = 0;
+/** How many rows a write says it changed. */
+let affectedRows = 1;
 const log: string[] = [];
 /** Rows for the next selects, one entry each, before `mode` answers again. */
 const scripted: unknown[][][] = [];
@@ -171,7 +173,7 @@ const client = {
   async query(q: string | { sql: string }) {
     if (++budget > 300) throw new Error("fake client: too many statements for one call");
     const text = typeof q === "string" ? q : q.sql;
-    if (!/^\s*\(?select/i.test(text)) return [{ affectedRows: 1, insertId: 0 }, undefined];
+    if (!/^\s*\(?select/i.test(text)) return [{ affectedRows, insertId: 0 }, undefined];
     return [scripted.shift() ?? (mode === "one" ? [Array(40).fill(null)] : []), []];
   },
 };
@@ -206,6 +208,43 @@ describe("MySQL statements", () => {
     for (const file of readdirSync(dir).filter((f) => f.endsWith(".ts") && f !== "dialect.ts")) {
       expect(readFileSync(new URL(file, dir), "utf8"), file).not.toMatch(own);
     }
+  });
+
+  it("seals answers for the row's own ids: MySQL finds `r1` for `r1 ` too (M93)", async () => {
+    const pii = { ...survey, pages: [{ id: "p", elements: [{ id: "q", type: "text", title: "Q", pii: true }] }] };
+    const surveyRow = ["s1", "Survey", 1, pii, at, at, null, null, null];
+    const enc = createEncryption({ keys: { k1: key }, current: "k1" });
+    const stored = enc.sealValue("a", placeAt(answersPlace("s1", "r1"), ["q"]));
+    /** The values of the last write to a table, as objects where they are JSON. */
+    const written = (table: string) => (JSON.parse(log.findLast((l) => l.startsWith(`${table}`))!.split(" -- ").at(-1)!) as unknown[]).flatMap((v) => (typeof v === "string" && v.startsWith("{") ? [JSON.parse(v) as { q: string }] : []));
+    mode = "empty";
+    budget = 0;
+    log.length = 0;
+    // The row as it was, the survey; the response is not there when it is read back, which is not what is looked at.
+    scripted.push([["r1", "s1", ["q"], { q: stored }]], [surveyRow]);
+    await repo().updateResponse("s1 ", "r1 ", { answers: { q: "b" } }).catch(() => undefined);
+    scripted.length = 0;
+    expect(enc.openValue(written("update `responses`")[0]!.q, placeAt(answersPlace("s1", "r1"), ["q"]))).toBe("b");
+
+    // What opening needs, what sealing needs, the row's record, then the row in the transaction.
+    scripted.push([surveyRow], [surveyRow], [[["q"]]], [["r1", "s1", { q: stored }, ["q"]]]);
+    const revision = (await repo().editAnswers("s1 ", "r1 ", { q: "c" }, "u1", null))!;
+    expect(revision.before).toEqual({ q: "a" });
+    expect(enc.openValue(written("update `responses`")[0]!.q, placeAt(answersPlace("s1", "r1"), ["q"]))).toBe("c");
+  });
+
+  it("counts a second factor as re-encrypted only when it was written (M93)", async () => {
+    mode = "empty";
+    budget = 0;
+    const factor = JSON.stringify({ secret: "S", step: 1, recovery: [] });
+    // A sign-in used a code meanwhile, so the column is not what was read: no row matches.
+    for (const [changed, users] of [[1, 1], [0, 0]] as const) {
+      affectedRows = changed;
+      scripted.push([], [], [], [], [], [["u1", factor]]);
+      expect((await repo().reencrypt()).users).toBe(users);
+      expect(scripted).toEqual([]);
+    }
+    affectedRows = 1;
   });
 
   it("sends the same statements as before", async () => {

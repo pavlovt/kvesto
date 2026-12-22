@@ -160,9 +160,11 @@ if (process.argv[2] === "reencrypt") {
         : `nothing is left in format ${other}`;
     console.log(
       `Re-encrypted ${done.responses} responses, ${done.files} files, ${done.webhooks} webhook secrets, ${done.contacts} contacts and ${done.users} second factors with key "${encryption.current}" in format ${encryption.format}` +
-        (done.skippedFiles ? `; ${done.skippedFiles} files were gone and skipped` : "") +
+        (done.skippedFiles ? `; ${done.skippedFiles} files were skipped: their bytes are gone${bucket ? "" : ", or in a bucket this run was not given (KVESTO_S3_BUCKET)"}` : "") +
         (done.skippedResponses ? `; ${done.skippedResponses} responses were written meanwhile and left as they are: run it again` : "") +
-        (left ? `; ${left}` : ""),
+        (left ? `; ${left}` : "") +
+        // Versions before 0.7 take a sealed second factor for none, so format 1 keeps it in the clear.
+        (encryption.format === 1 && done.users ? "; the second factors are now plain text, which is all that versions before 0.7 read" : ""),
     );
     process.exit(0);
   }
@@ -375,7 +377,7 @@ const stop = (signal: string) => {
   console.log(`${signal}: shutting down`);
   const force = setTimeout(() => process.exit(1), 10_000);
   force.unref();
-  void shutdown(server, app, closeDatabase).then(
+  void shutdown(server, app, closeDatabase).finally(() => clearTimeout(force)).then(
     () => process.exit(0),
     (e) => {
       console.error("[kvesto] shutting down failed", e);

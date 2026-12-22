@@ -21,7 +21,8 @@ export interface EncryptionOptions {
   current: string;
   /**
    * The format new values, and `reencrypt`, write: 2 (the default) ties a value to its place; 1 is what versions
-   * before 0.7 read (set it, then run `reencrypt`, before going back to one).
+   * before 0.7 read (set it, then run `reencrypt`, before going back to one). Those versions do not read a sealed
+   * second factor at all, so with 1 `users.totp` is stored as plain text.
    */
   format?: 1 | 2;
   /**
@@ -154,7 +155,8 @@ export function createEncryption(options: EncryptionOptions): Encryption {
     if (version === 1 && !readV1) {
       throw new Error("A value in the first sealed format is no longer read (KVESTO_SEALED_V1=off, `readV1: false`): run `kvesto-server reencrypt` with the same keys, or allow the format again");
     }
-    const decipher = createDecipheriv("aes-256-gcm", keyOfVersion(version, id, context), sealed.subarray(0, 12));
+    // The whole tag or nothing: without the length, Node 22 also takes a tag cut to as little as 4 bytes.
+    const decipher = createDecipheriv("aes-256-gcm", keyOfVersion(version, id, context), sealed.subarray(0, 12), { authTagLength: 16 });
     decipher.setAAD(aad(version, id, context));
     decipher.setAuthTag(sealed.subarray(12, 28));
     return Buffer.concat([decipher.update(sealed.subarray(28)), decipher.final()]);

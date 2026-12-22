@@ -17,7 +17,7 @@ import { apiTokens, auditLog, comments, contactLists, contacts, files, libraryIt
 import type { StoredToken, TokenStore } from "./tokens.js";
 import type { AuditStore } from "./audit.js";
 import { isNotFound, type FileStore } from "./file-store.js";
-import { twoFactorPlace, workspaceStore, type LocalAccountStore, type WorkspaceStore } from "./workspaces.js";
+import { restoredTwoFactor, workspaceStore, type LocalAccountStore, type WorkspaceStore } from "./workspaces.js";
 import { invitationStore, type InvitationStore } from "./invitations.js";
 import { durableStores, type DurableStores } from "./stores.js";
 import type { KvestoAction } from "./auth.js";
@@ -782,17 +782,26 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
       }
       let changedFiles = 0;
       let skippedFiles = 0;
-      for (const { id, surveyId } of await db.select({ id: files.id, surveyId: files.surveyId }).from(files).all()) {
+      for (const { id, surveyId, size } of await db.select({ id: files.id, surveyId: files.surveyId, size: files.size }).from(files).all()) {
         const row = await db.select({ data: files.data }).from(files).where(eq(files.id, id)).get();
         if (!row) { skippedFiles++; continue; } // deleted meanwhile
         const external = store !== null && row.data.length === 0;
+        // The bytes are in a file store this run was not given: sealing "no bytes" would put an empty file in their place.
+        if (!external && row.data.length === 0 && size > 0) { skippedFiles++; continue; }
         // A file deleted meanwhile (its object is gone) is skipped and counted, not a reason to abort the run.
         const data = external ? await store.get(objectKey(surveyId, id)).catch((e: unknown) => { if (isNotFound(e)) return null; throw e; }) : new Uint8Array(row.data);
         if (!data) { skippedFiles++; continue; }
         const sealed = resealBytes(mover, data, filePlace(surveyId, id));
         if (!sealed) continue;
-        if (external) await store.put(objectKey(surveyId, id), sealed, "application/octet-stream");
-        else await db.update(files).set({ data: sealed }).where(eq(files.id, id)).run();
+        if (external) {
+          await store.put(objectKey(surveyId, id), sealed, "application/octet-stream");
+          // Deleted while it was being sealed: the object just written would stay in the bucket, with no row to find it by.
+          if ((await db.select({ id: files.id }).from(files).where(eq(files.id, id)).get()) === undefined) {
+            await dropObjects([{ surveyId, id }]);
+            skippedFiles++;
+            continue;
+          }
+        } else await db.update(files).set({ data: sealed }).where(eq(files.id, id)).run();
         changedFiles++;
       }
       // Webhook secrets, and contacts' addresses and names.
@@ -818,7 +827,7 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
       // Local accounts' second factors (the TOTP secrets).
       let changedUsers = 0;
       for (const row of await db.select({ id: users.id, totp: users.totp }).from(users).where(isNotNull(users.totp)).all()) {
-        const totp = resealText(mover, row.totp, twoFactorPlace(row.id));
+        const totp = restoredTwoFactor(mover, row.totp, row.id);
         if (totp === undefined) continue;
         // Only if it is still the text read: a sign-in may have used a code meanwhile, and wrote it sealed.
         if ((await db.update(users).set({ totp }).where(and(eq(users.id, row.id), eq(users.totp, row.totp!))).run()).changes > 0) changedUsers++;

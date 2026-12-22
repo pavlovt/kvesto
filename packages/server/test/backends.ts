@@ -30,17 +30,29 @@ export interface Backend {
 export interface RawAccess {
   exec(statement: string): Promise<void>;
   piiKeys(responseId: string): Promise<string[] | null>;
+  /** A text column of a row as it is stored. */
+  cell(table: string, column: string, id: string): Promise<string | null>;
 }
 const raws = new WeakMap<DrizzleRepository, RawAccess>();
-/** The raw access of a repository made by `make`. */
+/** The raw access of a repository made by `make` or `share`. */
 export const rawOf = (repo: DrizzleRepository): RawAccess => raws.get(repo)!;
 const parsed = (v: unknown) => (typeof v === "string" ? JSON.parse(v) : (v ?? null)) as string[] | null;
 const rawSql = (db: PgDb | Awaited<ReturnType<typeof createMysqlDb>>, repo: DrizzleRepository): DrizzleRepository => {
   const run = db as unknown as { execute(q: unknown): Promise<unknown> };
-  const rowsOf = (r: unknown) => (Array.isArray(r) ? (Array.isArray(r[0]) ? r[0] : r) : (r as { rows: unknown[] }).rows) as { pii_keys: unknown }[];
+  const rowsOf = (r: unknown) => (Array.isArray(r) ? (Array.isArray(r[0]) ? r[0] : r) : (r as { rows: unknown[] }).rows) as Record<string, unknown>[];
   raws.set(repo, {
     exec: async (statement) => void (await run.execute(sql.raw(statement))),
     piiKeys: async (id) => parsed(rowsOf(await run.execute(sql`select pii_keys from responses where id = ${id}`))[0]?.pii_keys),
+    cell: async (table, column, id) => (rowsOf(await run.execute(sql`select ${sql.raw(column)} as v from ${sql.raw(table)} where id = ${id}`))[0]?.v ?? null) as string | null,
+  });
+  return repo;
+};
+const rawSqlite = (db: ReturnType<typeof createSqliteDb>, repo: DrizzleRepository): DrizzleRepository => {
+  const one = (statement: string, id: string) => db.$client.prepare(statement).get(id) as Record<string, unknown> | undefined;
+  raws.set(repo, {
+    exec: async (statement) => void db.$client.exec(statement),
+    piiKeys: async (id) => parsed(one("select pii_keys from responses where id = ?", id)?.pii_keys),
+    cell: async (table, column, id) => (one(`select ${column} as v from ${table} where id = ?`, id)?.v ?? null) as string | null,
   });
   return repo;
 };
@@ -119,12 +131,7 @@ export const backends: Backend[] = [
     name: "sqlite",
     make: async (options) => {
       const db = createSqliteDb(":memory:");
-      const repo = drizzleRepository(db, options);
-      raws.set(repo, {
-        exec: async (statement) => void db.$client.exec(statement),
-        piiKeys: async (id) => parsed((db.$client.prepare("select pii_keys from responses where id = ?").get(id) as { pii_keys: unknown } | undefined)?.pii_keys),
-      });
-      return repo;
+      return rawSqlite(db, drizzleRepository(db, options));
     },
     async pair() {
       // Two connections to one file (an in-memory database belongs to its connection).
@@ -143,7 +150,7 @@ export const backends: Backend[] = [
         for (const db of dbs) db.$client.close();
         rmSync(dir, { recursive: true, force: true });
       });
-      return dbs.map((db, i) => drizzleRepository(db, options[i]));
+      return dbs.map((db, i) => rawSqlite(db, drizzleRepository(db, options[i])));
     },
   },
   {
@@ -158,7 +165,7 @@ export const backends: Backend[] = [
     },
     async share(options) {
       const db = await pgliteDb();
-      return options.map((o) => postgresRepository(db, o));
+      return options.map((o) => rawSql(db, postgresRepository(db, o)));
     },
   },
   {
@@ -173,7 +180,7 @@ export const backends: Backend[] = [
     },
     async share(options) {
       const db = await wireDb();
-      return options.map((o) => postgresRepository(db, o));
+      return options.map((o) => rawSql(db, postgresRepository(db, o)));
     },
   },
   ...(process.env.KVESTO_TEST_POSTGRES_URL
@@ -191,7 +198,7 @@ export const backends: Backend[] = [
           },
           async share(options: DrizzleRepositoryOptions[]) {
             const db = await realDb();
-            return options.map((o) => postgresRepository(db, o));
+            return options.map((o) => rawSql(db, postgresRepository(db, o)));
           },
         },
       ]
@@ -211,7 +218,7 @@ export const backends: Backend[] = [
           },
           async share(options: DrizzleRepositoryOptions[]) {
             const db = await mysqlDb();
-            return options.map((o) => mysqlRepository(db, o));
+            return options.map((o) => rawSql(db, mysqlRepository(db, o)));
           },
         },
       ]

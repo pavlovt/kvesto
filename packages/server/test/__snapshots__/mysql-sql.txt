@@ -32,14 +32,14 @@ select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`
 select `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
 set transaction isolation level read committed -- []
 begin -- []
-select `answers`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) for update -- ["s1","r1"]
+select `id`, `survey_id`, `answers`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) for update -- ["s1","r1"]
 commit -- []
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 select `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
 set transaction isolation level read committed -- []
 begin -- []
-select `answers`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) for update -- ["s1","r1"]
+select `id`, `survey_id`, `answers`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) for update -- ["s1","r1"]
 commit -- []
 => null
 ## listRevisions (empty)
@@ -47,9 +47,9 @@ select `id`, `response_id`, `survey_id`, `at`, `by`, `reason`, `before`, `after`
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => []
 ## originalAnswers (empty)
-select `id`, `response_id`, `before` from `response_revisions` where (`response_revisions`.`survey_id` = ? and not exists (select `id` from `response_revisions` `earlier_revision` where (`earlier_revision`.`response_id` = `response_revisions`.`response_id` and `earlier_revision`.`at` < `response_revisions`.`at`))) order by `response_revisions`.`at` -- ["s1"]
+select `id`, `survey_id`, `response_id`, `before` from `response_revisions` where (`response_revisions`.`survey_id` = ? and not exists (select `id` from `response_revisions` `earlier_revision` where (`earlier_revision`.`response_id` = `response_revisions`.`response_id` and `earlier_revision`.`at` < `response_revisions`.`at`))) order by `response_revisions`.`at` -- ["s1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
-select `id`, `response_id`, `before` from `response_revisions` where (`response_revisions`.`survey_id` = ? and `response_revisions`.`response_id` in (?, ?) and not exists (select `id` from `response_revisions` `earlier_revision` where (`earlier_revision`.`response_id` = `response_revisions`.`response_id` and `earlier_revision`.`at` < `response_revisions`.`at`))) order by `response_revisions`.`at` -- ["s1","r1","r2"]
+select `id`, `survey_id`, `response_id`, `before` from `response_revisions` where (`response_revisions`.`survey_id` = ? and `response_revisions`.`response_id` in (?, ?) and not exists (select `id` from `response_revisions` `earlier_revision` where (`earlier_revision`.`response_id` = `response_revisions`.`response_id` and `earlier_revision`.`at` < `response_revisions`.`at`))) order by `response_revisions`.`at` -- ["s1","r1","r2"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => {}
 ## createReport (empty)
@@ -121,7 +121,7 @@ update `api_tokens` set `last_used_at` = ? where `api_tokens`.`id` = ? -- ["2026
 ## reencrypt (empty)
 select `id`, `survey_id`, `answers`, `updated_at` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- ["",500]
 select `id`, `survey_id`, `response_id`, `before`, `after` from `response_revisions` where `response_revisions`.`id` > ? order by `response_revisions`.`id` limit ? -- ["",500]
-select `id`, `survey_id` from `files` -- []
+select `id`, `survey_id`, `size` from `files` -- []
 select `id`, `secret` from `webhooks` -- []
 select `id`, `email`, `phone`, `name` from `contacts` where `contacts`.`id` > ? order by `contacts`.`id` limit ? -- ["",500]
 select `id`, `totp` from `users` where `users`.`totp` is not null -- []
@@ -206,8 +206,8 @@ select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at
 update `responses` set `meta` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"quality\":{\"flags\":[\"speeding\"]}}","s1","r1"]
 => undefined
 ## updateResponse (empty)
+select `id`, `survey_id`, `pii_keys`, `answers` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
-select `pii_keys`, `answers` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
 update `responses` set `answers` = ?, `meta` = ?, `status` = ?, `updated_at` = ?, `pii_keys` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"q\":\"a\",\"n\":5}",null,"complete","2026-01-01T00:00:00.000Z","[]","s1","r1"]
 select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at`, `resume_token_hash`, `respondent_id`, `respondent_key`, `survey_version`, `idempotency_key`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
 !! Cannot read properties of null (reading 'response')
@@ -533,7 +533,7 @@ select `surveys`.`published_version`, `survey_versions`.`created_at` from `surve
 select `definition` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 set transaction isolation level read committed -- []
 begin -- []
-select `answers`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) for update -- ["s1","r1"]
+select `id`, `survey_id`, `answers`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) for update -- ["s1","r1"]
 update `responses` set `answers` = ?, `updated_at` = ?, `pii_keys` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"q\":\"a\",\"n\":5}","2026-01-01T00:00:00.000Z","[]","s1","r1"]
 insert into `response_revisions` (`id`, `response_id`, `survey_id`, `at`, `by`, `reason`, `before`, `after`) values (?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-17","r1","s1","2026-01-01T00:00:00.000Z","u1","typo",null,"{\"q\":\"a\",\"n\":5}"]
 commit -- []
@@ -544,7 +544,7 @@ select `surveys`.`published_version`, `survey_versions`.`created_at` from `surve
 select `definition` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 set transaction isolation level read committed -- []
 begin -- []
-select `answers`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) for update -- ["s1","r1"]
+select `id`, `survey_id`, `answers`, `pii_keys` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) for update -- ["s1","r1"]
 update `responses` set `answers` = ?, `updated_at` = ?, `pii_keys` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"q\":\"b\"}","2026-01-01T00:00:00.000Z","[]","s1","r1"]
 insert into `response_revisions` (`id`, `response_id`, `survey_id`, `at`, `by`, `reason`, `before`, `after`) values (?, ?, ?, ?, ?, ?, ?, ?) -- ["uuid-18","r1","s1","2026-01-01T00:00:00.000Z","u1",null,null,"{\"q\":\"b\"}"]
 commit -- []
@@ -554,9 +554,9 @@ select `id`, `response_id`, `survey_id`, `at`, `by`, `reason`, `before`, `after`
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => [{"id":null,"responseId":null,"at":null,"by":null,"reason":null,"before":null,"after":null}]
 ## originalAnswers (one)
-select `id`, `response_id`, `before` from `response_revisions` where (`response_revisions`.`survey_id` = ? and not exists (select `id` from `response_revisions` `earlier_revision` where (`earlier_revision`.`response_id` = `response_revisions`.`response_id` and `earlier_revision`.`at` < `response_revisions`.`at`))) order by `response_revisions`.`at` -- ["s1"]
+select `id`, `survey_id`, `response_id`, `before` from `response_revisions` where (`response_revisions`.`survey_id` = ? and not exists (select `id` from `response_revisions` `earlier_revision` where (`earlier_revision`.`response_id` = `response_revisions`.`response_id` and `earlier_revision`.`at` < `response_revisions`.`at`))) order by `response_revisions`.`at` -- ["s1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
-select `id`, `response_id`, `before` from `response_revisions` where (`response_revisions`.`survey_id` = ? and `response_revisions`.`response_id` in (?, ?) and not exists (select `id` from `response_revisions` `earlier_revision` where (`earlier_revision`.`response_id` = `response_revisions`.`response_id` and `earlier_revision`.`at` < `response_revisions`.`at`))) order by `response_revisions`.`at` -- ["s1","r1","r2"]
+select `id`, `survey_id`, `response_id`, `before` from `response_revisions` where (`response_revisions`.`survey_id` = ? and `response_revisions`.`response_id` in (?, ?) and not exists (select `id` from `response_revisions` `earlier_revision` where (`earlier_revision`.`response_id` = `response_revisions`.`response_id` and `earlier_revision`.`at` < `response_revisions`.`at`))) order by `response_revisions`.`at` -- ["s1","r1","r2"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => {}
 ## createReport (one)
@@ -1019,8 +1019,8 @@ select `definition` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 update `responses` set `meta` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"quality\":{\"flags\":[\"speeding\"]}}","s1","r1"]
 => undefined
 ## updateResponse (one)
+select `id`, `survey_id`, `pii_keys`, `answers` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
-select `pii_keys`, `answers` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
 select `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) where `surveys`.`id` = ? -- ["s1"]
 select `definition` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 update `responses` set `answers` = ?, `meta` = ?, `status` = ?, `updated_at` = ?, `pii_keys` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"q\":\"a\",\"n\":5}",null,"complete","2026-01-01T00:00:00.000Z","[]","s1","r1"]
@@ -1028,8 +1028,8 @@ select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 select `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) where `surveys`.`id` = ? -- ["s1"]
 select `definition` from `surveys` where `surveys`.`id` = ? -- ["s1"]
+select `id`, `survey_id`, `pii_keys`, `answers` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
-select `pii_keys`, `answers` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
 select `surveys`.`published_version`, `survey_versions`.`created_at` from `surveys` left join `survey_versions` on (`survey_versions`.`survey_id` = `surveys`.`id` and `survey_versions`.`version` = `surveys`.`published_version`) where `surveys`.`id` = ? -- ["s1"]
 select `definition` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 set transaction isolation level read committed -- []
@@ -1362,7 +1362,7 @@ select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`
 update `responses` set `answers` = ? where (`responses`.`id` = ? and `responses`.`updated_at` = ?) -- ["{\"q\":\"kv:enc:2:k1:BwcHBwcHBwcHBwcH+4No1xHyEVI4tV4oxyH1jx/IFg==\"}","r1","2026-01-01T00:00:00.000Z"]
 select `id`, `survey_id`, `answers`, `updated_at` from `responses` where `responses`.`id` > ? order by `responses`.`id` limit ? -- ["r1",500]
 select `id`, `survey_id`, `response_id`, `before`, `after` from `response_revisions` where `response_revisions`.`id` > ? order by `response_revisions`.`id` limit ? -- ["",500]
-select `id`, `survey_id` from `files` -- []
+select `id`, `survey_id`, `size` from `files` -- []
 select `id`, `secret` from `webhooks` -- []
 select `id`, `email`, `phone`, `name` from `contacts` where `contacts`.`id` > ? order by `contacts`.`id` limit ? -- ["",500]
 select `id`, `totp` from `users` where `users`.`totp` is not null -- []

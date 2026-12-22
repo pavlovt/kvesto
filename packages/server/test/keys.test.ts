@@ -50,6 +50,9 @@ describe("a key per purpose (M93)", () => {
     expect((await me(signedWith(purposeKey(SECRET, "two-factor-enrollment")))).status).toBe(401);
     expect((await me(signedWith(SECRET))).status).toBe(401);
 
+    // A signature as long as a real one in characters, but not in bytes, is refused like any other (not an error).
+    expect((await me(`kvesto_session=${body}.${"A".repeat(42)}%C3%A9`)).status).toBe(401);
+
     // The flow cookie the sign-in sets is signed with the flow's key.
     const start = await routes.request("http://kvesto.test/auth/login");
     expect(start.status).toBe(302);

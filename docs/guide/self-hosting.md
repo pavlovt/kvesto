@@ -96,7 +96,7 @@ Everything is configured with environment variables.
 | `KVESTO_DATABASE_URL` | none | `postgres://user:password@host/db` or `mysql://user:password@host/db` keeps the data in Postgres or MySQL instead (the `KVESTO_DB` file is not used). See [Postgres](#postgres) and [MySQL](#mysql) |
 | `KVESTO_SURVEYS_DIR` | none | A folder of survey JSON files. Each one the database doesn't have yet is added at start, and none is ever changed after that |
 | `KVESTO_API_KEYS` | none | Comma-separated admin keys. With neither this nor sign-in, **anyone can edit surveys**: only for localhost |
-| `KVESTO_SECRET` | made once, kept in the database | Signs sessions, start tokens, file links and respondent ids. Sign-in needs it set; without it the server makes one at the first start, keeps it in the database and uses it for everything but sessions |
+| `KVESTO_SECRET` | made once, kept in the database | Each use gets a key of its own derived from it: sessions, the sign-in flow, two-step sign-in setup, start tokens, file links and respondent ids. Use a long random string (`openssl rand -base64 32`); the server warns at start when it is shorter than 32 characters. Sign-in needs it set; without it the server makes one at the first start, keeps it in the database and uses it for everything but sign-in |
 | `KVESTO_PUBLIC_URL` | the request's address | The address people open it at: used in emails and links, and for the sign-in callback |
 | `KVESTO_APP` | on | `off` turns the app at `/app` off (API and survey pages only) |
 | `KVESTO_OIDC_ISSUER`, `KVESTO_OIDC_CLIENT_ID`, `KVESTO_OIDC_CLIENT_SECRET` | none | Sign-in with OpenID Connect (needs `KVESTO_SECRET` and `KVESTO_PUBLIC_URL`) |
@@ -110,6 +110,9 @@ Everything is configured with environment variables.
 | `KVESTO_SMTP_URL` | none | Lets the server send mail itself (response emails, invitations, reset links): `smtp://user:password@host:587?from=Kvesto%20%3Ckvesto@example.com%3E` upgrades with STARTTLS, `smtps://…:465?…` is TLS from the start. A password is not sent over an unencrypted connection (except to the same machine) unless `?insecure=1`. `&tls=required` sends nothing unless the connection is encrypted (`smtps://` or STARTTLS); without it, mail goes in clear when the server has no STARTTLS. A message is dropped after 60 s in all. One connection per message, plain text; for a high volume pass your own `sendMail` |
 | `KVESTO_TURNSTILE_SECRET`, `KVESTO_TURNSTILE_SITE_KEY` | none | Both: [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) for surveys with `settings.antiSpam.challenge`. The survey's page shows the widget when the answers are sent, and the server checks the token |
 | `KVESTO_ENCRYPTION_KEYS` | none | `id:base64key,…` encrypts `pii` answers, files, webhook secrets, contacts and two-step sign-in secrets at rest |
+| `KVESTO_SEALED_FORMAT` | `2` | The format encrypted values are written in, and the one `reencrypt` moves them to: `2` ties a value to its place, `1` is what versions before 0.7 read, with two-step sign-in secrets as plain text (see [Upgrading to 0.7](#upgrading-to-07)). Anything else stops the start |
+| `KVESTO_SEALED_V1` | on | `off` refuses encrypted values in format 1. Set it once `reencrypt` has moved everything. `off` together with `KVESTO_SEALED_FORMAT=1` stops the start |
+| `KVESTO_LEGACY_KEYS` | on | `off` stops accepting what versions before 0.7 made with `KVESTO_SECRET` itself (see [Upgrading to 0.7](#upgrading-to-07)) |
 | `KVESTO_S3_BUCKET`, `KVESTO_S3_REGION`, `KVESTO_S3_ACCESS_KEY_ID`, `KVESTO_S3_SECRET_ACCESS_KEY`, `KVESTO_S3_ENDPOINT`, `KVESTO_S3_PREFIX` | none | Keep uploaded files in an S3-compatible bucket instead of the database |
 | `KVESTO_ADMIN_ORIGINS` | none with keys or sign-in | Other origins allowed to call the admin routes from a browser (not needed for `/app`). Sign-in doesn't work from them: they need a token |
 | `KVESTO_RATE_LIMIT` | on | `off` turns the rate limits off |
@@ -142,6 +145,55 @@ other answers, survey definitions, comments, the audit log and the secret kept i
 the clear, so encrypt the disk and protect the database and its backups. After turning encryption on, run
 `kvesto-server reencrypt` once to encrypt what was stored before. On SQLite the old plain text stays in free pages of the database file until the file is vacuumed
 (`VACUUM`) and in older backups, so vacuum it after `reencrypt` and replace the old backups.
+
+## Upgrading to 0.7
+
+0.7 changes how `KVESTO_SECRET` is used and how values are encrypted. Back up the database (and the bucket) first.
+
+1. **Upgrade all instances together.** Don't roll them one by one: an old instance refuses the new sign-in cookies and
+   can't read values encrypted by a new one.
+2. **Everyone signs in again**, once. A sign-in or a two-step setup under way at that moment fails and is started again.
+3. **Run `kvesto-server reencrypt`** (only with `KVESTO_ENCRYPTION_KEYS`), with the same environment as the server.
+   Starting 0.7 rewrites nothing: new values are written in format 2, old ones are still read, and `reencrypt` moves
+   them. If it says some responses were written meanwhile, run it again. It also reports values it could not open and
+   left in format 1.
+4. **Set `KVESTO_SEALED_V1=off`** and restart. While format 1 is read, an old value can still be copied from one place
+   to another, so the protection is complete only after this step. A format 1 personal answer, file, contact or secret
+   met after that is an error; run `reencrypt` (it reads format 1 either way).
+
+For a more careful upgrade, start 0.7 with `KVESTO_SEALED_FORMAT=1`, so that no value is written in the new format
+(second-factor secrets are then stored as plain text, as 0.6 did).
+When you are satisfied, remove the setting and go on from step 3.
+
+**What still works from before.** With `KVESTO_LEGACY_KEYS` on (the default):
+
+- start tokens made before the upgrade are accepted, so a survey loaded before it can still be sent (this release only);
+- signed file links made before it work until they expire (this release only);
+- "one response per person" still recognises earlier respondents and used personal links (until 1.0). Responses stored
+  by 0.7 have a hash that starts with `r2:`.
+
+`KVESTO_LEGACY_KEYS=off` ends all three; earlier respondents could then answer once more. Sessions have no such
+grace period.
+
+**The secret.** `KVESTO_SECRET` itself does not change. If the server warns that it is shorter than 32 characters,
+it still starts. Changing the secret signs everyone out, and "one response per person" no longer recognises earlier
+respondents.
+
+### Going back to an older version
+
+An older version can't read format 2. Before you install it:
+
+1. Set `KVESTO_SEALED_FORMAT=1` (and remove `KVESTO_SEALED_V1=off`) on the server and restart it.
+2. Run `kvesto-server reencrypt` with the same setting, again for as long as it says responses were written meanwhile.
+
+Or restore the backup taken before the upgrade. Also note:
+
+- **Two-step sign-in:** 0.6 does not read encrypted second-factor secrets in either format, and asks such an account
+  for its password only. So with `KVESTO_SEALED_FORMAT=1` they are kept as plain text, and `reencrypt` (step 2) turns
+  the encrypted ones back into it: don't skip that step, or accounts lose their second step without a warning. The
+  accounts keep their second factor. When you upgrade again, `reencrypt` encrypts it.
+- Everyone signs in again, start tokens made by 0.7 are refused (reload the survey page), and someone who answered
+  while 0.7 ran could answer a "one response per person" survey once more.
 
 ## Postgres
 

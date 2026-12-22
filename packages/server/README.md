@@ -147,15 +147,60 @@ Answers to `pii` questions, every uploaded file, webhook secrets and contacts (t
 and names) are stored encrypted (AES-256-GCM, 32-byte keys in base64). Each
 value records its key's id, so to rotate: add a new key and make it `current` (new values use it, old ones still
 read), run `repository.reencrypt()` (or `kvesto-server reencrypt`), then drop the old key. `reencrypt` also encrypts
-what was stored before encryption was on, or before a question was marked `pii`, and returns how many responses,
-files, webhooks and contacts it changed. `kvesto-server` reads the keys from
+what was stored before encryption was on, or before a question was marked `pii`, moves values to the configured format
+(below), and returns how many `responses`, `files`, `webhooks`, `contacts` and `users` (second factors) it changed,
+plus, when not 0, `skippedFiles`, `skippedResponses` (written during the run and left alone: run it again) and
+`otherFormat` (sealed answers it could not open, still in the other format). `kvesto-server` reads the keys from
 `KVESTO_ENCRYPTION_KEYS=id:base64,id:base64` (the first one is current); make a key with
 `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`.
 
 The API reads and checks answers in the clear, so this protects the database file and its backups, not a server
 whose keys are taken. Users' emails, other answers, survey definitions, comments, the audit log and the secret kept in
 the `settings` table are stored in the clear. File answers (name, type, URL) stay readable; the files themselves are encrypted. Encrypted
-answers can't be used in the `answer=` list filter.
+answers can't be used in the `answer=` list filter, and an answer can't start with `kv:enc:`.
+
+### Sealed formats
+
+Format 2 (`kv:enc:2:…`, files `KVE2`, the default since 0.7) authenticates where a value lives: the survey, the
+response and the path of an answer (with the repeat item's index, and for the edit history the revision and its side),
+the table, row and column of a contact, webhook secret or second factor, and the survey and id of a file (not its
+response). A value copied elsewhere no longer opens. It uses keys derived from yours, one per kind of value. Whoever
+has a key can still make values for any place.
+
+Format 1 (`kv:enc:1:…`, `KVE1`) authenticates only the key id. Both are read. The `encryption` option takes:
+
+- `format: 1 | 2` (default 2): what new values and `reencrypt` write. Use 1, and run `reencrypt`, before going back to a
+  version before 0.7. With 1 the second factors (`users.totp`) are stored as plain text: those versions take an
+  encrypted one for none, and would ask for the password only.
+- `readV1` (default `true`): set `false` once `reencrypt` has run, so an old value can't be put in place of a new one.
+  `reencrypt` reads format 1 either way. `false` with `format: 1` throws.
+
+`kvesto-server` sets them from `KVESTO_SEALED_FORMAT` and `KVESTO_SEALED_V1`; the upgrade steps are in
+[Upgrading to 0.7](../../docs/guide/self-hosting.md#upgrading-to-07).
+
+**Changed in 0.7, if you call `createEncryption` yourself:** `sealValue`, `openValue`, `sealBytes` and `openBytes` take
+the value's place as a second argument, and `Encryption` has `format` and `formatOf(data)`.
+
+```ts
+const enc = createEncryption({ keys, current: "2026-06" });
+const place = textPlace("contacts", contactId, "email");
+const sealed = enc.sealValue("ada@example.com", place);
+enc.openValue(sealed, place); // the same place, or it throws
+```
+
+The places are `textPlace(table, id, column)`, `filePlace(surveyId, fileId)`, `answersPlace(surveyId, responseId)` and
+`revisionPlace(surveyId, responseId, revisionId, "before" | "after")`; for an answer add its path with
+`placeAt(base, ["kids", 1, "name"])`.
+
+## Secrets and keys
+
+`sessionSecret`, `signingSecret` and `respondentSecret` are not used as keys themselves: each use (sessions, the sign-in
+flow, two-step setup, start tokens, file links, respondent hashes) gets its own key derived with HKDF-SHA256, so you can
+pass one long random string to all of them. HKDF does not strengthen a weak secret.
+
+`createApp({ legacyKeys })` (default `true`, `KVESTO_LEGACY_KEYS` for `kvesto-server`) still accepts start tokens and
+signed file links made with the secret itself before 0.7 (for this release only), and looks up the "one response per
+person" hashes stored then next to the new `r2:` ones (until 1.0). Sessions from before 0.7 are refused either way.
 
 ## Uploads
 
