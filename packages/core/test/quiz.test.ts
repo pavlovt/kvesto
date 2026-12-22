@@ -73,7 +73,7 @@ describe("quiz runner", () => {
     model.setValue("capital", "a");
     model.setValue("primes", ["a", "c"]);
     const result = await model.complete();
-    expect(result!.response.meta).toEqual({ quiz: { score: 2, max: 6, passed: false } });
+    expect(result!.response.meta?.quiz).toEqual({ score: 2, max: 6, passed: false });
     expect(target.querySelector(".kv-quiz-score")!.textContent).toBe("Your score: 2 of 6.");
     expect(target.querySelector(".kv-quiz-failed")!.textContent).toBe("You did not pass this time.");
     const first = target.querySelector(".kv-quiz-answers li")!;

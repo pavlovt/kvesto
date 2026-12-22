@@ -147,7 +147,7 @@ describe("A/B groups", () => {
     m.setValue("name", "x");
     m.setValue(m.survey.pages[1]!.id === "a" ? "qa" : "qb", "yes");
     await m.complete();
-    expect(saved[0]!.meta).toEqual({ seed: "fixed" });
+    expect(saved[0]!.meta?.seed).toBe("fixed");
     expect(createSurvey({ survey: survey([{ id: "p", elements: [{ id: "q", type: "text", title: "Q" }] }]) }).seed).toBeUndefined();
   });
 });

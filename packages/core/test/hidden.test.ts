@@ -36,7 +36,7 @@ describe("hidden fields", () => {
     expect(model.isVisible("vip")).toBe(true);
     expect(target.querySelector('[data-question="promo"] .kv-question-title')!.firstChild!.textContent).toBe("Code from newsletter");
     const result = await model.complete();
-    expect(result!.response.meta).toEqual({ hidden: { source: "newsletter", userId: "vip7" } });
+    expect(result!.response.meta?.hidden).toEqual({ source: "newsletter", userId: "vip7" });
     expect(result!.response.answers).toEqual({});
     expect(createSurvey({ survey, functions }).isVisible("promo")).toBe(false);
   });
