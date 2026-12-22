@@ -112,7 +112,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - SMTP client (`KVESTO_SMTP_URL`): the new `?tls=required` refuses to send unless the connection is encrypted; a server's reply is capped (8 KB a line, 200 lines); a whole message has a 60 s deadline, not only an idle time-out; `AUTH=PLAIN LOGIN` lines in the EHLO reply are read as well as `AUTH PLAIN LOGIN` (M93).
 - `@kvesto/import`: reading an .xlsx file is no longer quadratic on unclosed XML tags (a 391 KB file took 9.6 s), the cell limit covers the whole workbook instead of each sheet, the byte length is checked before a CSV is decoded, and `&constructor;` is no longer taken for an entity (M93).
 - A password reset link is checked before the password rules: a wrong, used or expired link answers 404, 410 or 403 instead of 400, and a weak password on a good link no longer uses the link up (M93).
-- The hosted page's service worker no longer keeps an editor's unstripped quiz: that answer is sent with `Cache-Control: private, no-store`, the worker caches no `no-store` or `private` response, and its cache is renamed so an old copy is dropped (M93).
+- The hosted page's service worker no longer keeps an editor's unstripped quiz: that answer is sent with `Cache-Control: private, no-store`, the worker caches no `private` response, and its cache is renamed so an old copy is dropped (M93).
 - Small input shapes: a redirect host with `\` or `%` is refused, a theme value with `url()` is dropped by the renderer, and `.` or `..` is refused as a choice-source path value and as an MCP survey id (M93).
 - `@kvesto/export`: R reads a negative number as a number (the CSV-injection `'` goes before text only, not before numbers), and a question named `weight` no longer takes the weight variable's place in SPSS, R and Stata (it becomes `weight_2`) (M93).
 - Editor, translations: text with a missing placeholder marks its own row as not saved (`aria-invalid` and a visible message tied to the field) instead of only a note at the top (M93).
@@ -162,6 +162,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Infrastructure
 
+- The Docker image takes the pending Debian fixes when it is built and no longer holds npm, npx, corepack or yarn, which it never ran and which held the vulnerable Node packages (M93).
 - The release workflow (M93, audit fourth): it packs and publishes every package of `packages/` that isn't private (it
   left out `@kvesto/import`, `@kvesto/integrations` and `@kvesto/mcp`), in the order their dependencies give, from a list
   it computes and checks, so a new package can't be forgotten. The GitHub release now gets the notes of its version:

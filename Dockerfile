@@ -1,7 +1,7 @@
 # Kvesto, self-hosted: the API, the survey pages and the app (survey list, editor and results) on one port.
 # Build:  docker build -t kvesto .
 # Run:    docker run -p 3000:3000 -v kvesto-data:/data -e KVESTO_API_KEYS=change-me kvesto
-FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS build
+FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS build
 RUN corepack enable
 WORKDIR /repo
 COPY . .
@@ -17,7 +17,12 @@ RUN for p in editor dashboard; do \
       && cp -r packages/$p/dist/standalone /app/node_modules/@kvesto/$p/dist/; \
     done
 
-FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
+FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+# Debian fixes published since the base image was built. npm and corepack are not used at run time, and the packages
+# bundled in npm are what a vulnerability scan finds most.
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* \
+ && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn-* \
+ && rm -f /usr/local/bin/yarn /usr/local/bin/yarnpkg
 ENV NODE_ENV=production \
     PORT=3000 \
     KVESTO_DB=/data/kvesto.db
