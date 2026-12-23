@@ -1,6 +1,6 @@
 {
   "name": "@kvesto/intercept",
-  "version": "0.6.0",
+  "version": "0.7.0-rc.1",
   "description": "In-app survey targeting for Kvesto: show a survey when the host app fires an event, a URL matches or a user is in a segment, with sampling and frequency caps.",
   "license": "MIT",
   "keywords": [

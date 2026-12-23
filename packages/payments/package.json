@@ -1,6 +1,6 @@
 {
   "name": "@kvesto/payments",
-  "version": "0.6.0",
+  "version": "0.7.0-rc.1",
   "description": "A payment question for Kvesto: the server creates the checkout, and the payment counts only once the provider's signed webhook says it is paid (Stripe included).",
   "license": "MIT",
   "keywords": [

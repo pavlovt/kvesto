@@ -8,6 +8,8 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ## Unreleased
 
+## [0.7.0-rc.1] - 2026-12-23
+
 ### Added
 
 - `@kvesto/mcp` has a `survey_examples` tool (M92): a valid survey to start from for a use case (`feedback`, `nps`, `quiz` or
@@ -1321,6 +1323,7 @@ The first version on npm: `kvesto`, `@kvesto/core`, `@kvesto/schema` and `@kvest
 
 - A README with a banner (`docs/assets/kvesto-banner.svg`), and AGENTS.md. ([c6c46f1], [0fd13a0])
 
+[0.7.0-rc.1]: https://github.com/pavlovt/kvesto/compare/v0.6.0...v0.7.0-rc.1
 [0.6.0]: https://github.com/pavlovt/kvesto/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/pavlovt/kvesto/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/pavlovt/kvesto/compare/v0.3.0...v0.4.0

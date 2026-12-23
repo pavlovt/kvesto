@@ -1,6 +1,6 @@
 {
   "name": "@kvesto/mcp",
-  "version": "0.6.0",
+  "version": "0.7.0-rc.1",
   "description": "A Model Context Protocol server for Kvesto: AI agents create and edit surveys and read results through a scoped API token.",
   "license": "MIT",
   "keywords": [
