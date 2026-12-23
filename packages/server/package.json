@@ -62,7 +62,7 @@
     "@kvesto/core": "workspace:^",
     "@kvesto/schema": "workspace:^",
     "@scalar/hono-api-reference": "^0.12.31",
-    "better-sqlite3": "^12.10.0",
+    "better-sqlite3": "^13.2.0",
     "drizzle-orm": "^0.45.0",
     "hono": "^5.0.1",
     "kvesto": "workspace:^",
