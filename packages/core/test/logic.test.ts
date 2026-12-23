@@ -36,6 +36,24 @@ describe("evaluateCondition", () => {
   });
 });
 
+describe("evaluateCondition with texts and repeated picks", () => {
+  it("orders two numeric texts as numbers, and other texts alphabetically", () => {
+    const holds = (value: string, op: "gt" | "lt", threshold: string) => evaluateCondition({ question: "n", op, value: threshold }, { n: value });
+    expect(holds("10", "gt", "9")).toBe(true);
+    expect(holds("95", "lt", "100")).toBe(true);
+    expect(holds("10", "lt", "9")).toBe(false);
+    expect(holds("2026-10-01", "gt", "2026-09-30")).toBe(true);
+    expect(holds("b10", "lt", "b9")).toBe(true);
+  });
+
+  it("does not take a repeated pick for a different one in eq", () => {
+    const eq = (picked: string[], value: string[]) => evaluateCondition({ question: "tags", op: "eq", value }, { tags: picked });
+    expect(eq(["a", "a"], ["a", "b"])).toBe(false);
+    expect(eq(["a", "a", "b"], ["a", "b", "b"])).toBe(false);
+    expect(eq(["b", "a"], ["a", "b"])).toBe(true);
+  });
+});
+
 describe("resolveLogic", () => {
   it("hides questions and pages and treats hidden answers as empty", () => {
     const pm = resolveLogic(survey, { role: "pm", stack: "svelte", priorities: ["docs", "speed", "price"] });

@@ -7,7 +7,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Context } from "hono";
 import { KVESTO_ACTIONS, RESPONDENT_ACTIONS, type Authorize, type KvestoAction } from "./auth.js";
 import { setActor } from "./audit.js";
-import { setRequestScope, type User, type WorkspaceStore } from "./workspaces.js";
+import { roleCovers, setRequestScope, type User, type WorkspaceStore } from "./workspaces.js";
 
 export type Role = "owner" | "editor" | "analyst" | "viewer";
 export const ROLES: readonly Role[] = ["owner", "editor", "analyst", "viewer"];
@@ -124,7 +124,8 @@ export interface TokenAuthOptions {
    * With users and workspaces (M85): a token made by a user works only while that user is enabled and a member of
    * the token's workspace, never does more than the user's role there allows, and only reaches that workspace's surveys.
    * A site-level token (made by a user outside any workspace) works only while its maker is enabled and never does
-   * more than their site role now allows (M93).
+   * more than their site role now allows (M93). It reaches a workspace's surveys, members and invitations only when
+   * its maker is a member of it (or the survey is shared with them), and does no more there than that role allows.
    */
   workspaces?: WorkspaceStore;
   /**
@@ -191,8 +192,19 @@ export function tokenAuth(options: TokenAuthOptions): Authorize {
         role = user.local ? user.siteRole : options.role ? await options.role(claimsOf(user)) : "owner";
         if (!role) return deny(c, "The user who made this token is no longer a site administrator", 403);
       }
-      if (!ROLE_ACTIONS[role].includes(action)) return deny(c, `The role of the user who made this token may not ${action}`, 403);
-      setRequestScope(c, { user, workspaceId: found.workspaceId ?? null, role });
+      let workspaceId = found.workspaceId ?? null;
+      let there: Role | null = null;
+      // Being a site administrator opens no workspace to a session (`userAuth`), so their site-level token gets into a
+      // workspace's survey, or a workspace's own routes, only as they would: as a member, or by a share of the survey.
+      if (!workspaceId && !SITE_ACTIONS.has(action)) {
+        workspaceId = (surveyId ? (await store.surveyOwner(surveyId))?.workspaceId : c.req.param("workspaceId")) ?? null;
+        if (workspaceId) {
+          there = (await store.roleIn(user.id, workspaceId)) ?? (surveyId ? await store.shareRole(surveyId, user.id) : null);
+          if (!there) return deny(c, "The user who made this token is not a member of this workspace", 403);
+        }
+      }
+      if (![role, there ?? role].every((r) => ROLE_ACTIONS[r].includes(action))) return deny(c, `The role of the user who made this token may not ${action}`, 403);
+      setRequestScope(c, { user, workspaceId, role: there && roleCovers(role, there) ? there : role });
     }
     // A token for some surveys works only on those (so it can't list all surveys either).
     if (found.surveyIds && (!surveyId || !found.surveyIds.includes(surveyId))) return deny(c, "This token is not for this survey", 403);

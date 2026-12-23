@@ -77,7 +77,10 @@ export interface InvitationStore {
   getList(surveyId: string, listId: string): Promise<{ id: string; name: string } | null>;
   /** The people of a list who may be invited now: not unsubscribed, no invitation yet, and an address for `channel`. */
   invitable(surveyId: string, listId: string, channel: Channel): Promise<Contact[]>;
-  addInvite(invite: Invite): Promise<void>;
+  /** False, storing nothing, when the contact already has an invitation: of two sends at once, one gets true. */
+  addInvite(invite: Invite): Promise<boolean>;
+  /** Takes back an invitation that could not be sent, so the person can be invited again. */
+  removeInvite(inviteId: string): Promise<void>;
   findInvite(surveyId: string, inviteId: string): Promise<{ invite: Invite; contact: Contact } | null>;
   /**
    * The invitation's first response has started. `responseId` is the draft it started, kept until the invitation is
@@ -91,7 +94,13 @@ export interface InvitationStore {
   unsubscribe(surveyId: string, inviteId: string, at: string): Promise<boolean>;
   /** Invitations to remind now: unfinished, not unsubscribed, past their wait and under their limit. */
   dueReminders(now: string, surveyId?: string): Promise<{ invite: Invite; contact: Contact }[]>;
-  recordReminder(inviteId: string, tokenHash: string, at: string): Promise<void>;
+  /**
+   * Counts a reminder for `invite` (as `dueReminders` returned it) and keeps its token's hash, before it is sent.
+   * False, changing nothing, when another run has counted one since, or the invitation was completed.
+   */
+  claimReminder(invite: Invite, tokenHash: string, at: string): Promise<boolean>;
+  /** Undoes the `claimReminder` made at `at`, for a reminder that could not be sent. */
+  releaseReminder(invite: Invite, at: string): Promise<void>;
 }
 
 const hash = (secret: string) => createHash("sha256").update(secret).digest("hex");
@@ -200,7 +209,10 @@ export function invitationStore(db: KvestoDb, enc: Encryption | null = null): In
       return people.filter((p) => !invited.has(p.id) && (channel === "email" ? p.email : p.phone)).map(rowContact);
     },
     async addInvite(invite) {
-      await db.insert(surveyInvites).values(invite).run();
+      return (await db.insert(surveyInvites).values(invite).onConflictDoNothing().returning({ id: surveyInvites.id }).all()).length > 0;
+    },
+    async removeInvite(inviteId) {
+      await db.delete(surveyInvites).where(eq(surveyInvites.id, inviteId)).run();
     },
     async findInvite(surveyId, inviteId) {
       const invite = await db.select().from(surveyInvites).where(and(eq(surveyInvites.id, inviteId), eq(surveyInvites.surveyId, surveyId))).get();
@@ -245,11 +257,23 @@ export function invitationStore(db: KvestoDb, enc: Encryption | null = null): In
         return contact ? [{ invite: rowInvite(r), contact: rowContact(contact) }] : [];
       });
     },
-    async recordReminder(inviteId, tokenHash, at) {
-      const row = await db.select().from(surveyInvites).where(eq(surveyInvites.id, inviteId)).get();
-      if (!row) return;
-      // Keep the last few links working, so an older message's link isn't broken by a newer one.
-      await db.update(surveyInvites).set({ tokenHashes: [...row.tokenHashes, tokenHash].slice(-6), reminders: row.reminders + 1, remindedAt: at }).where(eq(surveyInvites.id, inviteId)).run();
+    async claimReminder(invite, tokenHash, at) {
+      // Keep the last few links working, so an older message's link isn't broken by a newer one. Only a claim changes
+      // the hashes, and it needs the count it read, so `invite`'s are still the stored ones.
+      const claimed = await db
+        .update(surveyInvites)
+        .set({ tokenHashes: [...invite.tokenHashes, tokenHash].slice(-6), reminders: invite.reminders + 1, remindedAt: at })
+        .where(and(eq(surveyInvites.id, invite.id), eq(surveyInvites.reminders, invite.reminders), isNull(surveyInvites.completedAt)))
+        .returning({ id: surveyInvites.id })
+        .all();
+      return claimed.length > 0;
+    },
+    async releaseReminder(invite, at) {
+      await db
+        .update(surveyInvites)
+        .set({ tokenHashes: invite.tokenHashes, reminders: invite.reminders, remindedAt: invite.remindedAt })
+        .where(and(eq(surveyInvites.id, invite.id), eq(surveyInvites.reminders, invite.reminders + 1), eq(surveyInvites.remindedAt, at)))
+        .run();
     },
   };
 }

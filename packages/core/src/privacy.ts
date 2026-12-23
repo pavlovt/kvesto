@@ -1,5 +1,18 @@
-/** Masking personal data (questions marked `pii`) in responses. */
-import { otherKey, walkElements, type Answers, type Survey, type SurveyResponse } from "@kvesto/schema";
+/** Masking personal data (questions marked `pii`) in responses, and finding what else rests on it. */
+import {
+  conditionComparisons,
+  conditionExpressions,
+  expressionFunctions,
+  isQuestion,
+  otherKey,
+  parseExpression,
+  safeExpressionRefs,
+  walkElements,
+  type Answers,
+  type Condition,
+  type Survey,
+  type SurveyResponse,
+} from "@kvesto/schema";
 import { answerFacts, mapAnswersAt, type AnswerFacts } from "./answer-facts.js";
 
 /** What a masked answer shows. */
@@ -93,4 +106,145 @@ export function maskResponse<T extends Pick<SurveyResponse, "answers"> & { piiKe
   if (!pii.size && !keys.length) return response;
   const live = pii.size ? maskAnswers(survey, response.answers, pii, facts) : response.answers;
   return { ...response, answers: keys.length ? mapAnswerPaths(live, keys, (v) => (v === "" ? v : MASKED)) : live };
+}
+
+/** What is personal in a survey: marked `pii`, or worked out from what is. */
+export interface PersonalData {
+  /** The questions, repeating panels, "Other" keys and variables that are personal or worked out from what is. */
+  keys: Set<string>;
+  /** The hidden fields that fill a personal question. */
+  hidden: Set<string>;
+  /** Whether a condition reads any of them: what it decides then tells something about a personal answer. */
+  reads(condition: Condition): boolean;
+}
+
+/** Whether a question is scored (`correctAnswer`, or choices or columns with a `score`). */
+function isScored(el: unknown): boolean {
+  const q = el as { correctAnswer?: unknown; choices?: unknown; columns?: unknown };
+  const scores = (list: unknown) => Array.isArray(list) && list.some((c: { score?: number }) => c.score !== undefined);
+  // A shared choice list (not an array here) may hold scores.
+  return q.correctAnswer !== undefined || (q.choices !== undefined && (!Array.isArray(q.choices) || scores(q.choices))) || scores(q.columns);
+}
+
+/** A definition stored by an older version may have no pages. */
+const withPages = (survey: Survey): Survey => (survey.pages ? survey : { ...survey, pages: [] });
+
+/**
+ * What is personal across `definitions` (the survey, and its stored versions when history matters) and `recorded`, the
+ * paths responses recorded when they were stored (their `piiKeys`): what was ever personal stays so. A value worked out
+ * from a personal one is personal too: a computed question, a variable, a default expression, choices taken from another
+ * question, a trigger that sets or copies a value, a repeating panel that holds one, and a hidden field that fills a
+ * personal question.
+ */
+export function personalKeys(definitions: Survey[], recorded: Iterable<string> = []): PersonalData {
+  const keys = new Set<string>();
+  for (const path of recorded) if (typeof path === "string") for (const key of path.split("/")) keys.add(key);
+  /** `[target, sources]`: the target's value is worked out from the sources. */
+  const edges: [string, string[]][] = [];
+  const hiddenFields = new Set<string>();
+  const variables = new Set<string>();
+  const panels = new Set<string>();
+  const ids = new Set<string>();
+  const scored: string[] = [];
+  const surveys = definitions.map(withPages);
+  for (const survey of surveys) {
+    walkElements(survey, (el, location) => {
+      ids.add(el.id);
+      for (const panel of location.repeats ?? []) panels.add(panel);
+      if (isQuestion(el) && isScored(el)) scored.push(el.id);
+    });
+  }
+  /** The names an expression reads: `{panel.question}` reads the question, not all the panel holds. */
+  const read = (text: string): string[] => {
+    const names = safeExpressionRefs(text).map((ref) => {
+      const last = ref.path.at(-1);
+      return panels.has(ref.name) && last !== undefined && ids.has(last) ? last : ref.name;
+    });
+    try {
+      // `score()` is worked out from the answers to every scored question.
+      return expressionFunctions(parseExpression(text)).includes("score") ? [...names, ...scored] : names;
+    } catch {
+      return names;
+    }
+  };
+  const namesIn = (condition: Condition) => [...conditionComparisons(condition).map((c) => c.question), ...conditionExpressions(condition).flatMap(read)];
+
+  for (const survey of surveys) {
+    for (const key of piiQuestions(survey)) keys.add(key);
+    for (const name of survey.hiddenFields ?? []) hiddenFields.add(name);
+    for (const v of survey.variables ?? []) {
+      variables.add(v.name);
+      edges.push([v.name, read(v.expr)]);
+    }
+    walkElements(survey, (el, location) => {
+      for (const panel of location.repeats ?? []) edges.push([panel, [el.id]]);
+      if (!isQuestion(el)) return;
+      if (el.type === "computed") edges.push([el.id, read(el.expr)]);
+      if (el.defaultExpr) edges.push([el.id, read(el.defaultExpr)]);
+      const from = (el as { choicesFrom?: { question?: string; dependsOn?: string[] } }).choicesFrom;
+      if (from) edges.push([el.id, from.question !== undefined ? [from.question] : (from.dependsOn ?? [])]);
+      if ("other" in el && el.other) edges.push([otherKey(el.id), [el.id]]);
+    });
+    for (const { when, action } of survey.triggers ?? []) {
+      if (action.type === "setValue") edges.push([action.question, namesIn(when)]);
+      else if (action.type === "copyValue") edges.push([action.to, [action.from, ...namesIn(when)]]);
+    }
+  }
+
+  // A hidden field that a personal question is filled from (also through variables) holds the same data.
+  const hidden = new Set<string>();
+  const filled = new Set(keys);
+  for (const name of filled) {
+    for (const [target, sources] of edges) {
+      if (target !== name) continue;
+      for (const source of sources) {
+        if (hiddenFields.has(source)) hidden.add(source);
+        if (variables.has(source)) filled.add(source);
+      }
+    }
+  }
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const [target, sources] of edges) {
+      if (keys.has(target) || !sources.some((s) => keys.has(s) || hidden.has(s))) continue;
+      keys.add(target);
+      changed = true;
+    }
+  }
+  return { keys, hidden, reads: (condition) => namesIn(condition).some((name) => keys.has(name) || hidden.has(name)) };
+}
+
+/**
+ * The answers as someone who may not read personal data can have them evaluated: what is personal in the survey or was
+ * recorded as such, and what is worked out from it, is left out, so no condition or rule of the survey can tell it.
+ */
+export function withoutPersonalAnswers(survey: Survey, answers: Answers, recorded: string[] = []): Answers {
+  const out = mapAnswerPaths(answers, [...piiPaths(survey), ...recorded], () => undefined);
+  const { keys } = personalKeys([survey], recorded);
+  const panels = new Set<string>();
+  walkElements(withPages(survey), (_el, location) => void (location.repeats ?? []).forEach((id) => panels.add(id)));
+  // A repeating panel keeps its other answers: its personal ones went by their paths.
+  return Object.fromEntries(Object.entries(out).filter(([key]) => panels.has(key) || !keys.has(key))) as Answers;
+}
+
+/**
+ * Whether a quiz score of this survey rests on personal data: a scored question holds it, or a condition that shows,
+ * offers or clears something reads it. Such a score, worked out again, would tell something about the answers.
+ */
+export function scoringReadsPersonal(survey: Survey, personal: PersonalData): boolean {
+  const conditions: (Condition | undefined)[] = withPages(survey).pages.map((p) => p.visibleIf);
+  let scored = false;
+  walkElements(withPages(survey), (el) => {
+    conditions.push(el.visibleIf);
+    if (!isQuestion(el)) return;
+    if (isScored(el) && personal.keys.has(el.id)) scored = true;
+    conditions.push(el.enableIf, el.resetIf);
+    const q = el as { choices?: unknown; rows?: unknown; columns?: unknown };
+    for (const list of [q.choices, q.rows, q.columns]) {
+      if (Array.isArray(list)) for (const choice of list as { visibleIf?: Condition; enableIf?: Condition }[]) conditions.push(choice.visibleIf, choice.enableIf);
+    }
+  });
+  for (const t of survey.triggers ?? []) conditions.push(t.when);
+  for (const list of Object.values(survey.choiceLists ?? {})) for (const choice of list) conditions.push(choice.visibleIf, choice.enableIf);
+  return scored || conditions.some((c) => !!c && personal.reads(c));
 }

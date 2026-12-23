@@ -2,13 +2,14 @@ import { createHash, randomBytes } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import type { Context } from "hono";
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import { answerFacts, checkQuestionTypes, fileUrlsIn, formatBytes, mapFileAnswers, piiQuestions, unknownFunctions, type AnswerFacts, type Answers, type Survey, type SurveyResponse } from "@kvesto/core";
+import { answerFacts, checkQuestionTypes, fileUrlsIn, formatBytes, mapFileAnswers, maskResponse, piiQuestions, textOf, unknownFunctions, type AnswerFacts, type Answers, type Survey, type SurveyResponse } from "@kvesto/core";
 import { DEFAULT_BUDGETS, clientAddress, memoryRateLimitStore } from "./abuse.js";
 import type { AuditStore } from "./audit.js";
 import { openAccess, type KvestoAction } from "./auth.js";
 import type { InvitationStore } from "./invitations.js";
 import { liveHub } from "./live.js";
-import type { SurveyScope } from "./repository.js";
+import type { ResponseReview, ReviewStore, SurveyScope } from "./repository.js";
+import { emptyReview, pendingStep, reopenedReview, type WorkflowStep } from "./reviews.js";
 import { signFileUrl } from "./uploads.js";
 import { createWebhookDispatcher } from "./webhooks.js";
 import type { WorkspaceStore } from "./workspaces.js";
@@ -260,6 +261,55 @@ export function createContext(app: OpenAPIHono, options: CreateAppOptions) {
     const gzip = (c.req.header("accept-encoding") ?? "").split(",").some((e) => /^gzip(;(?!q=0(\.0*)?$).*)?$/.test(e.replace(/\s/g, "").toLowerCase()));
     return gzip ? c.body(known.gzip as Uint8Array<ArrayBuffer>, 200, { ...headers, "content-encoding": "gzip" }) : c.body(body, 200, headers);
   };
+  const reviewStore = "getReview" in repo ? (repo as unknown as ReviewStore) : null;
+  /** Tell everything that listens that a response's review changed. */
+  const reviewed = (survey: Survey, response: SurveyResponse, review: ResponseReview) => {
+    void (async () => {
+      try {
+        const { notes: _notes, ...shown } = review;
+        await dispatcher.emit(survey, "response.reviewed", maskResponse(survey, response), { review: shown });
+        await options.onResponse?.("response.reviewed", response, survey);
+      } catch (e) {
+        log.error("[kvesto] announcing a review failed", e);
+      }
+    })();
+  };
+  /**
+   * Mail the people who now have to decide (those of the step's approvers that are email addresses). `origin` is where
+   * the link in the mail points: never a respondent's Host header, so without one the mail has no link.
+   */
+  const askApprovers = (origin: string | undefined, survey: Survey, response: SurveyResponse, step: WorkflowStep | null) => {
+    const send = options.sendMail;
+    if (!send || !step) return;
+    const link = origin ? `\n\n${origin.replace(/\/$/, "")}/surveys/${encodeURIComponent(survey.id)}/responses/${encodeURIComponent(response.id)}` : "";
+    void (async () => {
+      for (const to of step.approvers.filter((a) => /^[^\s@,;<>"()]+@[^\s@,;<>"()]+\.[^\s@,;<>"()]+$/.test(a))) {
+        try {
+          await send({ to, subject: `Waiting for your decision: ${textOf(survey.title)}`.replace(/[\r\n]+/g, " ").slice(0, 200), text: `A response is waiting for your decision (${step.name}).${link}\n` });
+        } catch (e) {
+          log.error("[kvesto] sending an email failed", e);
+        }
+      }
+    })();
+  };
+  /**
+   * After the answers changed from `before` to `after`: an approval that no longer covers the steps that apply is
+   * reopened, and the approvers of the step that now waits are asked. Returns the review as stored, null if unchanged.
+   */
+  const reopenApprovals = async (origin: string | undefined, survey: Survey, before: SurveyResponse, after: SurveyResponse): Promise<ResponseReview | null> => {
+    if (!reviewStore || !survey.settings?.workflow?.length) return null;
+    let stored = emptyReview(after.id);
+    const reopened = await reviewStore.changeReview(survey.id, after.id, (current) => {
+      stored = current ?? stored;
+      return current && reopenedReview(survey, before, after, current);
+    });
+    const review = reopened ?? stored;
+    const step = pendingStep(survey, after, review);
+    if (step && (reopened || step !== pendingStep(survey, before, review))) askApprovers(origin, survey, after, step);
+    if (reopened) reviewed(survey, after, reopened);
+    return reopened;
+  };
+
   return {
     options,
     log,
@@ -291,6 +341,10 @@ export function createContext(app: OpenAPIHono, options: CreateAppOptions) {
     sendAsset,
     memo,
     qualityWindow,
+    reviewStore,
+    reviewed,
+    askApprovers,
+    reopenApprovals,
   };
 }
 

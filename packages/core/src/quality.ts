@@ -5,6 +5,7 @@
 import { own, allQuestions, type Survey, type SurveyResponse } from "@kvesto/schema";
 import { totalSeconds } from "./crosstab.js";
 import type { FeedOrder } from "./summary-stream.js";
+import { personalKeys } from "./privacy.js";
 
 export type QualityFlag = "speeder" | "straightline" | "duplicate" | "lowEffort" | "attentionFailed";
 export const QUALITY_FLAGS: readonly QualityFlag[] = ["speeder", "straightline", "duplicate", "lowEffort", "attentionFailed"];
@@ -67,9 +68,10 @@ function medianOf(times: ReadonlyMap<number, number>, minimum: number): number |
 export const isSpeeder = (seconds: number | null, median: number | null, fraction = 0.33): boolean => seconds !== null && median !== null && median > 0 && seconds < median * fraction;
 
 /** The same column picked in every answered row of a matrix (or the same cells in every row of a grid), across at least `minRows` rows. */
-export function isStraightlining(survey: Survey, answers: SurveyResponse["answers"], minRows = 5): boolean {
+export function isStraightlining(survey: Survey, answers: SurveyResponse["answers"], minRows = 5, personal = personalKeys([survey]).keys): boolean {
   return allQuestions(survey).some((q) => {
-    if (q.type !== "matrix" && q.type !== "grid") return false;
+    // A flag is read by people who may not read personal answers, so those are never looked at.
+    if ((q.type !== "matrix" && q.type !== "grid") || personal.has(q.id)) return false;
     const value = own(answers, q.id);
     if (!value || typeof value !== "object" || Array.isArray(value)) return false;
     const rows = Object.values(value as Record<string, unknown>).filter((v) => v !== undefined && v !== null && v !== "");
@@ -78,9 +80,9 @@ export function isStraightlining(survey: Survey, answers: SurveyResponse["answer
 }
 
 /** Free-text answers that look unconsidered: one character repeated, every answer the same, or every answer a couple of characters. */
-export function isLowEffort(survey: Survey, answers: SurveyResponse["answers"]): boolean {
+export function isLowEffort(survey: Survey, answers: SurveyResponse["answers"], personal = personalKeys([survey]).keys): boolean {
   const texts = allQuestions(survey).flatMap((q) => {
-    if ((q.type !== "text" && q.type !== "comment") || q.pii) return [];
+    if ((q.type !== "text" && q.type !== "comment") || personal.has(q.id)) return [];
     const v = own(answers, q.id);
     return typeof v === "string" && v.trim() ? [v.trim()] : [];
   });
@@ -90,11 +92,14 @@ export function isLowEffort(survey: Survey, answers: SurveyResponse["answers"]):
   return texts.length >= 2 && texts.every((t) => t.length < 3);
 }
 
-/** An answer to an attention-check question that is not the expected one (an unanswered one counts, unless a condition could hide it). */
-export function failedAttention(survey: Survey, answers: SurveyResponse["answers"]): boolean {
+/**
+ * An answer to an attention-check question that is not the expected one (an unanswered one counts, unless a condition
+ * could hide it). A check on a personal question is not made: its flag would tell the answer to whoever sets `expected`.
+ */
+export function failedAttention(survey: Survey, answers: SurveyResponse["answers"], personal = personalKeys([survey]).keys): boolean {
   return allQuestions(survey).some((q) => {
     const expected = (q as { attentionCheck?: { expected: unknown } }).attentionCheck?.expected;
-    if (expected === undefined) return false;
+    if (expected === undefined || personal.has(q.id)) return false;
     const given = own(answers, q.id);
     if (given === undefined || given === null || given === "") return !q.visibleIf;
     return !same(given, expected);
@@ -122,8 +127,10 @@ export function qualityFlags(survey: Survey, response: SurveyResponse, context: 
   const t: Thresholds = survey.settings?.quality ?? {};
   const seconds = totalSeconds(response, survey);
   const flags: QualityFlag[] = [];
+  // Personal in the survey now, or recorded as such when the response was stored.
+  const personal = personalKeys([survey], Array.isArray(response.piiKeys) ? response.piiKeys : []).keys;
   if (isSpeeder(seconds, context.median ?? null, t.speederFraction)) flags.push("speeder");
-  if (isStraightlining(survey, response.answers, t.straightlineRows)) flags.push("straightline");
+  if (isStraightlining(survey, response.answers, t.straightlineRows, personal)) flags.push("straightline");
   if (context.duplicate !== undefined) {
     if (context.duplicate) flags.push("duplicate");
   } else if (context.others?.length) {
@@ -133,8 +140,8 @@ export function qualityFlags(survey: Survey, response: SurveyResponse, context: 
     // Only a response that came first counts as the original, so of two equal ones the later is flagged.
     if (Object.keys(response.answers).length && context.others.some((o) => o.id !== response.id && o.status !== "partial" && Date.parse(o.createdAt) <= at && at - Date.parse(o.createdAt) <= windowMs && answersFingerprint(o.answers) === print)) flags.push("duplicate");
   }
-  if (isLowEffort(survey, response.answers)) flags.push("lowEffort");
-  if (failedAttention(survey, response.answers)) flags.push("attentionFailed");
+  if (isLowEffort(survey, response.answers, personal)) flags.push("lowEffort");
+  if (failedAttention(survey, response.answers, personal)) flags.push("attentionFailed");
   return { flags, ...(seconds !== null ? { seconds: Math.round(seconds * 10) / 10 } : {}) };
 }
 

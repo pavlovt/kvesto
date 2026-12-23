@@ -118,7 +118,7 @@ Everything is configured with environment variables.
 | `KVESTO_RATE_LIMIT` | on | `off` turns the rate limits off |
 | `KVESTO_TRUST_PROXY` | `0` | How many proxies sit in front, for client addresses (a whole number, 0 or more; anything else stops the start) |
 | `KVESTO_DOCS` | off | `on` serves `/openapi.json` and the API reference at `/docs` (its script comes from a CDN) |
-| `KVESTO_PURGE_HOURS` | `24` | How often responses older than their survey's `retentionDays` are deleted (also at start); `off` never deletes them |
+| `KVESTO_PURGE_HOURS` | `24` | How often responses older than their survey's `retentionDays` are deleted (also at start), at most 596 (a larger value is taken as that); `off` never deletes them |
 
 Put it behind HTTPS (a reverse proxy such as Caddy or nginx): the session cookie is `Secure`. `/health` answers 200
 while the process is up, `/health/ready` answers 200 only while the database answers too (503 otherwise: point a

@@ -63,7 +63,7 @@ export interface Report {
   survey: { id: string; title: string };
   minimum: number;
   /** The responses behind the report. */
-  base: number;
+  base?: number;
   /** Fewer than `minimum` responses match, so nothing else is shown. */
   suppressed: boolean;
   questions: ReportQuestion[];
@@ -91,7 +91,7 @@ export function buildReport(survey: Survey, responses: SurveyResponse[], config:
   const pii = piiQuestions(survey);
   const shown = filterResponses(responses, { status: config.status ?? "complete", from: config.from, to: config.to, hidden: config.hidden ?? {}, where: config.where }).filter((r) => !config.excludeFlagged || !storedFlags(r).length);
   const base = shown.length;
-  const head = { survey: { id: survey.id, title: textOf(localized.title) }, minimum, base };
+  const head = { survey: { id: survey.id, title: textOf(localized.title) }, minimum };
   if (base < minimum) return { ...head, suppressed: true, questions: [], hiddenQuestions: 0, crossTabs: [] };
 
   /** A count a report hides: some people, but fewer than the minimum. */
@@ -136,6 +136,7 @@ export function buildReport(survey: Survey, responses: SurveyResponse[], config:
       : undefined;
   return {
     ...head,
+    base,
     suppressed: false,
     questions,
     hiddenQuestions,

@@ -14,7 +14,7 @@ export function registerInvitations(app: OpenAPIHono, ctx: AppContext) {
     options.sendMessage ?? (channel === "email" && options.sendMail ? (m) => options.sendMail!({ to: m.to, subject: m.subject ?? "", text: m.text }) : null);
   const oneLineText = (s: string) => s.replace(/[\r\n]+/g, " ").slice(0, 200);
   const cleanPhone = (s: string) => s.replace(/[\s()-]/g, "");
-  /** Sends one personal message with a fresh token. Returns the token's id and hash, or null when sending failed. */
+  /** Sends one personal message with the token `t`, whose hash is stored already. False when sending failed. */
   const deliver = async (
     surveyId: string,
     baseUrl: string,
@@ -22,21 +22,20 @@ export function registerInvitations(app: OpenAPIHono, ctx: AppContext) {
     contact: Contact,
     subject: string,
     message: string,
-    inviteId?: string,
-  ): Promise<{ id: string; hash: string } | null> => {
+    t: { token: string },
+  ): Promise<boolean> => {
     const to = channel === "email" ? contact.email : contact.phone;
     const send = senderFor(channel);
-    if (!to || !send) return null;
-    const t = newInviteToken(inviteId);
+    if (!to || !send) return false;
     const page = `${baseUrl.replace(/\/$/, "")}/s/${encodeURIComponent(surveyId)}`;
     const link = `${page}#invite=${t.token}`;
     const unsubscribeUrl = `${page}#unsubscribe=${t.token}`;
     try {
       await send({ channel, to, ...(channel === "email" ? { subject: oneLineText(subject) } : {}), text: fillMessage(message, { link, name: contact.name, unsubscribe: unsubscribeUrl }), link, unsubscribeUrl });
-      return { id: t.id, hash: t.hash };
+      return true;
     } catch (e) {
       log.error("[kvesto] sending an invitation failed", e);
-      return null;
+      return false;
     }
   };
   app.openapi(routes.createContactList, async (c) => {
@@ -78,18 +77,17 @@ export function registerInvitations(app: OpenAPIHono, ctx: AppContext) {
     const subject = body.subject ?? `Please answer: ${textOf(survey.title, survey.defaultLocale, survey.defaultLocale)}`;
     let sent = 0;
     let failed = 0;
+    // People another send of this list claimed first: theirs to mail.
+    let taken = 0;
     for (const person of people) {
-      const delivered = await deliver(id, baseUrl, body.channel, person, subject, body.message);
-      if (!delivered) {
-        failed++;
-        continue;
-      }
-      await inviteStore.addInvite({
-        id: delivered.id,
+      const token = newInviteToken();
+      // Claimed before the message goes, so of two sends at once one mails each person.
+      const claimed = await inviteStore.addInvite({
+        id: token.id,
         surveyId: id,
         listId,
         contactId: person.id,
-        tokenHashes: [delivered.hash],
+        tokenHashes: [token.hash],
         channel: body.channel,
         remindAfterDays: body.remind?.afterDays ?? null,
         maxReminders: body.remind?.max ?? null,
@@ -102,9 +100,19 @@ export function registerInvitations(app: OpenAPIHono, ctx: AppContext) {
         completedAt: null,
         responseId: null,
       });
+      if (!claimed) {
+        taken++;
+        continue;
+      }
+      if (!(await deliver(id, baseUrl, body.channel, person, subject, body.message, token))) {
+        // Not sent: without its invitation the person can be invited again.
+        await inviteStore.removeInvite(token.id);
+        failed++;
+        continue;
+      }
       sent++;
     }
-    return c.json({ sent, skipped: size - people.length, failed }, 200);
+    return c.json({ sent, skipped: size - people.length + taken, failed }, 200);
   });
   /** Send the reminders that are due, for one survey or all of them. */
   const remind = async ({ surveyId, now, baseUrl }: { surveyId?: string; now?: Date; baseUrl?: string } = {}) => {
@@ -122,6 +130,9 @@ export function registerInvitations(app: OpenAPIHono, ctx: AppContext) {
       const open = surveyAvailability(survey, { now: new Date(at), ...(survey.settings?.maxResponses !== undefined ? { completeResponses: await repo.countResponses(survey.id) } : {}) }).open;
       if (!open) continue;
       const title = textOf(survey.title, survey.defaultLocale, survey.defaultLocale);
+      const token = newInviteToken(invite.id);
+      // Counted before the message goes, so runs at the same time send it once and never more than `maxReminders`.
+      if (!(await inviteStore.claimReminder(invite, token.hash, at))) continue;
       const delivered = await deliver(
         invite.surveyId,
         origin,
@@ -129,13 +140,13 @@ export function registerInvitations(app: OpenAPIHono, ctx: AppContext) {
         contact,
         invite.reminderSubject ?? `Reminder: ${title}`,
         invite.reminderMessage ?? `You haven't answered "${title}" yet. It only takes a moment.`,
-        invite.id,
+        token,
       );
       if (!delivered) {
+        await inviteStore.releaseReminder(invite, at);
         out.failed++;
         continue;
       }
-      await inviteStore.recordReminder(invite.id, delivered.hash, at);
       out.sent++;
     }
     return out;

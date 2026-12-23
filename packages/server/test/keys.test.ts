@@ -17,14 +17,15 @@ describe("a key per purpose (M93)", () => {
       "start-token": "6b333e761fe33b5babc4a6322ca5e514c0eb6240c99836ed5b524bc055a14630",
       "file-link": "e8ef39a41a678518f8ec312cc28216b90cd90f4e47a19e84fa73fc8c3418b748",
       respondent: "2d74db91c19127f29e561f8ba0b57973d7a5074e885a32fbdb0e7055410c9300",
+      "held-answer": "a193894b9f2ce69b1ce9b0f95456d2a24df09664a6341d0ac34d2716fddde847",
     };
     expect([...KEY_PURPOSES].sort()).toEqual(Object.keys(known).sort());
     for (const purpose of KEY_PURPOSES) expect(purposeKey(SECRET, purpose).toString("hex")).toBe(known[purpose]);
   });
 
-  it("gives six different keys, the same ones again for the same secret, and others for another secret", () => {
+  it("gives seven different keys, the same ones again for the same secret, and others for another secret", () => {
     const keys = KEY_PURPOSES.map((p) => purposeKey(SECRET, p).toString("hex"));
-    expect(new Set(keys).size).toBe(6);
+    expect(new Set(keys).size).toBe(7);
     expect(KEY_PURPOSES.map((p) => purposeKey(SECRET, p).toString("hex"))).toEqual(keys);
     expect(KEY_PURPOSES.map((p) => purposeKey(`${SECRET}!`, p).toString("hex")).some((k) => keys.includes(k))).toBe(false);
     for (const key of keys) expect(key).not.toBe(Buffer.from(SECRET).toString("hex"));

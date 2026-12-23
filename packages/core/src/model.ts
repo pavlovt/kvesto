@@ -48,7 +48,10 @@ export interface CreateSurveyOptions {
   survey: SurveyInput | Survey | unknown;
   /** Where to save the response. Optional: without it the core is fully backend-free. */
   storage?: SurveyStorage;
-  /** Called after a successful completion with the response (stored or not). */
+  /**
+   * Called after a successful completion with the response (stored or not). If it throws and there is a `storage`, the
+   * survey stays completed (the response is saved) and the error is logged; with no storage the respondent can retry.
+   */
   onComplete?: (result: CompletionResult) => void | Promise<void>;
   /** Called whenever an answer changes, with the question id (or the repeating panel id for item changes). */
   onChange?: (answers: Answers, questionId: string) => void;
@@ -1265,7 +1268,14 @@ export class SurveyModel {
       const result: CompletionResult = { surveyId: this.survey.id, response, ...(saved ? { saved } : {}) };
       if (this.survey.settings?.oneResponsePer) rememberAnswered(this.survey.id);
       this.update({ status: "completed" });
-      await this.options.onComplete?.(result);
+      try {
+        await this.options.onComplete?.(result);
+      } catch (err) {
+        // With no storage, onComplete is where the answers go: the respondent can try again.
+        if (!this.options.storage) throw err;
+        // The response is saved, so a second submit would store a second one: report the error and stay completed.
+        console.error("[kvesto] onComplete failed after the response was saved", err);
+      }
       return result;
     } catch (err) {
       // The server refused because the survey closed, filled up or was answered already: show that, not an error.

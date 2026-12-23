@@ -380,6 +380,9 @@ export interface PaymentsOptions {
 
 type Problem = { questionId: string; message: string };
 
+/** Whether an earlier edit of the response being edited replaced `value` at `key`: it is that response's own still. */
+type HeldBefore = (key: string, value: unknown) => boolean;
+
 export interface Payments {
   /**
    * Answers `POST …/checkout`, `GET …/status/:id` and `POST …/webhook` (the path's last segments): mount it where the
@@ -394,11 +397,15 @@ export interface Payments {
    * never given back. Any other payment, also one moved to another question or item, is checked as usual.
    * Payments inside the items of repeating panels are checked too: a problem's `questionId` is then the item's key,
    * `panel.0.question` (`outer.1.inner.0.question` deeper), as in the answers' validation.
+   * `heldBefore` lets an edit switch back to a payment the response used for that question before: it must still be
+   * paid and match the question, but is not used up again. `claims` names the question types `commit` uses up, so the
+   * server keeps what an edit replaces.
    */
   verifier: {
-    verify(survey: Survey, answers: Answers, stored?: Answers): Promise<Problem[]>;
-    commit(survey: Survey, answers: Answers, stored?: Answers): Promise<Problem[]>;
-    release(survey: Survey, answers: Answers, stored?: Answers): Promise<void>;
+    verify(survey: Survey, answers: Answers, stored?: Answers, heldBefore?: HeldBefore): Promise<Problem[]>;
+    commit(survey: Survey, answers: Answers, stored?: Answers, heldBefore?: HeldBefore): Promise<Problem[]>;
+    release(survey: Survey, answers: Answers, stored?: Answers, heldBefore?: HeldBefore): Promise<void>;
+    claims: string[];
   };
   store: PaymentStore;
 }
@@ -483,7 +490,8 @@ export function createPayments(options: PaymentsOptions): Payments {
       return json({ error: "Not found" }, 404);
     },
     verifier: {
-      async verify(survey, answers, stored) {
+      claims: [PAYMENT_TYPE],
+      async verify(survey, answers, stored, heldBefore) {
         const problems: Problem[] = [];
         const seen = new Set<string>();
         for (const { question: q, key, value } of freshAnswers(survey, answers, PAYMENT_TYPE, stored)) {
@@ -493,17 +501,19 @@ export function createPayments(options: PaymentsOptions): Payments {
           if (!payment || payment.surveyId !== survey.id || payment.questionId !== q.id) fail("This payment is not for this question.");
           else if (payment.amount !== amount || payment.currency !== String(currency).toLowerCase()) fail("This payment is not for the price the question asks.");
           else if (payment.status !== "paid") fail(payment.status === "pending" ? "The payment has not been confirmed yet." : "The payment was not completed.");
-          else if (payment.claimed || seen.has(payment.id)) fail("This payment was already used.");
+          else if ((payment.claimed && !heldBefore?.(key, value)) || seen.has(payment.id)) fail("This payment was already used.");
           if (payment) seen.add(payment.id);
         }
         return problems;
       },
       // The claim is atomic, so of two responses sent with one payment at once, only one gets it. When one payment of
       // the response can't be claimed (also one it holds twice), those it claimed are given back.
-      async commit(survey, answers, stored) {
+      async commit(survey, answers, stored, heldBefore) {
         const claimed: string[] = [];
         for (const { key, value } of freshAnswers(survey, answers, PAYMENT_TYPE, stored)) {
           const id = String(value);
+          // Used up by this response already: not claimed again, nor added to what a failure gives back.
+          if (!claimed.includes(id) && heldBefore?.(key, value) && (await store.get(id))?.status === "paid") continue;
           if (!claimed.includes(id) && (await store.claim(id))) {
             claimed.push(id);
             continue;
@@ -514,8 +524,9 @@ export function createPayments(options: PaymentsOptions): Payments {
         }
         return [];
       },
-      async release(survey, answers, stored) {
-        const ids = new Set(freshAnswers(survey, answers, PAYMENT_TYPE, stored).map((a) => String(a.value)));
+      async release(survey, answers, stored, heldBefore) {
+        const taken = freshAnswers(survey, answers, PAYMENT_TYPE, stored).filter((a) => !heldBefore?.(a.key, a.value));
+        const ids = new Set(taken.map((a) => String(a.value)));
         for (const id of ids) await store.release?.(id);
       },
     },

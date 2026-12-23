@@ -136,6 +136,27 @@ describe("recording question: the recorder", () => {
     expect($(".kv-recording-start").textContent).toBe("Record");
   });
 
+  it("asks for one stream when Record is pressed again while the permission prompt is open", async () => {
+    const { $, getUserMedia, track } = setup();
+    $(".kv-recording-start").click();
+    $(".kv-recording-start").click();
+    await flush();
+    expect(getUserMedia).toHaveBeenCalledOnce();
+    expect(FakeRecorder.instances).toHaveLength(1);
+    $(".kv-recording-stop").click();
+    expect(track.stop).toHaveBeenCalledOnce();
+  });
+
+  it.each(["audio", "video"])("lets the %s device go when the form is removed while the permission prompt is open", async (media) => {
+    const { $, target, track, uploadFile } = setup({ media });
+    $(".kv-recording-start").click();
+    target.remove();
+    await flush();
+    expect(track.stop).toHaveBeenCalled();
+    expect(FakeRecorder.instances).toHaveLength(0);
+    expect(uploadFile).not.toHaveBeenCalled();
+  });
+
   it("stops by itself at the time limit", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
     const { model, $, uploadFile } = setup({ maxDuration: 3 });
@@ -230,5 +251,28 @@ describe("recording question: the recorder", () => {
     } finally {
       if (saved) g.MediaRecorder = saved;
     }
+  });
+});
+
+describe("recording that cannot start", () => {
+  it.each(["constructor", "start"])("lets the microphone go when the recorder's %s throws", async (at) => {
+    const track = { stop: vi.fn() };
+    class Broken extends FakeRecorder {
+      constructor(stream: MediaStream, options?: MediaRecorderOptions) {
+        super(stream, options);
+        if (at === "constructor") throw new Error("no encoder");
+      }
+      override start() {
+        throw new Error("no encoder");
+      }
+    }
+    const hooks = { getUserMedia: async () => ({ getTracks: () => [track] }) as unknown as MediaStream, MediaRecorder: Broken as unknown as typeof MediaRecorder };
+    const target = document.createElement("div");
+    document.body.append(target);
+    renderSurvey(target, createSurvey({ survey: surveyWith({}), storage: memoryStorage() }), { recorder: hooks });
+    target.querySelector<HTMLButtonElement>(".kv-recording-start")!.click();
+    await flush();
+    expect(track.stop).toHaveBeenCalled();
+    expect(target.querySelector(".kv-recording-status")!.textContent).toContain("no encoder");
   });
 });

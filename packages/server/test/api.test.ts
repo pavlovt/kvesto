@@ -926,6 +926,68 @@ describe("custom question types", () => {
   });
 });
 
+describe("editing back to what a response held", () => {
+  const passes = {
+    schemaVersion: 1,
+    id: "passes",
+    title: "Passes",
+    settings: { allowEdit: true },
+    pages: [
+      {
+        id: "p1",
+        elements: [
+          { id: "pass", type: "x-pass", title: "Pass" },
+          { id: "guests", type: "panel", title: "Guests", repeat: {}, elements: [{ id: "extra", type: "x-pass", title: "Extra" }] },
+        ],
+      },
+    ],
+  };
+
+  it("switches back to an answer an earlier edit replaced, and only for the response that held it", async () => {
+    /** As the payment and booking verifiers: a value is used up once, by one response. */
+    const used = new Set<string>();
+    const each = (a: Record<string, unknown>) => [
+      ...(a.pass ? [{ key: "pass", value: String(a.pass) }] : []),
+      ...((a.guests ?? []) as { extra?: string }[]).flatMap((g, i) => (g.extra ? [{ key: `guests.${i}.extra`, value: g.extra }] : [])),
+    ];
+    app = createApp({
+      repository: drizzleRepository(createSqliteDb(":memory:")),
+      authorize: openAccess,
+      questionTypes: [{ type: "x-pass", validate: () => null }],
+      verifyAnswers: {
+        claims: ["x-pass"],
+        verify: () => [],
+        commit: (_s, answers, stored, heldBefore) => {
+          const kept = new Set(each(stored ?? {}).map((a) => `${a.key}=${a.value}`));
+          for (const { key, value } of each(answers)) {
+            if (kept.has(`${key}=${value}`) || heldBefore?.(key, value)) continue;
+            if (used.has(value)) return [{ questionId: key, message: "used" }];
+            used.add(value);
+          }
+          return [];
+        },
+      },
+    });
+    expect((await send("POST", "/surveys", passes)).status).toBe(201);
+    const submit = (answers: unknown, meta?: unknown) => send("POST", "/surveys/passes/responses", { answers, ...(meta ? { meta } : {}) });
+    const first = (await (await submit({ pass: "A", guests: [{ extra: "G1" }] })).json()) as { id: string; resumeToken: string };
+    const edit = (answers: unknown) => send("PATCH", `/surveys/passes/responses/${first.id}`, { token: first.resumeToken, answers, status: "complete" });
+    expect((await edit({ pass: "B", guests: [{ extra: "G2" }] })).status).toBe(200);
+    expect((await edit({ pass: "A", guests: [{ extra: "G1" }] })).status).toBe(200);
+    expect((await edit({ pass: "B", guests: [{ extra: "G2" }] })).status).toBe(200);
+    // Held for one question, not for another.
+    expect((await edit({ pass: "B", guests: [{ extra: "A" }] })).status).toBe(400);
+    // Still no second response's, whatever it claims about its past.
+    expect((await submit({ pass: "A" })).status).toBe(400);
+    const other = (await (await submit({ pass: "C" })).json()) as { id: string; resumeToken: string };
+    const forged = { token: other.resumeToken, answers: { pass: "A" }, status: "complete", meta: { heldBefore: ["x"] } };
+    expect((await send("PATCH", `/surveys/passes/responses/${other.id}`, forged)).status).toBe(400);
+    const listed = (await (await send("GET", "/surveys/passes/responses")).json()) as { items: SurveyResponse[] };
+    expect(listed.items.find((r) => r.id === other.id)!.meta?.heldBefore).toBeUndefined();
+    unregisterQuestionType("x-pass");
+  });
+});
+
 describe("signatures", () => {
   it("uploads a signature as a PNG and accepts it in a response", async () => {
     const signed = {

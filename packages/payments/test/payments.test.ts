@@ -385,3 +385,29 @@ describe("payments", () => {
     }
   });
 });
+
+describe("editing a response back to a payment it held before", () => {
+  it("accepts it without using it up twice, never gives it back, and still needs it to be paid", async () => {
+    const { verifier, store } = createPayments({ provider: mockStripe().provider, loadSurvey: () => survey });
+    for (const id of ["pay_first_1", "pay_second_2"]) {
+      await store.create({ id, surveyId: "shop", questionId: "fee", amount: 1500, currency: "eur", status: "paid", claimed: false, createdAt: "2026-01-01T00:00:00.000Z" });
+    }
+    expect(verifier.claims).toEqual(["x-payment"]);
+    const first = { fee: "pay_first_1" };
+    const second = { fee: "pay_second_2" };
+    expect(await verifier.commit(survey, first)).toEqual([]);
+    expect(await verifier.commit(survey, second, first)).toEqual([]);
+    // What the server says an earlier edit of this response replaced.
+    const heldBefore = (key: string, value: unknown) => key === "fee" && value === "pay_first_1";
+    expect(await verifier.verify(survey, first, second, heldBefore)).toEqual([]);
+    expect(await verifier.commit(survey, first, second, heldBefore)).toEqual([]);
+    await verifier.release(survey, first, second, heldBefore);
+    expect((await store.get("pay_first_1"))!.claimed).toBe(true);
+    // Another response can't use it.
+    expect(await verifier.verify(survey, first)).toEqual([{ questionId: "fee", message: "This payment was already used." }]);
+    expect(await verifier.commit(survey, first)).toEqual([{ questionId: "fee", message: "This payment was already used." }]);
+    await store.setStatus("pay_first_1", "refunded");
+    expect(await verifier.verify(survey, first, second, heldBefore)).toEqual([{ questionId: "fee", message: "The payment was not completed." }]);
+    expect(await verifier.commit(survey, first, second, heldBefore)).toEqual([{ questionId: "fee", message: "The payment was not completed." }]);
+  });
+});

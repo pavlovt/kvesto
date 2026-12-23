@@ -204,6 +204,8 @@ Any question takes `visibleIf` and `requiredIf`; pages and panels take `visibleI
 ```
 
 Operators: `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `contains`, `notContains`, `in`, `notIn`, `empty`, `notEmpty`.
+With `gt`, `gte`, `lt` and `lte`, two numeric texts compare as numbers (`"10"` is more than `"9"`); other texts, such
+as `YYYY-MM-DD` dates, compare alphabetically.
 Combine them with `all`, `any` and `not`. Use `row` to test one row of a matrix. A condition can only refer to
 questions that come earlier in the survey (a page condition: questions on earlier pages), which rules out cycles.
 Hidden questions are skipped by validation, hidden pages by navigation, and answers to hidden questions are left
@@ -719,7 +721,16 @@ report and nothing else, can expire, and is revoked from the same card (or `DELE
 A shared report never contains an answer, a typed text, a file or a question marked `pii`. It also hides every group
 smaller than the survey's `settings.reportMinimum` (default 5; a report can ask for a higher one): a count under it shows
 as `< 5`, cross-tab cells under it are hidden, and a filter or cross-tab with too few responses shows nothing, so a small
-segment cannot single out a person.
+segment cannot single out a person. A report with too few matching responses says so (`suppressed: true`) and gives no
+number at all, not even how many matched (`base` is left out).
+
+A report cannot filter on personal data either, since the number of matches would give the answers away one guess at a
+time. A `where` or `hidden` filter that rests on a `pii` question is refused (400), and so is `excludeFlagged` when a
+`pii` question has an attention check. That covers a question that was `pii` in an earlier published version or when a
+response was stored, and everything worked out from one: a computed question, a variable, a default expression, choices
+carried from another question, a trigger that sets or copies a value, a repeating panel that holds one, and a hidden
+field that fills one. The report shows nothing about those questions, a saved report with such a filter is no longer
+served (403), and a `where` naming a question the survey does not have is refused.
 
 A hidden count must not come back by subtraction either. When a question would hide exactly one of its counts (so the
 number who answered, minus the others, would give it back), its next-smallest count is hidden too; the same goes for each
@@ -750,14 +761,22 @@ For an approval process, list the steps in `settings.workflow`:
 
 When a response goes to `in-review`, the first step's approvers are mailed (through `sendMail`). Each
 `POST …/decisions` with `approve` or `reject` (and a comment, and optionally a `reply` mailed to the respondent) moves
-it on: the last approval makes it `approved`, a rejection `rejected`. A signed-in user must be listed as an approver (by
+it on: the last approval makes it `approved`, a rejection `rejected`. A `reply` may only go to an address of the
+response: one of its email answers, the contact whose invitation it answered, or a respondent id that is an email
+address. For any other address, a caller with `response:read-pii` gets 400 and nothing is decided; for a caller without
+it the decision is taken and no mail is sent, with the same reply, so it cannot be used to test addresses. A signed-in user must be listed as an approver (by
 id or email) unless they are an owner; admin keys and tokens may decide. A step whose `when` does not hold for the
-answers is skipped. Every change is in the audit log and fires `response.reviewed`.
+answers is skipped, except one whose `when` reads a `pii` question (or anything worked out from one): it applies to
+every response, since whether it waits would tell the answer. Every change is in the audit log and fires `response.reviewed`.
 
 With `"responseEdits": true`, `PUT …/answers` corrects answers. They are checked like a submission, the old answers are
 kept as a revision (`GET …/revisions`), and `responses.csv?answers_as=original` exports the answers as first submitted.
 A quiz response is scored again on the corrected answers (`meta.quiz`), and a score that was already released stays
-released. The new actions are `response:review` and `response:edit`.
+released. When a step that applies to the corrected answers has not approved an `approved` response, the response goes
+back to `in-review` and that step's approvers are mailed; an approval counts only for the step that gave it. A
+rejection stays. The same holds when a respondent changes or completes a response with their token. For a caller without
+`response:read-pii`, the survey's conditions and rules see no personal answer while the corrected ones are checked,
+and a quiz score that rests on a personal answer is left as it was. The new actions are `response:review` and `response:edit`.
 
 The editor's survey properties have an **Approval steps** section for `settings.workflow`. Pass its `members`
 option (a workspace's members from `GET /workspaces/{id}/members`) and approvers are picked from a list: a member is
@@ -780,7 +799,11 @@ deleted: the flags are for whoever reads the results.
 The median moves as responses arrive, so `POST /surveys/{id}/quality/recompute` works every flag out again. Filter with
 `?flag=speeder` or `?unflagged=true` (the list and `responses.csv`). The dashboard has a **Leave out flagged responses**
 toggle that also applies to shared reports. Responses that fail the honeypot or the CAPTCHA are refused, so there is
-nothing to flag. The flag functions are exported from `@kvesto/core` (`qualityFlags`, `qualityReport`).
+nothing to flag.
+
+Flags are read by people who may not read personal answers, so a `pii` question (or one worked out from one, also when
+the response was stored while it was `pii`) is never looked at: an attention check on it raises nothing, and neither do
+its rows or texts for `straightline` and `lowEffort`. The flag functions are exported from `@kvesto/core` (`qualityFlags`, `qualityReport`).
 
 ## Exporting for SPSS, Stata and R
 

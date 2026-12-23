@@ -262,3 +262,22 @@ describe("the booking verifier", () => {
     }
   });
 });
+
+describe("editing a response back to a booking it held before", () => {
+  const A = "AAAAAAAA-0000-0000-0000-000000000001";
+  const B = "BBBBBBBB-0000-0000-0000-000000000002";
+
+  it("takes it again without using it up twice, and never gives it back", async () => {
+    const store = memoryBookingStore();
+    const verifier = bookingVerifier({ provider: calendly({ trustUnverifiedBookings: true }), store });
+    expect(verifier.claims).toEqual(["x-booking"]);
+    expect(await verifier.commit(survey, { slot: A })).toEqual([]);
+    expect(await verifier.commit(survey, { slot: B }, { slot: A })).toEqual([]);
+    // What the server says an earlier edit of this response replaced.
+    const heldBefore = (key: string, value: unknown) => key === "slot" && value === A;
+    expect(await verifier.verify(survey, { slot: A }, { slot: B })).toEqual([]);
+    expect(await verifier.commit(survey, { slot: A }, { slot: B }, heldBefore)).toEqual([]);
+    await verifier.release(survey, { slot: A }, { slot: B }, heldBefore);
+    expect(await verifier.commit(survey, { slot: A })).toEqual([{ questionId: "slot", message: "This booking was already used." }]);
+  });
+});

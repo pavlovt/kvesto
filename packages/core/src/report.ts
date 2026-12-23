@@ -4,14 +4,15 @@
  * and cross-tab that rests on fewer responses than `minimum`, so a small segment cannot single out a person. A hidden
  * count must not come back by subtraction either (audit S25): a question or a cross-tab line that would hide exactly
  * one figure hides the next-smallest too, and a figure computed from hidden counts (an average, a score, a percentage,
- * an expected count, a test) is left out.
+ * an expected count, a test) is left out. A question worked out from a `pii` one is personal too, and whoever serves a
+ * report refuses a filter on any of them (`reportPersonalData`): the number of matches would give the answers away.
  */
-import { allQuestions, localizeSurvey, textOf, type Condition, type Survey, type SurveyResponse } from "@kvesto/schema";
+import { allQuestions, isQuestion, localizeSurvey, textOf, walkElements, type Condition, type Survey, type SurveyResponse } from "@kvesto/schema";
 import { crossTabAccumulator, funnelAccumulator, timingAccumulator, type CrossTab, type CrossTabCell, type TimingSummary } from "./crosstab.js";
 import { createSummaryAccumulator, feed, type Accumulator, type FeedOrder } from "./summary-stream.js";
 import type { MetricSummary } from "./summary.js";
 import { responseMatcher } from "./table.js";
-import { piiQuestions } from "./privacy.js";
+import { personalKeys } from "./privacy.js";
 import { storedFlags } from "./quality.js";
 
 export const DEFAULT_REPORT_MINIMUM = 5;
@@ -63,8 +64,8 @@ export type ReportCrossTab = Omit<CrossTab, "cells"> & { cells: ReportCrossTabCe
 export interface Report {
   survey: { id: string; title: string };
   minimum: number;
-  /** The responses behind the report. */
-  base: number;
+  /** The responses behind the report; left out when it is suppressed, so the size of a small group is not told. */
+  base?: number;
   /** Fewer than `minimum` responses match, so nothing else is shown. */
   suppressed: boolean;
   questions: ReportQuestion[];
@@ -74,6 +75,40 @@ export interface Report {
   /** Pages and how many reached each (null when under the minimum); partial responses count here. */
   funnel?: { id: string; title: string; reached: number | null; dropPercent: number | null }[];
   timing?: TimingSummary[];
+}
+
+/** A shared report's view of what is personal. */
+export interface ReportPersonalData {
+  /** The questions, repeating panels, "Other" keys and variables that are personal or worked out from what is. */
+  keys: Set<string>;
+  /** The part of the config that would filter on personal data: such a report must not be saved or served. */
+  field: "where" | "hidden" | "excludeFlagged" | null;
+}
+
+/**
+ * What in `config` rests on personal data (see `personalKeys`, which says what `definitions` and `recorded` are and what
+ * counts as personal).
+ */
+export function reportPersonalData(definitions: Survey[], config: ReportConfig = {}, recorded: Iterable<string> = []): ReportPersonalData {
+  const { keys, hidden, reads } = personalKeys(definitions, recorded);
+  const personal = (name: string) => keys.has(name) || hidden.has(name);
+  const attentionChecked: string[] = [];
+  for (const survey of definitions) {
+    if (!survey.pages) continue;
+    walkElements(survey, (el) => {
+      if (isQuestion(el) && el.attentionCheck) attentionChecked.push(el.id);
+    });
+  }
+  const field =
+    config.where && reads(config.where)
+      ? "where"
+      : Object.entries(config.hidden ?? {}).some(([name, value]) => value !== "" && personal(name))
+        ? "hidden"
+        : // Leaving out flagged responses filters on the answer an attention check expects (flags stored by an older version).
+          config.excludeFlagged && attentionChecked.some(personal)
+          ? "excludeFlagged"
+          : null;
+  return { keys, field };
 }
 
 /** Types whose answers are free text, files or a signature: a summary would be the answers themselves. */
@@ -95,11 +130,13 @@ export function buildReport(survey: Survey, responses: SurveyResponse[], config:
  * counts are kept (no answer, no sample). The minimum and the complementary suppression (S25) are applied once, in
  * `result()`, on the counts of every response added so far: nothing is hidden while counting. `order` is the order the
  * responses are added in (default `oldest-first`), so that the averages and scores come out as `buildReport` gives them.
+ * `personal` are the keys the report shows nothing about (default: `reportPersonalData` of the survey as it is); it is
+ * read when the result is made, so a caller may add to it while adding responses.
  */
-export function reportAccumulator(survey: Survey, config: ReportConfig = {}, minimumOverride?: number, order: FeedOrder = "oldest-first"): Accumulator<Report> {
+export function reportAccumulator(survey: Survey, config: ReportConfig = {}, minimumOverride?: number, order: FeedOrder = "oldest-first", personal?: ReadonlySet<string>): Accumulator<Report> {
   const minimum = Math.max(1, minimumOverride ?? survey.settings?.reportMinimum ?? DEFAULT_REPORT_MINIMUM);
   const localized = localizeSurvey(survey, config.locale);
-  const pii = piiQuestions(survey);
+  const pii = personal ?? reportPersonalData([survey]).keys;
   // The funnel needs the partial responses too: the same filter without the status.
   const matches = responseMatcher({ status: "all", from: config.from, to: config.to, hidden: config.hidden ?? {}, where: config.where });
   const status = config.status ?? "complete";
@@ -121,7 +158,7 @@ export function reportAccumulator(survey: Survey, config: ReportConfig = {}, min
       timing?.add(r);
     },
     result() {
-      const head = { survey: { id: survey.id, title: textOf(localized.title) }, minimum, base };
+      const head = { survey: { id: survey.id, title: textOf(localized.title) }, minimum };
       if (base < minimum) return { ...head, suppressed: true, questions: [], hiddenQuestions: 0, crossTabs: [] };
 
       /** A count a report hides: some people, but fewer than the minimum. */
@@ -152,7 +189,7 @@ export function reportAccumulator(survey: Survey, config: ReportConfig = {}, min
       }
 
       const crossTabs: Report["crossTabs"] = tables.map(({ row, column, table }) => {
-        const result = table?.result() ?? null;
+        const result = pii.has(row) || pii.has(column) ? null : (table?.result() ?? null);
         if (!result || result.base < minimum) return { row, column, hidden: true as const };
         return suppressCrossTab(result, small);
       });
@@ -161,6 +198,7 @@ export function reportAccumulator(survey: Survey, config: ReportConfig = {}, min
       const steps = pages && everyone >= minimum ? pages.result().map((s) => (s.reached > 0 && s.reached < minimum ? { id: s.id, title: s.title, reached: null, dropPercent: null } : s)) : undefined;
       return {
         ...head,
+        base,
         suppressed: false,
         questions,
         hiddenQuestions,
@@ -240,6 +278,6 @@ function suppressCrossTab(table: CrossTab, small: (n: number) => boolean): Repor
 
 /** The questions a report may show: all but personal data and free text. For a screen that lets someone pick them. */
 export function reportQuestions(survey: Survey): string[] {
-  const pii = piiQuestions(survey);
+  const pii = reportPersonalData([survey]).keys;
   return allQuestions(survey).filter((q) => !pii.has(q.id) && !NOT_SHOWN.has(q.type)).map((q) => q.id);
 }

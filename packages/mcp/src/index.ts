@@ -147,6 +147,33 @@ function stringArg(args: Record<string, unknown>, name: string): string {
   return v;
 }
 
+/**
+ * What `args` breaks of a tool's `inputSchema`. It knows the keywords the tools above use; a document (`type:
+ * "object"`, the survey) is left to its tool, which says more about it.
+ */
+function argumentProblems(schema: Record<string, unknown>, args: Record<string, unknown>): string[] {
+  const properties = schema.properties as Record<string, { type?: string; enum?: readonly unknown[]; minimum?: number; maximum?: number }>;
+  const problems = (schema.required as string[]).filter((name) => args[name] === undefined).map((name) => `"${name}" is required`);
+  for (const [name, value] of Object.entries(args)) {
+    const rule = Object.hasOwn(properties, name) ? properties[name] : undefined;
+    if (!rule) {
+      problems.push(`Unknown argument "${name}". ${Object.keys(properties).length ? `The arguments are: ${Object.keys(properties).join(", ")}` : "This tool takes none"}`);
+    } else if (value === undefined || rule.type === "object") {
+      continue;
+    } else if (rule.type === "integer" ? !Number.isInteger(value) : typeof value !== rule.type) {
+      problems.push(`"${name}" must be ${rule.type === "integer" ? "an integer" : `a ${rule.type}`}`);
+    } else if (rule.enum && !rule.enum.includes(value)) {
+      const what = name.replace(/[A-Z]/g, (c) => ` ${c.toLowerCase()}`);
+      problems.push(`Unknown ${what} ${JSON.stringify(value)}. Use one of: ${rule.enum.join(", ")}`);
+    } else if (rule.minimum !== undefined && (value as number) < rule.minimum) {
+      problems.push(`"${name}" must be at least ${rule.minimum}`);
+    } else if (rule.maximum !== undefined && (value as number) > rule.maximum) {
+      problems.push(`"${name}" must be at most ${rule.maximum}`);
+    }
+  }
+  return problems;
+}
+
 /** A survey id goes into a URL path: `.` and `..` would climb out of it. */
 function pathSurveyId(args: Record<string, unknown>, name: string): string {
   const v = stringArg(args, name);
@@ -286,7 +313,10 @@ export function createMcpServer(options: KvestoMcpOptions) {
   const enc = encodeURIComponent;
 
   async function callTool(name: string, args: Record<string, unknown>): Promise<ToolResult> {
-    if (!tools.some((t) => t.name === name)) throw new Error(`unknown tool ${name}`);
+    const called = tools.find((t) => t.name === name);
+    if (!called) throw new Error(`unknown tool ${name}`);
+    const problems = argumentProblems(called.inputSchema, args);
+    if (problems.length) throw new ToolError(problems.join("\n"));
     switch (name) {
       case "list_surveys":
         return text(await api("GET", "surveys"));
@@ -384,7 +414,8 @@ export function createMcpServer(options: KvestoMcpOptions) {
       case "tools/call": {
         const name = params.name;
         if (typeof name !== "string" || !tools.some((t) => t.name === name)) return fail(id, -32602, `Unknown tool: ${String(name)}`);
-        const args = isObject(params.arguments) ? params.arguments : {};
+        const args = params.arguments ?? {};
+        if (!isObject(args)) return ok(id, { ...text(`"arguments" must be an object`), isError: true });
         try {
           return ok(id, await callTool(name, args));
         } catch (e) {

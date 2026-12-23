@@ -82,6 +82,8 @@ export function renderRecording(ctx: RecordingContext, q: RecordingQuestion, qid
   let stream: MediaStream | null = null;
   let timer: ReturnType<typeof setInterval> | undefined;
   let startedAt = 0;
+  /** Waiting for the permission prompt: there is no recorder yet, but a second press must not ask for another stream. */
+  let starting = false;
   let message = hooks ? "" : labels.recordingUnsupported;
   let shownUrl = "";
 
@@ -107,20 +109,37 @@ export function renderRecording(ctx: RecordingContext, q: RecordingQuestion, qid
     if (recorder && recorder.state !== "inactive") recorder.stop();
   }
 
+  /** Recording could not start: let the microphone go and say why. */
+  function failed(e: unknown) {
+    release();
+    message = labels.recordingFailed.replace("{error}", e instanceof Error ? e.message : String(e));
+    paint();
+  }
+
   async function record() {
-    if (!hooks || recorder) return;
+    if (!hooks || recorder || starting) return;
     message = "";
+    starting = true;
     try {
       stream = await hooks.getUserMedia(media === "video" ? { audio: true, video: true } : { audio: true });
     } catch (e) {
       message = labels.recordingFailed.replace("{error}", e instanceof Error ? e.message : String(e));
       paint();
       return;
+    } finally {
+      starting = false;
     }
+    // The page changed or the form was destroyed while the prompt was open: let the microphone go, record nothing.
+    if (!box.isConnected) return release();
     const mimeType = FORMATS[media].find((t) => hooks.MediaRecorder.isTypeSupported?.(t));
     // About 1 Mbit/s for video, so two minutes stay far under the default 50 MB.
     const options: MediaRecorderOptions = { ...(mimeType ? { mimeType } : {}), ...(media === "video" ? { videoBitsPerSecond: 1_000_000 } : {}) };
-    const rec = new hooks.MediaRecorder(stream, options);
+    let rec: MediaRecorder;
+    try {
+      rec = new hooks.MediaRecorder(stream, options);
+    } catch (e) {
+      return failed(e);
+    }
     const chunks: Blob[] = [];
     rec.addEventListener("dataavailable", (e) => {
       if (e.data && e.data.size) chunks.push(e.data);
@@ -149,7 +168,12 @@ export function renderRecording(ctx: RecordingContext, q: RecordingQuestion, qid
     recorder = rec;
     startedAt = Date.now();
     // Chunks every second, so a recording stopped by the time limit loses at most the last one.
-    rec.start(1000);
+    try {
+      rec.start(1000);
+    } catch (e) {
+      recorder = null;
+      return failed(e);
+    }
     timer = setInterval(tick, 250);
     tick();
     // Announced once, at the start; the timer is not.

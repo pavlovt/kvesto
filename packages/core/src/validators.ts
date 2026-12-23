@@ -28,8 +28,12 @@ function compile(pattern: string, flags = ""): RegExp {
   const key = `${flags}/${pattern}`;
   let re = regexCache.get(key);
   if (!re) {
-    // The whole answer must match, as with the HTML `pattern` attribute.
-    re = new RegExp(`^(?:${pattern})$`, flags);
+    // The whole answer must match, as with the HTML `pattern` attribute. With the `m` flag `^…$` match at any line, so
+    // there the start is held by the sticky flag and the end by "nothing follows"; the author's own `^` and `$` keep
+    // their meaning. (Not a lookbehind: Safari before 16.4 can't read one.)
+    re = flags.includes("m")
+      ? new RegExp(`(?:${pattern})(?![\\s\\S])`, flags.includes("y") ? flags : `${flags}y`)
+      : new RegExp(`^(?:${pattern})$`, flags);
     if (regexCache.size > 500) regexCache.clear();
     regexCache.set(key, re);
   }
@@ -129,9 +133,11 @@ function runValidator(
       if (typeof value === "string" && value.length > MAX_PATTERN_ANSWER) {
         return message(L, "length", { bounds: bounds(L, undefined, MAX_PATTERN_ANSWER) });
       }
-      return typeof value === "string" && compile(v.pattern, v.flags).test(value)
-        ? null
-        : fail(message(L, "format"));
+    {
+      const re = compile(v.pattern, v.flags);
+      re.lastIndex = 0; // cached, and `test` moves it for a sticky or global one
+      return typeof value === "string" && re.test(value) ? null : fail(message(L, "format"));
+    }
     case "length": {
       const n = typeof value === "string" ? [...value].length : 0;
       return between(n, v.min, v.max) ? null : fail(message(L, "length", { bounds: bounds(L, v.min, v.max) }));

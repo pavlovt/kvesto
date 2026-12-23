@@ -25,6 +25,7 @@ const survey = {
         { id: "name", type: "text", title: "Name", required: true },
         { id: "amount", type: "slider", min: 0, max: 100000, title: "Amount" },
         { id: "iban", type: "text", title: "IBAN", pii: true },
+        { id: "mail", type: "text", inputType: "email", title: "Mail", pii: true },
       ],
     },
   ],
@@ -105,7 +106,7 @@ describe("response review (M78)", () => {
 
   it("runs a two-step approval, skipping the step whose condition does not hold, and tells the right people", async () => {
     const { send, respond, mails, events, app } = await setup();
-    const id = await respond({ name: "Ann", amount: 2500 });
+    const id = await respond({ name: "Ann", amount: 2500, mail: "ann@example.com" });
     const review = `/surveys/app/responses/${id}/review`;
     const decide = (who: { cookie?: string; token?: string }, body: object) => send("POST", `/surveys/app/responses/${id}/decisions`, body, who);
     // Nothing to decide until it is in review.
@@ -279,5 +280,233 @@ describe("response review (M78)", () => {
     await app.audit.flush();
     const actions = (await repository.listAudit({ limit: 50 })).map((e) => `${e.method} ${e.action}`);
     expect(actions).toEqual(expect.arrayContaining(["PATCH response:review", "POST response:review", "PUT response:edit"]));
+  });
+});
+
+describe("an answer edit and the approval steps", () => {
+  const approve = async (send: Awaited<ReturnType<typeof setup>>["send"], id: string) => (await send("POST", `/surveys/app/responses/${id}/decisions`, { decision: "approve" })).json();
+  const review = async (send: Awaited<ReturnType<typeof setup>>["send"], id: string) => (await send("GET", `/surveys/app/responses/${id}/review`)).json();
+  const edit = (send: Awaited<ReturnType<typeof setup>>["send"], id: string, amount: number) => send("PUT", `/surveys/app/responses/${id}/answers`, { answers: { amount } });
+
+  it("reopens an approved response when a step now applies that has not approved it", async () => {
+    const { send, respond, mails } = await setup();
+    const id = await respond({ name: "Ann", amount: 500 });
+    await send("PATCH", `/surveys/app/responses/${id}/review`, { status: "in-review" });
+    expect(await approve(send, id)).toMatchObject({ status: "approved" });
+    expect((await edit(send, id, 600)).status).toBe(200);
+    expect(await review(send, id)).toMatchObject({ status: "approved" });
+    expect((await edit(send, id, 5000)).status).toBe(200);
+    expect(await review(send, id)).toMatchObject({ status: "in-review", pendingStep: { name: "Finance" } });
+    expect(mails.at(-1)?.to).toBe("money@example.com");
+    expect(await approve(send, id)).toMatchObject({ status: "approved" });
+    // Finance has approved: the step need not decide again when it applies again.
+    await edit(send, id, 500);
+    await edit(send, id, 7000);
+    expect(await review(send, id)).toMatchObject({ status: "approved" });
+  });
+
+  it("never counts an approval for another step, also one that appears before or shares a name", async () => {
+    const steps = [
+      { name: "Check", approvers: ["money@example.com"], when: { question: "amount", op: "gt", value: 1000 } },
+      { name: "Check", approvers: ["lead@example.com"] },
+    ];
+    const { send, respond } = await setup({ survey: { ...survey, settings: { responseEdits: true, workflow: steps } } });
+    const id = await respond({ name: "Ann", amount: 500 });
+    await send("PATCH", `/surveys/app/responses/${id}/review`, { status: "in-review" });
+    expect(await approve(send, id)).toMatchObject({ status: "approved", decisions: [{ step: "Check", nth: 1 }] });
+    await edit(send, id, 5000);
+    expect(await review(send, id)).toMatchObject({ status: "in-review", pendingStep: { approvers: ["money@example.com"] } });
+  });
+});
+
+describe("a quality recompute", () => {
+  it("writes only the quality, keeping meta changed while it ran", async () => {
+    const { send, respond, repository } = await setup({ survey: { ...survey, settings: { quality: {} } } });
+    const id = await respond({ name: "Ann", amount: 1 });
+    const page = repository.listResponsesPage.bind(repository);
+    vi.spyOn(repository, "listResponsesPage").mockImplementation(async (surveyId, options) => {
+      const rows = await page(surveyId, options);
+      // Written after the recount has read the response.
+      if (rows.length) await repository.setResponseMeta("app", id, { note: "newer" });
+      return rows;
+    });
+    expect((await send("POST", "/surveys/app/quality/recompute")).status).toBe(200);
+    expect((await repository.loadResponse("app", id))!.response.meta).toEqual({ note: "newer", quality: { flags: [] } });
+  });
+});
+
+describe("a decision's reply", () => {
+  it("goes only to an address of the response, and says nothing of the others", async () => {
+    const { send, respond, mails } = await setup();
+    const id = await respond({ name: "Ann", amount: 500, mail: "Ann@Example.com" });
+    await send("PATCH", `/surveys/app/responses/${id}/review`, { status: "in-review" });
+    const decide = (to: string) => send("POST", `/surveys/app/responses/${id}/decisions`, { decision: "approve", reply: { to, message: "Hi" } });
+    const refused = await decide("someone@example.org");
+    expect(refused.status).toBe(400);
+    expect((await refused.text()).toLowerCase()).not.toContain("ann@example.com");
+    expect((await (await send("GET", `/surveys/app/responses/${id}/review`)).json()).decisions).toEqual([]);
+    expect((await decide("ann@example.com")).status).toBe(200);
+    await vi.waitFor(() => expect(mails.at(-1)).toMatchObject({ to: "Ann@Example.com", text: "Hi" }));
+  });
+
+  it("may go to the contact whose invitation the response answered", async () => {
+    const { send, respond, repository } = await setup();
+    const id = await respond({ name: "Bo", amount: 1 });
+    const at = new Date().toISOString();
+    await repository.createList("app", { id: "l1", name: "L", createdAt: at }, [{ email: "bo@example.com" }]);
+    const [contact] = await repository.invitable("app", "l1", "email");
+    await repository.addInvite({ id: "i1", surveyId: "app", listId: "l1", contactId: contact!.id, tokenHashes: ["h"], channel: "email", remindAfterDays: null, maxReminders: null, reminderSubject: null, reminderMessage: null, sentAt: at, remindedAt: null, reminders: 0, startedAt: null, completedAt: null, responseId: null });
+    await repository.markCompleted("i1", id, at);
+    await send("PATCH", `/surveys/app/responses/${id}/review`, { status: "in-review" });
+    expect((await send("POST", `/surveys/app/responses/${id}/decisions`, { decision: "approve", reply: { to: "bo@example.com", message: "Hi" } })).status).toBe(200);
+  });
+});
+
+describe("a respondent's edit and the approval steps", () => {
+  const review = async (send: Awaited<ReturnType<typeof setup>>["send"], id: string) => (await send("GET", `/surveys/app/responses/${id}/review`)).json();
+  const approve = (send: Awaited<ReturnType<typeof setup>>["send"], id: string) => send("POST", `/surveys/app/responses/${id}/decisions`, { decision: "approve" });
+  const start = async (send: Awaited<ReturnType<typeof setup>>["send"], answers: Record<string, unknown>, status?: "partial") => {
+    const saved = (await (await send("POST", "/surveys/app/responses", { answers, ...(status ? { status } : {}) }, {})).json()) as { id: string; resumeToken: string };
+    await send("PATCH", `/surveys/app/responses/${saved.id}/review`, { status: "in-review" });
+    expect((await approve(send, saved.id)).status).toBe(200);
+    expect(await review(send, saved.id)).toMatchObject({ status: "approved" });
+    return saved;
+  };
+  const update = (send: Awaited<ReturnType<typeof setup>>["send"], saved: { id: string; resumeToken: string }, answers: Record<string, unknown>) =>
+    send("PATCH", `/surveys/app/responses/${saved.id}`, { token: saved.resumeToken, answers }, {});
+
+  it("reopens an approval when a submitted response is changed with its token", async () => {
+    const { send, mails } = await setup({ survey: { ...survey, settings: { ...survey.settings, allowEdit: true } } });
+    const saved = await start(send, { name: "Ann", amount: 500 });
+    expect((await update(send, saved, { name: "Ann", amount: 5000 })).status).toBe(200);
+    expect(await review(send, saved.id)).toMatchObject({ status: "in-review", pendingStep: { name: "Finance" } });
+    expect(mails.at(-1)).toMatchObject({ to: "money@example.com" });
+    expect(mails.at(-1)!.text).toContain("http://k.test/surveys/app/responses/");
+  });
+
+  it("reopens an approval given to a draft that is then completed with other answers", async () => {
+    const { send } = await setup();
+    const saved = await start(send, { name: "Ann", amount: 500 }, "partial");
+    expect((await update(send, saved, { name: "Ann", amount: 5000 })).status).toBe(200);
+    expect(await review(send, saved.id)).toMatchObject({ status: "in-review", pendingStep: { name: "Finance" } });
+  });
+});
+
+describe("personal answers and what an editor controls", () => {
+  const editor = () => ({ cookie: cookieFor("e", "money@example.com", "editor") });
+  const elements = survey.pages[0]!.elements;
+
+  it("takes a decision with an unknown reply address from someone who may not read personal answers, and sends nothing to it", async () => {
+    const { send, respond, mails } = await setup();
+    const outcome = async (to: string) => {
+      const id = await respond({ name: "Ann", amount: 500, mail: "ann@example.com" });
+      await send("PATCH", `/surveys/app/responses/${id}/review`, { status: "in-review" });
+      await send("POST", `/surveys/app/responses/${id}/decisions`, { decision: "approve" });
+      await send("PUT", `/surveys/app/responses/${id}/answers`, { answers: { amount: 5000 } });
+      const res = await send("POST", `/surveys/app/responses/${id}/decisions`, { decision: "approve", reply: { to, message: `to ${to}` } }, editor());
+      const body = (await res.json()) as { status: string };
+      return [res.status, body.status];
+    };
+    expect(await outcome("guess@example.org")).toEqual([200, "approved"]);
+    expect(await outcome("ann@example.com")).toEqual([200, "approved"]);
+    await vi.waitFor(() => expect(mails.some((m) => m.text === "to ann@example.com")).toBe(true));
+    expect(mails.some((m) => m.to === "guess@example.org")).toBe(false);
+  });
+
+  it("applies a step whose condition reads a personal answer to every response", async () => {
+    const workflow = [{ name: "Bank", approvers: ["money@example.com"], when: { question: "iban", op: "contains", value: "GUESS" } }];
+    const { send, respond } = await setup({ survey: { ...survey, settings: { workflow } } });
+    const id = await respond({ name: "Ann", iban: "BG00" });
+    await send("PATCH", `/surveys/app/responses/${id}/review`, { status: "in-review" });
+    expect(await (await send("GET", `/surveys/app/responses/${id}/review`, undefined, editor())).json()).toMatchObject({ pendingStep: { name: "Bank" } });
+  });
+
+  it("refuses an editor's correction that a condition on a personal answer would drop", async () => {
+    const probe = { id: "probe", type: "text", title: "Probe", visibleIf: { question: "iban", op: "notEmpty" } };
+    const { send, respond, answersOf } = await setup({ survey: { ...survey, pages: [{ id: "p", elements: [...elements, probe] }] } });
+    const id = await respond({ name: "Ann", iban: "BG00", probe: "old" });
+    const res = await send("PUT", `/surveys/app/responses/${id}/answers`, { answers: { probe: "new" } }, editor());
+    expect(res.status).toBe(400);
+    expect((await answersOf(id)).answers.probe).toBe("old");
+    expect((await send("PUT", `/surveys/app/responses/${id}/answers`, { answers: { probe: "new" } })).status).toBe(200);
+    expect((await answersOf(id)).answers.probe).toBe("new");
+  });
+
+  it("counts two approvals without nth for two steps of one name", async () => {
+    const workflow = [{ name: "Check", approvers: ["lead@example.com"] }, { name: "Check", approvers: ["money@example.com"] }];
+    const { send, respond, repository } = await setup({ survey: { ...survey, settings: { responseEdits: true, workflow } } });
+    const id = await respond({ name: "Ann", amount: 500 });
+    const at = new Date().toISOString();
+    const decision = { step: "Check", by: "lead", decision: "approve" as const, at };
+    await repository.changeReview("app", id, () => ({ responseId: id, status: "approved", assignee: null, tags: [], notes: [], decisions: [decision, decision], updatedAt: at }));
+    await send("PUT", `/surveys/app/responses/${id}/answers`, { answers: { amount: 600 } });
+    expect(await (await send("GET", `/surveys/app/responses/${id}/review`)).json()).toMatchObject({ status: "approved" });
+  });
+
+  it("does not take a reply address from an invitation in an anonymous survey", async () => {
+    const { send, respond, repository } = await setup({ survey: { ...survey, settings: { anonymous: true, workflow: survey.settings.workflow } } });
+    const id = await respond({ name: "Ann", amount: 500 });
+    repository.responseContactEmails = async () => ["contact@example.com"];
+    await send("PATCH", `/surveys/app/responses/${id}/review`, { status: "in-review" });
+    const res = await send("POST", `/surveys/app/responses/${id}/decisions`, { decision: "approve", reply: { to: "contact@example.com", message: "hi" } });
+    expect(res.status).toBe(400);
+  });
+
+  it("does not check an editor's change against conditions on personal answers", async () => {
+    const probe = { id: "probe", type: "text", title: "Probe", validators: [{ type: "expression", expr: "{iban} != 'BG00'" }] };
+    const { send, respond } = await setup({ survey: { ...survey, pages: [{ id: "p", elements: [...elements, probe] }] } });
+    const statuses = [];
+    for (const iban of ["BG00", "BG11"]) {
+      const id = await respond({ name: "Ann", iban });
+      statuses.push((await send("PUT", `/surveys/app/responses/${id}/answers`, { answers: { probe: "x" } }, editor())).status);
+      expect((await (await send("GET", "/surveys/app/responses?limit=100")).json() as { items: { id: string; answers: { iban: string } }[] }).items.find((r) => r.id === id)!.answers.iban).toBe(iban);
+    }
+    expect(statuses).toEqual([200, 200]);
+    // The rule is in force for someone who may read the answers.
+    const id = await respond({ name: "Ann", iban: "BG00" });
+    expect((await send("PUT", `/surveys/app/responses/${id}/answers`, { answers: { probe: "x" } })).status).toBe(400);
+  });
+
+  it("does not score a quiz again on a personal answer for an editor", async () => {
+    const scored = elements.map((el) => (el.id === "iban" ? { ...el, correctAnswer: "BG00" } : el));
+    const { send, respond, repository } = await setup({ survey: { ...survey, settings: { responseEdits: true, quiz: {} }, pages: [{ id: "p", elements: scored }] } });
+    const id = await respond({ name: "Ann", iban: "BG11" });
+    const quiz = async () => (await repository.loadResponse("app", id))!.response.meta!.quiz;
+    const before = await quiz();
+    // The editor's guess at the answer, in the survey.
+    await send("PUT", "/surveys/app", { ...survey, settings: { responseEdits: true, quiz: {} }, pages: [{ id: "p", elements: elements.map((el) => (el.id === "iban" ? { ...el, correctAnswer: "BG11" } : el)) }] });
+    expect((await send("PUT", `/surveys/app/responses/${id}/answers`, { answers: { name: "Anne" } }, editor())).status).toBe(200);
+    expect(await quiz()).toEqual(before);
+    expect((await send("PUT", `/surveys/app/responses/${id}/answers`, { answers: { name: "Ann" } })).status).toBe(200);
+    expect(await quiz()).toMatchObject({ score: 1 });
+  });
+
+  it("flags nothing for an attention check on a personal answer, also once the mark is gone", async () => {
+    const { send, respond, repository } = await setup({ survey: { ...survey, settings: { quality: {} } } });
+    const id = await respond({ name: "Ann", iban: "BG00" });
+    const checked = elements.map((el) => (el.id === "iban" ? { ...el, attentionCheck: { expected: "GUESS" } } : el));
+    const unmarked = checked.map(({ pii, ...el }: Record<string, unknown>) => (el.id === "iban" ? el : { ...el, ...(pii ? { pii } : {}) }));
+    for (const next of [checked, unmarked]) {
+      expect((await send("PUT", "/surveys/app", { ...survey, settings: { quality: {} }, pages: [{ id: "p", elements: next }] })).status).toBe(200);
+      expect(await (await send("POST", "/surveys/app/quality/recompute", undefined, editor())).json()).toEqual({ checked: 1, flagged: 0 });
+      expect((await repository.loadResponse("app", id))!.response.meta!.quality).toMatchObject({ flags: [] });
+    }
+  });
+});
+
+describe("a quiz rescore", () => {
+  it("writes only meta.quiz, keeping what was written since the response was read", async () => {
+    const quiz = { ...survey, settings: { responseEdits: true, quiz: { releaseScores: "manual" } } };
+    const { send, respond, repository } = await setup({ survey: quiz });
+    const id = await respond({ name: "Ann", amount: 1 });
+    const edit = repository.editAnswers.bind(repository);
+    vi.spyOn(repository, "editAnswers").mockImplementation(async (...args) => {
+      const revision = await edit(...args);
+      // Written after the route read the response: a quality recompute and a released score.
+      await repository.setResponseMeta("app", id, { quality: { flags: [] }, quiz: { score: 0, max: 0, released: true } });
+      return revision;
+    });
+    expect((await send("PUT", `/surveys/app/responses/${id}/answers`, { answers: { amount: 2 } })).status).toBe(200);
+    expect((await repository.loadResponse("app", id))!.response.meta).toMatchObject({ quality: { flags: [] }, quiz: { released: true } });
   });
 });

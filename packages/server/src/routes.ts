@@ -1289,7 +1289,7 @@ export const createReport = createRoute({
   tags: ["Reports"],
   summary: "Save a view of the results and share it with a link",
   description:
-    "The reply holds the token once; open `GET /reports/shared` with it as `Authorization: Bearer`. A shared report holds numbers only: no answers, texts, files or `pii` questions, and nothing for a group smaller than the minimum (the survey's `settings.reportMinimum`, default 5, or `minimum` here if it is higher).",
+    "The reply holds the token once; open `GET /reports/shared` with it as `Authorization: Bearer`. A shared report holds numbers only: no answers, texts, files or `pii` questions, and nothing for a group smaller than the minimum (the survey's `settings.reportMinimum`, default 5, or `minimum` here if it is higher). A `where` or `hidden` filter (or `excludeFlagged` with an attention check) that rests on a `pii` question, now or in the past, or on anything worked out from one, is refused; so is a `where` naming a question the survey doesn't have.",
   ...admin,
   request: {
     params: SurveyIdParam,
@@ -1329,10 +1329,11 @@ export const sharedReport = createRoute({
   path: "/reports/shared",
   tags: ["Reports"],
   summary: "A shared report, with its token",
-  description: "Needs only the report's own token (`Authorization: Bearer kvr_…`); it opens nothing else.",
+  description: "Needs only the report's own token (`Authorization: Bearer kvr_…`); it opens nothing else. A report with too few matching responses has `suppressed: true` and no figures, not even `base`. A saved report that filters on personal data is not served (403).",
   responses: {
     200: json(z.record(z.string(), z.unknown()).openapi({ description: "The report: counts per question, cross-tabs and optionally the funnel and time spent" }), "The report"),
     401: error("Missing, invalid, revoked or expired token"),
+    403: error("The report filters on personal data"),
     501: noReports,
   },
 });
@@ -1346,7 +1347,7 @@ const ReviewBody = z
     assignee: z.string().nullable(),
     tags: z.array(z.string()),
     notes: z.array(z.object({ id: z.string(), at: z.string(), by: z.string(), text: z.string() })),
-    decisions: z.array(z.object({ step: z.string(), by: z.string(), decision: z.enum(["approve", "reject"]), comment: z.string().optional(), at: z.string() })),
+    decisions: z.array(z.object({ step: z.string(), nth: z.number().int().optional(), by: z.string(), decision: z.enum(["approve", "reject"]), comment: z.string().optional(), at: z.string() })),
     /** The approval step waiting for a decision, if the survey has a workflow and it is not finished. */
     pendingStep: z.object({ name: z.string(), approvers: z.array(z.string()) }).nullable(),
     updatedAt: z.string().nullable(),
@@ -1397,7 +1398,7 @@ export const decideResponse = createRoute({
   tags: ["Review"],
   summary: "Approve or reject a response at its current approval step",
   description:
-    "For surveys with `settings.workflow`. A signed-in user must be one of the step's approvers (or an owner). Approving the last step approves the response, rejecting at any step rejects it. Sends mail to the next step's approvers and, with `reply`, to the respondent; emits `response.reviewed`.",
+    "For surveys with `settings.workflow`. A signed-in user must be one of the step's approvers (or an owner). Approving the last step approves the response, rejecting at any step rejects it. Sends mail to the next step's approvers and, with `reply`, to the respondent; emits `response.reviewed`. `reply.to` must be an address of this response: one of its email answers, the contact whose invitation it answered, or a respondent id that is an email address. For any other address, a caller with `response:read-pii` gets 400 and nothing is decided; for a caller without it the decision is taken and no mail is sent, with the same reply, so it can't be used to test addresses. A step whose `when` reads a `pii` question (or anything worked out from one) applies to every response.",
   ...admin,
   request: {
     params: ResponseParams,
@@ -1426,7 +1427,7 @@ export const editResponse = createRoute({
   tags: ["Review"],
   summary: "Correct a response's answers",
   description:
-    "Only for surveys with `settings.responseEdits`. The given answers replace those of the same questions and are validated like a submission; the answers before are kept as a revision (who, when, why). A quiz response is scored again on the corrected answers (`meta.quiz`); a score that was released stays released. `GET …/revisions` lists them, and `responses.csv?answers_as=original` exports the answers as first submitted.",
+    "Only for surveys with `settings.responseEdits`. The given answers replace those of the same questions and are validated like a submission; the answers before are kept as a revision (who, when, why). A quiz response is scored again on the corrected answers (`meta.quiz`); a score that was released stays released. `GET …/revisions` lists them, and `responses.csv?answers_as=original` exports the answers as first submitted. When an approval step that applies to the new answers has not approved an approved response, it goes back to `in-review`. For a caller without `response:read-pii`, the survey's conditions see no personal answer, and a quiz score that rests on one is left as it was.",
   ...admin,
   request: {
     params: ResponseParams,

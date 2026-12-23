@@ -43,7 +43,9 @@
   } else if report {
     .kv-dash-report {
       h1 class="kv:text-[1.5rem] kv:[margin:0_0_0.25rem]" '{report.survey.title}'
-      p.kv-dash-muted class="kv:text-ui-muted kv:text-[0.9rem]" '{t("report.baseNote", { base: report.base, minimum: report.minimum })}'
+      if report.base !== undefined {
+        p.kv-dash-muted class="kv:text-ui-muted kv:text-[0.9rem]" '{t("report.baseNote", { base: report.base, minimum: report.minimum })}'
+      }
       if report.suppressed {
         p.kv-dash-suppressed '{t("report.tooFewResponsesMatch")}'
       }

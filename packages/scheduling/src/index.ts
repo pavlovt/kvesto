@@ -201,6 +201,8 @@ export function memoryBookingStore(): BookingStore {
 }
 
 type Problem = { questionId: string; message: string };
+/** Whether an earlier edit of the response being edited replaced `value` at `key`: it is that response's own still. */
+type HeldBefore = (key: string, value: unknown) => boolean;
 
 let warned = false;
 /** These packages have no Node types, and their question type also runs in the browser, where there is no `process`. */
@@ -213,6 +215,9 @@ const inProduction = () => (globalThis as { process?: { env?: Record<string, str
  * same booking as there keeps it, not checked or used up again, and never given back. Any other booking, also one moved
  * to another question or item, is checked as usual. Bookings inside the items of repeating panels are checked too: a
  * problem's `questionId` is then the item's key, `panel.0.question` (`outer.1.inner.0.question` deeper).
+ * `heldBefore` lets an edit switch back to a booking the response used for that question before: the provider is asked
+ * again, but it is not used up again. `claims` names the question types `commit` uses up, so the server keeps what an
+ * edit replaces.
  */
 export function bookingVerifier(options: { provider: BookingProvider; store?: BookingStore }) {
   if (!options.store && !warned && inProduction()) {
@@ -221,6 +226,7 @@ export function bookingVerifier(options: { provider: BookingProvider; store?: Bo
   }
   const store = options.store ?? memoryBookingStore();
   return {
+    claims: [BOOKING_TYPE],
     async verify(survey: Survey, answers: Answers, stored?: Answers): Promise<Problem[]> {
       const problems: Problem[] = [];
       const seen = new Set<string>();
@@ -241,10 +247,12 @@ export function bookingVerifier(options: { provider: BookingProvider; store?: Bo
       return problems;
     },
     /** Uses up the response's new bookings; when one was used already (also by the response itself), gives back those it took. */
-    async commit(survey: Survey, answers: Answers, stored?: Answers): Promise<Problem[]> {
+    async commit(survey: Survey, answers: Answers, stored?: Answers, heldBefore?: HeldBefore): Promise<Problem[]> {
       const claimed: string[] = [];
       for (const { key, value } of freshAnswers(survey, answers, BOOKING_TYPE, stored)) {
         const id = String(value);
+        // Used up by this response already: not claimed again, nor added to what a failure gives back.
+        if (!claimed.includes(id) && heldBefore?.(key, value)) continue;
         if (claimed.includes(id) || !(await store.claim(survey.id, id))) {
           for (const c of claimed) await store.release?.(survey.id, c);
           return [{ questionId: key, message: "This booking was already used." }];
@@ -254,8 +262,9 @@ export function bookingVerifier(options: { provider: BookingProvider; store?: Bo
       return [];
     },
     /** Gives the response's new bookings back, when it could not be stored. */
-    async release(survey: Survey, answers: Answers, stored?: Answers): Promise<void> {
-      const ids = new Set(freshAnswers(survey, answers, BOOKING_TYPE, stored).map((a) => String(a.value)));
+    async release(survey: Survey, answers: Answers, stored?: Answers, heldBefore?: HeldBefore): Promise<void> {
+      const taken = freshAnswers(survey, answers, BOOKING_TYPE, stored).filter((a) => !heldBefore?.(a.key, a.value));
+      const ids = new Set(taken.map((a) => String(a.value)));
       for (const id of ids) await store.release?.(survey.id, id);
     },
   };

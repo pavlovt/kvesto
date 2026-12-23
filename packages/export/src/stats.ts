@@ -5,7 +5,7 @@
  * question becomes one 0/1 variable per choice; ratings, sliders and yes/no are numbers; the rest is text.
  * No dependencies: the binary formats are written here.
  */
-import { OTHER_SUFFIX, allQuestions, own, localizeSurvey, responseColumns, responseRow, safeCell, textOf, type Question, type Survey, type SurveyResponse } from "@kvesto/core";
+import { OTHER_SUFFIX, allQuestions, own, localizeSurvey, responseColumns, responseRow, safeCell, textOf, type Question, type ResponseColumn, type Survey, type SurveyResponse } from "@kvesto/core";
 
 export interface StatsOptions {
   /** Labels in this locale (default: the survey's). */
@@ -44,6 +44,22 @@ function variableName(base: string, taken: Set<string>): string {
   return candidate;
 }
 
+/** The values picked in the answer behind a column (in a repeating panel, that item's answer). */
+function pickedValues(response: SurveyResponse, col: ResponseColumn): Set<string> {
+  let source: unknown = response.answers;
+  for (const at of [col.repeat, col.inner]) {
+    if (!at) continue;
+    const items = own(source as Record<string, unknown>, at.panelId);
+    source = (Array.isArray(items) ? items.filter((x) => typeof x === "object" && x !== null && !Array.isArray(x)) : [])[at.index];
+  }
+  const value = own(source as Record<string, unknown> | undefined, col.questionId);
+  if (value === undefined || value === null) return new Set();
+  return new Set(Array.isArray(value) ? value.map(String) : [String(value)]);
+}
+
+/** The longest value in bytes, at least 1 and at most `max`. A loop: a spread of every response overflows the stack. */
+const textWidth = (values: StatVariable["values"], max: number) => Math.min(max, values.reduce<number>((width, x) => Math.max(width, byteLength(String(x ?? ""))), 1));
+
 /** The responses as variables: the table the three formats are written from. */
 export function statTable(survey: Survey, responses: SurveyResponse[], options: StatsOptions = {}): StatVariable[] {
   const localized = localizeSurvey(survey, options.locale);
@@ -79,14 +95,18 @@ export function statTable(survey: Survey, responses: SurveyResponse[], options: 
       continue;
     }
     const list = choiceList(q);
+    // One 0/1 variable per choice, from the answer itself: the cell joins it with ", ", which a value may contain.
+    const flags = (choices: { value: string; label: string }[], missing: (t: string, i: number) => boolean) => {
+      const picks = responses.map((r) => pickedValues(r, col));
+      for (const choice of choices) add(`${key}_${choice.value}`, `${label}: ${choice.label}`, "number", texts.map((t, i) => (missing(t, i) ? null : picks[i]!.has(choice.value) ? 1 : 0)), YES_NO);
+    };
     switch (q.type) {
       case "single-choice":
       case "dropdown":
       case "image-choice": {
         if (!list || (q.type === "image-choice" && q.multiple)) {
-          if (list) {
-            for (const choice of list) add(`${key}_${choice.value}`, `${label}: ${choice.label}`, "number", texts.map((t, i) => (!t && !responses[i]!.answers[q.id] ? null : t.split(", ").includes(choice.value) ? 1 : 0)), YES_NO);
-          } else add(key, label, "string", texts);
+          if (list) flags(list, (t, i) => !t && !responses[i]!.answers[q.id]);
+          else add(key, label, "string", texts);
           break;
         }
         coded(key, label, texts, list);
@@ -95,7 +115,7 @@ export function statTable(survey: Survey, responses: SurveyResponse[], options: 
       case "multiple-choice":
       case "tags":
         if (!list) add(key, label, "string", texts);
-        else for (const choice of list) add(`${key}_${choice.value}`, `${label}: ${choice.label}`, "number", texts.map((t) => (t === "" ? null : t.split(", ").includes(choice.value) ? 1 : 0)), YES_NO);
+        else flags(list, (t) => t === "");
         break;
       case "boolean":
         add(key, label, "number", texts.map((t) => (t === "true" ? 1 : t === "false" ? 0 : null)), YES_NO);
@@ -119,7 +139,7 @@ export function statTable(survey: Survey, responses: SurveyResponse[], options: 
         const regions = q.regions.map((r) => ({ value: r.value, label: textOf(r.label as never) }));
         // The values are kept: the labels are the regions' own, so a respondent's picks stay what they clicked.
         if (!q.multiple) coded(key, label, texts, regions);
-        else for (const region of regions) add(`${key}_${region.value}`, `${label}: ${region.label}`, "number", texts.map((t) => (t === "" ? null : t.split(", ").includes(region.value) ? 1 : 0)), YES_NO);
+        else flags(regions, (t) => t === "");
         break;
       }
       case "text":
@@ -212,7 +232,7 @@ export const SAV_SYSMIS = -Number.MAX_VALUE;
  */
 export function responsesToSav(survey: Survey, responses: SurveyResponse[], options: StatsOptions = {}, now = new Date()): Uint8Array {
   const variables = statTable(survey, responses, options);
-  const widths = variables.map((v) => (v.kind === "number" ? 0 : Math.min(255, Math.max(1, ...v.values.map((x) => byteLength(String(x ?? "")))))));
+  const widths = variables.map((v) => (v.kind === "number" ? 0 : textWidth(v.values, 255)));
   // Every variable takes one 8-byte slot, a text one a slot for each 8 bytes of width.
   const slots = widths.map((w) => (w === 0 ? 1 : Math.ceil(w / 8)));
   const firstSlot: number[] = [];
@@ -339,7 +359,7 @@ const DTA_MISSING = new Uint8Array([0, 0, 0, 0, 0, 0, 0xe0, 0x7f]);
  */
 export function responsesToDta(survey: Survey, responses: SurveyResponse[], options: StatsOptions = {}, now = new Date()): Uint8Array {
   const variables = statTable(survey, responses, options);
-  const widths = variables.map((v) => (v.kind === "number" ? 0 : Math.min(2045, Math.max(1, ...v.values.map((x) => byteLength(String(x ?? "")))))));
+  const widths = variables.map((v) => (v.kind === "number" ? 0 : textWidth(v.values, 2045)));
   const labelName = (i: number) => (variables[i]!.valueLabels?.length ? `l_${variables[i]!.name}`.slice(0, 32) : "");
   const sections: { tag: string; body: Uint8Array }[] = [];
   const section = (tag: string, fill: (w: Writer) => void) => {

@@ -198,3 +198,11 @@ describe("string results are capped", () => {
     expect(evaluateExpression("{v10}", {}, { variables })).toBe(11);
   });
 });
+
+describe("equality of two lists", () => {
+  it("matches each entry once, in any order", () => {
+    const answers = { a: ["x", "x"], b: ["x", "y"], c: ["y", "x"] };
+    expect(ev("{a} = {b}", answers)).toBe(false);
+    expect(ev("{b} = {c}", answers)).toBe(true);
+  });
+});

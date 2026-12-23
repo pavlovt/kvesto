@@ -275,3 +275,54 @@ describe("access", () => {
     expect(rows[0]!.responseId).toBeNull();
   });
 });
+
+describe("sends and reminders at the same time", () => {
+  const people = [{ email: "ana@example.com" }, { email: "ivo@example.com" }];
+  /** A mail service that takes a moment, and fails while `down`. */
+  const slow = () => {
+    const state = { down: false, sent: [] as string[] };
+    const sendMessage = async (m: Message) => {
+      await new Promise((r) => setTimeout(r, 10));
+      if (state.down) throw new Error("mail is down");
+      state.sent.push(m.to);
+    };
+    return { state, sendMessage };
+  };
+  const path = (listId: string) => `/surveys/poll/contact-lists/${listId}/send`;
+
+  it("mails each person once when a list is sent twice at once, and again only after a failure", async () => {
+    const { state, sendMessage } = slow();
+    const { send, list, ready } = setup({ sendMessage });
+    await ready;
+    const { body } = await list(people);
+    const post = () => send("POST", path(body.id), { channel: "email", message: "{link}" });
+    state.down = true;
+    const failed = await Promise.all([post(), post()]);
+    expect(failed.map((r) => r.status)).toEqual([200, 200]);
+    expect(state.sent).toEqual([]);
+    state.down = false;
+    const both = await Promise.all([post(), post()]);
+    expect(both.map((r) => r.status)).toEqual([200, 200]);
+    const results = (await Promise.all(both.map((r) => r.json()))) as { sent: number; skipped: number; failed: number }[];
+    expect(results.reduce((n, r) => n + r.sent, 0)).toBe(2);
+    for (const r of results) expect(r.sent + r.skipped + r.failed).toBe(2);
+    expect([...state.sent].sort()).toEqual(["ana@example.com", "ivo@example.com"]);
+  });
+
+  it("holds maxReminders when reminders run at once, and does not count one that failed", async () => {
+    const { state, sendMessage } = slow();
+    const { app, send, list, ready } = setup({ sendMessage });
+    await ready;
+    const { body } = await list(people);
+    await send("POST", path(body.id), { channel: "email", message: "{link}", remind: { afterDays: 1, max: 1 } });
+    state.sent.length = 0;
+    const now = new Date(Date.now() + 2 * DAY);
+    state.down = true;
+    expect(await app.invitations.remind({ now })).toEqual({ sent: 0, failed: 2 });
+    state.down = false;
+    const runs = await Promise.all([app.invitations.remind({ now }), app.invitations.remind({ now })]);
+    expect(runs[0]!.sent + runs[1]!.sent).toBe(2);
+    expect([...state.sent].sort()).toEqual(["ana@example.com", "ivo@example.com"]);
+    expect(await app.invitations.remind({ now: new Date(Date.now() + 9 * DAY) })).toEqual({ sent: 0, failed: 0 });
+  });
+});

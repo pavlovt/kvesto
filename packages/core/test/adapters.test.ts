@@ -37,6 +37,17 @@ describe("localStorageStorage", () => {
     expect(await storage.loadSurvey("feedback")).toBeNull();
     expect(await storage.listSurveys()).toEqual([]);
   });
+
+  it("removes a draft only when the response finishes that draft", async () => {
+    const storage = localStorageStorage({ storage: new MemoryWebStorage() });
+    const draft = { answers: {}, pageIndex: 0, stepId: null };
+    const first = await storage.saveProgress!("feedback", draft);
+    const second = await storage.saveProgress!("feedback", draft);
+    await storage.saveResponse("feedback", { answers: {} }, { resumeToken: first.token });
+    expect(await storage.loadProgress!("feedback", second.token)).not.toBeNull();
+    await storage.saveResponse("feedback", { answers: {} }, { resumeToken: second.token });
+    expect(await storage.loadProgress!("feedback", second.token)).toBeNull();
+  });
 });
 
 describe("httpStorage", () => {

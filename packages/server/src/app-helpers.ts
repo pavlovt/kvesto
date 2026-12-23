@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { bodyLimit } from "hono/body-limit";
 import {
   collectHidden,
@@ -9,11 +9,16 @@ import {
   resolveLogic,
   scoreSurvey,
   surveyExpressions,
+  itemKeyOf,
+  repeatItems,
+  walkElements,
   type Answers,
   type ClosedReason,
+  type ItemPath,
   type Survey,
   type SurveyResponse,
 } from "@kvesto/core";
+import { purposeKey } from "./keys.js";
 import type { Contact, Invite } from "./invitations.js";
 import type { QuotaLimit, ResponseFilter, SurveyRepository } from "./repository.js";
 import type { User } from "./workspaces.js";
@@ -30,7 +35,7 @@ export const CLOSED: Record<ClosedReason, [401 | 403 | 409, string]> = {
 export const BROWSER_ID = /^[A-Za-z0-9_-]{16,64}$/;
 
 export const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{8,100}$/;
-const CLIENT_META = ["browserId", "honeypot", "start", "challenge", "test", "quality", "idempotencyKey"];
+const CLIENT_META = ["browserId", "honeypot", "start", "challenge", "test", "quality", "idempotencyKey", "heldBefore"];
 /** The response's meta without what the client sends only for checks (browser id, honeypot, start token, CAPTCHA). */
 export function withoutBrowserId<T extends { meta?: Record<string, unknown> }>(input: T): T {
   if (!input.meta) return input;
@@ -158,6 +163,36 @@ export function withoutAnswerKeys(survey: Survey): Survey {
 
 /** The stored form of a resume token's secret. */
 export const hashSecret = (secret: string) => createHash("sha256").update(secret).digest("hex");
+
+/**
+ * One entry of `meta.heldBefore`: the answer a response held at `key`, signed with the server's secret, so that only
+ * the server can have written it (a response stored before this kept whatever `meta` the client sent).
+ */
+export const heldMark = (secret: string, key: string, value: unknown) =>
+  createHmac("sha256", purposeKey(secret, "held-answer")).update(JSON.stringify([key, String(value)])).digest("hex");
+
+/** The marks of the answers to questions of `types`, at the top and in the items of repeating panels (keys as `panel.0.question`). */
+export function heldMarks(secret: string, survey: Survey, answers: Answers, types: ReadonlySet<string>): string[] {
+  const marks: string[] = [];
+  walkElements(survey, (el, at) => {
+    if (!types.has(el.type)) return;
+    const repeats = at.repeats ?? [];
+    const visit = (scope: Record<string, unknown>, path: ItemPath) => {
+      const panel = repeats[path.length];
+      if (panel === undefined) {
+        const value = scope[el.id];
+        if (value != null) marks.push(heldMark(secret, path.length ? itemKeyOf(path, el.id) : el.id, value));
+        return;
+      }
+      repeatItems(scope[panel] as never).forEach((item, index) => visit(item as Record<string, unknown>, [...path, { panel, index }]));
+    };
+    // A question inside a repeating panel may also have been answered at the top.
+    const top = (answers as Record<string, unknown>)[el.id];
+    if (repeats.length && top != null) marks.push(heldMark(secret, el.id, top));
+    visit(answers as Record<string, unknown>, []);
+  });
+  return marks;
+}
 
 /** The first Accept-Language tag the survey is translated into, else its default locale. */
 export function preferredLocale(header: string | undefined, survey: Survey): string | undefined {

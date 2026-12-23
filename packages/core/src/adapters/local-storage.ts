@@ -75,7 +75,10 @@ export function localStorageStorage(options: LocalStorageOptions = {}): LocalSur
       return d && d.token === token ? d : null;
     },
     async saveResponse(surveyId, input, options) {
-      if (options?.resumeToken) store().removeItem(`${prefix}:progress:${surveyId}`);
+      // Only the draft this response finishes: another tab may have saved a newer one since.
+      if (options?.resumeToken && read<ProgressDraft | null>(`progress:${surveyId}`, null)?.token === options.resumeToken) {
+        store().removeItem(`${prefix}:progress:${surveyId}`);
+      }
       const response: SurveyResponse = { ...input, id: newId(), surveyId, createdAt: new Date().toISOString() };
       write(`responses:${surveyId}`, [...read<SurveyResponse[]>(`responses:${surveyId}`, []), response]);
       return response;

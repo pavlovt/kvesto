@@ -51,6 +51,36 @@ describe("statTable", () => {
     expect(by("hidden_source").values).toEqual(["mail", "", ""]);
   });
 
+  it("keeps a pick whose value contains the separator of a joined cell", () => {
+    const choices = [{ value: "a", label: "A" }, { value: "b, c", label: "B, C" }, { value: "b", label: "B" }];
+    const s = SurveySchema.parse({
+      schemaVersion: 1,
+      id: "c",
+      title: "C",
+      pages: [
+        {
+          id: "p",
+          elements: [
+            { id: "m", type: "multiple-choice", title: "M", choices },
+            { id: "i", type: "image-choice", title: "I", multiple: true, choices: choices.map((c) => ({ ...c, imageUrl: "https://x/i.png" })) },
+            { id: "h", type: "hotspot", title: "H", multiple: true, image: "https://x/h.png", alt: "H", regions: choices.map((c) => ({ ...c, shape: "rect", x: 0, y: 0, width: 10, height: 10 })) },
+            { id: "kids", type: "panel", title: "K", repeat: {}, elements: [{ id: "k", type: "multiple-choice", title: "K", choices }] },
+          ],
+        },
+      ],
+    });
+    const answers = { m: ["b, c"], i: ["b, c"], h: ["b, c"], kids: [{ k: ["a"] }, { k: ["b, c"] }] };
+    const table = statTable(s, [{ id: "r", surveyId: "c", createdAt: "2026-03-01T10:00:00Z", answers }]);
+    expect(table.filter((v) => v.values[0] === 1).map((v) => v.label)).toEqual(["M: B, C", "I: B, C", "H: B, C", "K (1): A", "K (2): B, C"]);
+  });
+
+  it("writes SPSS and Stata files for more responses than a call takes arguments", () => {
+    const s = SurveySchema.parse({ schemaVersion: 1, id: "big", title: "Big", pages: [{ id: "p", elements: [{ id: "q", type: "text", title: "Q" }] }] });
+    const rs: SurveyResponse[] = Array.from({ length: 200_000 }, (_, i) => ({ id: `r${i}`, surveyId: "big", createdAt: "2026-03-01T10:00:00Z", answers: { q: "x" } }));
+    expect(responsesToSav(s, rs).length).toBeGreaterThan(rs.length);
+    expect(responsesToDta(s, rs).length).toBeGreaterThan(rs.length);
+  }, 60_000);
+
   it("adds a weight variable from a map or a function", () => {
     expect(statTable(survey, responses, { weights: { r1: 2, r2: 0.5 } }).at(-1)).toMatchObject({ name: "weight", values: [2, 0.5, 1] });
     expect(statTable(survey, responses, { weights: (r) => (r.id === "r3" ? 3 : undefined) }).at(-1)!.values).toEqual([1, 1, 3]);

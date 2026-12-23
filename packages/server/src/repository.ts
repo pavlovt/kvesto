@@ -207,6 +207,12 @@ export interface SurveyRepository extends Required<Omit<SurveyStorage, "uploadFi
   ): Promise<SurveyResponse>;
   /** Replace the meta of a response, and nothing else (answers and status stay). */
   setResponseMeta(surveyId: string, responseId: string, meta: Record<string, unknown>): Promise<void>;
+  /**
+   * Change a response's `meta` as one step no other write of it can come between: `change` gets the stored `meta` and
+   * returns the one to store. Does nothing when there is no such response. Without it, a quality recompute or a rescore
+   * reads the response again and writes the whole `meta`.
+   */
+  changeResponseMeta?(surveyId: string, responseId: string, change: (meta: Record<string, unknown>) => Record<string, unknown>): Promise<void>;
   createWebhook(webhook: Omit<StoredWebhook, "id" | "createdAt">): Promise<StoredWebhook>;
   listWebhooks(surveyId: string): Promise<StoredWebhook[]>;
   deleteWebhook(surveyId: string, webhookId: string): Promise<boolean>;
@@ -358,7 +364,8 @@ export interface ResponseReview {
   assignee: string | null;
   tags: string[];
   notes: { id: string; at: string; by: string; text: string }[];
-  decisions: { step: string; by: string; decision: "approve" | "reject"; comment?: string; at: string }[];
+  /** `nth`: which of the workflow's steps named `step` decided, when it is not the first. */
+  decisions: { step: string; nth?: number; by: string; decision: "approve" | "reject"; comment?: string; at: string }[];
   updatedAt: string;
 }
 
@@ -391,6 +398,8 @@ export interface ReviewStore {
    */
   editAnswers(surveyId: string, responseId: string, answers: Answers | ((current: Answers) => Answers), by: string, reason: string | null): Promise<ResponseRevision | null>;
   listRevisions(surveyId: string, responseId: string): Promise<ResponseRevision[]>;
+  /** The email addresses of the contacts whose invitation this response answered (none for an anonymous survey). */
+  responseContactEmails?(surveyId: string, responseId: string): Promise<string[]>;
   /**
    * The answers as first submitted, for the responses that were edited since. Given `responseIds`, only those of them
    * (a page of an export), so the whole survey's originals need not be held at once.
@@ -620,6 +629,12 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
         },
         { behavior: "immediate" },
       );
+    },
+    async responseContactEmails(surveyId, responseId) {
+      const invites = await db.select({ id: surveyInvites.id }).from(surveyInvites).where(and(eq(surveyInvites.surveyId, surveyId), eq(surveyInvites.responseId, responseId))).all();
+      // Through `findInvite`, which opens a sealed address.
+      const found = await Promise.all(invites.map((i) => (this as unknown as InvitationStore).findInvite(surveyId, i.id)));
+      return found.flatMap((f) => (f?.contact.email ? [f.contact.email] : []));
     },
     async listRevisions(surveyId, responseId) {
       const rows = await db.select().from(responseRevisions).where(and(eq(responseRevisions.surveyId, surveyId), eq(responseRevisions.responseId, responseId))).orderBy(responseRevisions.at).all();
@@ -997,6 +1012,17 @@ export function drizzleRepository(db: KvestoDb, options: DrizzleRepositoryOption
     },
     async setResponseMeta(surveyId, responseId, meta) {
       await db.update(responses).set({ meta }).where(and(eq(responses.surveyId, surveyId), eq(responses.id, responseId))).run();
+    },
+    async changeResponseMeta(surveyId, responseId, change) {
+      const where = and(eq(responses.surveyId, surveyId), eq(responses.id, responseId));
+      // One synchronous immediate transaction: no other write of `meta` comes between the read and the write.
+      db.transaction(
+        (tx) => {
+          const row = tx.select({ meta: responses.meta }).from(responses).where(where).get();
+          if (row) tx.update(responses).set({ meta: change(row.meta ?? {}) }).where(where).run();
+        },
+        { behavior: "immediate" },
+      );
     },
     async updateResponse(surveyId, responseId, input, opts) {
       const status = input.status ?? "complete";

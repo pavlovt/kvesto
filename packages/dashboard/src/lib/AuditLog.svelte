@@ -49,20 +49,25 @@
   });
   const csvPath = $derived(`/audit.csv${query.size ? `?${query}` : ""}`);
 
+  // The latest request wins: an earlier one that answers late must not show under the newer filter.
+  let asked = 0;
+
   async function load(more = false) {
+    const ticket = ++asked;
     loading = true;
     const q = new URLSearchParams(query);
     q.set("limit", String(pageSize));
     if (more && nextAfter !== undefined) q.set("after", String(nextAfter));
     try {
       const page = (await apiRequest<{ items: AuditEntry[]; nextAfter?: number }>(api, "GET", `/audit?${q}`))!;
+      if (ticket !== asked) return;
       entries = more ? [...entries, ...page.items] : page.items;
       nextAfter = page.nextAfter;
       error = null;
     } catch (e) {
-      error = apiError(e, t);
+      if (ticket === asked) error = apiError(e, t);
     } finally {
-      loading = false;
+      if (ticket === asked) loading = false;
     }
   }
   $effect(() => {

@@ -305,6 +305,28 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
     expect(await repo.listRevisions("s", r.id)).toEqual([]);
   });
 
+  it("changes a response's meta from what is stored", async () => {
+    const repo = await make();
+    await repo.createSurvey(survey("s"));
+    const r = await repo.saveResponse("s", { answers: { q: "a" }, meta: { durationMs: 5 } });
+    await repo.changeResponseMeta!("s", r.id, (meta) => ({ ...meta, quality: { flags: ["speeder"] } }));
+    await repo.changeResponseMeta!("s", "missing", () => ({}));
+    expect((await repo.loadResponse("s", r.id))!.response.meta).toEqual({ durationMs: 5, quality: { flags: ["speeder"] } });
+  });
+
+  it("knows the email addresses a response was invited at", async () => {
+    const repo = await make();
+    await repo.createSurvey(survey("s"));
+    const at = "2026-01-01T00:00:00.000Z";
+    await repo.createList("s", { id: "l1", name: "L", createdAt: at }, [{ email: "a@x.test" }]);
+    const [person] = await repo.invitable("s", "l1", "email");
+    await repo.addInvite({ id: "i1", surveyId: "s", listId: "l1", contactId: person!.id, tokenHashes: ["h"], channel: "email", remindAfterDays: null, maxReminders: null, reminderSubject: null, reminderMessage: null, sentAt: at, remindedAt: null, reminders: 0, startedAt: null, completedAt: null, responseId: null });
+    expect(await repo.responseContactEmails!("s", "resp")).toEqual([]);
+    await repo.markCompleted("i1", "resp", at);
+    expect(await repo.responseContactEmails!("s", "resp")).toEqual(["a@x.test"]);
+    expect(await repo.responseContactEmails!("other", "resp")).toEqual([]);
+  });
+
   it("hands each due webhook delivery to one server only, and again once that server's lease runs out", async () => {
     const [a, b] = await pair();
     await a.createSurvey(survey("s"));
@@ -481,6 +503,16 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
     expect(await repo.surveyOwner("s")).toEqual({ workspaceId: ws.id, createdBy: ann.id });
     await repo.shareSurvey("s", bob.id, "viewer");
     expect(await repo.shareRole("s", bob.id)).toBe("viewer");
+    // Removing a member takes their shares of that workspace's surveys, and only those.
+    await repo.createSurvey(survey("apart"));
+    await repo.setMember(ws.id, ann.id, "viewer", at);
+    await repo.shareSurvey("s", ann.id, "viewer");
+    await repo.shareSurvey("apart", ann.id, "viewer");
+    expect(await repo.removeMember(ws.id, ann.id, at)).toBe(true);
+    expect(await repo.shareRole("s", ann.id)).toBeNull();
+    expect(await repo.shareRole("apart", ann.id)).toBe("viewer");
+    expect(await repo.shareRole("s", bob.id)).toBe("viewer");
+    await repo.shareSurvey("apart", ann.id, null);
     await repo.shareSurvey("s", bob.id, null);
     expect(await repo.shareRole("s", bob.id)).toBeNull();
     // Deleting a survey drops its shares: one created later under the same id starts without them.
@@ -602,7 +634,11 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
     const people = await repo.invitable("s", "l1", "email");
     expect(people.map((p) => p.email).sort()).toEqual(["a@x.test", "b@x.test"]);
     const invite = (contactId: string, id: string) => ({ id, surveyId: "s", listId: "l1", contactId, tokenHashes: ["h"], channel: "email" as const, remindAfterDays: 1, maxReminders: 2, reminderSubject: null, reminderMessage: null, sentAt: at, remindedAt: null, reminders: 0, startedAt: null, completedAt: null, responseId: null });
-    await repo.addInvite(invite(people[0]!.id, "i1"));
+    expect(await repo.addInvite(invite(people[0]!.id, "i1"))).toBe(true);
+    await repo.addInvite(invite(people[1]!.id, "i2"));
+    // An invitation taken back leaves the person to be invited.
+    await repo.removeInvite("i2");
+    expect((await repo.invitable("s", "l1", "email")).length).toBe(1);
     await repo.addInvite(invite(people[1]!.id, "i2"));
     expect((await repo.invitable("s", "l1", "email")).length).toBe(0);
     await repo.markStarted("i1", at);
@@ -611,7 +647,16 @@ describe.each(backends)("repository on $name", ({ make, pair, share }) => {
     expect((await repo.findInvite("s", "i1"))!.invite).toMatchObject({ completedAt: "2026-01-01T01:00:00.000Z", responseId: "resp" });
     const due = await repo.dueReminders("2026-01-03T00:00:00.000Z");
     expect(due.map((d) => d.invite.id)).toEqual(["i2"]); // i1 finished
-    await repo.recordReminder("i2", "h2", "2026-01-03T00:00:00.000Z");
+    // A second invitation for the same person is not stored.
+    expect(await repo.addInvite(invite(people[1]!.id, "i3"))).toBe(false);
+    expect(await repo.findInvite("s", "i3")).toBeNull();
+    // A reminder is claimed once from what was read, and can be taken back when it is not sent.
+    const read = due[0]!.invite;
+    expect(await repo.claimReminder(read, "h2", "2026-01-03T00:00:00.000Z")).toBe(true);
+    expect(await repo.claimReminder(read, "h3", "2026-01-03T00:00:00.000Z")).toBe(false);
+    await repo.releaseReminder(read, "2026-01-03T00:00:00.000Z");
+    expect((await repo.findInvite("s", "i2"))!.invite).toMatchObject({ reminders: 0, remindedAt: null, tokenHashes: ["h"] });
+    expect(await repo.claimReminder(read, "h2", "2026-01-03T00:00:00.000Z")).toBe(true);
     expect((await repo.findInvite("s", "i2"))!.invite).toMatchObject({ reminders: 1, tokenHashes: ["h", "h2"] });
     expect(await repo.unsubscribe("s", "i2", at)).toBe(true);
     expect(await repo.dueReminders("2026-02-01T00:00:00.000Z")).toEqual([]);

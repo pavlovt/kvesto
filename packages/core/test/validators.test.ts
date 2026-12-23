@@ -26,6 +26,16 @@ describe("validators", () => {
     expect(validateAnswer(code, "AC")).toBe("Use AB codes");
   });
 
+  it("pattern matches the whole answer with the m flag, which keeps its meaning inside the pattern", () => {
+    const code = text([{ type: "pattern", pattern: "[A-Z]{3}", flags: "m" }]);
+    expect(validateAnswer(code, "ABC")).toBeNull();
+    expect(validateAnswer(code, "hello\nABC\nworld")).not.toBeNull();
+    expect(validateAnswer(code, "ABC\n")).not.toBeNull();
+    const lines = q({ type: "comment" }, [{ type: "pattern", pattern: "(?:^- .*$\\n?)+", flags: "m" }]);
+    expect(validateAnswer(lines, "- one\n- two")).toBeNull();
+    expect(validateAnswer(lines, "- one\ntwo")).not.toBeNull();
+  });
+
   it("length counts characters", () => {
     const v = text([{ type: "length", min: 2, max: 4 }]);
     expect(validateAnswer(v, "ab")).toBeNull();

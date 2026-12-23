@@ -84,16 +84,18 @@ export function xpathToExpression(xpath: string, ids: Map<string, string>, self?
       if (!self) return { error: "it refers to the current answer (.) outside a constraint" };
       part = part.replace(/(^|[^\w.}])\.(?![\w.])/g, `$1{${self}}`);
     }
-    part = part
-      .replace(/\bcount-selected\s*\(/g, "count(")
-      .replace(/\bstring-length\s*\(/g, "length(")
-      .replace(/\bselected\s*\(/g, "contains(")
-      .replace(/\bif\s*\(/g, "iif(")
-      .replace(/\btrue\s*\(\s*\)/g, "true")
-      .replace(/\bfalse\s*\(\s*\)/g, "false")
-      .replace(/\bdiv\b/g, "/")
-      .replace(/\bmod\b/g, "%");
-    out += part;
+    const renamed = (code: string) =>
+      code
+        .replace(/\bcount-selected\s*\(/g, "count(")
+        .replace(/\bstring-length\s*\(/g, "length(")
+        .replace(/\bselected\s*\(/g, "contains(")
+        .replace(/\bif\s*\(/g, "iif(")
+        .replace(/\btrue\s*\(\s*\)/g, "true")
+        .replace(/\bfalse\s*\(\s*\)/g, "false")
+        .replace(/\bdiv\b/g, "/")
+        .replace(/\bmod\b/g, "%");
+    // The `{id}` references stay as they are: a question may be named like an operator (`div`, `mod`).
+    out += part.split(/(\{[^}]*\})/).map((piece, j) => (j % 2 ? piece : renamed(piece))).join("");
   }
   try {
     const calls: string[] = [];

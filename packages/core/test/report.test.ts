@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SurveySchema, buildReport, type SurveyResponse } from "../src/index.js";
+import { SurveySchema, buildReport, failedAttention, isStraightlining, personalKeys, qualityFlags, reportPersonalData, scoringReadsPersonal, withoutPersonalAnswers, type Survey, type SurveyResponse } from "../src/index.js";
 
 const survey = SurveySchema.parse({
   schemaVersion: 1,
@@ -55,9 +55,10 @@ describe("buildReport", () => {
     expect(table.columnTotals).toEqual([0, 0]);
   });
 
-  it("returns nothing but the base when a filter leaves fewer responses than the minimum", () => {
+  it("returns nothing, not even the size of the group, when a filter leaves fewer responses than the minimum", () => {
     const filtered = buildReport(survey, responses, { where: { question: "team", op: "eq", value: "b" } });
-    expect(filtered).toMatchObject({ suppressed: true, base: 2, questions: [], crossTabs: [] });
+    expect(filtered).toMatchObject({ suppressed: true, questions: [], crossTabs: [] });
+    expect(filtered).not.toHaveProperty("base");
     expect(buildReport(survey, responses, { from: "2030-01-01" }).suppressed).toBe(true);
   });
 
@@ -65,5 +66,77 @@ describe("buildReport", () => {
     const plain = SurveySchema.parse({ ...survey, settings: undefined });
     expect(buildReport(plain, responses).minimum).toBe(5);
     expect(buildReport(survey, responses, {}, 7).questions[0]!.counts![0]!.count).toBeNull();
+  });
+});
+
+describe("what evaluates personal answers", () => {
+  const survey = (elements: unknown[]) => ({ schemaVersion: 1, id: "s", title: "S", pages: [{ id: "p", elements }] }) as Survey;
+  const secret = { id: "secret", type: "text", title: "Secret", pii: true };
+
+  it("makes no quality flag from them", () => {
+    const rows = ["a", "b", "c"].map((value) => ({ value, label: value }));
+    const asked = survey([{ ...secret, attentionCheck: { expected: "no" } }, { id: "grid", type: "matrix", title: "G", pii: true, rows, columns: rows }]);
+    const answers = { secret: "yes", grid: { a: "a", b: "a", c: "a" } };
+    expect(failedAttention(asked, answers)).toBe(false);
+    expect(isStraightlining(asked, answers, 3)).toBe(false);
+    // Also when only the response still knows that it was personal.
+    const { pii: _pii, ...plain } = secret;
+    const response = { id: "r", surveyId: "s", createdAt: "2026-01-01T00:00:00.000Z", answers: { secret: "yes" }, piiKeys: ["secret"] };
+    expect(qualityFlags(survey([{ ...plain, attentionCheck: { expected: "no" } }]), response).flags).toEqual([]);
+  });
+
+  it("leaves them out of the answers, and tells whether a score rests on them", () => {
+    const asked = survey([secret, { id: "copy", type: "computed", title: "C", expr: "{secret}" }, { id: "open", type: "text", title: "Open" }]);
+    expect(withoutPersonalAnswers(asked, { secret: "x", copy: "x", open: "y" })).toEqual({ open: "y" });
+    const quiz = (element: object) => survey([secret, { id: "q", type: "text", title: "Q", ...element }]);
+    for (const [element, reads] of [[{ correctAnswer: "a" }, false], [{ visibleIf: { question: "secret", op: "eq", value: "x" } }, true]] as const) {
+      const s = quiz(element);
+      expect(scoringReadsPersonal(s, personalKeys([s]))).toBe(reads);
+    }
+  });
+});
+
+describe("reportPersonalData", () => {
+  const survey: Survey = {
+    schemaVersion: 1,
+    id: "s",
+    title: "S",
+    hiddenFields: ["mail", "campaign"],
+    variables: [{ name: "who", expr: "{mail}" }, { name: "domain", expr: "{email}" }],
+    triggers: [{ when: { question: "email", op: "contains", value: "a" }, action: { type: "setValue", question: "flag", value: "yes" } }],
+    pages: [
+      {
+        id: "p",
+        elements: [
+          { id: "plain", type: "single-choice", title: "Plain", choices: [{ value: "a", label: "A" }] },
+          { id: "email", type: "text", title: "Email", pii: true, defaultExpr: "{who}" },
+          { id: "picks", type: "multiple-choice", title: "Picks", pii: true, choices: [{ value: "a", label: "A" }], other: {} },
+          { id: "carried", type: "dropdown", title: "Carried", choicesFrom: { question: "picks" } },
+          { id: "copy", type: "computed", title: "Copy", expr: "{domain}" },
+          { id: "flag", type: "text", title: "Flag" },
+          { id: "people", type: "panel", repeat: {}, elements: [{ id: "name", type: "text", title: "Name", pii: true }, { id: "age", type: "text", inputType: "number", title: "Age" }] },
+          { id: "ages", type: "computed", title: "Ages", expr: "sum({people.age})" },
+        ],
+      },
+    ],
+  };
+
+  it("takes in what is worked out from a personal question, and the hidden field that fills one", () => {
+    const { keys } = reportPersonalData([survey]);
+    for (const key of ["email", "picks", "picks.other", "carried", "domain", "copy", "flag", "people", "name", "who"]) expect(keys.has(key), key).toBe(true);
+    for (const key of ["plain", "age", "ages"]) expect(keys.has(key), key).toBe(false);
+    expect(reportPersonalData([survey], { hidden: { mail: "x" } }).field).toBe("hidden");
+    expect(reportPersonalData([survey], { hidden: { campaign: "x" } }).field).toBeNull();
+    expect(reportPersonalData([survey], { where: { not: { any: [{ all: [{ expr: "{people.name} = 'x'" }] }] } } }).field).toBe("where");
+    expect(reportPersonalData([survey], { where: { question: "plain", op: "eq", value: "a" } }).field).toBeNull();
+  });
+
+  it("keeps what was recorded or personal in another definition", () => {
+    const none: Survey = { schemaVersion: 1, id: "s", title: "S", pages: [{ id: "p", elements: [{ id: "phone", type: "text", title: "Phone" }] }] };
+    const marked: Survey = { ...none, pages: [{ id: "p", elements: [{ id: "phone", type: "text", title: "Phone", pii: true }] }] };
+    const where = { question: "phone", op: "eq" as const, value: "1" };
+    expect(reportPersonalData([none], { where }).field).toBeNull();
+    expect(reportPersonalData([none, marked], { where }).field).toBe("where");
+    expect(reportPersonalData([none], { where }, ["phone"]).field).toBe("where");
   });
 });

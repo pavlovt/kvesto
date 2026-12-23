@@ -361,3 +361,29 @@ describe("outgoing requests", () => {
     expect(seen.every((r) => r === "error")).toBe(true);
   });
 });
+
+describe("answers to questions named like the response's own columns", () => {
+  const named = {
+    schemaVersion: 1,
+    id: "named",
+    title: "Named",
+    pages: [{ id: "p", elements: ["id", "submitted", "status"].map((id) => ({ id, type: "text", title: `Your ${id}` })) }],
+  } as unknown as Survey;
+  const payload = {
+    event: "response.completed",
+    surveyId: "named",
+    response: { id: "r1", createdAt: "2026-01-01T10:00:00.000Z", answers: { id: "my id", submitted: "yesterday", status: "Approved" } },
+  } as unknown as { event: string; surveyId: string; response: SurveyResponse };
+
+  it("reaches automation tools and Slack, next to the response's id, time and status", () => {
+    for (const s of [undefined, named]) {
+      const record = toRecord(payload, s);
+      const out = automationPayload(record);
+      expect(out).toMatchObject({ responseId: "r1", submitted: "2026-01-01T10:00:00.000Z", status: "complete" });
+      expect(out.answers).toEqual({ id: "my id", submitted: "yesterday", status: "Approved" });
+      expect(out.titles.status).toBe(s ? "Your status" : "status");
+      const message = JSON.stringify(slackMessage(record));
+      for (const answer of ["my id", "yesterday", "Approved", "Response r1 · 2026-01-01T10:00:00.000Z"]) expect(message).toContain(answer);
+    }
+  });
+});

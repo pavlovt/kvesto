@@ -46,6 +46,9 @@ commit -- []
 select `id`, `response_id`, `survey_id`, `at`, `by`, `reason`, `before`, `after` from `response_revisions` where (`response_revisions`.`survey_id` = ? and `response_revisions`.`response_id` = ?) order by `response_revisions`.`at` -- ["s1","r1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => []
+## responseContactEmails (empty)
+select `id` from `survey_invites` where (`survey_invites`.`survey_id` = ? and `survey_invites`.`response_id` = ?) -- ["s1","r1"]
+=> []
 ## originalAnswers (empty)
 select `id`, `survey_id`, `response_id`, `before` from `response_revisions` where (`response_revisions`.`survey_id` = ? and not exists (select `id` from `response_revisions` `earlier_revision` where (`earlier_revision`.`response_id` = `response_revisions`.`response_id` and `earlier_revision`.`at` < `response_revisions`.`at`))) order by `response_revisions`.`at` -- ["s1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
@@ -204,6 +207,12 @@ select `id`, `survey_id`, `answers`, `meta`, `status`, `created_at`, `updated_at
 => null
 ## setResponseMeta (empty)
 update `responses` set `meta` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"quality\":{\"flags\":[\"speeding\"]}}","s1","r1"]
+=> undefined
+## changeResponseMeta (empty)
+set transaction isolation level read committed -- []
+begin -- []
+select `meta` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) for update -- ["s1","r1"]
+commit -- []
 => undefined
 ## updateResponse (empty)
 select `id`, `survey_id`, `pii_keys`, `answers` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
@@ -451,8 +460,8 @@ select `id`, `list_id`, `survey_id`, `email`, `phone`, `name`, `unsubscribed_at`
 select `contact_id` from `survey_invites` where `survey_invites`.`list_id` = ? -- ["l1"]
 => []
 ## addInvite (empty)
-insert into `survey_invites` (`id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id`) values (?, ?, ?, ?, ?, ?, ?, ?, default, default, ?, ?, ?, ?, ?, ?) -- ["i1","s1","l1","c1","[\"h\"]","email",3,2,"2026-01-01T00:00:00.000Z",null,0,null,null,null]
-=> undefined
+insert ignore into `survey_invites` (`id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id`) values (?, ?, ?, ?, ?, ?, ?, ?, default, default, ?, ?, ?, ?, ?, ?) -- ["i1","s1","l1","c1","[\"h\"]","email",3,2,"2026-01-01T00:00:00.000Z",null,0,null,null,null]
+=> true
 ## findInvite (empty)
 select `id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id` from `survey_invites` where (`survey_invites`.`id` = ? and `survey_invites`.`survey_id` = ?) -- ["i1","s1"]
 => null
@@ -472,8 +481,14 @@ select `id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `r
 select `id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id` from `survey_invites` where (`survey_invites`.`completed_at` is null and `survey_invites`.`remind_after_days` is not null and `survey_invites`.`survey_id` = ?) -- ["s1"]
 select `id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id` from `survey_invites` where (`survey_invites`.`completed_at` is null and `survey_invites`.`remind_after_days` is not null) -- []
 => []
-## recordReminder (empty)
-select `id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id` from `survey_invites` where `survey_invites`.`id` = ? -- ["i1"]
+## removeInvite (empty)
+delete from `survey_invites` where `survey_invites`.`id` = ? -- ["i1"]
+=> undefined
+## claimReminder (empty)
+update `survey_invites` set `token_hashes` = ?, `reminded_at` = ?, `reminders` = ? where (`survey_invites`.`id` = ? and `survey_invites`.`reminders` = ? and `survey_invites`.`completed_at` is null) -- ["[\"h\",\"h2\"]","2026-01-01T00:00:00.000Z",1,"i1",0]
+=> true
+## releaseReminder (empty)
+update `survey_invites` set `token_hashes` = ?, `reminded_at` = ?, `reminders` = ? where (`survey_invites`.`id` = ? and `survey_invites`.`reminders` = ? and `survey_invites`.`reminded_at` = ?) -- ["[\"h\"]",null,1,"i1",2,"2026-01-01T00:00:00.000Z"]
 => undefined
 ## setting (empty)
 insert ignore into `settings` (`key`, `value`) values (?, ?) -- ["secret","initial"]
@@ -560,6 +575,11 @@ commit -- []
 select `id`, `response_id`, `survey_id`, `at`, `by`, `reason`, `before`, `after` from `response_revisions` where (`response_revisions`.`survey_id` = ? and `response_revisions`.`response_id` = ?) order by `response_revisions`.`at` -- ["s1","r1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 => [{"id":null,"responseId":null,"at":null,"by":null,"reason":null,"before":null,"after":null}]
+## responseContactEmails (one)
+select `id` from `survey_invites` where (`survey_invites`.`survey_id` = ? and `survey_invites`.`response_id` = ?) -- ["s1","r1"]
+select `id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id` from `survey_invites` where (`survey_invites`.`id` = ? and `survey_invites`.`survey_id` = ?) -- [null,"s1"]
+select `id`, `list_id`, `survey_id`, `email`, `phone`, `name`, `unsubscribed_at` from `contacts` where `contacts`.`id` = ? -- [null]
+=> []
 ## originalAnswers (one)
 select `id`, `survey_id`, `response_id`, `before` from `response_revisions` where (`response_revisions`.`survey_id` = ? and not exists (select `id` from `response_revisions` `earlier_revision` where (`earlier_revision`.`response_id` = `response_revisions`.`response_id` and `earlier_revision`.`at` < `response_revisions`.`at`))) order by `response_revisions`.`at` -- ["s1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
@@ -1025,6 +1045,13 @@ select `definition` from `surveys` where `surveys`.`id` = ? -- ["s1"]
 ## setResponseMeta (one)
 update `responses` set `meta` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"quality\":{\"flags\":[\"speeding\"]}}","s1","r1"]
 => undefined
+## changeResponseMeta (one)
+set transaction isolation level read committed -- []
+begin -- []
+select `meta` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) for update -- ["s1","r1"]
+update `responses` set `meta` = ? where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["{\"quality\":{\"flags\":[\"speeding\"]}}","s1","r1"]
+commit -- []
+=> undefined
 ## updateResponse (one)
 select `id`, `survey_id`, `pii_keys`, `answers` from `responses` where (`responses`.`survey_id` = ? and `responses`.`id` = ?) -- ["s1","r1"]
 select `id`, `title`, `schema_version`, `definition`, `created_at`, `updated_at`, `published_version`, `workspace_id`, `created_by` from `surveys` where `surveys`.`id` = ? -- ["s1"]
@@ -1206,6 +1233,7 @@ begin -- []
 insert into `locks` (`name`) values (?) on duplicate key update `name` = ? -- ["7b0c28f84c3c3f05bdd960fd3ad4de81a1b672f08cfcf9a21ce1ac840ec2cee1","7b0c28f84c3c3f05bdd960fd3ad4de81a1b672f08cfcf9a21ce1ac840ec2cee1"]
 select `role` from `memberships` where (`memberships`.`user_id` = ? and `memberships`.`workspace_id` = ?) -- ["u1","w1"]
 delete from `memberships` where (`memberships`.`user_id` = ? and `memberships`.`workspace_id` = ?) -- ["u1","w1"]
+delete from `survey_shares` where (`survey_shares`.`user_id` = ? and `survey_shares`.`survey_id` in (select `id` from `surveys` where `surveys`.`workspace_id` = ?)) -- ["u1","w1"]
 commit -- []
 update `api_tokens` set `revoked_at` = ? where (`api_tokens`.`user_id` = ? and `api_tokens`.`revoked_at` is null and `api_tokens`.`workspace_id` = ?) -- ["2026-01-01T00:00:00.000Z","u1","w1"]
 => true
@@ -1313,8 +1341,8 @@ select `id`, `list_id`, `survey_id`, `email`, `phone`, `name`, `unsubscribed_at`
 select `contact_id` from `survey_invites` where `survey_invites`.`list_id` = ? -- ["l1"]
 => []
 ## addInvite (one)
-insert into `survey_invites` (`id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id`) values (?, ?, ?, ?, ?, ?, ?, ?, default, default, ?, ?, ?, ?, ?, ?) -- ["i1","s1","l1","c1","[\"h\"]","email",3,2,"2026-01-01T00:00:00.000Z",null,0,null,null,null]
-=> undefined
+insert ignore into `survey_invites` (`id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id`) values (?, ?, ?, ?, ?, ?, ?, ?, default, default, ?, ?, ?, ?, ?, ?) -- ["i1","s1","l1","c1","[\"h\"]","email",3,2,"2026-01-01T00:00:00.000Z",null,0,null,null,null]
+=> true
 ## findInvite (one)
 select `id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id` from `survey_invites` where (`survey_invites`.`id` = ? and `survey_invites`.`survey_id` = ?) -- ["i1","s1"]
 select `id`, `list_id`, `survey_id`, `email`, `phone`, `name`, `unsubscribed_at` from `contacts` where `contacts`.`id` = ? -- [null]
@@ -1338,9 +1366,15 @@ update `contacts` set `unsubscribed_at` = ? where (`contacts`.`id` in (?) and `c
 select `id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id` from `survey_invites` where (`survey_invites`.`completed_at` is null and `survey_invites`.`remind_after_days` is not null and `survey_invites`.`survey_id` = ?) -- ["s1"]
 select `id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id` from `survey_invites` where (`survey_invites`.`completed_at` is null and `survey_invites`.`remind_after_days` is not null) -- []
 => []
-## recordReminder (one)
-select `id`, `survey_id`, `list_id`, `contact_id`, `token_hashes`, `channel`, `remind_after_days`, `max_reminders`, `reminder_subject`, `reminder_message`, `sent_at`, `reminded_at`, `reminders`, `started_at`, `completed_at`, `response_id` from `survey_invites` where `survey_invites`.`id` = ? -- ["i1"]
-!! row.tokenHashes is not iterable
+## removeInvite (one)
+delete from `survey_invites` where `survey_invites`.`id` = ? -- ["i1"]
+=> undefined
+## claimReminder (one)
+update `survey_invites` set `token_hashes` = ?, `reminded_at` = ?, `reminders` = ? where (`survey_invites`.`id` = ? and `survey_invites`.`reminders` = ? and `survey_invites`.`completed_at` is null) -- ["[\"h\",\"h2\"]","2026-01-01T00:00:00.000Z",1,"i1",0]
+=> true
+## releaseReminder (one)
+update `survey_invites` set `token_hashes` = ?, `reminded_at` = ?, `reminders` = ? where (`survey_invites`.`id` = ? and `survey_invites`.`reminders` = ? and `survey_invites`.`reminded_at` = ?) -- ["[\"h\"]",null,1,"i1",2,"2026-01-01T00:00:00.000Z"]
+=> undefined
 ## setting (one)
 insert ignore into `settings` (`key`, `value`) values (?, ?) -- ["secret","initial"]
 select `key`, `value` from `settings` where `settings`.`key` = ? -- ["secret"]

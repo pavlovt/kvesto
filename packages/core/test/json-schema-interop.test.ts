@@ -101,6 +101,19 @@ describe("surveyFromJsonSchema", () => {
     expect(issues.join("\n")).toContain('"oneOf"');
   });
 
+  it("keeps an escaped dollar sign at the end of a pattern", () => {
+    const imported = (pattern: string) => surveyFromJsonSchema({ type: "object", properties: { price: { type: "string", pattern } } }).survey;
+    for (const [pattern, good, bad] of [
+      ["^\\d+\\$", "12$", "12"],
+      ["^\\d+\\$$", "12$", "12$x"],
+      ["^a\\\\$", "a\\", "a\\x"],
+    ] as const) {
+      const survey = parseSurvey(imported(pattern));
+      expect(validateAnswers(survey, { price: good }).issues, pattern).toEqual([]);
+      expect(validateAnswers(survey, { price: bad }).issues, pattern).toHaveLength(1);
+    }
+  });
+
   it("round-trips: a survey made from a schema accepts what the schema accepts", () => {
     const { survey } = surveyFromJsonSchema(schema);
     const parsed = parseSurvey(survey);

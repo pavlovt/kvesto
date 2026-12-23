@@ -4,7 +4,7 @@ import { answerFacts, maskResponse, piiQuestions, questionType, setOwn, walkElem
 import type { Context } from "hono";
 import { startTime } from "../abuse.js";
 import { purposeKey } from "../keys.js";
-import { CLOSED, BROWSER_ID, IDEMPOTENCY_KEY, withoutBrowserId, hiddenOf, withHidden, timedOut, timeLimitOf, withoutTimeout, TIMEOUT_SLACK_MS, withQuiz, forRespondent, hashSecret, preferredLocale, DUPLICATE, quotasOf, quotaFull, invitedAs } from "../app-helpers.js";
+import { CLOSED, BROWSER_ID, IDEMPOTENCY_KEY, withoutBrowserId, hiddenOf, withHidden, timedOut, timeLimitOf, withoutTimeout, TIMEOUT_SLACK_MS, withQuiz, forRespondent, hashSecret, heldMark, heldMarks, preferredLocale, DUPLICATE, quotasOf, quotaFull, invitedAs } from "../app-helpers.js";
 import type { AnswerVerifier, AnswerProblem, VerifyAnswers } from "../app.js";
 import { parseInviteToken } from "../invitations.js";
 import { responseMails } from "../mail.js";
@@ -16,7 +16,7 @@ import type { AppContext } from "../context.js";
 
 /** Respondents' responses: sending, resuming, updating, reading their own and deleting. */
 export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
-  const { options, log, repo, dispatcher, ipOf, spamStore, signingSecret, legacyKeys, originOfRequest, resignFiles, canReadPii, overResponseQuota, deleteWithFiles, claimFiles, inviteStore, qualityWindow } = ctx;
+  const { options, log, repo, dispatcher, ipOf, spamStore, signingSecret, legacyKeys, originOfRequest, resignFiles, canReadPii, overResponseQuota, deleteWithFiles, claimFiles, inviteStore, qualityWindow, reopenApprovals } = ctx;
   /** Tell webhooks and `onResponse` about a stored response, without delaying the reply. */
   const notify = (survey: Survey, response: SurveyResponse) => {
     const event: WebhookEvent = response.status === "partial" ? "response.updated" : "response.completed";
@@ -235,11 +235,14 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
       ? { error: "Answers do not match the survey", issues: problems.map((p) => ({ path: ["answers", p.questionId], message: p.message })) }
       : null;
 
-  /** The 400 body when `verifyAnswers` refuses a completed response's answers, or null. `stored`: see `verifyAnswers`. */
-  const verified = async (survey: Survey, answers: Answers, partial: boolean, stored?: Answers) => {
+  const claimedTypes = new Set(verifiers.flatMap((v) => v.claims ?? []));
+  type HeldBefore = (key: string, value: unknown) => boolean;
+
+  /** The 400 body when `verifyAnswers` refuses a completed response's answers, or null. `stored`, `heldBefore`: see `verifyAnswers`. */
+  const verified = async (survey: Survey, answers: Answers, partial: boolean, stored?: Answers, heldBefore?: HeldBefore) => {
     if (partial) return null;
     const problems: AnswerProblem[] = [];
-    for (const v of verifiers) problems.push(...(await v.verify(survey, answers, stored)));
+    for (const v of verifiers) problems.push(...(await v.verify(survey, answers, stored, heldBefore)));
     return refusal(problems);
   };
 
@@ -247,14 +250,14 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
    * Stores a response with `store` once every verifier's `commit` has used up what it checked, and gives that back
    * (`release`) when a later commit refuses or storing throws: a payment or booking is only used by a stored response.
    * `refused` is the 400 body of a commit's refusal (nothing was stored); a partial response commits nothing.
-   * `stored`: the answers of the completed response being edited, see `verifyAnswers`.
+   * `stored`, `heldBefore`: of the completed response being edited, see `verifyAnswers`.
    */
-  const storeCommitted = async <T>(survey: Survey, answers: Answers, partial: boolean, store: () => Promise<T>, stored?: Answers) => {
+  const storeCommitted = async <T>(survey: Survey, answers: Answers, partial: boolean, store: () => Promise<T>, stored?: Answers, heldBefore?: HeldBefore) => {
     const committed: typeof verifiers = [];
     const release = async () => {
       for (const v of committed) {
         try {
-          await v.release?.(survey, answers, stored);
+          await v.release?.(survey, answers, stored, heldBefore);
         } catch (e) {
           log.error("[kvesto] verifyAnswers release failed", e);
         }
@@ -263,7 +266,7 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
     for (const v of partial ? [] : verifiers) {
       let problems: AnswerProblem[];
       try {
-        problems = (await v.commit?.(survey, answers, stored)) ?? [];
+        problems = (await v.commit?.(survey, answers, stored, heldBefore)) ?? [];
       } catch (e) {
         await release();
         throw e;
@@ -475,7 +478,11 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
     if (overQuota) return c.json(overQuota, 413);
     // An edit of a completed response: what its stored answers hold is its own already (see `verifyAnswers`).
     const stored = found.response!.status === "partial" ? undefined : found.response!.answers;
-    const refused = await verified(survey, checked.answers, partial, stored);
+    // What earlier edits of it replaced is its own too.
+    const earlier = Array.isArray(keptMeta?.heldBefore) ? (keptMeta.heldBefore as string[]) : [];
+    const marks = new Set(earlier);
+    const heldBefore = stored ? (key: string, value: unknown) => marks.has(heldMark(signingSecret, key, value)) : undefined;
+    const refused = await verified(survey, checked.answers, partial, stored, heldBefore);
     if (refused) return c.json(refused, 400);
     const record = await withQuality(
       survey,
@@ -492,6 +499,12 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
       ),
       partial,
     );
+    if (stored) {
+      const now = new Set(heldMarks(signingSecret, survey, checked.answers, claimedTypes));
+      const replaced = heldMarks(signingSecret, survey, stored, claimedTypes).filter((m) => !now.has(m) && !marks.has(m));
+      const kept = [...earlier, ...replaced].slice(-200);
+      if (kept.length) record.meta = { ...record.meta, heldBefore: kept };
+    }
     let updated: SurveyResponse;
     try {
       const quotas = partial ? undefined : quotasOf(survey, checked.answers, record.meta, options.functions);
@@ -505,6 +518,7 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
           ...(max !== undefined ? { maxResponses: max } : {}),
         }),
         stored,
+        heldBefore,
       );
       if ("refused" in result) return c.json(result.refused, 400);
       updated = result.stored;
@@ -523,6 +537,13 @@ export function registerResponses(app: OpenAPIHono, ctx: AppContext): void {
       // A draft started with a personal link and finished without the header completes that invitation too.
       const started = await inviteStore.findInviteByResponse(id, responseId);
       if (started) await inviteStore.markCompleted(started.id, survey.settings?.anonymous ? null : updated.id, at);
+    }
+    // An approval given to the answers before this change may not cover them as they are now.
+    try {
+      await reopenApprovals(options.publicUrl, survey, found.response!, updated);
+    } catch (e) {
+      // The answers are stored: the respondent is not told to send them again.
+      log.error("[kvesto] checking a response's approvals failed", e);
     }
     notify(survey, updated);
     if (!partial && found.response!.status === "partial") mail(c, survey, updated);

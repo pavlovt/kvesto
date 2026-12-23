@@ -25,6 +25,7 @@ import { isNotFound } from "../file-store.js";
 import type { PgDb } from "../pg/db.js";
 import type { Dialect, PgTables } from "./dialect.js";
 import { sharedInvitationStore } from "./invitations.js";
+import type { InvitationStore } from "../invitations.js";
 import { sharedDurableStores } from "./stores.js";
 import { sharedWorkspaceStore } from "./workspaces.js";
 import { restoredTwoFactor } from "../workspaces.js";
@@ -227,7 +228,7 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
 
   const repo: DrizzleRepository = {
     ...sharedWorkspaceStore(db, t, d, enc),
-    ...sharedInvitationStore(db, t, enc),
+    ...sharedInvitationStore(db, t, d, enc),
     ...sharedDurableStores(db, t, d),
     async listLibraryItems(workspaceId) {
       const rows = await db
@@ -295,6 +296,12 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
         await tx.insert(responseRevisions).values({ ...revision, surveyId, before: sealed(before, revisionPlace(surveyId, responseId, revision.id, "before")), after: sealed(revision.after, revisionPlace(surveyId, responseId, revision.id, "after")) });
         return revision;
       });
+    },
+    async responseContactEmails(surveyId, responseId) {
+      const invites = await db.select({ id: surveyInvites.id }).from(surveyInvites).where(and(eq(surveyInvites.surveyId, surveyId), eq(surveyInvites.responseId, responseId)));
+      // Through `findInvite`, which opens a sealed address.
+      const found = await Promise.all(invites.map((i) => (this as unknown as InvitationStore).findInvite(surveyId, i.id)));
+      return found.flatMap((f) => (f?.contact.email ? [f.contact.email] : []));
     },
     async listRevisions(surveyId, responseId) {
       const rows = await db.select().from(responseRevisions).where(and(eq(responseRevisions.surveyId, surveyId), eq(responseRevisions.responseId, responseId))).orderBy(responseRevisions.at);
@@ -669,6 +676,14 @@ export function sharedRepository(db: PgDb, t: PgTables, d: Dialect, options: Dri
     },
     async setResponseMeta(surveyId, responseId, meta) {
       await db.update(responses).set({ meta }).where(and(eq(responses.surveyId, surveyId), eq(responses.id, responseId)));
+    },
+    async changeResponseMeta(surveyId, responseId, change) {
+      const where = and(eq(responses.surveyId, surveyId), eq(responses.id, responseId));
+      await d.transaction(db, async (tx) => {
+        // The row stays locked until the transaction ends, so no other write of `meta` comes between.
+        const row = (await tx.select({ meta: responses.meta }).from(responses).where(where).for("update"))[0];
+        if (row) await tx.update(responses).set({ meta: change(row.meta ?? {}) }).where(where);
+      });
     },
     async updateResponse(surveyId, responseId, input, opts) {
       const status = input.status ?? "complete";

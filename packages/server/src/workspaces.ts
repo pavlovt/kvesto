@@ -4,7 +4,7 @@
  * the survey's workspace, not from a claim; `workspaceStore` keeps it all in the Drizzle database.
  */
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { and, asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { setActor } from "./audit.js";
 import { RESPONDENT_ACTIONS, type Authorize } from "./auth.js";
@@ -345,6 +345,9 @@ export function workspaceStore(db: KvestoDb, enc: Encryption | null = null): Wor
         if (!current) return false;
         if (current.role === "owner" && (ownersOf(tx, workspaceId)?.n ?? 0) <= 1) return false;
         tx.delete(memberships).where(and(eq(memberships.userId, userId), eq(memberships.workspaceId, workspaceId))).run();
+        // Their shares of its surveys go too: without the membership a share would still let them in.
+        const theirs = tx.select({ id: surveys.id }).from(surveys).where(eq(surveys.workspaceId, workspaceId));
+        tx.delete(surveyShares).where(and(eq(surveyShares.userId, userId), inArray(surveyShares.surveyId, theirs))).run();
         return true;
       });
       if (removed) await revokeTokensOf(userId, workspaceId, at);

@@ -280,8 +280,15 @@ export function surveyFromJsonSchema(schema: Schema, { id = "imported", title }:
       }
       if (typeof s.pattern === "string") {
         // JSON Schema patterns search anywhere; Kvesto's must match the whole answer.
-        const p = s.pattern.replace(/^\^/, "").replace(/\$$/, "");
-        validators.push({ type: "pattern", pattern: s.pattern.startsWith("^") && s.pattern.endsWith("$") ? p : `.*(?:${p}).*` });
+        // A `$` after an odd number of backslashes is a dollar sign to match, not an anchor.
+        const anchoredEnd = /(?<!\\)(?:\\\\)*\$$/.test(s.pattern);
+        const anchoredStart = s.pattern.startsWith("^");
+        const p = s.pattern.replace(/^\^/, "").slice(0, anchoredEnd ? -1 : undefined);
+        // Anything may come before or after a side with no anchor. With one anchor and a `|`, which of the
+        // alternatives it belongs to isn't worked out: both sides stay open.
+        const oneSide = anchoredStart !== anchoredEnd && !p.includes("|");
+        const open = (anchored: boolean) => (oneSide && anchored ? "" : ".*");
+        validators.push({ type: "pattern", pattern: anchoredStart && anchoredEnd ? p : `${open(anchoredStart)}(?:${p})${open(anchoredEnd)}` });
       }
       if (s.format && !inputType) issues.push(`${path}: format "${String(s.format)}" is not carried over`);
       const long = typeof s.maxLength === "number" && s.maxLength > 200;

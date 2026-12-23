@@ -289,7 +289,7 @@ if (localAccounts && (await repository.countUsers()) === 0) {
 }
 
 // Responses older than their survey's `retentionDays` are deleted at start and then every KVESTO_PURGE_HOURS (default
-// 24; "off" leaves it to you to call the purge).
+// 24; "off" leaves it to you to call the purge). More than about 596 hours, the longest a timer waits, is taken as that.
 const purgeSetting = (process.env.KVESTO_PURGE_HOURS ?? "24").trim().toLowerCase();
 const purgeHours = purgeSetting === "off" ? 0 : Number(purgeSetting);
 if (!(purgeHours >= 0)) {

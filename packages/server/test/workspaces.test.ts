@@ -394,6 +394,50 @@ describe("site administration", () => {
   });
 });
 
+describe("removing a member, and tokens of people", () => {
+  const idOf = async (send: ReturnType<typeof setup>["send"], who: { cookie: string }) => ((await (await send("GET", "/me", who)).json()) as { user: { id: string } }).user.id;
+
+  it("takes a removed member's shares of that workspace's surveys with the membership", async () => {
+    const { send, team, join } = setup();
+    const a = await team("ann", "a-survey");
+    const b = await team("bob", "b-survey");
+    const eve = await join(a.who, a.ws, "eve", "viewer");
+    const eveId = await idOf(send, eve);
+    expect((await send("PUT", `/surveys/a-survey/shares/${eveId}`, a.who, { role: "viewer" })).status).toBe(204);
+    expect((await send("PUT", `/surveys/b-survey/shares/${eveId}`, b.who, { role: "viewer" })).status).toBe(204);
+    expect((await send("DELETE", `/workspaces/${a.ws}/members/${eveId}`, a.who)).status).toBe(204);
+    expect((await send("GET", "/surveys/a-survey/responses", eve)).status).toBe(403);
+    // A share from a workspace they were not removed from stays.
+    expect((await send("GET", "/surveys/b-survey/responses", eve)).status).toBe(200);
+  });
+
+  it("lets a site administrator's token into a workspace only as their own session gets in", async () => {
+    const { send, as, team, join } = setup({ admins: new Set(["root@example.com"]) });
+    const root = as("root");
+    const rootId = await idOf(send, root);
+    const a = await team("ann", "a-survey");
+    const { token } = (await (await send("POST", "/tokens", root, { name: "site", role: "owner" })).json()) as { token: string };
+    const t = { token };
+    for (const who of [root, t]) {
+      expect((await send("GET", "/surveys/a-survey/responses", who)).status).toBe(403);
+      expect((await send("PUT", "/surveys/a-survey", who, survey("a-survey"))).status).toBe(403);
+      // Nor may it make its maker a member.
+      expect((await send("PUT", `/workspaces/${a.ws}/members/${rootId}`, who, { role: "owner" })).status).toBe(403);
+    }
+    // An admin key's token has no maker, and keeps its reach.
+    const keyMade = (await (await send("POST", "/tokens", { token: "admin-key" }, { name: "ci", role: "owner" })).json()) as { token: string };
+    expect((await send("GET", "/surveys/a-survey/responses", { token: keyMade.token })).status).toBe(200);
+    // A share opens the survey, to the share's role.
+    expect((await send("PUT", `/surveys/a-survey/shares/${rootId}`, a.who, { role: "viewer" })).status).toBe(204);
+    expect((await send("GET", "/surveys/a-survey/responses", t)).status).toBe(200);
+    expect((await send("PUT", "/surveys/a-survey", t, survey("a-survey"))).status).toBe(403);
+    // Membership counts the same way.
+    await join(a.who, a.ws, "root", "editor");
+    expect((await send("PUT", "/surveys/a-survey", t, survey("a-survey"))).status).toBe(200);
+    expect((await send("GET", `/workspaces/${a.ws}/members`, t)).status).toBe(403);
+  });
+});
+
 describe("the self-hosted app", () => {
   const make = (app: boolean) => createApp({ repository: drizzleRepository(createSqliteDb(":memory:")), authorize: openAccess, app });
 

@@ -37,7 +37,7 @@ import * as routes from "./routes.js";
 import type { } from "./repository.js";
 import { type SendMessage } from "./invitations.js";
 import { actorOf, createAuditLog, type AuditEntry } from "./audit.js";
-import { type WebhookEvent, type WebhookOptions } from "./webhooks.js";
+import { MAX_TIMER_MS, type WebhookEvent, type WebhookOptions } from "./webhooks.js";
 import { SEALED_PREFIX } from "./encryption.js";
 import { createContext } from "./context.js";
 import { registerResponses } from "./routes/responses.js";
@@ -63,7 +63,7 @@ export interface UploadOptions {
   responseQuota?: number;
   /** Files no response refers to are deleted by `app.uploads.sweep()` once they are this old. Default one day. */
   orphanAfterSeconds?: number;
-  /** Run `sweep()` this often (in seconds). Default: never on its own. */
+  /** Run `sweep()` this often (in seconds; at most about 24.8 days, the longest timer). Default: never on its own. */
   sweepEverySeconds?: number;
   /**
    * Scan each upload (antivirus). Return true to keep it, or false or a reason to refuse it (422). Throwing refuses it
@@ -144,7 +144,10 @@ export interface CreateAppOptions {
    * entry, e.g. to forward it to a SIEM; `false` turns the log off.
    */
   audit?: false | { onAudit?: (entry: AuditEntry) => void | Promise<void> };
-  /** Run `app.privacy.purge()` (deleting responses older than each survey's `retentionDays`) this often, in seconds. */
+  /**
+   * Run `app.privacy.purge()` (deleting responses older than each survey's `retentionDays`) this often, in seconds.
+   * A longer interval than a timer can wait (about 24.8 days) is taken as that.
+   */
   purgeEverySeconds?: number;
   /**
    * Serve /openapi.json and the /docs UI. Default true. The UI is a script from a CDN, so `/docs` gets a Content
@@ -211,7 +214,9 @@ export interface CreateAppOptions {
    * (a quota or the survey filled up, a database error), so neither costs the respondent their payment or booking.
    * When a completed response is edited (`settings.allowEdit`), all three also get its stored answers as a third
    * argument: what those hold was used up by this response already, so a verifier skips it (doesn't check it, use it
-   * up again or give it back).
+   * up again or give it back). A verifier object can name the question types its `commit` uses up in `claims`: the
+   * server then keeps a hash of each such answer an edit replaces (`meta.heldBefore`), and passes a fourth argument,
+   * `heldBefore(key, value)`, true for those, so the response can switch back to what it held.
    */
   verifyAnswers?: AnswerVerifier | AnswerVerifier[];
   /**
@@ -261,13 +266,18 @@ export interface CreateAppOptions {
   legacyKeys?: boolean;
 }
 
-/** `stored`: the answers a completed response being edited has now (see `CreateAppOptions.verifyAnswers`). */
-export type VerifyAnswers = (survey: Survey, answers: Answers, stored?: Answers) => AnswerProblem[] | Promise<AnswerProblem[]>;
+/** `stored` and `heldBefore`: only for an edit of a completed response (see `CreateAppOptions.verifyAnswers`). */
+export type VerifyAnswers = (survey: Survey, answers: Answers, stored?: Answers, heldBefore?: (key: string, value: unknown) => boolean) => AnswerProblem[] | Promise<AnswerProblem[]>;
 
 /** A check of a completed response's answers (see `CreateAppOptions.verifyAnswers`). */
 export type AnswerVerifier =
   | VerifyAnswers
-  | { verify: VerifyAnswers; commit?: VerifyAnswers; release?: (survey: Survey, answers: Answers, stored?: Answers) => void | Promise<void> };
+  | {
+      verify: VerifyAnswers;
+      commit?: VerifyAnswers;
+      release?: (survey: Survey, answers: Answers, stored?: Answers, heldBefore?: (key: string, value: unknown) => boolean) => void | Promise<void>;
+      claims?: string[];
+    };
 
 /** One answer `verifyAnswers` refuses. */
 export interface AnswerProblem {
@@ -532,7 +542,7 @@ export function createApp(options: CreateAppOptions) {
     },
   };
   if (options.purgeEverySeconds) {
-    const timer = setInterval(() => void privacy.purge().catch((e) => log.error("[kvesto] purging old responses failed", e)), options.purgeEverySeconds * 1000);
+    const timer = setInterval(() => void privacy.purge().catch((e) => log.error("[kvesto] purging old responses failed", e)), Math.min(options.purgeEverySeconds * 1000, MAX_TIMER_MS));
     (timer as { unref?: () => void }).unref?.();
   }
   const uploads = {
@@ -540,7 +550,7 @@ export function createApp(options: CreateAppOptions) {
     sweep: () => repo.deleteOrphanFiles(new Date(Date.now() - (options.uploads?.orphanAfterSeconds ?? 86_400) * 1000).toISOString()),
   };
   if (options.uploads?.sweepEverySeconds) {
-    const timer = setInterval(() => void uploads.sweep().catch((e) => log.error("[kvesto] removing unused uploads failed", e)), options.uploads.sweepEverySeconds * 1000);
+    const timer = setInterval(() => void uploads.sweep().catch((e) => log.error("[kvesto] removing unused uploads failed", e)), Math.min(options.uploads.sweepEverySeconds * 1000, MAX_TIMER_MS));
     (timer as { unref?: () => void }).unref?.();
   }
 

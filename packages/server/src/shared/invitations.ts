@@ -8,12 +8,12 @@ import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Contact, Invite, InvitationStore } from "../invitations.js";
 import type { PgDb } from "../pg/db.js";
 import { openText, sealText, textPlace, type Encryption } from "../encryption.js";
-import type { PgTables } from "./dialect.js";
+import type { Dialect, PgTables } from "./dialect.js";
 
 const rowInvite = (r: PgTables["surveyInvites"]["$inferSelect"]): Invite => ({ ...r });
 
 /** The store for the Drizzle database. With `enc`, contacts' addresses and names are stored encrypted. */
-export function sharedInvitationStore(db: PgDb, t: PgTables, enc: Encryption | null = null): InvitationStore {
+export function sharedInvitationStore(db: PgDb, t: PgTables, d: Dialect, enc: Encryption | null = null): InvitationStore {
   const { contactLists, contacts, surveyInvites } = t;
   /** Where a contact's column is sealed: the value opens only in that row and column (M93). */
   const cell = (id: string, column: "email" | "phone" | "name") => textPlace("contacts", id, column);
@@ -85,7 +85,10 @@ export function sharedInvitationStore(db: PgDb, t: PgTables, enc: Encryption | n
       return people.filter((p) => !invited.has(p.id) && (channel === "email" ? p.email : p.phone)).map(rowContact);
     },
     async addInvite(invite) {
-      await db.insert(surveyInvites).values(invite);
+      return (await d.insertIgnore(db, surveyInvites, { ...invite }, surveyInvites.id)) > 0;
+    },
+    async removeInvite(inviteId) {
+      await db.delete(surveyInvites).where(eq(surveyInvites.id, inviteId));
     },
     async findInvite(surveyId, inviteId) {
       const invite = (await db.select().from(surveyInvites).where(and(eq(surveyInvites.id, inviteId), eq(surveyInvites.surveyId, surveyId))))[0];
@@ -130,11 +133,20 @@ export function sharedInvitationStore(db: PgDb, t: PgTables, enc: Encryption | n
         return contact ? [{ invite: rowInvite(r), contact: rowContact(contact) }] : [];
       });
     },
-    async recordReminder(inviteId, tokenHash, at) {
-      const row = (await db.select().from(surveyInvites).where(eq(surveyInvites.id, inviteId)))[0];
-      if (!row) return;
-      // Keep the last few links working, so an older message's link isn't broken by a newer one.
-      await db.update(surveyInvites).set({ tokenHashes: [...row.tokenHashes, tokenHash].slice(-6), reminders: row.reminders + 1, remindedAt: at }).where(eq(surveyInvites.id, inviteId));
+    async claimReminder(invite, tokenHash, at) {
+      // Keep the last few links working, so an older message's link isn't broken by a newer one. Only a claim changes
+      // the hashes, and it needs the count it read, so `invite`'s are still the stored ones.
+      const claim = db
+        .update(surveyInvites)
+        .set({ tokenHashes: [...invite.tokenHashes, tokenHash].slice(-6), reminders: invite.reminders + 1, remindedAt: at })
+        .where(and(eq(surveyInvites.id, invite.id), eq(surveyInvites.reminders, invite.reminders), isNull(surveyInvites.completedAt)));
+      return (await d.changed(claim, surveyInvites.id)) > 0;
+    },
+    async releaseReminder(invite, at) {
+      await db
+        .update(surveyInvites)
+        .set({ tokenHashes: invite.tokenHashes, reminders: invite.reminders, remindedAt: invite.remindedAt })
+        .where(and(eq(surveyInvites.id, invite.id), eq(surveyInvites.reminders, invite.reminders + 1), eq(surveyInvites.remindedAt, at)));
     },
   };
 }

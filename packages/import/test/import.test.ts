@@ -298,3 +298,18 @@ describe("readers", () => {
     expect(sheets.get("S")).toEqual([["&constructor; & <"]]);
   });
 });
+
+describe("questions named like XPath operators", () => {
+  const ids = new Map([["div", "div"], ["mod", "mod"]]);
+
+  it("keeps their references, and still translates the operators", () => {
+    expect(xpathToExpression("${div} div ${mod} > 1 and ${mod} mod 2 = 0", ids)).toEqual({ expr: "{div} / {mod} > 1 and {mod} % 2 = 0" });
+    expect(xpathToExpression(". mod 2 = 0", ids, "div")).toEqual({ expr: "{div} % 2 = 0" });
+  });
+
+  it("keeps a condition on one in an imported form", () => {
+    const { survey, issues } = fromXlsForm(new Map([["survey", [["type", "name", "label", "relevant"], ["integer", "mod", "Mod", ""], ["text", "note", "Note", "${mod} > 1"]]]]));
+    expect(byId(survey, "note")!.visibleIf).toEqual({ expr: "{mod} > 1" });
+    expect(issues).toEqual([]);
+  });
+});

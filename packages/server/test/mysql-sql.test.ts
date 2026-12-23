@@ -40,6 +40,7 @@ const calls: Record<string, (r: DrizzleRepository) => Promise<unknown>> = {
   changeReview: (r) => r.changeReview("s1", "r1", (current) => current ?? review),
   editAnswers: async (r) => (await r.editAnswers("s1", "r1", answers, "u1", "typo"), r.editAnswers("s1", "r1", (a) => ({ ...a, q: "b" }), "u1", null)),
   listRevisions: (r) => r.listRevisions("s1", "r1"),
+  responseContactEmails: (r) => r.responseContactEmails!("s1", "r1"),
   originalAnswers: async (r) => (await r.originalAnswers("s1"), r.originalAnswers("s1", ["r1", "r2"])),
   createReport: (r) => r.createReport({ id: "rp1", surveyId: "s1", name: "R", config: {}, minimum: null, expiresAt: null, createdBy: "u1", createdAt: at, revokedAt: null, hash: "h" }),
   findReport: (r) => r.findReport("rp1"),
@@ -81,6 +82,7 @@ const calls: Record<string, (r: DrizzleRepository) => Promise<unknown>> = {
   savePartialResponse: (r) => r.savePartialResponse("s1", { answers, status: "partial" }, "h", { id: "p1", key: "k" }, "idem"),
   loadResponse: (r) => r.loadResponse("s1", "r1"),
   setResponseMeta: (r) => r.setResponseMeta("s1", "r1", { quality: { flags: ["speeding"] } }),
+  changeResponseMeta: (r) => r.changeResponseMeta!("s1", "r1", (meta) => ({ ...meta, quality: { flags: ["speeding"] } })),
   updateResponse: async (r) => (
     await r.updateResponse("s1", "r1", { answers }),
     r.updateResponse("s1", "r1", { answers }, { quotas: [{ id: "qt", limit: 2 }], onlyIfPartial: true, maxResponses: 5 })
@@ -150,7 +152,9 @@ const calls: Record<string, (r: DrizzleRepository) => Promise<unknown>> = {
   markCompleted: (r) => r.markCompleted("i1", "r1", at),
   unsubscribe: (r) => r.unsubscribe("s1", "i1", at),
   dueReminders: async (r) => (await r.dueReminders(at, "s1"), r.dueReminders(at)),
-  recordReminder: (r) => r.recordReminder("i1", "h2", at),
+  removeInvite: (r) => r.removeInvite("i1"),
+  claimReminder: (r) => r.claimReminder(never(invite), "h2", at),
+  releaseReminder: (r) => r.releaseReminder(never({ ...invite, reminders: 1, remindedAt: null }), at),
 
   setting: (r) => r.setting("secret", "initial"),
   "payments.create": (r) => r.payments.create({ id: "pay1", surveyId: "s1", questionId: "q", amount: 100, currency: "EUR", status: "pending", claimed: false, createdAt: at }),

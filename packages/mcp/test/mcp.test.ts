@@ -410,3 +410,36 @@ describe("get_survey with a token that cannot read the draft", () => {
     expect(urls[1]).not.toContain("draft");
   });
 });
+
+describe("tool arguments", () => {
+  const asked: string[] = [];
+  const server = createMcpServer({
+    url: "http://kvesto.test",
+    token: "t",
+    fetch: (async (input: RequestInfo | URL) => {
+      asked.push(String(input));
+      return Response.json([]);
+    }) as typeof fetch,
+  });
+
+  it("are checked against the tool's inputSchema before anything is asked of the server", async () => {
+    for (const [name, args, message] of [
+      ["list_responses", { id: "fb", limit: 100000 }, '"limit" must be at most 500'],
+      ["list_responses", { id: "fb", limit: 0 }, '"limit" must be at least 1'],
+      ["list_responses", { id: "fb", offset: 1.5 }, '"offset" must be an integer'],
+      ["list_responses", { id: "fb", limit: "10" }, '"limit" must be an integer'],
+      ["list_responses", { id: "fb", status: "done" }, 'Unknown status "done". Use one of: complete, partial, all'],
+      ["list_responses", {}, '"id" is required'],
+      ["get_survey", { id: "fb", published: "yes" }, '"published" must be a boolean'],
+      ["publish_survey", { id: "fb", note: 5 }, '"note" must be a string'],
+      ["list_surveys", { page: 2 }, 'Unknown argument "page". This tool takes none'],
+    ] as const) {
+      expect(await call(server, name, args), message).toEqual({ isError: true, content: [{ type: "text", text: message }] });
+    }
+    const reply = await server.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_surveys", arguments: [1] } });
+    expect(reply).toMatchObject({ result: { isError: true } });
+    expect(asked).toEqual([]);
+    expect((await call(server, "list_responses", { id: "fb", limit: 500, offset: 0, status: "all" })).isError).toBeUndefined();
+    expect(asked).toHaveLength(1);
+  });
+});

@@ -5,6 +5,7 @@ import {
   isEmptyValue,
   surveyVariables,
   toAnswerValue,
+  toNumber,
   type ExpressionFunctions,
 } from "./expression.js";
 import { scoreSurvey } from "./scoring.js";
@@ -29,8 +30,15 @@ function scalars(value: unknown): Scalar[] {
   return [value as Scalar];
 }
 
+/** The same values in any order, each as many times: `a, a` is not `a, b`. */
 function sameSet(a: Scalar[], b: Scalar[]): boolean {
-  return a.length === b.length && a.every((x) => b.includes(x));
+  if (a.length !== b.length) return false;
+  const left = [...b];
+  return a.every((x) => {
+    const at = left.indexOf(x);
+    if (at >= 0) left.splice(at, 1);
+    return at >= 0;
+  });
 }
 
 /** A number input's answer is text: read it as a number when the expected value is one. */
@@ -44,8 +52,14 @@ function asNumberLike(value: unknown, expected: unknown): unknown {
 
 function compareOrdered(a: unknown, b: unknown): number | null {
   if (typeof a === "number" && typeof b === "number") return a - b;
-  // ISO dates and other strings compare lexicographically.
-  if (typeof a === "string" && typeof b === "string") return a < b ? -1 : a > b ? 1 : 0;
+  if (typeof a === "string" && typeof b === "string") {
+    // Two numeric texts ("10" and a threshold written as "9") compare as numbers, as in an expression.
+    const na = toNumber(a);
+    const nb = toNumber(b);
+    if (na !== null && nb !== null) return na - nb;
+    // ISO dates and other strings compare lexicographically.
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
   return null;
 }
 

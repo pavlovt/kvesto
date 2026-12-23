@@ -4,7 +4,7 @@
  * ones of `../workspaces.js`.
  */
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { and, asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { LOCAL_SUBJECT } from "../oidc.js";
 import { ROLES, type Role } from "../tokens.js";
 import { readTwoFactor, sameTwoFactor, storedTwoFactor } from "../workspaces.js";
@@ -173,6 +173,9 @@ export function sharedWorkspaceStore(db: PgDb, t: PgTables, d: Dialect, enc: Enc
         if (!current) return false;
         if (current.role === "owner" && ((await ownersOf(tx, workspaceId))?.n ?? 0) <= 1) return false;
         await tx.delete(memberships).where(and(eq(memberships.userId, userId), eq(memberships.workspaceId, workspaceId)));
+        // Their shares of its surveys go too: without the membership a share would still let them in.
+        const theirs = tx.select({ id: surveys.id }).from(surveys).where(eq(surveys.workspaceId, workspaceId));
+        await tx.delete(surveyShares).where(and(eq(surveyShares.userId, userId), inArray(surveyShares.surveyId, theirs)));
         return true;
       });
       if (removed) await revokeTokensOf(userId, workspaceId, at);

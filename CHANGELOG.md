@@ -46,6 +46,36 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Fixed
 
+- Security: a shared report can no longer filter on personal answers or anything worked out from them (M94). An `editor`,
+  who may not read such answers, could rebuild one from the report's counts. Creating such a report answers 400, and a
+  stored one is refused with 403.
+- A suppressed shared report no longer says how many responses matched (M94).
+- Security: editors can no longer learn personal answers through attention checks, workflow conditions, edit rules, quiz
+  scores or the reply address of a decision (M94).
+- Changing the answers of an approved response reopens the approval when a step that now applies has not approved it,
+  whether staff or the respondent made the change (M94). A decision's reply can only be mailed to an address of that
+  response.
+- A quality recompute and a quiz correction no longer overwrite response meta written meanwhile (M94).
+- Removing a member from a workspace also deletes their shares of its surveys, and a site administrator's API token
+  reaches a workspace only as their own session does (M94).
+- Sending a list or its reminders twice at once mails each person once and no longer answers 500 (M94).
+- A purge, sweep or poll interval over 24.8 days no longer runs every millisecond; it is capped there (M94).
+- A failing `onComplete` no longer reopens a survey whose response is saved, so it can't be submitted twice (M94).
+- Pressing Record twice, leaving during the permission prompt or a recorder that fails to start no longer leaves the
+  microphone or camera on (M94).
+- Submitting with an old resume token no longer deletes a newer local draft (M94).
+- Conditions compare two numeric texts as numbers (`10` is greater than `9`), and `eq` no longer treats a repeated pick
+  as a different value (M94).
+- A pattern validator with the `m` flag must match the whole answer, not just one line (M94).
+- JSON Schema import handles patterns ending in an escaped `$` and keeps a single `^` or `$` anchor (M94).
+- SPSS and Stata export no longer crash on very large result sets, and SPSS, Stata and R export keep picks whose value
+  contains a comma (M94).
+- XLSForm import keeps references to questions named `div` or `mod` (M94).
+- Slack and automation targets send answers to questions with id `status`, `submitted` or `id` (M94).
+- An edited response can switch back to a payment or booking it held before; it still can't be used by another response
+  (M94).
+- The MCP server refuses tool arguments that don't fit the tool's input schema (M94).
+- The audit log no longer shows an earlier, unfiltered result under a newer filter (M94).
 - `regexRisk` refuses the slow patterns it let through (M93): `[^](a+)+` and `[](a+)+` (it read `[]` and `[^]` as the start
   of a longer class and skipped what followed), `(a|aa){30}` (a fixed count of a group with alternatives), and patterns
   with `\p{L}` or `\u{…}`, which it read as four atoms. It now parses the pattern as the engine does, with the validator's
@@ -248,6 +278,14 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Breaking changes
 
+- Shared reports (M94): `base` is absent from a suppressed report (`Report.base` is optional), a `where` naming a question
+  the survey lacks answers 400, and reports filtering on personal or formerly personal data are refused.
+- A workflow step whose `when` reads personal data now applies to every response (M94).
+- A site-level API token made by a person is refused in workspaces they are not a member of (M94).
+- Removing a workspace member also removes their survey shares there (M94).
+- `InvitationStore`: `addInvite` returns a boolean, and `recordReminder` is replaced by `removeInvite`, `claimReminder` and
+  `releaseReminder` (M94). Only a custom store is affected.
+- The MCP server now refuses extra arguments and numbers sent as strings (M94).
 - **Everyone signs in again after the upgrade**: sessions, the sign-in flow cookie and the two-factor setup token are signed with keys of their own, derived from `KVESTO_SECRET` (`sessionSecret`); upgrade all instances together (M93).
 - Encrypted values are tied to their place: a second sealed format, `kv:enc:2:` (files: `KVE2`), authenticates the survey, the response and the path of an answer (also the revision and its side), the row and column of a contact, a webhook secret or a second factor, and the survey and id of a file, and uses a key derived from the configured one for each kind of value; a value copied to another row, question or repeat item no longer opens. The old format is still read: run `kvesto-server reencrypt` once, then set `KVESTO_SEALED_V1=off`. An older version can't read the new format: to go back, set `KVESTO_SEALED_FORMAT=1` and run `reencrypt` first (M93).
 - `Encryption` (from `createEncryption`): `sealValue`, `openValue`, `sealBytes` and `openBytes` take the value's place (`answersPlace`, `revisionPlace`, `textPlace`, `filePlace`, `placeAt`); answers may not start with `kv:enc:` in any version (was `kv:enc:1:`) (M93).

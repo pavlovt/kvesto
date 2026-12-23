@@ -10,7 +10,7 @@
  */
 import { hkdfSync } from "node:crypto";
 
-export const KEY_PURPOSES = ["session", "oidc-flow", "two-factor-enrollment", "start-token", "file-link", "respondent"] as const;
+export const KEY_PURPOSES = ["session", "oidc-flow", "two-factor-enrollment", "start-token", "file-link", "respondent", "held-answer"] as const;
 export type KeyPurpose = (typeof KEY_PURPOSES)[number];
 
 const SALT = "kvesto/keys/1";

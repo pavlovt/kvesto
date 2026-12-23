@@ -85,6 +85,35 @@ describe("SurveyModel with storage", () => {
     fail = false;
     expect(await model.complete()).not.toBeNull();
   });
+
+  it("stays completed when onComplete throws after the save, and reports the error", async () => {
+    const storage = memoryStorage();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const failure = new Error("redirect failed");
+    const model = createSurvey({
+      survey: feedbackSurvey,
+      storage,
+      initialAnswers: { email: "a@b.co", score: 1 },
+      onComplete: async () => {
+        throw failure;
+      },
+    });
+    expect((await model.complete())?.saved?.id).toBeTruthy();
+    expect(model.snapshot).toMatchObject({ status: "completed", submitError: null });
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining("onComplete"), failure);
+    expect(await model.complete()).toBeNull();
+    expect(await storage.listResponses("feedback")).toHaveLength(1);
+    logged.mockRestore();
+  });
+
+  it("lets the respondent retry when onComplete throws and there is no storage", async () => {
+    const onComplete = vi.fn().mockRejectedValueOnce(new Error("offline"));
+    const model = createSurvey({ survey: feedbackSurvey, onComplete, initialAnswers: { email: "a@b.co", score: 1 } });
+    expect(await model.complete()).toBeNull();
+    expect(model.snapshot).toMatchObject({ status: "running", submitError: "offline" });
+    expect(await model.complete()).not.toBeNull();
+    expect(model.snapshot.status).toBe("completed");
+  });
 });
 
 describe("SurveyModel with conditional logic", () => {

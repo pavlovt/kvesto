@@ -9,8 +9,12 @@ const failure = async (service: string, res: Response) => new Error(`${service} 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const timeout = (options: { timeoutMs?: number }) => AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
 
-/** The answers of a record, without the `id`, `submitted` and `status` columns. */
-const answersOf = (record: ResponseRecord) => record.fields.filter((f) => !["id", "submitted", "status"].includes(f.key));
+const META = ["id", "submitted", "status"];
+/**
+ * The answers of a record, without the `id`, `submitted` and `status` columns. `toRecord` puts those first, so a later
+ * field with one of these keys is the answer to a question with that id.
+ */
+const answersOf = (record: ResponseRecord) => record.fields.filter((f, i) => !(i < META.length && META.includes(f.key)));
 
 /** The deliveries now running to one sheet (spreadsheet and tab), so that two at once do not both add the same column. */
 const sheetQueues = new Map<string, Promise<unknown>>();

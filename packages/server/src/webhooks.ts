@@ -26,7 +26,7 @@ export interface WebhookOptions {
   outbound?: OutboundOptions;
   /**
    * Also look for due deliveries this often, so retries left waiting by a process that stopped go out on a server
-   * nobody is calling. Without it they wait for the next request. `kvesto-server` uses 60.
+   * nobody is calling. Without it they wait for the next request. `kvesto-server` uses 60. At most about 24.8 days.
    */
   pollEverySeconds?: number;
 }
@@ -73,6 +73,8 @@ export interface WebhookDispatcher {
 
 /** How often `poll()` looks for due deliveries, such as retries left waiting by a process that stopped. */
 const POLL_MS = 60_000;
+/** The longest delay a Node timer takes (about 24.8 days): a longer one is replaced with 1 ms. */
+export const MAX_TIMER_MS = 2_147_483_647;
 
 const DEFAULT_DELAYS = [10_000, 60_000, 300_000, 1_800_000, 7_200_000];
 
@@ -175,7 +177,7 @@ export function createWebhookDispatcher(repo: SurveyRepository, options: Webhook
     return running;
   }
 
-  const interval = options.pollEverySeconds ? setInterval(background, options.pollEverySeconds * 1000) : undefined;
+  const interval = options.pollEverySeconds ? setInterval(background, Math.min(options.pollEverySeconds * 1000, MAX_TIMER_MS)) : undefined;
   (interval as { unref?: () => void } | undefined)?.unref?.();
 
   return {

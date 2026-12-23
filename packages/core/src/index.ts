@@ -22,7 +22,7 @@ export { resultsAccumulator, type ResultsAccumulatorOptions } from "./results-st
 export { filterResponses, responseMatcher, responseMatches, responseColumns, responseRow, type ResponseColumn, type ResponseFilter } from "./table.js";
 export { columnShape, columnShapeAccumulator, columnShapeKeys, csvWriter, exportTable, responsesToCsv, safeCell, type ExportOptions } from "./export.js";
 export { answerSchema, answersJsonSchema, surveyFromJsonSchema } from "./json-schema-interop.js";
-export { mapAnswerPaths, maskAnswers, maskResponse, MASKED, piiPaths, piiQuestions } from "./privacy.js";
+export { mapAnswerPaths, maskAnswers, maskResponse, MASKED, personalKeys, piiPaths, piiQuestions, scoringReadsPersonal, withoutPersonalAnswers, type PersonalData } from "./privacy.js";
 export { answerFacts, fileUrlsIn, mapAnswersAt, mapFileAnswers, type AnswerFacts, type StoredFileAnswer } from "./answer-facts.js";
 
 export { generateResponses, type GenerateOptions } from "./generate.js";
@@ -53,7 +53,7 @@ export {
 } from "./crosstab.js";
 export { STOP_WORDS, tokenize, textFrequencies, textQuestions, textAnswers, analyzeOpenText, type TermCount, type TextFrequencies, type TextFrequencyOptions, type TextAnalysis, type AnalyzeText } from "./text-analysis.js";
 export { qualityFlags, qualityReport, qualityRecount, medianSeconds, isSpeeder, isStraightlining, isLowEffort, failedAttention, answersFingerprint, storedFlags, QUALITY_FLAGS, type QualityFlag, type QualityResult, type QualityContext, type QualityRecount, type QualityRecountOptions, type QualityPass } from "./quality.js";
-export { buildReport, reportAccumulator, reportQuestions, DEFAULT_REPORT_MINIMUM, type Report, type ReportConfig, type ReportQuestion } from "./report.js";
+export { buildReport, reportAccumulator, reportPersonalData, reportQuestions, DEFAULT_REPORT_MINIMUM, type Report, type ReportConfig, type ReportPersonalData, type ReportQuestion } from "./report.js";
 export { lintSurvey,type LintIssue, type LintOptions, type LintRule } from "./lint.js";
 export { getTemplate, surveyTemplates, type SurveyTemplate } from "./templates.js";
 export { libraryElement, type LibraryItem, type LibraryStorage } from "./library.js";

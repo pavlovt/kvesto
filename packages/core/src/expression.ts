@@ -101,7 +101,16 @@ function equals(a: unknown, b: unknown): boolean {
   const ea = isEmptyValue(a);
   const eb = isEmptyValue(b);
   if (ea || eb) return ea && eb;
-  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x) => b.some((y) => equals(x, y)));
+  if (Array.isArray(a) && Array.isArray(b)) {
+    // In any order, but each entry matches once: a repeated one can't stand in for a different one.
+    const rest = [...b];
+    return a.length === b.length && a.every((x) => {
+      const i = rest.findIndex((y) => equals(x, y));
+      if (i < 0) return false;
+      rest.splice(i, 1);
+      return true;
+    });
+  }
   if (typeof a === typeof b) return a === b;
   if (typeof a === "number" || typeof b === "number") {
     const na = toNumber(a);
