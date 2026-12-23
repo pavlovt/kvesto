@@ -99,6 +99,8 @@ describe.each(backends)("an encrypted 0.6 database, upgraded and taken back, on 
     await old.saveSurvey(survey(false));
 
     const secrets = ["ana@example.com", "Annie", "Teal", "Newt", "Boris", "Vera", "Dora", "bob@example.com", "bobby@example.com", "cy@example.com", "whsec", "a@x.test", "359881234567"];
+    // Looked for outside the ciphertexts only: random base64 now and then spells a short one.
+    const unsealed = (text: string) => text.replace(/(kv:enc:\d:)[\w+/=:.-]+/g, "$1");
     /** All the text the database holds in the columns that are sealed. */
     const stored = async () =>
       JSON.stringify([await plain.listResponses("visit"), await plain.listRevisions("visit", edited.id), await plain.listWebhooks("visit"), await plain.invitable("visit", "l1", "email"), await rawOf(plain).cell("users", "totp", owner.id)]);
@@ -132,7 +134,7 @@ describe.each(backends)("an encrypted 0.6 database, upgraded and taken back, on 
       factor,
     };
     let text = await stored();
-    for (const secret of secrets) expect(text).not.toContain(secret);
+    for (const secret of secrets) expect(unsealed(text)).not.toContain(secret);
     expect(text).toContain("kv:enc:1:k1:");
     expect(text).not.toContain("kv:enc:2:");
     expect(await magic()).toBe("KVE1");
@@ -150,7 +152,7 @@ describe.each(backends)("an encrypted 0.6 database, upgraded and taken back, on 
     // The finished draft is in the new format already.
     expect(await now.reencrypt()).toEqual({ responses: 2, files: 1, webhooks: 1, contacts: 2, users: 1 });
     text = await stored();
-    for (const secret of [...secrets, factor.secret]) expect(text).not.toContain(secret);
+    for (const secret of [...secrets, factor.secret]) expect(unsealed(text)).not.toContain(secret);
     expect(text).toContain("kv:enc:2:k1:");
     expect(text).not.toContain("kv:enc:1:");
     expect(await magic()).toBe("KVE2");
@@ -162,14 +164,14 @@ describe.each(backends)("an encrypted 0.6 database, upgraded and taken back, on 
     // The nickname is no longer marked, and is sealed all the same: also after the response is corrected.
     await strict.editAnswers("visit", done.id, (a) => ({ ...a, note: "first floor" }), "u", null);
     expect((await strict.loadResponse("visit", done.id))!.response.answers).toEqual({ ...full, note: "first floor" });
-    expect(await stored()).not.toContain("Annie");
+    expect(unsealed(await stored())).not.toContain("Annie");
     await strict.editAnswers("visit", done.id, (a) => ({ ...a, note: "ground floor" }), "u", null);
 
     // ── The way back: `format: 1`, and what is left is what 0.6 reads ──
     expect(await old.reencrypt()).toEqual({ responses: 3, files: 1, webhooks: 1, contacts: 2, users: 1 });
     text = await stored();
     expect(text).not.toContain("kv:enc:2:");
-    for (const secret of secrets) expect(text).not.toContain(secret);
+    for (const secret of secrets) expect(unsealed(text)).not.toContain(secret);
     expect(await magic()).toBe("KVE1");
     expect(read06((await plain.loadResponse("visit", done.id))!.response.answers)).toEqual(full);
     expect(read06((await plain.listRevisions("visit", edited.id)).map((v) => [v.before, v.after]))).toEqual([[before, after]]);
