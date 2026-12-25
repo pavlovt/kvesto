@@ -67,15 +67,23 @@ function slugify(text: string): string {
 
 /**
  * Renders a page's markdown. Links to another page's source file go to that page on this site, other repo links
- * go to GitHub. `base` is the site's base path.
+ * go to GitHub. `base` is the site's base path, and `highlight` renders a code block.
  */
-export function render(page: Page, base: string): { html: string; toc: TocEntry[] } {
+export function render(
+  page: Page,
+  base: string,
+  highlight: (code: string, lang?: string) => string,
+): { html: string; toc: TocEntry[] } {
   const toc: TocEntry[] = [];
   const seen = new Map<string, number>();
   const sitePath = new Map(pages.map((p) => [p.file, `${base}/${p.slug ? `${p.slug}/` : ""}`]));
 
   const marked = new Marked({
     renderer: {
+      code({ text, lang }) {
+        // the info of a fence may go on after the language
+        return highlight(text, lang?.split(/\s+/)[0] || undefined);
+      },
       heading({ tokens, depth, text }) {
         let id = slugify(text);
         const n = seen.get(id) ?? 0;

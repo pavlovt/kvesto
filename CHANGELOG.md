@@ -15,6 +15,10 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - The review status of a response, and the filter on it, show a name in the language of the dashboard ("In review") instead of
   the id `in-review` (new texts `review.status.*`).
 
+### Docs
+
+- The code blocks of the documentation site are highlighted
+
 ## [0.7.0-rc.1] - 2026-12-23
 
 ### Added
