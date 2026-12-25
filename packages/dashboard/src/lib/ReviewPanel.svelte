@@ -2,6 +2,7 @@
   import type { HttpStorageOptions, Survey } from "@kvesto/core";
   import { apiError, apiRequest } from "./api.js";
   import { useLabels } from "./labels.js";
+  import { reviewStatusesOf, reviewStatusName } from "./review-status.js";
   import type { DashboardLabels } from "./locales/en.js";
 
   type Review = {
@@ -16,7 +17,7 @@
   const t = useLabels(() => labels);
 
   const base = $derived(`/surveys/${encodeURIComponent(survey.id)}/responses/${encodeURIComponent(responseId)}`);
-  const statuses = $derived(["new", "in-review", "approved", "rejected", ...(survey.settings?.reviewStatuses ?? [])]);
+  const statuses = $derived(reviewStatusesOf(survey));
   let review = $state<Review | null>(null);
   let error = $state<string | null>(null);
   let note = $state("");
@@ -76,7 +77,7 @@
           span '{t("review.status")}'
           select.kv-dash-review-status class={fieldClass} value={review.status} onchange={(e) => change({ status: e.currentTarget.value })} {
             each statuses as s (s) {
-              option value={s} selected={s === review.status} '{s}'
+              option value={s} selected={s === review.status} '{reviewStatusName(t, s)}'
             }
           }
         }

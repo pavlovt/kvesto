@@ -177,6 +177,10 @@ export const de: DashboardLabels = {
 
   // review
   "review.status": "Status",
+  "review.status.new": "Neu",
+  "review.status.in-review": "In Prüfung",
+  "review.status.approved": "Genehmigt",
+  "review.status.rejected": "Abgelehnt",
   "review.assignedTo": "Zugewiesen an",
   "review.tags": "Tags",
   "review.commaSeparated": "durch Kommas getrennt",

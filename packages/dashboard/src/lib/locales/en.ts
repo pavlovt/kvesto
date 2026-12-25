@@ -179,6 +179,10 @@ export const en = {
 
   // review: ReviewPanel.svelte
   "review.status": "Status",
+  "review.status.new": "New",
+  "review.status.in-review": "In review",
+  "review.status.approved": "Approved",
+  "review.status.rejected": "Rejected",
   "review.assignedTo": "Assigned to",
   "review.tags": "Tags",
   "review.commaSeparated": "comma, separated",

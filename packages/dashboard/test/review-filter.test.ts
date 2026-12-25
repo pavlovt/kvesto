@@ -64,6 +64,8 @@ describe("review filter in the dashboard", () => {
 
     const status = ui.target.querySelector<HTMLSelectElement>(".kv-dash-filter-status")!;
     expect([...status.options].map((o) => o.value)).toEqual(["", "new", "in-review", "approved", "rejected", "escalated"]);
+    // the names of the four are texts of the labels; a status of the survey has its id only
+    expect([...status.options].map((o) => o.textContent)).toEqual(["Any status", "New", "In review", "Approved", "Rejected", "escalated"]);
     await ui.pick(".kv-dash-filter-status", "approved");
     expect(ui.count()).toBe("2 responses");
     expect(s.calls[0]).toContain("review=approved");

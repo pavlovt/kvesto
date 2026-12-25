@@ -12,6 +12,8 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 - The results say "1 response", not "1 responses"; the same for the texts about one answer, one table cell and one imported
   question. Labels of your own keep working without the new `_one` texts.
+- The review status of a response, and the filter on it, show a name in the language of the dashboard ("In review") instead of
+  the id `in-review` (new texts `review.status.*`).
 
 ## [0.7.0-rc.1] - 2026-12-23
 

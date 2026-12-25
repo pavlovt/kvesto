@@ -48,6 +48,7 @@
   import Invitations from "./Invitations.svelte";
   import { apiError, apiRequest } from "./api.js";
   import { useLabels } from "./labels.js";
+  import { reviewStatusesOf, reviewStatusName } from "./review-status.js";
   import { responsesToDta, responsesToGeoJson, responsesToR, responsesToSav, responsesToXlsx } from "@kvesto/export";
   import { allQuestions, completionStats, filterResponses, isFileUrl, storedFlags, localizeSurvey, questionType, quizScores, responsesToCsv, summarizeResponses, type Condition, type GridCellSummary, type QuestionSummary } from "@kvesto/core";
 
@@ -203,7 +204,7 @@
   let reviewTag = $state("");
   let reviewIds = $state<Set<string> | null>(null);
   let reviewError = $state("");
-  const reviewStatuses = $derived(["new", "in-review", "approved", "rejected", ...(source?.settings?.reviewStatuses ?? [])]);
+  const reviewStatuses = $derived(reviewStatusesOf(source));
   $effect(() => {
     const { api } = props;
     const surveyId = source?.id;
@@ -588,7 +589,7 @@
               select.kv-dash-filter-status class={fieldClass} value={reviewStatus} onchange={(e) => (reviewStatus = e.currentTarget.value)} {
                 option value="" '{t("results.anyStatus")}'
                 each reviewStatuses as status (status) {
-                  option value={status} '{status}'
+                  option value={status} '{reviewStatusName(t, status)}'
                 }
               }
             }
