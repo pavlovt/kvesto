@@ -1,0 +1,11 @@
+# How qa-gard tests kvesto. The app is a test copy: .qa-gard/start.mjs runs the built server with its data in
+# memory and test data only. Needs `pnpm build` first.
+baseUrl: http://127.0.0.1:4620
+environment: test
+start:
+  # for a flow group of qa-gard, whose checkout is fresh
+  setup: pnpm install --frozen-lockfile && pnpm build
+  command: node .qa-gard/start.mjs
+login:
+  url: /app
+  roles: [owner]

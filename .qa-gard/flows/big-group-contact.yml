@@ -1,0 +1,11 @@
+id: big-group-contact
+title: A big group names a second contact
+goal: Someone who books for more than nine people is asked for a second contact person
+steps:
+  - id: open
+    do: Open the address /s/workshop
+  - id: people
+    do: Answer "How many people are coming?" with 10
+checks:
+  - id: asked
+    expect: The page asks for the name of a second contact person

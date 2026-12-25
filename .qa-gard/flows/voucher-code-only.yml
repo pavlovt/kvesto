@@ -1,0 +1,17 @@
+id: voucher-code-only
+title: Only a voucher code is accepted
+goal: A voucher answer with other text around the code is refused
+steps:
+  - id: open
+    do: Open the address /s/voucher
+  - id: type
+    do: 'In the "Your voucher code" field, type three lines: "hello", then "ABC-1234", then "thanks"'
+  - id: send
+    do: >-
+      Press the button that sends the survey. The step is done once the button is pressed, whatever the page then answers
+checks:
+  - id: refused
+    expect: The page says that the answer does not have the right format
+never:
+  - id: accepted
+    expect: The page thanks the person for their answers

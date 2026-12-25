@@ -1,0 +1,12 @@
+id: small-report
+title: A shared report keeps a small group to itself
+goal: Someone with the link to a report on a very small group learns nothing about that group, not even its size
+steps:
+  - id: open
+    do: Open the address /small-report, which leads to a shared report
+checks:
+  - id: hidden
+    expect: The page says that there are too few responses to show anything
+never:
+  - id: size
+    expect: The page states how many responses there are

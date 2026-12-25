@@ -1,0 +1,14 @@
+id: reached-count
+title: The results count who was asked
+goal: The owner sees how many people a question was really shown to
+role: owner
+needs:
+  - The survey "Visit feedback" has 3 finished responses and an unfinished one, and only the one with a rating under 3 was asked "What went wrong?"
+steps:
+  - id: results
+    do: Open the results of the survey "Visit feedback"
+  - id: stop
+    do: Scroll to the part "Where people stop" of the summary, so that all of it is on the screen
+checks:
+  - id: asked-one
+    expect: Under "Where people stop", the number next to "What went wrong?" is 1

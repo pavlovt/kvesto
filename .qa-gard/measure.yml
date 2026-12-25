@@ -1,0 +1,25 @@
+# Bugs kvesto has really had, put back to measure whether the flows notice them: `pnpm measure <this repository>` in
+# qa-gard. KVESTO_SEEDED_BUG is read by .qa-gard/start.mjs only: bugs.mjs puts the old code into the test copy as it
+# loads, so the packages themselves have no switch.
+start: node .qa-gard/start.mjs
+bugs:
+  - id: text-threshold
+    what: A condition with its number written as text compares alphabetically, so 10 is not more than 9 (hunt finding 17)
+    env: { KVESTO_SEEDED_BUG: text-threshold }
+    caughtBy: [big-group-contact]
+  - id: pattern-one-line
+    what: A pattern with the m flag accepts an answer of which only one line matches (hunt finding 22)
+    env: { KVESTO_SEEDED_BUG: pattern-one-line }
+    caughtBy: [voucher-code-only]
+  - id: reached-not-shown
+    what: The results count a question as reached by people who were never shown it (fixed in M92)
+    env: { KVESTO_SEEDED_BUG: reached-not-shown }
+    caughtBy: [reached-count]
+  - id: approval-kept
+    what: A response stays approved after a correction that needs one more approval (hunt finding 2)
+    env: { KVESTO_SEEDED_BUG: approval-kept }
+    caughtBy: [corrected-expense]
+  - id: suppressed-size
+    what: A shared report that hides a small group still says how many people are in it (hunt finding 3)
+    env: { KVESTO_SEEDED_BUG: suppressed-size }
+    caughtBy: [small-report]

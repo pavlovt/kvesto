@@ -1,0 +1,21 @@
+id: corrected-expense
+title: A corrected expense waits for the next approval
+goal: An approved expense whose amount was corrected to over 1000 is not treated as approved until Finance agrees
+role: owner
+needs:
+  - The survey "Expense claim" has one response, approved at 50 and then corrected to 5000, which also needs the step Finance
+steps:
+  - id: results
+    do: Open the results of the survey "Expense claim"
+  - id: table
+    do: Switch the results to the table
+  - id: open
+    do: Open the one response of the table
+  - id: review
+    do: Show the review of the response
+checks:
+  - id: waiting
+    expect: The review of the response says that it is waiting for Finance
+never:
+  - id: approved
+    expect: The status of the response is approved
