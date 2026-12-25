@@ -216,7 +216,7 @@ describe("response detail", () => {
     await settle();
     expect(server.calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual(["DELETE /api/surveys/pii/responses/r2"]);
     expect(target.querySelector(".kv-dash-detail")).toBeNull();
-    expect(target.textContent).toContain("1 responses");
+    expect(target.textContent).toContain("1 response");
     unmount(view);
   });
 

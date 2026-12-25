@@ -178,6 +178,7 @@ export const en = {
   "import.kindList": "a list of questions",
   "import.pages_one": "{n} page",
   "import.pages_other": "{n} pages",
+  "import.readAs_one": "read as {kind}: {questions} question on {pages}.",
   "import.readAs": "read as {kind}: {questions} questions on {pages}.",
   "import.issues_one": "{n} thing could not be taken over as it was",
   "import.issues_other": "{n} things could not be taken over as they were",

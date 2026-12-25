@@ -62,7 +62,7 @@ describe("test responses in the dashboard", () => {
   it("keeps test responses out of the results until they are shown", async () => {
     const s = server();
     const ui = open(s.api);
-    expect(ui.count()).toBe("1 responses");
+    expect(ui.count()).toBe("1 response");
     expect(s.calls).toEqual([]);
 
     const toggle = ui.target.querySelector<HTMLInputElement>(".kv-dash-show-test")!;
@@ -74,7 +74,7 @@ describe("test responses in the dashboard", () => {
 
     toggle.click();
     await settle();
-    expect(ui.count()).toBe("1 responses");
+    expect(ui.count()).toBe("1 response");
     unmount(ui.view);
   });
 
@@ -88,7 +88,7 @@ describe("test responses in the dashboard", () => {
     await ui.click(".kv-dash-fill-test");
     expect(s.calls).toEqual(["POST /api/surveys/poll/test-responses"]);
     expect(ui.target.querySelector(".kv-dash-test")!.textContent).toContain("Added 5 test responses");
-    expect(ui.count()).toBe("1 responses");
+    expect(ui.count()).toBe("1 response");
 
     ui.target.querySelector<HTMLInputElement>(".kv-dash-show-test")!.click();
     await settle();
@@ -96,7 +96,7 @@ describe("test responses in the dashboard", () => {
 
     await ui.click(".kv-dash-delete-test");
     expect(s.calls.at(-1)).toBe("DELETE /api/surveys/poll/responses?test=true");
-    expect(ui.count()).toBe("1 responses");
+    expect(ui.count()).toBe("1 response");
     expect(ui.target.querySelector(".kv-dash-test")!.textContent).toContain("Deleted 7 test responses");
     unmount(ui.view);
   });

@@ -95,7 +95,7 @@
           }
         }
         if table.chiSquare {
-          p.kv-dash-chi class="kv:text-[0.9rem]" '{t("analysis.chiSquare", { statistic: table.chiSquare.statistic.toFixed(2), df: table.chiSquare.df, p: pctText(table.chiSquare.p), verdict: table.chiSquare.p < 0.05 ? t("analysis.related") : t("analysis.notRelated") })}{table.chiSquare.smallCells ? " " + t("analysis.smallCells", { n: table.chiSquare.smallCells }) : ""}'
+          p.kv-dash-chi class="kv:text-[0.9rem]" '{t("analysis.chiSquare", { statistic: table.chiSquare.statistic.toFixed(2), df: table.chiSquare.df, p: pctText(table.chiSquare.p), verdict: table.chiSquare.p < 0.05 ? t("analysis.related") : t("analysis.notRelated") })}{table.chiSquare.smallCells ? " " + t.plural("analysis.smallCells", table.chiSquare.smallCells) : ""}'
         } else if table.base {
           p class="kv:text-ui-muted kv:text-[0.9rem]" '{t("analysis.noSignificanceTestA")}'
         }
@@ -110,7 +110,7 @@
           }
         }
         if frequencies && frequencies.n {
-          p class="kv:text-ui-muted kv:text-[0.9rem]" '{t("analysis.mostUsedWords", { n: frequencies.n })}'
+          p class="kv:text-ui-muted kv:text-[0.9rem]" '{t.plural("analysis.mostUsedWords", frequencies.n)}'
           ul.kv-dash-words class="kv:list-none kv:m-0 kv:p-0 kv:flex kv:flex-wrap kv:gap-2" {
             each frequencies.words as w (w.term) {
               li.kv-dash-word class="kv:text-[0.9rem]" '{w.term} ({w.count})'

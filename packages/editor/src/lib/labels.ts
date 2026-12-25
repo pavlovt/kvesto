@@ -3,8 +3,8 @@ import { en, type LabelKey, type EditorLabels } from "./locales/en.js";
 
 type Own = Partial<EditorLabels> | undefined;
 type Params = Record<string, string | number>;
-/** The keys that have `_one` and `_other` forms, without the suffix. */
-type PluralKey = LabelKey extends infer K ? (K extends `${infer B}_other` ? B : never) : never;
+/** The keys that have an `_one` form, without the suffix. The general form is `_other`, or the key itself. */
+type PluralKey = LabelKey extends infer K ? (K extends `${infer B}_one` ? B : never) : never;
 
 /** `t(key, params)` looks a text up (English when the labels lack it) and fills its `{name}` placeholders. */
 export type Translate = ((key: LabelKey, params?: Params) => string) & {
@@ -31,7 +31,7 @@ export function translator(get: () => Own): Translate {
   t.plural = (key, n, params) => {
     const own = get() as Record<string, string | undefined> | undefined;
     const text =
-      own?.[`${key}_${pluralRule(own?.lang ?? "en", n)}`] ?? own?.[`${key}_other`] ?? english[`${key}_${pluralRule("en", n)}`] ?? english[`${key}_other`] ?? key;
+      own?.[`${key}_${pluralRule(own?.lang ?? "en", n)}`] ?? own?.[`${key}_other`] ?? own?.[key] ?? english[`${key}_${pluralRule("en", n)}`] ?? english[`${key}_other`] ?? english[key] ?? key;
     return fill(text, { n, ...params });
   };
   return t;

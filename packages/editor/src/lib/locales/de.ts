@@ -177,6 +177,7 @@ export const de: EditorLabels = {
   "import.kindList": "eine Liste von Fragen",
   "import.pages_one": "{n} Seite",
   "import.pages_other": "{n} Seiten",
+  "import.readAs_one": "als {kind} gelesen: {questions} Frage auf {pages}.",
   "import.readAs": "als {kind} gelesen: {questions} Fragen auf {pages}.",
   "import.issues_one": "{n} Angabe konnte nicht unverändert übernommen werden",
   "import.issues_other": "{n} Angaben konnten nicht unverändert übernommen werden",

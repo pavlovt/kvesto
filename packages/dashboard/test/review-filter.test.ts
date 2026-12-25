@@ -69,12 +69,12 @@ describe("review filter in the dashboard", () => {
     expect(s.calls[0]).toContain("review=approved");
 
     await ui.pick(".kv-dash-filter-assignee", "ana");
-    expect(ui.count()).toBe("1 responses");
+    expect(ui.count()).toBe("1 response");
 
     await ui.pick(".kv-dash-filter-status", "");
     await ui.pick(".kv-dash-filter-assignee", "");
     await ui.pick(".kv-dash-filter-tag", "vip");
-    expect(ui.count()).toBe("1 responses");
+    expect(ui.count()).toBe("1 response");
 
     await ui.pick(".kv-dash-filter-tag", "");
     expect(ui.count()).toBe("3 responses");

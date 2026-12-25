@@ -59,7 +59,7 @@
       .kv-import-result class="kv:border kv:border-ui-border kv:rounded-md kv:p-[0.5rem] kv:grid kv:gap-2" {
         p class="kv:m-0" {
           strong '{result.fileName}'
-          ' {t("import.readAs", { kind: result.format === "xlsform" ? t("import.kindXlsform") : t("import.kindList"), questions: allQuestions(result.survey).length, pages: t.plural("import.pages", result.survey.pages.length) })}'
+          ' {t.plural("import.readAs", allQuestions(result.survey).length, { kind: result.format === "xlsform" ? t("import.kindXlsform") : t("import.kindList"), questions: allQuestions(result.survey).length, pages: t.plural("import.pages", result.survey.pages.length) })}'
         }
         if result.issues.length {
           details.kv-import-issues open={result.issues.length <= 5} {

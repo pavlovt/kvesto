@@ -339,7 +339,7 @@ describe("partial responses", () => {
     const target = document.createElement("div");
     const view = mount(SurveyResults, { target, props: { survey: survey as never, responses: responses as never } });
     flushSync();
-    expect(target.textContent).toContain("1 responses");
+    expect(target.textContent).toContain("1 response");
     expect(target.textContent).toContain("1 of 3 started responses were completed (33%)");
     expect([...target.querySelectorAll(".kv-dash-dropoff .kv-dash-num")].map((n) => n.textContent)).toEqual(["2", "1"]);
     const toggle = target.querySelector<HTMLInputElement>(".kv-dash-toggle input")!;
@@ -449,7 +449,7 @@ describe("table view and filters", () => {
     pick(target.querySelector<HTMLSelectElement>('[aria-label="Answer to filter by"]')!, "dev");
     expect(target.textContent).toContain("2 responses");
     pick(target.querySelectorAll<HTMLInputElement>('.kv-dash-filters input[type="date"]')[0]!, "2026-02-01");
-    expect(target.textContent).toContain("1 responses");
+    expect(target.textContent).toContain("1 response");
     // One response on its own.
     target.querySelector<HTMLButtonElement>(".kv-dash-open")!.click();
     flushSync();
@@ -575,7 +575,7 @@ describe("quality flags (M79)", () => {
     toggle.checked = true;
     toggle.dispatchEvent(new Event("change", { bubbles: true }));
     await settle();
-    expect(target.textContent).toContain("1 responses");
+    expect(target.textContent).toContain("1 response");
     expect(target.textContent).toContain("Developer");
     const pm = [...target.querySelectorAll(".kv-dash-bar-row")].find((r) => r.textContent?.includes("PM"))!;
     expect(pm.querySelector(".kv-dash-num")!.textContent).toBe("0");

@@ -8,6 +8,11 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ## Unreleased
 
+### Fixed
+
+- The results say "1 response", not "1 responses"; the same for the texts about one answer, one table cell and one imported
+  question. Labels of your own keep working without the new `_one` texts.
+
 ## [0.7.0-rc.1] - 2026-12-23
 
 ### Added

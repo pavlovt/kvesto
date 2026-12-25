@@ -79,6 +79,10 @@ describe("labels", () => {
     const german = translator(() => de);
     expect(german.plural("results.leaveOut", 1)).toBe(de["results.leaveOut_one"].replace("{n}", "1"));
     expect(german.plural("results.leaveOut", 2)).toBe(de["results.leaveOut_other"].replace("{n}", "2"));
+    expect(translate.plural("results.count", 1, { count: 1 })).toBe("1 response");
+    expect(translate.plural("results.count", 2, { count: 2 })).toBe("2 responses");
+    // labels of a host from before the text had a form for one: its general form, not the English one
+    expect(translator(() => ({ "results.count": "{count} отговора" })).plural("results.count", 1, { count: 1 })).toBe("1 отговора");
     expect(translator(() => ({ lang: "de" })).plural("results.leaveOut", 2)).toBe("Leave out 2 flagged responses");
   });
 });

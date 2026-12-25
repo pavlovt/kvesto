@@ -536,7 +536,7 @@
   } else if survey {
     .kv-dash-results {
       h1 class="kv:text-[1.5rem] kv:[margin:0_0_0.25rem]" '{survey.title}'
-      p.kv-dash-muted class={mutedClass} '{t("results.count", { count })}'
+      p.kv-dash-muted class={mutedClass} '{t.plural("results.count", count, { count })}'
       .kv-dash-filters class="kv:flex kv:flex-wrap kv:gap-3 kv:[margin:0_0_1rem] kv:text-[0.9rem] kv:print:hidden" {
         .kv-dash-views class="kv:flex kv:gap-1" role=group aria-label={t('results.view')} {
           button type=button class={viewButton(view === 'summary')} aria-pressed={view === "summary"} onclick={() => (view = "summary")} '{t("results.summary")}'

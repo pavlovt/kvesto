@@ -181,10 +181,10 @@ test("a response is reviewed: a status, an owner, tags and a note stay with it, 
   await page.reload();
   await page.getByText("3 responses").waitFor();
   await page.locator(".kv-dash-filter-status").selectOption("approved");
-  await page.getByText("1 responses").waitFor();
+  await page.getByText("1 response").waitFor();
   await page.locator(".kv-dash-filter-tag").fill("vip");
   await page.locator(".kv-dash-filter-tag").blur();
-  await page.getByText("1 responses").waitFor();
+  await page.getByText("1 response").waitFor();
   await page.locator(".kv-dash-filter-tag").fill("nobody");
   await page.locator(".kv-dash-filter-tag").blur();
   await page.getByText("0 responses").waitFor();
