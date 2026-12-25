@@ -1,7 +1,7 @@
 # Kvesto, self-hosted: the API, the survey pages and the app (survey list, editor and results) on one port.
 # Build:  docker build -t kvesto .
 # Run:    docker run -p 3000:3000 -v kvesto-data:/data -e KVESTO_API_KEYS=change-me kvesto
-FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS build
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS build
 RUN corepack enable
 WORKDIR /repo
 COPY . .
@@ -17,7 +17,7 @@ RUN for p in editor dashboard; do \
       && cp -r packages/$p/dist/standalone /app/node_modules/@kvesto/$p/dist/; \
     done
 
-FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
 # Debian fixes published since the base image was built. npm and corepack are not used at run time, and the packages
 # bundled in npm are what a vulnerability scan finds most.
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* \
