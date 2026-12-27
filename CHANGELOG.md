@@ -17,6 +17,7 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Docs
 
+- The documentation on the website has the layout that the documentation of every project has: the navigation with a search (and advanced search) on the left, the theme button at the top right.
 - The code blocks of the documentation site are highlighted
 
 ## [0.7.0-rc.1] - 2026-12-23
