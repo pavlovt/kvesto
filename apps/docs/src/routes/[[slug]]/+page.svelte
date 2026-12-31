@@ -34,7 +34,11 @@
 </script>
 
 <template lang="braceml">
-  svelte:head > title '{data.title} · Kvesto'
+  svelte:head {
+    title '{data.title} · Kvesto'
+    link rel=alternate type="text/markdown" href={data.markdown}
+    link rel=describedby type="text/plain" href={data.llms} title="llms.txt"
+  }
 
   SiteDocs project=kvesto name=Kvesto groups={groups} themeLabel="Toggle dark mode" onToggle={toggleTheme} {
     @html data.html

@@ -17,6 +17,8 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 
 ### Docs
 
+- Each page of the documentation website links to its Markdown copy and to `llms.txt`, and `llms.txt` links
+  `llms-full.txt` with its size.
 - The documentation on the website has the layout that the documentation of every project has: the navigation with a search (and advanced search) on the left, the theme button at the top right.
 - The code blocks of the documentation site are highlighted
 

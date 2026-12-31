@@ -18,6 +18,7 @@ test("llms.txt follows llmstxt.org: a title, a summary, and a line per page with
   const lines = text.split("\n");
   assert.equal(lines[0], "# Kvesto");
   assert.match(lines[2], /^> /);
+  assert.match(lines[4], /^Everything in one file: https:\/\/example\.com\/kvesto\/llms-full\.txt \(\d+ KB\)$/);
   const items = lines.filter((l) => l.startsWith("- ["));
   assert.equal(items.length, pages.length);
   assert.equal(items[0], "- [Format reference](https://example.com/kvesto/format.md): Format reference page.");

@@ -13,12 +13,15 @@ const slugOf = (page: Page) => page.slug || "index";
 /** The URL of a page's raw Markdown. `site` is the site's origin and base path, without a trailing slash. */
 export const markdownUrl = (page: Page, site: string) => `${site}/${slugOf(page)}.md`;
 
-/** `/llms.txt`: a title, a summary and a line for each page. */
+/** `/llms.txt`: a title, a summary, the size of llms-full.txt and a line for each page. */
 export function llmsTxt(pages: Page[], describe: (page: Page) => string, site: string): string {
+  const size = Math.round(new TextEncoder().encode(llmsFull(pages, site)).length / 1024);
   const lines = [
     "# Kvesto",
     "",
     "> Kvesto is a survey toolkit: a JSON survey format, a form renderer, an editor, a results dashboard and a REST server. Surveys are plain JSON documents; start with the format reference.",
+    "",
+    `Everything in one file: ${site}/llms-full.txt (${size} KB)`,
     "",
     "## Docs",
     "",
