@@ -6,6 +6,11 @@
 
   let { data }: PageProps = $props();
 
+  // the first page is where a search lands, so its title says what Kvesto is
+  let title = $derived(
+    data.slug ? `${data.title} · Kvesto` : "Kvesto: open source survey library for JavaScript · Getting started",
+  );
+
   const href = (slug: string) => `${base}/${slug ? `${slug}/` : ""}`;
 
   let groups = $derived([
@@ -35,7 +40,7 @@
 
 <template lang="braceml">
   svelte:head {
-    title '{data.title} · Kvesto'
+    title '{title}'
     link rel=alternate type="text/markdown" href={data.markdown}
     link rel=describedby type="text/plain" href={data.llms} title="llms.txt"
   }

@@ -20,6 +20,8 @@ Milestone numbers (M1, M2, …) refer to [ROADMAP.md](ROADMAP.md).
 - Each page of the documentation website links to its Markdown copy and to `llms.txt`, and `llms.txt` links
   `llms-full.txt` with its size.
 - The documentation on the website has the layout that the documentation of every project has: the navigation with a search (and advanced search) on the left, the theme button at the top right.
+- Each page of the documentation website has Open Graph and Twitter tags and Schema.org data, so a shared link shows a
+  title, a description and a picture, and the first page's title says what Kvesto is.
 - The code blocks of the documentation site are highlighted
 
 ## [0.7.0-rc.1] - 2026-12-23
